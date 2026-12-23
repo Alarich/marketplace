@@ -1,0 +1,5 @@
+{"kind":"prompt","text":"/example-workflow:prepare foo"}
+{"kind":"bash","command":"fixture-tool inspect --item foo --json","agent":null}
+{"kind":"bash","command":"fixture-tool stage --item foo --json","agent":null}
+{"kind":"bash","command":"devtools/validate","agent":null}
+{"kind":"skill","name":"check-output","args":"","agent":null}

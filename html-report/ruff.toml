@@ -1,0 +1,4 @@
+# The SVG builders in skills/*/scripts/report_components.py use `l` for lines
+# and levels in short comprehensions; keep them rather than rename by hand.
+[lint]
+ignore = ["E741"]

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Prepare the marketplace for publishing; see help() below.
+set -euo pipefail
+
+DEVTOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+help() {
+  cat <<'EOF'
+devtools/build: prepare the marketplace for publishing.
+
+Copies each shared helper from lib/ into the plugins that use it, so every
+plugin folder is self-contained (Claude Code installs only a plugin's own
+folder). The copy list is devtools/lib/shared-helpers.txt.
+
+Usage: devtools/build [--check]
+  (no options)  write the copies that are missing or differ
+  --check       write nothing; exit 1 if a copy is missing, differs or is
+                unlisted (devtools/validate runs this)
+  -h, --help    show this help
+
+Changes: only the copies listed in shared-helpers.txt. No network.
+Exit: 0 ok, 1 a copy is wrong or a step failed, 2 misuse.
+Next: edit helpers in lib/, never the copies. After build changes a copy,
+bump that plugin's plugin.json version, add the matching CHANGELOG.md entry,
+and commit lib/ and the copies together.
+
+Items (devtools/build.d/):
+EOF
+  "$DEVTOOLS/lib/run-parts" --list build
+}
+
+case "$#:${1:-}" in
+  0: | 1:--check) ;;
+  1:-h | 1:--help)
+    help
+    exit 0
+    ;;
+  *)
+    echo "devtools/build: unexpected arguments: $*" >&2
+    echo >&2
+    help >&2
+    exit 2
+    ;;
+esac
+
+exec "$DEVTOOLS/lib/run-parts" --keep-going build "$@"

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# wrangler: the hook allows a plain command and denies a pipe, with your config.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+hook="$REPO/wrangler/scripts/claude-wrangler.sh"
+
+allows() {
+  local output
+  output="$("$hook" <<<'{"tool_input":{"command":"ls"},"permission_mode":"default"}')" || return
+  [[ -z "$output" ]]
+}
+denies() { "$hook" <<<'{"tool_input":{"command":"ls | cat"},"permission_mode":"default"}' | grep -q '"deny"'; }
+
+step "allows ls" allows
+step "denies ls | cat" denies

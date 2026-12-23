@@ -1,0 +1,3 @@
+# SC2317 (unreachable command) misfires on functions called only through
+# trap or indirectly; shellcheck 0.9+ (ubuntu-latest CI) reports it, 0.7 does not.
+disable=SC2317

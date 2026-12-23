@@ -1,0 +1,78 @@
+{
+  "name": "ai-dev-tools",
+  "owner": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "metadata": {
+    "description": "Local-first tools for AI-assisted development.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "mission-keeper",
+      "source": "./mission-keeper",
+      "description": "Experimental drift checks for Claude Code and GitHub Copilot CLI. After setup, a second model compares selected session activity and project documents with your request."
+    },
+    {
+      "name": "review",
+      "source": "./review",
+      "description": "Code review skills for GitHub pull requests and GitLab merge requests: a quick single-pass review, a deep four-persona review, and review-and-repair for local work that auto-fixes issues, backed by named reviewer agents."
+    },
+    {
+      "name": "wrangler",
+      "source": "./wrangler",
+      "description": "Opinionated guardrails for the agent's Bash calls: one command per call (no pipes, chains, bash -c or $() in git commit; relaxed in auto mode), never eval, and no review-process wording in commit messages."
+    },
+    {
+      "name": "skill-guard",
+      "source": "./skill-guard",
+      "description": "Tracks required workflow steps in Claude Code and GitHub Copilot CLI using your own private rules. Includes no active rules by default."
+    },
+    {
+      "name": "tab-status",
+      "source": "./tab-status",
+      "description": "Terminal tab title shows the agent's live state (working, thinking, ready, waiting for input) and the tool name, never the command itself."
+    },
+    {
+      "name": "report",
+      "source": "./html-report",
+      "description": "Self-contained HTML reports and slide decks from versioned templates: an indexed structured report, a figure-led stylized report with inline SVG charts, and a 16:9 presentation."
+    },
+    {
+      "name": "aiusage",
+      "source": "./aiusage",
+      "description": "Daily token counts and API-rate cost of local AI coding tools in a local SQLite database, with week-over-week reports and model trends. Optionally reads more hosts over SSH."
+    },
+    {
+      "name": "session-archive",
+      "source": "./session-archive",
+      "description": "Mirrors raw AI session files from this machine and optional SSH hosts into a local archive, with an optional S3-compatible backup. session-analyzer and topic-time read this mirror."
+    },
+    {
+      "name": "session-analyzer",
+      "source": "./session-analyzer",
+      "description": "Public-safe metadata index and session-quality reports over the session-archive mirror. Needs the session-archive plugin; joins costs from aiusage when present."
+    },
+    {
+      "name": "topic-time",
+      "source": "./topic-time",
+      "description": "Assistant-active and estimated human time spent on a topic or issue key, from the session-archive mirror. Needs the session-archive plugin; worklogs need Jira and Tempo credentials."
+    },
+    {
+      "name": "gitlab-report",
+      "source": "./gitlab-report",
+      "description": "Local GitLab productivity and quality reports for the user glab is signed in as. Needs the glab CLI."
+    },
+    {
+      "name": "github-report",
+      "source": "./github-report",
+      "description": "Local GitHub productivity and quality reports for the login gh is signed in as. Needs the gh CLI."
+    },
+    {
+      "name": "ccc",
+      "source": "./ccc",
+      "description": "ccc launcher: resume or start an interactive Claude Code, Copilot CLI, Codex or pi session in the current folder. Offers to install itself to ~/.local/bin/ccc."
+    }
+  ]
+}

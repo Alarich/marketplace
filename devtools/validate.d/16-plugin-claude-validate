@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Run claude plugin validate over the marketplace when claude is on PATH."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from plugin_checks import ROOT, report  # noqa: E402
+
+
+def main() -> int:
+    print("==> plugins: claude plugin validate")
+    errors: list[str] = []
+    if claude := shutil.which("claude"):
+        try:
+            result = subprocess.run(
+                [claude, "plugin", "validate", str(ROOT)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            errors.append("claude plugin validate timed out after 120s")
+        except OSError as exc:
+            errors.append(f"cannot launch claude plugin validate: {exc}")
+        else:
+            if result.returncode != 0:
+                errors.append(
+                    "claude plugin validate failed:\n" + result.stdout + result.stderr
+                )
+    else:
+        print("    skipped: claude not installed (claude plugin validate)")
+    return report(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

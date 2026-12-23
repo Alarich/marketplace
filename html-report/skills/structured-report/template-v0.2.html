@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DOCUMENT TITLE — short descriptor</title>
+<style>
+/* palette.css start */
+/* Report palette: every colour the report, stylized report and deck templates use.
+   This is the plugin default. To change colours, run `palette.py init` and edit the copy it
+   creates; a copy may set only the tokens it changes, the rest fall back to these. */
+:root{
+  --ink:#1F2933;          /* headings, strong text, dark band background */
+  --text:#3E4A56;         /* body copy */
+  --muted:#5F6B77;        /* secondary text, captions */
+  --dim:#A9B1BA;          /* tertiary fills, "remaining" segments */
+  --line:#E1E5EA;         /* borders and rules */
+  --line-soft:#EEF1F4;    /* faint rules, pill background */
+  --soft:#F6F7F9;         /* canvas: tiles, table heads, sidebar */
+  --bg:#FFFFFF;           /* page and card surface */
+  --zebra:#FAFBFC;        /* even table rows */
+  --on-fill:#FFFFFF;      /* text on saturated fills (accent, s2, ok, warn, crit) */
+  --accent:#3D5A80;       /* links, section titles, primary series */
+  --accent-hover:#2E4562; /* link hover */
+  --accent-soft:#EBEFF5;  /* tinted backgrounds, inline code */
+  --accent-bd:#CDD7E4;    /* borders on accent-soft */
+  --s1:#9DB4CF;           /* light series colour; takes dark text */
+  --s2:#4A7C8C;           /* mid series colour, teal-slate to stand apart from accent; takes on-fill text */
+  --ok:#2C7A4B;   --ok-bg:#EAF5EE;   --ok-bd:#C2DFCC;    /* good, done, decision */
+  --warn:#8A5D0B; --warn-bg:#FBF4E4; --warn-bd:#EBD6A6;  /* at risk, open question */
+  --crit:#B0343B; --crit-bg:#FBECED; --crit-bd:#F0C6C9;  /* blocked, risk, gotcha */
+  --sand:#6E5631; --sand-bg:#F7F1E6; --sand-bd:#E2D3B5;  /* neutral-warm category */
+  --code-bg:#23292F;      /* code block background */
+  --code-ink:#E5E8EC;     /* code block text */
+  --shadow-ink:#1F2933;   /* tint of card shadows */
+  --band-text:#D3D9E0;    /* lede on the dark header band (stylized report) */
+  --band-muted:#A9B2BC;   /* meta line on the dark header band (stylized report) */
+  --stage:#E3E6EA;        /* letterbox around a slide (deck) */
+  --deck-text:#333D47;    /* body copy on slides, darker for distance reading */
+  --deck-muted:#55606B;   /* secondary text on slides */
+  --deck-line:#D9DEE4;    /* borders on slides */
+  --notes-bg:#23292F;     /* speaker notes panel (deck) */
+  --notes-ink:#E5E8EC;    /* speaker notes text (deck) */
+}
+/* palette.css end */
+/* components.css start */
+/* Shared components. structured-report and stylized-report embed this file verbatim;
+   edit it here, copy it into both plugins and both templates, and bump both skills.
+   Colours come from the palette tokens (theme/palette.css), which the templates embed first;
+   this file holds no colour values of its own. */
+:root{
+  --shadow:0 1px 2px color-mix(in srgb,var(--shadow-ink) 5%,transparent);
+  --shadow-m:0 4px 14px color-mix(in srgb,var(--shadow-ink) 9%,transparent);
+  --sans:"Segoe UI",system-ui,-apple-system,sans-serif; --mono:"SF Mono",Consolas,monospace;
+}
+
+/* inline tags + pills */
+.tag{display:inline-block;font-size:11px;font-weight:600;border-radius:99px;padding:1px 9px;margin-left:6px;border:1px solid transparent}
+.tag.ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-bd)}
+.tag.warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-bd)}
+.tag.crit{background:var(--crit-bg);color:var(--crit);border-color:var(--crit-bd)}
+.tag.new{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-bd)}
+.pill{font-size:11px;background:var(--line-soft);color:var(--muted);border-radius:4px;padding:1px 7px;font-weight:600}
+
+/* callout boxes */
+.box{border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:11px 15px;margin:12px 0;background:var(--bg);box-shadow:var(--shadow)}
+.box.gotcha{border-left-color:var(--crit);background:var(--crit-bg)}
+.box.decision{border-left-color:var(--ok);background:var(--ok-bg)}
+.box.open{border-left-color:var(--warn);background:var(--warn-bg)}
+.box.client{border-left-color:var(--accent);background:var(--accent-soft)}
+.box.example{border-left-color:var(--muted);background:var(--soft)}
+.box b.t{display:block;margin-bottom:3px;color:var(--ink)}
+
+/* rule table: horizontal rules only; numeric columns right-aligned */
+table.rule th,table.rule td{border:0;border-bottom:1px solid var(--line)}
+table.rule th{background:var(--soft);color:var(--ink);border-bottom:2px solid var(--accent)}
+table.rule tr:nth-child(even) td{background:transparent}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* quotes */
+blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--s1);background:var(--soft);border-radius:0 6px 6px 0}
+blockquote p{margin:0 0 3px;color:var(--ink)}
+blockquote cite{display:block;font-style:normal;font-size:12px;color:var(--muted)}
+
+/* key figures: tiles, stat row, facts strip */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:12px;margin:12px 0}
+.tile{background:var(--soft);border:1px solid var(--line);border-top:5px solid var(--accent);border-radius:8px;padding:12px 14px;min-width:0}
+.tile .v{font-size:2rem;font-weight:750;line-height:1.05;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tile .l{font-weight:650;color:var(--ink);margin:.3rem 0 .15rem;font-size:13.5px}
+.tile .s{font-size:12px;color:var(--muted);line-height:1.4}
+.tile .spark{margin:8px 0 4px}
+.tile.ok{border-top-color:var(--ok)} .tile.ok .v{color:var(--ok)}
+.tile.warn{border-top-color:var(--warn)} .tile.warn .v{color:var(--warn)}
+.tile.crit{border-top-color:var(--crit)} .tile.crit .v{color:var(--crit)}
+.statrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:12px 0}
+.statrow>div{padding:12px 14px;border-right:1px solid var(--line);min-width:0}
+.statrow>div:last-child{border-right:0}
+.statrow .v{font-size:1.9rem;font-weight:750;color:var(--ink);line-height:1.05;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.statrow .v.ok{color:var(--ok)} .statrow .v.warn{color:var(--warn)} .statrow .v.crit{color:var(--crit)}
+.statrow .l{font-size:12.5px;color:var(--muted);margin-top:4px}
+.facts{display:flex;flex-wrap:wrap;gap:2px 22px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;margin:10px 0;font-size:13.5px;color:var(--muted)}
+.facts b{color:var(--ink)}
+
+/* chips, grouped chips */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 10px 3px 7px;font-size:12.5px;font-weight:650;color:var(--ink);background:var(--bg)}
+.chip.bare{border:0;padding:0;background:none}
+.chip i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.groups .g{border-top:2px solid var(--line);padding-top:6px;min-width:0}
+.groups .gh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:6px}
+
+/* process lane cards */
+.lane{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;margin:12px 0}
+.lane .st{border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:6px;padding:8px 9px;background:var(--bg);min-width:0}
+.lane .st .n{font-size:11px;color:var(--muted);font-weight:700}
+.lane .st .t{font-weight:650;color:var(--ink);font-size:13px;line-height:1.25;margin:2px 0 4px;overflow-wrap:anywhere}
+.lane .st .w{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+
+/* figures: inline SVG from scripts/report_components.py */
+figure.fig{margin:14px 0}
+figure.fig>svg{display:block;width:100%;max-width:600px;height:auto;font-family:var(--sans)}
+svg.spark{display:block;width:120px;height:28px}
+svg .lab{fill:var(--ink);font-size:13px}
+svg .val{fill:var(--ink);font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+svg .pc{fill:var(--muted);font-size:12px;font-weight:400}
+svg .in{fill:var(--on-fill);font-size:13px;font-weight:700}
+svg .in.dk{fill:var(--ink)}
+svg .cap{fill:var(--muted);font-size:11.5px}
+svg .cap.hd{font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:.3rem 1rem;font-size:12.5px;color:var(--muted);margin:6px 0 0}
+.legend i{display:inline-block;width:.75rem;height:.75rem;border-radius:2px;margin-right:.35rem;vertical-align:-1px}
+.fn{font-size:12.5px;color:var(--muted);line-height:1.45;margin:6px 0 0;max-width:68ch}
+
+/* chapter bar and numbered headings */
+.chapters{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:4px;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;font-size:12.5px}
+.chapters a{color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:99px;padding:3px 10px;text-decoration:none}
+.chapters a:hover{border-color:var(--accent-bd);text-decoration:none}
+.chapters a.on{background:var(--accent);border-color:var(--accent);color:var(--on-fill)}
+.secnum{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;border-bottom:3px solid var(--accent-soft);padding-bottom:6px;margin:38px 0 12px;scroll-margin-top:60px}
+.secnum .n{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.secnum .t{font-size:19px;color:var(--accent);font-weight:650}
+/* components.css end */
+
+  *{box-sizing:border-box}
+  body{font-family:var(--sans);color:var(--text);margin:0;line-height:1.55;font-size:15px;background:var(--bg)}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{color:var(--accent-hover);text-decoration:underline}
+  b,strong{color:var(--ink)}
+
+  /* layout: sticky sidebar + flexible main, centred together */
+  .wrap{display:flex;align-items:flex-start;max-width:1280px;margin:0 auto}
+  nav.toc{position:sticky;top:0;align-self:flex-start;width:280px;min-width:280px;height:100vh;overflow-y:auto;
+    padding:22px 18px;border-right:1px solid var(--line);background:var(--soft);font-size:13.5px}
+  nav.toc h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  nav.toc ol{list-style:none;margin:0;padding:0}
+  nav.toc li{margin:2px 0}
+  nav.toc a{display:block;padding:5px 9px;border-radius:6px;color:var(--ink)}
+  nav.toc a:hover{background:var(--accent-soft);text-decoration:none}
+  nav.toc .sub a{padding-left:20px;font-size:12.5px;color:var(--muted)}
+  main{flex:1;min-width:0;padding:30px 40px 120px;max-width:920px}
+
+  /* typography */
+  h1{font-size:25px;margin:0 0 4px;color:var(--ink)}
+  p.sub{color:var(--muted);margin:0 0 6px;font-size:14px}
+  h2.sec{font-size:19px;margin:38px 0 10px;padding-bottom:6px;border-bottom:2px solid var(--accent-soft);color:var(--accent);scroll-margin-top:16px}
+  h3{font-size:15.5px;margin:20px 0 6px;color:var(--ink);scroll-margin-top:16px}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0 8px 22px;padding:0}
+  li{margin:4px 0}
+
+  /* code */
+  code{background:var(--accent-soft);color:var(--ink);padding:1px 5px;border-radius:4px;font-size:13px;font-family:var(--mono)}
+  pre{background:var(--code-bg);color:var(--code-ink);padding:14px 16px;border-radius:8px;overflow-x:auto;font-size:12.5px;line-height:1.5}
+  pre code{background:none;color:inherit;padding:0;font-size:12.5px}
+
+  /* tables — wrap in <div class="scroll"> if wide */
+  table{border-collapse:collapse;width:100%;margin:10px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+  th{background:var(--soft);color:var(--ink)}
+  tr:nth-child(even) td{background:var(--zebra)}
+  .scroll{overflow-x:auto}
+
+  /* role chips — owner/discipline color coding */
+  .role{display:inline-block;font-size:11px;font-weight:600;border-radius:99px;padding:1px 9px;margin:0 4px 2px 0;border:1px solid var(--accent-bd);background:var(--accent-soft);color:var(--accent)}
+  .role.pm{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-bd)}
+  .role.be{background:var(--accent-soft);color:var(--ink);border-color:var(--accent-bd)}
+  .role.fe,.role.ux{background:var(--crit-bg);color:var(--crit);border-color:var(--crit-bd)}
+  .role.analyst{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-bd)}
+  .role.tester{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-bd)}
+  .role.devops{background:var(--soft);color:var(--muted);border-color:var(--line)}
+
+  /* progress bar — optional, for completion/coverage meters */
+  .progress{display:flex;height:22px;border-radius:6px;overflow:hidden;border:1px solid var(--line);margin:12px 0;font-size:11px;font-weight:600}
+  .progress span{display:flex;align-items:center;justify-content:center;color:var(--on-fill);white-space:nowrap;padding:0 8px}
+
+  /* copy button — injected into every <pre> by the script at the end */
+  .codeblock{position:relative}
+  .codeblock>button.copy{position:absolute;top:8px;right:8px;
+    font:600 11px/1 var(--sans);color:var(--code-ink);
+    background:color-mix(in srgb,var(--code-ink) 14%,transparent);border:1px solid color-mix(in srgb,var(--code-ink) 30%,transparent);
+    border-radius:5px;padding:5px 10px;cursor:pointer}
+  .codeblock>button.copy:hover{background:color-mix(in srgb,var(--code-ink) 24%,transparent)}
+  .codeblock>button.copy:focus-visible{outline:2px solid var(--code-ink);outline-offset:1px}
+  .codeblock>button.copy[data-done]{background:var(--ok);border-color:var(--ok);color:var(--on-fill)}
+
+  .meta{font-size:12.5px;color:var(--muted)}
+  .docfoot{margin-top:42px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+  hr{border:none;border-top:1px solid var(--line);margin:28px 0}
+  .updated{font-size:12.5px;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:4px 10px;display:inline-block}
+
+  /* collapse the sidebar to a top bar on narrow screens */
+  @media(max-width:880px){
+    .wrap{flex-direction:column;align-items:stretch}
+    nav.toc{position:static;width:100%;min-width:0;height:auto;border-right:none;border-bottom:1px solid var(--line)}
+    main{padding:22px 18px 80px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- INDEX: one <li> per h2.sec; nested items get class="sub". Every href must match an id below. -->
+<nav class="toc" aria-label="Report index">
+  <h2>Index</h2>
+  <ol>
+    <li><a href="#status">0 · Status &amp; purpose</a></li>
+    <li><a href="#section-1">1 · First section</a></li>
+    <li class="sub"><a href="#sub-1a">1.1 A sub-section</a></li>
+    <li class="sub"><a href="#sub-1b">1.2 Another sub-section</a></li>
+    <li><a href="#section-2">2 · Second section</a></li>
+  </ol>
+</nav>
+
+<main>
+<h1>Document title</h1>
+<p class="sub">One-line descriptor · context · ticket/epic reference</p>
+<p><span class="updated">Last updated: <b>YYYY-MM-DD</b> · keep this current as decisions land</span></p>
+
+<h2 class="sec" id="status">0 · Status &amp; purpose</h2>
+<p>What this document is, who it's for, and what it complements. Lead with the bottom line.</p>
+<div class="box"><b class="t">Companion artifacts</b>
+<ul>
+<li><span class="pill">plan</span> <code>other-doc.html</code> — what it holds.</li>
+</ul></div>
+<!-- optional completion meter -->
+<div class="progress"><span style="width:30%;background:var(--ok)">30% done</span><span style="width:70%;background:var(--dim);color:var(--ink)">remaining</span></div>
+
+<h2 class="sec" id="section-1">1 · First section</h2>
+<p>Body text. Use <code>inline code</code>, <span class="tag new">tags</span> on headings/rows, and the callout boxes below.</p>
+<p>Owner chips: <span class="role pm">PM</span> <span class="role be">Backend</span> <span class="role fe">Frontend</span> <span class="role analyst">Analyst</span> <span class="role tester">Tester</span> <span class="role ux">UX</span> <span class="role devops">DevOps</span></p>
+
+<h3 id="sub-1a">1.1 A sub-section</h3>
+<div class="box decision"><b class="t">Decision</b> A settled choice and its rationale.</div>
+<div class="box open"><b class="t">Open question</b> Something still to confirm — owner + by when.</div>
+<div class="box gotcha"><b class="t">Gotcha</b> A non-obvious trap or risk.</div>
+<div class="box client"><b class="t">Client / external</b> An external expectation or dependency.</div>
+
+<h3 id="sub-1b">1.2 Another sub-section</h3>
+<div class="scroll">
+<table>
+<thead><tr><th>Thing</th><th>State</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>Example</td><td>Done <span class="tag ok">ok</span></td><td>detail</td></tr>
+<tr><td>Example</td><td>At risk <span class="tag warn">warn</span></td><td>detail</td></tr>
+<tr><td>Example</td><td>Blocked <span class="tag crit">crit</span></td><td>detail</td></tr>
+</tbody>
+</table>
+</div>
+<pre><code>// fenced code block for SQL / shell / snippets</code></pre>
+
+<h2 class="sec" id="section-2">2 · Second section</h2>
+<div class="facts"><span><b>Steps</b> 4</span><span><b>Owner</b> team name</span><span><b>Validator</b> command</span></div>
+<!-- Figures: generate with scripts/report_components.py (inline SVG only); keep the footnote under the figure. -->
+<figure class="fig"><svg viewBox="0 0 540 77" role="img" aria-label="Who acts at each step"><line x1="26" y1="32" x2="514" y2="32" style="stroke:var(--line);stroke-width:3"/><circle cx="26" cy="32" r="12" style="fill:var(--bg);stroke:var(--warn);stroke-width:3"><title>1. Ask · Person</title></circle><text x="26" y="36.5" text-anchor="middle" class="in" style="fill:var(--warn)">1</text><text class="cap hd" text-anchor="middle" style="fill:var(--warn)"><tspan x="26" y="11">Person</tspan></text><text class="cap" text-anchor="middle"><tspan x="26" y="62">Ask</tspan></text><circle cx="188.7" cy="32" r="13" style="fill:var(--accent)"><title>2. Plan · Agent</title></circle><text x="188.7" y="36.5" text-anchor="middle" class="in">2</text><text class="cap" text-anchor="middle"><tspan x="188.7" y="62">Plan</tspan></text><circle cx="351.3" cy="32" r="13" style="fill:var(--accent)"><title>3. Build · Agent</title></circle><text x="351.3" y="36.5" text-anchor="middle" class="in">3</text><text class="cap" text-anchor="middle"><tspan x="351.3" y="62">Build</tspan></text><circle cx="514" cy="32" r="12" style="fill:var(--bg);stroke:var(--warn);stroke-width:3"><title>4. Review · Person</title></circle><text x="514" y="36.5" text-anchor="middle" class="in" style="fill:var(--warn)">4</text><text class="cap hd" text-anchor="middle" style="fill:var(--warn)"><tspan x="514" y="11">Person</tspan></text><text class="cap" text-anchor="middle"><tspan x="514" y="62">Review</tspan></text></svg><figcaption class="fn">Footnote: what the figure shows, its source and its caveat.</figcaption></figure>
+<div class="box example"><b class="t">Example</b> A worked example, kept apart from the rule it illustrates.</div>
+<blockquote><p>A quote from the source material.</p><cite>Who, where</cite></blockquote>
+<table class="rule">
+<thead><tr><th>Item</th><th class="num">Count</th></tr></thead>
+<tbody><tr><td>Example</td><td class="num">12</td></tr></tbody>
+</table>
+
+<!-- REQUIRED footer: skill version + actual generation datetime (run: date '+%Y-%m-%d %H:%M') -->
+<footer class="docfoot">Generated with structured-report v0.2 · YYYY-MM-DD HH:MM</footer>
+
+</main>
+</div>
+<!-- Copy button on every <pre>. Inline because the artifact host blocks external scripts. -->
+<script>
+(function(){
+  function manual(text){
+    var ta=document.createElement('textarea');
+    ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();
+    var ok=false;try{ok=document.execCommand('copy');}catch(e){}
+    document.body.removeChild(ta);return ok;
+  }
+  function init(){
+    document.querySelectorAll('pre').forEach(function(pre){
+      var wrap=document.createElement('div');
+      wrap.className='codeblock';
+      pre.parentNode.insertBefore(wrap,pre);
+      wrap.appendChild(pre);
+      var b=document.createElement('button');
+      b.type='button';b.className='copy';b.textContent='Copy';
+      b.setAttribute('aria-label','Copy this block to the clipboard');
+      wrap.appendChild(b);
+      b.onclick=function(){
+        function settle(ok){
+          b.textContent=ok?'Copied':'Select it manually';
+          b.setAttribute('data-done','');
+          setTimeout(function(){b.textContent='Copy';b.removeAttribute('data-done');},1600);
+        }
+        var t=pre.textContent;
+        if(navigator.clipboard&&navigator.clipboard.writeText){
+          navigator.clipboard.writeText(t).then(function(){settle(true);},function(){settle(manual(t));});
+        }else{settle(manual(t));}
+      };
+    });
+  }
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',init);}else{init();}
+})();
+</script>
+</body>
+</html>

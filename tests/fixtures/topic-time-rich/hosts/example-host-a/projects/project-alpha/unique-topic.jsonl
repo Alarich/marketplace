@@ -1,0 +1,3 @@
+{"timestamp":"2026-02-02T11:00:00Z","type":"user","message":{"role":"user","content":"pricing migration final validation"},"sessionId":"unique-topic"}
+{"timestamp":"2026-02-02T11:00:20Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Running final validation for pricing migration."}]},"sessionId":"unique-topic"}
+{"timestamp":"2026-02-02T11:01:20Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Validation complete for pricing migration."}],"model":"gpt-5","usage":{"input_tokens":90,"output_tokens":30}},"sessionId":"unique-topic"}

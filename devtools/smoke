@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Live smoke test of every plugin against your real setup; see help() below.
+set -euo pipefail
+
+DEVTOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+help() {
+  cat <<'EOF'
+devtools/smoke: run every plugin in this clone for real, once, and report
+which ones work on this machine.
+
+devtools/validate tests the plugins against fakes and fixtures; this runs
+them against your own config, data, CLIs and hosts. It is not part of
+validate: run it by hand after changing a plugin or your setup.
+
+Usage: devtools/smoke [--only ITEM]...
+  --only ITEM  run only ITEM (NN-name or name); repeatable
+  -h, --help   show this help
+
+Safety rules every item follows:
+  - Writes only to this machine: the ai-dev-tools data and cache folders,
+    the session-archive mirror, a temp folder.
+  - Reads remote data only: SSH pulls, GitHub/GitLab API reads, the price
+    list download. Never pushes, posts, comments or uploads.
+  - session-archive sync is skipped while any S3 sink is enabled, because
+    sync would upload to it.
+  - aiusage can pass with a warning when sync skips NUL-only records and
+    still finds usable daily usage. The report uses the resulting local DB
+    without syncing again.
+  - Never calls a model (mission-keeper runs doctor only).
+  - A plugin that is not set up, or whose CLI is missing, is skipped, not
+    failed.
+
+A passed command can still warn about unavailable sources or incomplete data.
+Exit: 0 every item passed or skipped, 1 smoke coverage or an item failed, 2 misuse.
+Next: rerun a failed item alone with --only, and read its error output.
+
+Items (devtools/smoke.d/):
+EOF
+  "$DEVTOOLS/lib/run-parts" --list smoke
+}
+
+args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help)
+      help
+      exit 0
+      ;;
+    --only)
+      [[ $# -ge 2 ]] || {
+        echo "devtools/smoke: --only needs an item name" >&2
+        help >&2
+        exit 2
+      }
+      args+=(--only "$2")
+      shift
+      ;;
+    *)
+      echo "devtools/smoke: unknown argument '$1'" >&2
+      echo >&2
+      help >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+if [[ ${#args[@]} -eq 0 ]]; then
+  "$DEVTOOLS/lib/smoke-coverage"
+fi
+
+exec "$DEVTOOLS/lib/run-parts" --keep-going ${args[@]+"${args[@]}"} smoke

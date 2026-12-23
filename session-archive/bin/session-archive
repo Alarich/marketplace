@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Follow launcher symlinks without depending on GNU readlink.
+ARCHIVE_SCRIPT="$(python3 -c '
+from pathlib import Path
+import sys
+
+print(Path(sys.argv[1]).resolve().parent.parent / "archive.py")
+' "${BASH_SOURCE[0]}")"
+exec python3 "$ARCHIVE_SCRIPT" "$@"

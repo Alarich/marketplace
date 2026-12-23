@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Print Python files from marketplace plugins and devtools/lib/python-roots.
+
+A file counts when it ends in .py or starts with a python shebang. Paths are
+relative to the current directory, which the checks set to the repo root.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+from plugin_checks import ROOT, plugin_dirs, report
+
+PRUNE_DIRS = {
+    ".git",
+    ".run",
+    "archive",
+    "data",
+    "private",
+    "logs",
+    "__pycache__",
+    "node_modules",
+}
+ROOTS_FILE = Path(__file__).resolve().parent / "python-roots"
+
+
+def roots(plugins: list[tuple[str, Path]]) -> list[Path]:
+    lines = ROOTS_FILE.read_text(encoding="utf-8").splitlines()
+    return [
+        Path(line.strip())
+        for line in lines
+        if line.strip() and not line.startswith("#")
+    ] + [folder.relative_to(ROOT) for _, folder in plugins]
+
+
+def is_python_file(path: Path) -> bool:
+    # Test fixtures can include named pipes. Never wait for a writer here.
+    if path.is_symlink() or not path.is_file():
+        return False
+    if path.suffix == ".py":
+        return True
+    with path.open("rb") as handle:
+        first_line = handle.readline(128)
+    return first_line.startswith(b"#!") and b"python" in first_line.lower()
+
+
+def fail_walk(error: OSError) -> None:
+    raise error
+
+
+def main() -> int:
+    errors: list[str] = []
+    plugins = plugin_dirs(errors)
+    if errors:
+        return report(errors)
+    paths = []
+    for root in roots(plugins):
+        if root.is_file():
+            if is_python_file(root):
+                paths.append(root)
+            continue
+        if not root.exists():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, onerror=fail_walk):
+            dirnames[:] = [name for name in dirnames if name not in PRUNE_DIRS]
+            base = Path(dirpath)
+            for filename in filenames:
+                path = base / filename
+                if is_python_file(path):
+                    paths.append(path)
+    for path in sorted(set(paths)):
+        print(path, end="\0")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except OSError as exc:
+        print(f"python-files: {exc}", file=sys.stderr)
+        raise SystemExit(1)

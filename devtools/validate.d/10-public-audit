@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Fail on private data or forbidden file classes in the public git scope."""
+
+import argparse
+import gzip
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from git_snapshot import copy_index  # noqa: E402
+from plugin_checks import ROOT, plugin_dirs  # noqa: E402
+
+FORBIDDEN_SUFFIXES = {
+    ".db",
+    ".sqlite",
+    ".sqlite3",
+    ".db-wal",
+    ".db-shm",
+    ".jsonl",
+    ".gz",
+    ".size",
+    ".source-mtime",
+    ".sha256",
+    ".pyc",
+    ".swp",
+    ".swo",
+    ".swx",
+}
+FORBIDDEN_NAMES = {
+    ".lastsync",
+    ".env",
+    "config.json",
+    "sources.yaml",
+    "__pycache__",
+}
+FORBIDDEN_PATH_PARTS = {
+    ".cache": "tracked-runtime-cache",
+    ".mirror": "tracked-runtime-mirror",
+    "report": "tracked-generated-report",
+    "reports": "tracked-generated-report",
+    "secrets": "tracked-or-public-secrets-dir",
+    "state": "tracked-runtime-state",
+}
+FORBIDDEN_GLOBS = {
+    "private-guard-rules": (".claude/skill-guards.json", "skill-guard/guards.json"),
+    "editor-backup": ("*~",),
+    "env-file": (".env.*",),
+    "local-json": ("*.local.json",),
+}
+BUILTIN_SECRET_RULES = [
+    (
+        "private-key-block",
+        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.I),
+    ),
+    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    (
+        "secret-assignment",
+        re.compile(
+            r"\b(?:api[_-]?key|secret|token|password)\b\s*[:=]\s*[\"']?[A-Za-z0-9_./+=-]{32,}",
+            re.I,
+        ),
+    ),
+]
+# Built-in rules that work on any clone, without the owner's private file: a
+# home folder or an email address that looks real. Synthetic ones are allowed.
+HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/([A-Za-z0-9._-]+)")
+SYNTHETIC_HOME_NAMES = {
+    "demo",
+    "example",
+    "me",
+    "runner",
+    "someone",
+    "test",
+    "tester",
+    "user",
+    "username",
+    "you",
+}
+EMAIL = re.compile(
+    r"(?<![\w.%+-])([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)"
+)
+# git@ is SSH remote syntax, not a mailbox; noreply addresses are not personal.
+SYNTHETIC_EMAIL_LOCALS = {"git", "noreply", "no-reply"}
+SYNTHETIC_EMAIL_DOMAINS = re.compile(
+    r"(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost"
+    r"|users\.noreply\.github\.com)$",
+    re.I,
+)
+
+
+def real_looking_home(text):
+    for match in HOME_PATH.finditer(text):
+        name = match.group(1)
+        if len(name) > 1 and name.lower() not in SYNTHETIC_HOME_NAMES:
+            return True
+    return False
+
+
+def real_looking_email(text):
+    for match in EMAIL.finditer(text):
+        local, domain = match.group(1), match.group(2)
+        if not re.search(r"\.[A-Za-z]{2,}$", domain):
+            continue
+        if local.lower() in SYNTHETIC_EMAIL_LOCALS:
+            continue
+        if SYNTHETIC_EMAIL_DOMAINS.search(domain):
+            continue
+        return True
+    return False
+
+
+BUILTIN_PRIVATE_CHECKS = [
+    ("real-home-path", real_looking_home),
+    ("real-email-address", real_looking_email),
+]
+SYNTHETIC_VALUES = {
+    "synthetic-person-name": "Example" + " Person",
+    "synthetic-system-name": "Private" + "System",
+    "synthetic-project-name": "Customer" + "Project",
+    "synthetic-hostname": "private" + "-host-01",
+    "synthetic-ssh-alias": "ssh " + "private-alias",
+    "synthetic-ticket-prefix": "PRIV" + "-123",
+}
+SYNTHETIC_RULES = [
+    (name, re.compile(re.escape(value), re.I))
+    for name, value in SYNTHETIC_VALUES.items()
+]
+FIXTURES = {
+    "private-guard-rules": (".claude/skill-guards.json", "{}\n"),
+    "fixture-database": ("tests/fixtures/leak.db", "not a real database\n"),
+    "secret-assignment": (
+        "secret.txt",
+        "api_" + "key = " + "abcdefghijklmnopqrstuvwxyz" + "123456\n",
+    ),
+    "synthetic-file-class": ("leak.db", "not a real database\n"),
+    "real-home-path": ("home.txt", "/" + "home/" + "synthetic-fixture" + "/notes\n"),
+    "real-email-address": ("email.txt", "synthetic" + "@" + "fixture" + ".synthetic\n"),
+    **{name: (f"{name}.txt", value + "\n") for name, value in SYNTHETIC_VALUES.items()},
+}
+
+
+def load_private_rules(root):
+    path = os.environ.get("PUBLIC_AUDIT_FORBIDDEN_CONFIG")
+    if not path:
+        candidate = root / ".private" / "public-audit-forbidden.json"
+        path = str(candidate) if candidate.exists() else ""
+    if not path:
+        print(
+            "    note: no .private/public-audit-forbidden.json (owner-only extra "
+            "patterns); running the built-in rules only"
+        )
+        return []
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    rules = []
+    for item in data.get("patterns", []):
+        rules.append(
+            (item.get("name", "private-pattern"), re.compile(item["pattern"], re.I))
+        )
+    return rules
+
+
+def _tracked_files(root):
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=root,
+            text=True,
+            errors="surrogateescape",
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return [Path(name) for name in result.stdout.split("\0") if name]
+
+
+def in_fixtures(rel, plugin_folders):
+    """True for fixtures under tests/fixtures/ or tests/<plugin folder>/fixtures/."""
+    parts = rel.parts
+    return parts[:2] == ("tests", "fixtures") or (
+        len(parts) >= 4
+        and parts[0] == "tests"
+        and parts[1] in plugin_folders
+        and parts[2] == "fixtures"
+    )
+
+
+def _tracked_forbidden(root, plugin_folders):
+    findings = []
+    for rel in _tracked_files(root):
+        parts = rel.parts
+        if parts[:1] == ("openspec",):
+            findings.append(("tracked-openspec-artifact", rel))
+        if "private" in parts:
+            findings.append(("tracked-private-config", rel))
+        if "data" in parts:
+            findings.append(("tracked-runtime-data", rel))
+        if "logs" in parts and not in_fixtures(rel, plugin_folders):
+            findings.append(("tracked-runtime-logs", rel))
+        for part in parts:
+            if part in FORBIDDEN_PATH_PARTS:
+                findings.append((FORBIDDEN_PATH_PARTS[part], rel))
+        if rel.name == "litellm_pricing.json":
+            findings.append(("tracked-pricing-cache", rel))
+        if rel.name.endswith(".local.json"):
+            findings.append(("tracked-local-json", rel))
+        if (
+            len(parts) >= 3
+            and parts[:2] == (".agents", "skills")
+            and parts[2].startswith("openspec-")
+        ):
+            findings.append(("tracked-openspec-skill", rel))
+    return findings
+
+
+def _public_scope_files(root):
+    """Return tracked + untracked, non-ignored files using Git's ignore rules.
+
+    This keeps the audit from opening ignored local logs/private data while still
+    catching force-added ignored files (tracked files are always returned by
+    `git ls-files -c`). Temporary fixture roots used by tests are not Git repos,
+    so they fall back to a small rglob scan.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+            cwd=root,
+            text=False,
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        paths = []
+        prune = {
+            ".git",
+            ".cache",
+            ".mirror",
+            "__pycache__",
+            "archive",
+            "data",
+            "logs",
+            "private",
+            "secrets",
+            "state",
+        }
+        for dirpath, dirnames, filenames in os.walk(root):
+            rel_dir = Path(dirpath).relative_to(root)
+            if any(part in prune for part in rel_dir.parts):
+                dirnames[:] = []
+                continue
+            dirnames[:] = [name for name in dirnames if name not in prune]
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                if path.is_file() or path.is_symlink():
+                    paths.append(path)
+        return paths
+    paths = []
+    for raw in result.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = Path(raw.decode("utf-8", errors="surrogateescape"))
+        path = root / rel
+        try:
+            mode = path.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # Deleted from the working tree; the index is scanned too.
+        except OSError:
+            paths.append(path)  # check_paths reports it as unreadable.
+            continue
+        if stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+            paths.append(path)
+    return paths
+
+
+def iter_files(root):
+    yield from _public_scope_files(root)
+
+
+def check(root):
+    plugin_folders = {
+        directory.name for _, directory in plugin_dirs([]) if directory.parent == ROOT
+    }
+    findings = _tracked_forbidden(root, plugin_folders)
+    rules = SYNTHETIC_RULES + BUILTIN_SECRET_RULES + load_private_rules(root)
+    findings.extend(check_paths(root, iter_files(root), rules, plugin_folders))
+    # Standalone fixture directories have no index. In the actual checkout,
+    # scan the index even when a staged file has disappeared from disk.
+    if (root / ".git").exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot = Path(tmp)
+            try:
+                paths = copy_index(root, snapshot)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                print(f"public-audit: cannot scan index: {exc}", file=sys.stderr)
+                findings.append(("unreadable-index", Path(".")))
+            else:
+                findings.extend(check_paths(snapshot, paths, rules, plugin_folders))
+    return list(dict.fromkeys(findings))
+
+
+def check_paths(root, paths, rules, plugin_folders):
+    findings = []
+    for path in paths:
+        rel = path.relative_to(root)
+        if path.name in FORBIDDEN_NAMES:
+            findings.append(("forbidden-name", rel))
+        for part in rel.parts:
+            if part in FORBIDDEN_PATH_PARTS:
+                findings.append((FORBIDDEN_PATH_PARTS[part], rel))
+        for rule, patterns in FORBIDDEN_GLOBS.items():
+            if rule == "env-file" and path.name == ".env.example":
+                continue
+            if any(path.match(pattern) for pattern in patterns):
+                findings.append((rule, rel))
+        path_text = str(rel)
+        for name, pattern in rules:
+            if pattern.search(path_text):
+                findings.append((name, rel))
+        synthetic_fixture = in_fixtures(rel, plugin_folders)
+        fixture_file_allowed = synthetic_fixture and (
+            path.suffix in {".jsonl", ".size"} or path.name.endswith(".jsonl.gz")
+        )
+        if (
+            path.suffix in FORBIDDEN_SUFFIXES or path.name.endswith(".jsonl.gz")
+        ) and not fixture_file_allowed:
+            findings.append(("forbidden-file-class", rel))
+        try:
+            if path.is_symlink():
+                text = os.readlink(path)
+            elif path.name.endswith(".gz"):
+                with gzip.open(
+                    path, "rt", encoding="utf-8", errors="replace"
+                ) as handle:
+                    text = handle.read()
+            else:
+                text = path.read_text(encoding="utf-8", errors="replace")
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            findings.append(("invalid-gzip", rel))
+            continue
+        except OSError:
+            findings.append(("unreadable-file", rel))
+            continue
+        for name, pattern in rules:
+            if pattern.search(text):
+                findings.append((name, rel))
+        for name, found in BUILTIN_PRIVATE_CHECKS:
+            if found(path_text) or found(text):
+                findings.append((name, rel))
+    return findings
+
+
+def run(root):
+    findings = check(root)
+    for rule, path in findings:
+        print(f"rule: {rule}; path: {path}", file=sys.stderr)
+    if findings:
+        print(
+            "public-audit: this repo is public; replace the flagged values with "
+            "synthetic ones, or move private files out of the repo (see "
+            "docs/privacy.md)",
+            file=sys.stderr,
+        )
+    return 1 if findings else 0
+
+
+def main():
+    print("==> public-audit")
+    parser = argparse.ArgumentParser(
+        description="Audit public artifact for private data"
+    )
+    parser.add_argument("--root", default=str(ROOT))
+    parser.add_argument("--fixture", choices=sorted(FIXTURES))
+    args = parser.parse_args()
+    if args.fixture:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name, content = FIXTURES[args.fixture]
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+            raise SystemExit(run(root))
+    raise SystemExit(run(Path(args.root)))
+
+
+if __name__ == "__main__":
+    main()

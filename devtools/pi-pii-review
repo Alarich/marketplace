@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Model-based privacy review of staged files; see help() below.
+set -euo pipefail
+
+DEVTOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+help() {
+  cat <<'EOF'
+devtools/pi-pii-review: ask a model whether the staged files leak private data.
+
+This repo is public. The pattern checks in devtools/validate catch known
+shapes; this review catches real-looking names, hosts, customers and secrets
+they miss. It is opt-in and not part of validate because it SENDS THE STAGED
+TEXT TO THE MODEL configured for the `pi` CLI.
+
+Usage: devtools/pi-pii-review [--max-bytes N]
+  --max-bytes N  refuse to send more than N bytes of staged text
+                 (default 180000, or $PI_PII_MAX_BYTES)
+  -h, --help     show this help
+Env: PI_PII_ARGS  extra arguments for pi (e.g. a model choice).
+Enable in the pre-commit hook: git config hooks.piPiiReview true
+(or PI_PII_REVIEW=1 git commit for one commit).
+
+Changes: nothing; reads the git index, calls `pi` once.
+Exit: 0 PASS or nothing staged, 1 FAIL, no verdict or pi failed, 2 misuse.
+Prints only flagged paths and fixed categories, never the model's own words.
+After FAIL: replace the flagged values with synthetic ones, git add, rerun.
+
+Items (devtools/pi-pii-review.d/):
+EOF
+  "$DEVTOOLS/lib/run-parts" --list pi-pii-review
+}
+
+misuse() {
+  echo "devtools/pi-pii-review: $1" >&2
+  echo >&2
+  help >&2
+  exit 2
+}
+
+args=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help)
+      help
+      exit 0
+      ;;
+    --max-bytes)
+      [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || misuse "--max-bytes needs a positive whole number"
+      args+=(--max-bytes "$2")
+      shift
+      ;;
+    --max-bytes=*)
+      [[ "${1#*=}" =~ ^[1-9][0-9]*$ ]] || misuse "--max-bytes needs a positive whole number"
+      args+=("$1")
+      ;;
+    *) misuse "unknown argument '$1'" ;;
+  esac
+  shift
+done
+
+exec "$DEVTOOLS/lib/run-parts" pi-pii-review ${args[@]+"${args[@]}"}

@@ -1,0 +1,6 @@
+{
+  "session_id": "sess-1",
+  "cwd": "/repo",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Base directory for this skill: /home/u/.claude/plugins/cache/example-market/example-workflow/1.2.0/skills/prepare\n\n# Prepare\n\nPrepare the sample artifact.\n\nARGUMENTS: foo  "
+}

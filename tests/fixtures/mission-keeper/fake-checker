@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Stand-in for the checker model: proves the prompt it got on stdin holds the
+# goal worked out from the log, the documents the triage model chose and the
+# session activity.
+set -euo pipefail
+prompt="$(cat)"
+has() {
+  grep -qxF -- "$1" <<<"$prompt"
+}
+has '# PLAN'
+has '# PLAN CHANGES'
+has '# SESSION'
+has '## Active goal (set by the person; from the session log)'
+has 'ship the widget by friday'
+has '## Guidance from the person since the goal was set'
+has '### MISSION.md (listed in config)'
+has 'Ship the widget.'
+has '### docs/widget-plan.md (the widget plan)'
+has '2. Ship the widget.'
+has 'The plan documents have not changed since the last check.'
+has '[user] Please ship the widget'
+has '[tool] Bash: run the tests'
+has '[harness] <system-reminder>background task finished</system-reminder>'
+has '[user] /goal ship the widget by friday'
+has '[harness] A session-scoped Stop hook is now active.'
+if grep -q -e 'subagent chatter' -e '/etc/passwd' <<<"$prompt"; then
+  exit 3
+fi
+echo "Reading the prompt first."
+echo "VERDICT: ON TRACK"

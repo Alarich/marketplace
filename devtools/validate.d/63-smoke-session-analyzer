@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# session-analyzer: paths defaults to the session-archive data root.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: session-analyzer"
+
+session-analyzer/bin/session-analyzer paths >"$workdir/session-analyzer-paths-default.out"
+grep -Fxq "archive-root: $homes/share/session-archive" "$workdir/session-analyzer-paths-default.out"

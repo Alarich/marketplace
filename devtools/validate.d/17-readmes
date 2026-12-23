@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Check that every marketplace plugin README uses the same eight sections."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from markdown_headings import atx_headings, visible_lines  # noqa: E402
+from plugin_checks import ROOT, plugin_dirs, report  # noqa: E402
+
+SECTIONS = (
+    "Why",
+    "How it works",
+    "Install",
+    "Usage",
+    "Configuration",
+    "Data",
+    "Limits",
+    "Development",
+)
+MAX_WORDS = 1000
+
+
+def check_readme(text: str) -> list[str]:
+    """Return the structure and length problems in one README's text."""
+    errors: list[str] = []
+    headings = list(atx_headings(text))
+    h1 = [(line, title) for line, level, title in headings if level == 1]
+    h2 = [title for _, level, title in headings if level == 2]
+    first_content = next(
+        (line for line, content in enumerate(text.splitlines()) if content.strip()),
+        None,
+    )
+    if not h1:
+        errors.append("missing the H1 title")
+    elif len(h1) > 1:
+        errors.append(f"has {len(h1)} H1 titles; use one")
+    elif h1[0][0] != first_content or not h1[0][1]:
+        errors.append("must start with a nonempty H1 title")
+    for title in h2:
+        if title not in SECTIONS:
+            errors.append(
+                f"unknown section '## {title}'; allowed: {', '.join(SECTIONS)}"
+            )
+    known = [title for title in h2 if title in SECTIONS]
+    if len(set(known)) != len(known):
+        errors.append("repeats a section")
+    if known != sorted(known, key=SECTIONS.index):
+        errors.append(
+            f"sections out of order: {', '.join(known)}; want {', '.join(SECTIONS)}"
+        )
+    for name in SECTIONS:
+        if name not in known:
+            errors.append(f"missing required section '## {name}'")
+    words = len(text.split())
+    if words > MAX_WORDS:
+        errors.append(
+            f"{words} words, over the {MAX_WORDS}-word limit; move detail to docs/"
+        )
+    return errors
+
+
+def check_install(text: str, name: str, copilot: bool) -> list[str]:
+    """Match the supported clients and public plugin name in the install section."""
+    headings = [(i, t) for i, level, t in atx_headings(text) if level == 2]
+    starts = [i for i, title in headings if title == "Install"]
+    if not starts:
+        return ["missing install instructions"]
+    start = starts[0]
+    end = next((i for i, _ in headings if i > start), None)
+    commands = [
+        line.strip()
+        for i, line in visible_lines(text)
+        if i > start
+        and (end is None or i < end)
+        and line.strip().startswith(("/plugin ", "copilot plugin "))
+    ]
+    expected = []
+    for prefix in ("/plugin", "copilot plugin") if copilot else ("/plugin",):
+        expected.extend(
+            [
+                f"{prefix} marketplace add /absolute/path/to/clone",
+                f"{prefix} install {name}@ai-dev-tools",
+            ]
+        )
+    if commands != expected:
+        return [f"expected install commands in order: {', '.join(expected)}"]
+    return []
+
+
+def main() -> int:
+    print("==> readmes")
+    errors: list[str] = []
+    catalog = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    for name, plugin_dir in plugin_dirs(errors):
+        readme = plugin_dir / "README.md"
+        rel = readme.relative_to(ROOT)
+        try:
+            contents = readme.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            errors.append(f"{rel}: {exc}")
+            continue
+        rows = [line for line in catalog if line.startswith(f"| [{name}]({rel}) |")]
+        if len(rows) != 1 or not rows[0].endswith(("| yes | yes |", "| yes | no |")):
+            errors.append(
+                f"README.md: expected one client support row for {name} linking {rel}"
+            )
+            continue
+        copilot = rows[0].endswith("| yes | yes |")
+        for problem in check_readme(contents) + check_install(contents, name, copilot):
+            errors.append(f"{rel}: {problem}")
+    return report(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

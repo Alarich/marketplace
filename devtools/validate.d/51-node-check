@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Syntax-check JavaScript in marketplace plugins and repository suites.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+plugins="$(python3 devtools/lib/validate-plugins.py)"
+plugin_folders=()
+while IFS= read -r folder; do
+  [[ -z "$folder" ]] || plugin_folders+=("$folder")
+done <<< "$plugins"
+
+files="$(mktemp)"
+trap 'rm -f -- "$files"' EXIT
+find devtools lib tests ${plugin_folders[@]+"${plugin_folders[@]}"} \
+  \( -name node_modules -o -name .run -o -name __pycache__ -o -name .git \) -prune -o \
+  -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0 > "$files"
+
+echo "==> node syntax"
+status=0
+while IFS= read -r -d '' file; do
+  if ! command -v node &>/dev/null; then
+    echo "==> node syntax: missing required command 'node'" >&2
+    exit 1
+  fi
+  node --check "$file" || status=1
+done < "$files"
+exit "$status"

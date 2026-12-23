@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# topic-time: paths with absolute, relative and default archive roots, and worklogs --help.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: topic-time"
+
+topic-time/bin/topic-time paths --archive-root /tmp >/dev/null
+topic-time/bin/topic-time worklogs --help >/dev/null
+
+# A relative --archive-root resolves against the current directory.
+(
+  cd "$ROOT/tests"
+  "$ROOT/topic-time/bin/topic-time" paths \
+    --archive-root fixtures/archive >"$workdir/topic-time-paths-rel.out"
+)
+grep -Fxq "archive-root: $ROOT/tests/fixtures/archive" "$workdir/topic-time-paths-rel.out"
+
+topic-time/bin/topic-time paths >"$workdir/topic-time-paths-default.out"
+grep -Fxq "archive-root: $homes/share/session-archive" "$workdir/topic-time-paths-default.out"

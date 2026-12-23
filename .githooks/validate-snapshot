@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [[ "$(git rev-parse --is-bare-repository)" == true ]]; then
+  ROOT="$(git rev-parse --absolute-git-dir)"
+else
+  ROOT="$(git rev-parse --show-toplevel)"
+fi
+GIT_LOCAL_VARS="$(git rev-parse --local-env-vars)"
+cd "$ROOT"
+
+private_rules="${PUBLIC_AUDIT_FORBIDDEN_CONFIG:-}"
+if [[ -z "$private_rules" && -f .private/public-audit-forbidden.json ]]; then
+  private_rules=.private/public-audit-forbidden.json
+fi
+if [[ -n "$private_rules" && "$private_rules" != /* ]]; then
+  private_rules="$ROOT/$private_rules"
+fi
+
+mode="$1"
+object="$2"
+clear_git_env() {
+  while IFS= read -r variable; do
+    unset "$variable"
+  done <<< "$GIT_LOCAL_VARS"
+  unset GIT_CONFIG_COUNT
+}
+
+scan_public() {
+  PUBLIC_AUDIT_FORBIDDEN_CONFIG="$private_rules" "$1/validate.d/10-public-audit" --root "$2"
+  "$1/validate.d/12-gitleaks" --root "$2"
+}
+
+snapshot_dir="$(mktemp -d)"
+snapshot_dir="$(cd "$snapshot_dir" && pwd -P)"
+trap 'rm -rf -- "$snapshot_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+repo="$snapshot_dir/repo"
+(
+  clear_git_env
+  git -c core.hooksPath=/dev/null clone --quiet --shared --no-checkout \
+    --template= -- "$ROOT" "$repo"
+  cd "$repo"
+  case "$mode" in
+    tree) git -c core.hooksPath=/dev/null read-tree --reset -u "$object" ;;
+    push-commit) git -c core.hooksPath=/dev/null checkout --quiet --detach "$object" ;;
+    # A tag can point to data alone. Scan its index without executing any of it.
+    push-tree) git read-tree "$object" ;;
+    push-blob) git update-index --add --cacheinfo "100644,$object,tag-blob" ;;
+    *) exit 2 ;;
+  esac
+)
+if [[ "$mode" == push-tree || "$mode" == push-blob ]]; then
+  clear_git_env
+  scan_public "$HOOK_DIR/../devtools" "$repo"
+  exit 0
+fi
+if [[ "$mode" == tree ]]; then
+  # Use staged scanners even when their working copies have been removed.
+  scan_public "$repo/devtools" "$ROOT"
+fi
+(
+  clear_git_env
+  cd "$repo"
+  PUBLIC_AUDIT_FORBIDDEN_CONFIG="$private_rules" devtools/validate
+)
+if [[ "$mode" == tree ]] && [[ "${PI_PII_REVIEW:-}" == 1 || "$(git config --bool hooks.piPiiReview 2>/dev/null || true)" == true ]]; then
+  "$repo/devtools/pi-pii-review"
+fi

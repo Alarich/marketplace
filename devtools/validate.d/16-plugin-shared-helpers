@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Check the plugins' copies of the lib/ helpers are current (devtools/build --check)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from plugin_checks import ROOT, report  # noqa: E402
+
+
+def main() -> int:
+    print("==> plugins: shared-helper copies (devtools/build --check)")
+    errors: list[str] = []
+    try:
+        build = subprocess.run(
+            [str(ROOT / "devtools" / "build"), "--check"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        errors.append("devtools/build --check timed out after 60s")
+    else:
+        if build.returncode != 0:
+            errors.append(
+                "shared-helper copies are out of date; run devtools/build, "
+                "then commit lib/ and the copies:\n" + build.stderr.rstrip()
+            )
+    return report(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

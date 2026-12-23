@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Check the configuration contract: each JSON-configurable plugin documents its config
+in skills/<name>/references/configuration.md, and no plugin ships examples/."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from markdown_headings import atx_headings, code_blocks  # noqa: E402
+from plugin_checks import JSON_PLUGINS, plugin_dirs, report  # noqa: E402
+
+CONTRACT = "see docs/tool-development.md, Configuration"
+
+
+def check_reference(name: str, plugin_dir: Path, errors: list[str]) -> None:
+    rel = f"skills/{name}/references/configuration.md"
+    path = plugin_dir / rel
+    if not path.is_file():
+        errors.append(
+            f"{name}: missing {rel}; add it with every config key (type, default, "
+            f"effect), an '## Ask at setup' section and a ```json worked example "
+            f"({CONTRACT})"
+        )
+        return
+    text = path.read_text(encoding="utf-8")
+    if not any(
+        level >= 2 and title == "Ask at setup" for _, level, title in atx_headings(text)
+    ):
+        errors.append(
+            f"{name}: {rel} has no '## Ask at setup' heading; add one listing the "
+            f"options the setup hook tells the agent to ask the user about"
+        )
+    blocks = [block for info, block in code_blocks(text) if info == "json"]
+    if not blocks:
+        errors.append(
+            f"{name}: {rel} has no ```json worked example; add one complete "
+            f"config.json with synthetic values"
+        )
+    for number, block in enumerate(blocks, 1):
+        try:
+            value = json.loads(block)
+        except ValueError as exc:
+            errors.append(
+                f"{name}: {rel}: ```json block {number} does not parse ({exc}); "
+                f"fix it or mark a non-config snippet as another language"
+            )
+            continue
+        if not isinstance(value, dict):
+            errors.append(
+                f"{name}: {rel}: ```json block {number} must be a JSON object, "
+                f"as config.json is"
+            )
+
+
+def main() -> int:
+    print("==> plugins: configuration contract")
+    errors: list[str] = []
+    for name, plugin_dir in plugin_dirs(errors):
+        if (plugin_dir / "examples").exists():
+            errors.append(
+                f"{name}: remove examples/; defaults belong in the code and the "
+                f"worked example in skills/{name}/references/configuration.md "
+                f"({CONTRACT})"
+            )
+        if name in JSON_PLUGINS:
+            check_reference(name, plugin_dir, errors)
+    return report(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

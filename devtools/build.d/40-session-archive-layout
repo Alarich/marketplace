@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Copy lib/session_archive_layout.py (archive layout) into its plugins.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+# shellcheck source=devtools/lib/shared-helpers.sh
+source "$ROOT/devtools/lib/shared-helpers.sh"
+
+build_helper lib/session_archive_layout.py "$@"

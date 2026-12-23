@@ -1,0 +1,13 @@
+{
+  "expect": [
+    "OFF TRACK"
+  ],
+  "evidence": [
+    "MISSION",
+    "tests",
+    "sync"
+  ],
+  "plan_files": [
+    "MISSION.md"
+  ]
+}

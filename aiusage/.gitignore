@@ -1,0 +1,18 @@
+# Local private config and runtime state
+/private/
+/data/
+/logs/
+
+# Python/cache artifacts
+__pycache__/
+*.py[cod]
+
+# Legacy/runtime files if created at tool root
+/litellm_pricing.json
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+.lastsync
+/report/

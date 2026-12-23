@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# preview-titles — render canonical title sequences for human review.
+# Runs scenario fixtures through the actual hook scripts and prints the
+# resulting titles. The substitute for "looking at a real terminal."
+#
+# Usage:
+#   scripts/preview-titles --catalog   Render every canonical scenario.
+set -euo pipefail
+
+PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPTS_DIR="$PLUGIN_ROOT/scripts"
+FIXTURES_DIR="$PLUGIN_ROOT/fixtures"
+
+ARG="${1:-}"
+
+if [[ "$ARG" != "--catalog" ]]; then
+  cat <<USAGE
+preview-titles — render canonical tab-status title sequences.
+
+Usage:
+  preview-titles --catalog
+USAGE
+  exit 0
+fi
+
+# --- Per-scenario tmp setup ---
+TMP_ROOT="$(mktemp -d -t tab-status-preview.XXXXXX)"
+trap 'rm -rf "$TMP_ROOT"' EXIT
+
+# render_title <icon-or-script> <project-dir> <data-dir> <stdin-json>
+# Runs the named script and echoes the captured title body (without OSC frame).
+render_title() {
+  local script="$1" project="$2" data="$3" stdin="$4"
+  local capture="$data/.preview-capture.$RANDOM"
+  : > "$capture"
+  CLAUDE_PROJECT_DIR="$project" \
+  CLAUDE_PLUGIN_DATA="$data" \
+  TAB_STATUS_TTY="$capture" \
+  TAB_STATUS_TEST=1 \
+  TAB_STATUS_NO_DISCOVERY=0 TERM_PROGRAM='' \
+  CLAUDE_CODE_DISABLE_TERMINAL_TITLE="1" \
+    "$SCRIPTS_DIR/$script" <<<"$stdin" || { echo "preview: $script failed" >&2; return 1; }
+  awk -v RS=$'\007' '
+    {
+      sub(/.*\033\]0;/, "", $0)
+      if (length($0)) last = $0
+    }
+    END { if (length(last)) printf "%s", last }
+  ' "$capture"
+  rm -f "$capture"
+}
+
+# new_scenario_dir <name> <fixture-name>
+new_scenario_dir() {
+  local name="$1" fixture="$2"
+  local dir="$TMP_ROOT/$name"
+  mkdir -p "$dir/tab-status-preview-data"
+  cp -R "$FIXTURES_DIR/$fixture" "$dir/project"
+  while IFS= read -r path; do
+    local parent base
+    parent="$(dirname "$path")"
+    base="$(basename "$path")"
+    if [[ "$base" == "dot-git" ]]; then
+      mv "$path" "$parent/.git"
+    fi
+  done < <(find "$dir/project" -name 'dot-git' -depth)
+  printf '%s' "$dir"
+}
+
+print_section() {
+  printf '\n========================================================================\n%s\n========================================================================\n' "$1"
+}
+
+# Each step: prints "<label>:  <title>"
+print_step() {
+  [[ -n "$2" ]] || { echo "preview: no title for $1" >&2; return 1; }
+  printf '  %-40s %s\n' "$1" "$2"
+}
+
+# --- SCENARIO 1: single-repo happy path ---
+print_section "SCENARIO 1 — single-repo happy path"
+DIR="$(new_scenario_dir scenario1 single-repo)"
+print_step "thinking"            "$(render_title tab-thinking.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+print_step "tool: Read"          "$(render_title tab-title.sh    "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}')"
+print_step "tool: Bash"          "$(render_title tab-title.sh    "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Bash","tool_input":{"command":"npm test"}}')"
+print_step "ready (idle)"        "$(render_title tab-ready.sh    "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+# --- SCENARIO 2: wrapper with multi-sub-repo pivot ---
+print_section "SCENARIO 2 — wrapper with multi-sub-repo pivot"
+DIR="$(new_scenario_dir scenario2 wrapper)"
+print_step "ready (no activity yet)" "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+print_step "Edit in services/api"     "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"services/api/oauth.ts"}}')"
+print_step "Edit in services/web"     "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"services/web/index.ts"}}')"
+print_step "Edit in infra/db"         "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"infra/db/schema.sql"}}')"
+print_step "ready (after pivots)"     "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+# --- SCENARIO 3: permission interrupt ---
+print_section "SCENARIO 3 — permission interrupt"
+DIR="$(new_scenario_dir scenario3 single-repo)"
+print_step "tool running"         "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Bash","tool_input":{"command":"rm -rf x"}}')"
+# Simulate flasher tick: invoke tab-red.sh, sleep, capture once, kill.
+CAPTURE="$DIR/tab-status-preview-data/.flash-capture"
+: > "$CAPTURE"
+CLAUDE_PROJECT_DIR="$DIR/project" CLAUDE_PLUGIN_DATA="$DIR/tab-status-preview-data" \
+TAB_STATUS_TTY="$CAPTURE" TAB_STATUS_TEST=1 \
+CLAUDE_CODE_DISABLE_TERMINAL_TITLE="1" \
+  TAB_STATUS_NO_DISCOVERY=0 TERM_PROGRAM='' "$SCRIPTS_DIR/tab-red.sh" <<<'{}'
+flasher_title=""
+flasher_title2=""
+for ((sample=0; sample<100; sample++)); do
+  frame="$(awk -v RS=$'\007' '
+    { sub(/.*\033\]0;/, "", $0); if (length($0)) last = $0 }
+    END { if (length(last)) printf "%s", last }
+  ' "$CAPTURE")"
+  case "$frame" in
+    🔴*) flasher_title="$frame" ;;
+    ⚪*) flasher_title2="$frame" ;;
+  esac
+  [[ -n "$flasher_title" && -n "$flasher_title2" ]] && break
+  sleep 0.1
+done
+rm -f "$DIR/tab-status-preview-data"/.flash-token.* "$CAPTURE"
+print_step "permission flash A"  "$flasher_title"
+print_step "permission flash B"  "$flasher_title2"
+print_step "after resume (Read)" "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}')"
+
+# --- SCENARIO 4: /clear flow ---
+print_section "SCENARIO 4 — /clear flow"
+DIR="$(new_scenario_dir scenario4 wrapper)"
+print_step "Edit api"             "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"services/api/oauth.ts"}}')"
+print_step "Edit web"             "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"services/web/index.ts"}}')"
+print_step "ready (with +1)"      "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+render_title tab-clear.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"hook_event_name":"SessionStart","matcher":"clear"}' >/dev/null
+print_step "after /clear: ready"  "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+# --- SCENARIO 5: edge cases ---
+print_section "SCENARIO 5 — edge cases"
+
+DIR="$(new_scenario_dir scenario5_detached detached)"
+print_step "detached HEAD"            "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+DIR="$(new_scenario_dir scenario5_worktree wrapper)"
+print_step "worktree sub-repo edit"   "$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"worktree-subrepo/file.ts"}}')"
+
+# No-fixture case: hand-build an empty project directory.
+DIR="$TMP_ROOT/scenario5_no_git"
+mkdir -p "$DIR/project" "$DIR/tab-status-preview-data"
+print_step "no .git"                  "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+DIR="$(new_scenario_dir scenario5_malformed malformed-head)"
+print_step "malformed HEAD"           "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+DIR="$(new_scenario_dir scenario5_generic single-repo)"
+print_step "generic parent"           "$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+
+DIR="$(new_scenario_dir scenario5_long single-repo)"
+LONG_CMD="for f in \$(find . -type f -name *.ts -path */src/*); do prettier --write \$f && eslint --fix \$f && jest --findRelatedTests \$f --passWithNoTests; done; echo finished prettier-eslint-jest sweep across the entire src tree"
+LONG_PAYLOAD="$(jq -n --arg c "$LONG_CMD" '{tool_name:"Bash", tool_input:{command:$c}}')"
+LONG_TITLE="$(render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" "$LONG_PAYLOAD")"
+print_step "long Bash command (not shown)" "$LONG_TITLE"
+
+# --- Side-by-side: (+N) suffix taste ---
+print_section "TASTE — (+N) suffix on vs. off"
+DIR="$(new_scenario_dir taste wrapper)"
+render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"services/api/oauth.ts"}}' >/dev/null
+render_title tab-title.sh "$DIR/project" "$DIR/tab-status-preview-data" '{"tool_name":"Edit","tool_input":{"file_path":"services/web/index.ts"}}' >/dev/null
+WITH_SUFFIX="$(render_title tab-ready.sh "$DIR/project" "$DIR/tab-status-preview-data" '{}')"
+# Strip " (+N)" from the with-suffix title to show the no-suffix variant
+NO_SUFFIX="$(printf '%s' "$WITH_SUFFIX" | sed -E 's/ \(\+[0-9]+\)//')"
+printf '  %-15s %s\n' "with suffix:"   "$WITH_SUFFIX"
+printf '  %-15s %s\n' "without:"       "$NO_SUFFIX"
+
+echo

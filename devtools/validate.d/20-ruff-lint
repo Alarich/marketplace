@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Lint the Python files under devtools/lib/python-roots with ruff.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+if ! command -v ruff &>/dev/null; then
+  echo "==> ruff lint: missing required command 'ruff'" >&2
+  exit 1
+fi
+
+echo "==> ruff lint"
+
+listing="$(mktemp)"
+trap 'rm -f -- "$listing"' EXIT
+devtools/lib/python-files > "$listing"
+python_files=()
+while IFS= read -r -d '' file; do
+  python_files+=("$file")
+done < "$listing"
+
+if [[ -z "${python_files[0]:-}" ]]; then
+  echo "ruff lint: no Python files found" >&2
+  exit 1
+fi
+
+if ! ruff check "${python_files[@]}"; then
+  echo "ruff lint: fix the findings above (many: ruff check --fix <file>)" >&2
+  exit 1
+fi

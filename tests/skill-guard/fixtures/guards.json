@@ -1,0 +1,19 @@
+{
+  "guards": {
+    "prepare": {
+      "start": ["/example-workflow:prepare", "/example-workflow-prepare"],
+      "require_after_change": [
+        {"bash": "fixture-tool inspect"},
+        {"bash": "fixture-tool stage"},
+        {"bash": "devtools/validate"},
+        {"skill": "check-output"}
+      ],
+      "block_until_required": [{"bash": "fixture-tool publish"}, "/example-workflow:publish"]
+    },
+    "publish": {
+      "start": ["/example-workflow:publish"],
+      "require_after_change": [{"bash": "fixture-tool inspect"}, {"bash": "mv"}],
+      "block_until_required": []
+    }
+  }
+}

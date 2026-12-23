@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# session-analyzer: doctor, rebuild the local index from the mirror, report.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/session-analyzer/bin/session-analyzer"
+step "doctor" "$tool" doctor
+step "sync (local index)" "$tool" sync
+step "report" "$tool" report

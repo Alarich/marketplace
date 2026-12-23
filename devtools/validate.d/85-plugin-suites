@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Run each plugin's own test suite. Python tool suites run under pytest (80-pytest).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+echo "==> plugin suites"
+
+homes="$(mktemp -d)"
+cleanup() {
+  rm -rf "$homes"
+}
+trap cleanup EXIT
+export AI_DEV_TOOLS_CONFIG_HOME="$homes/config"
+export AI_DEV_TOOLS_DATA_HOME="$homes/share"
+unset XDG_CONFIG_HOME XDG_DATA_HOME MISSION_KEEPER_CONFIG CLAUDE_PLUGIN_DATA
+
+# A hung suite must not hang validate (and the git hooks that run it).
+SUITE_TIMEOUT=600
+if ! command -v timeout >/dev/null 2>&1; then
+  export PATH="$ROOT/devtools/lib/portable:$PATH"
+fi
+
+if [[ -n "${VALIDATE_PLUGIN_FOLDER:-}" ]]; then
+  folders=("$VALIDATE_PLUGIN_FOLDER")
+else
+  inventory="$(python3 "$ROOT/devtools/lib/validate-plugins.py")"
+  folders=()
+  while IFS= read -r folder; do
+    [[ -z "$folder" ]] || folders+=("$folder")
+  done <<< "$inventory"
+fi
+
+run_suite() {
+  local plugin="$1" rerun
+  shift
+  echo "    $plugin"
+  if ! "$ROOT/devtools/lib/portable/timeout" "$SUITE_TIMEOUT" "$@" >"$homes/suite.log" 2>&1; then
+    printf -v rerun '%q ' "$@"
+    echo "    $plugin suite failed (rerun it alone: ${rerun% }):" >&2
+    cat "$homes/suite.log" >&2
+    return 1
+  fi
+}
+
+status=0
+shopt -s nullglob
+for plugin in ${folders[@]+"${folders[@]}"}; do
+  suite_dir="tests/$plugin"
+  python_tests=("$suite_dir"/test_*.py)
+  if [[ ! -f "$suite_dir/run.sh" && ! -f "$suite_dir/rules.bats" && -z "${python_tests[0]:-}" ]]; then
+    echo "    $plugin: missing test suite in $suite_dir (test_*.py, run.sh or rules.bats)" >&2
+    status=1
+    continue
+  fi
+  if [[ -f "$suite_dir/run.sh" ]]; then
+    run_suite "$plugin" bash "$suite_dir/run.sh" || status=1
+  fi
+  if [[ -f "$suite_dir/rules.bats" ]]; then
+    if ! command -v bats &>/dev/null; then
+      echo "==> plugin suites: missing required command 'bats'" >&2
+      exit 1
+    fi
+    run_suite "$plugin" bats "$suite_dir" || status=1
+  fi
+done
+
+exit "$status"

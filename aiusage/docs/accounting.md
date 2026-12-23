@@ -1,0 +1,76 @@
+# How aiusage counts tokens and cost
+
+Cost is a notional figure at LiteLLM API rates for every tool. It is not what any vendor billed.
+
+## Sync, re-sync and repricing
+
+Sync allows up to three minutes per reader because even a short date range can require scanning the full session history.
+
+An incomplete scan normally fills only missing rows. The narrow exception for Codex gaps below lets growing totals advance. Those new rows remain provisional until a complete scan replaces them. Reports and trends disclose provisional usage and counters in the displayed windows, including with `--no-sync`. An incomplete collection does not refresh the auto-sync marker. Explicit `sync --quiet` suppresses reader warnings and per-model missing-price warnings, while still printing execution failures such as timeouts. Incomplete collections return a nonzero exit status.
+
+When NUL-only lines are the sole Codex issue, a scan can advance today’s or an already provisional row if every token category and the cost hold steady or increase, and at least one token category grows. Activity counters must also retain coverage and never decrease to advance. Updated rows stay provisional. A partial scan cannot replace verified historical rows, even with `--reingest`.
+
+A Codex line filled entirely with NUL bytes has no recoverable timestamp or usage. Sync reports the number of these gaps and keeps the scan partial. It exits 3 only when every affected reader returned usable daily rows and there were no other collection errors. Mixed text and NUL bytes, malformed JSON, gaps without usable rows and execution failures still exit 1. Live smoke accepts exit 3 with a visible warning only if the resulting database renders a weekly report with a window total. It never rewrites the source logs.
+
+A complete scan refreshes current usage. It also repairs historical rows when it replaces provisional totals, finds more billed tokens, or finds more 1-hour cache writes at the same token total. When it repairs a usage row, it refreshes the matching shape counters such as turns and tool counts. A later complete scan can also add shape observations when token totals stay the same and none of the established counters decrease. When a complete scan's totals for a date exactly match the stored totals but it names other models, it removes the provisional rows it relabeled. With any other total those rows stay and may overlap the new ones, because their logs could be gone. A historical legacy rollup stays in place until the new per-model breakdown covers its totals or a complete `--reingest` replaces it.
+
+Use `aiusage sync --reingest` for deliberate historical overwrites such as repricing. A complete scan with `--reingest` overwrites stored usage and shape counters using the logs available now. Historical rows can shrink if logs were deleted.
+
+Every sync also reprices stored rows whose cost is 0 or NULL once their model has a LiteLLM price, for a model that LiteLLM listed late. Rows with a non-zero cost keep their ingest-time price.
+
+## Prices
+
+Prices come only from the LiteLLM price list, fetched into `cache/litellm_pricing.json` in the data folder and reused for `pricing.refresh_days`. aiusage has no built-in rates. A few labels with no LiteLLM entry of their own are aliased to a listed model: `gpt-5.3-codex-spark` to `gpt-5.3-codex`, `codex-auto-review` to `gpt-5.5`, and `gpt-5.5-fast` to the priority-tier rates of `gpt-5.5`. Fast mode stays unpriced when the cached list lacks priority input or output rates. Reingest affected dates to correct old fast-mode charges that used standard prices. Other aliases borrow their fetched rates.
+
+- A fetch failure falls back to the cached list, whatever its age, and the report says the list may be stale.
+- With no cached list, sync still stores the tokens, with a cost of 0. The report's first line says the prices are unknown, gives the fetch error, and tells you to check network access and rerun `aiusage sync --refresh-pricing`. The next successful sync reprices those rows.
+- A row with tokens and a cost of 0 counts as unpriced. Its cost shows as `?`, ratios that need a cost (`Out/$`, `$/Mtok`, `Δ$ %`) show `?` or `—`, and a total that includes unpriced rows shows as a lower bound, `≥$X`. The unpriced models are listed once at the top of the report with their token counts.
+- The last fetch error is kept in `cache/litellm_pricing.last_error.json` until a fetch succeeds. `aiusage doctor` prints it with the age of the cached list.
+
+## Claude
+
+The Claude reader deduplicates streamed lines on `(requestId, message.id)` and then:
+
+- Bills the top-level `usage` numbers to the executor model. Claude Code nests advisor calls in `usage.iterations`. Each iteration whose type is not `message` is billed under its own `model`, so advisor tokens are counted once, under the advisor model.
+- Emits `cache_creation_1h_tokens`, the 1-hour-TTL share of `cache_creation_tokens`, summed from the `message` iterations, or from `usage.cache_creation` when there are none. It is stored as `daily_usage.cache_create_1h_tokens`, a subset of `cache_create_tokens`. It is priced with LiteLLM's `cache_creation_input_token_cost_above_1hr`, or 2x the input rate when that field is missing. The rest is priced at the 5-minute rate.
+- Counts each `tool_use` block once by its id, including blocks on repeated lines. `Agent`, `Task` and `subagent` count as `agent_calls`.
+- Counts each tool result once by its tool-use id, including results in copied transcripts.
+- Counts as `user_prompts` only typed prompts. It skips tool results, meta records, compaction summaries, `<...>`-tagged records such as task notifications, and anything in a subagent transcript, whose user records are the parent's brief.
+
+## Reader warnings
+
+The readers require inclusive `YYYYMMDD` dates. The JSONL readers group events by local date. Sync includes the next UTC calendar date so hosts ahead of UTC can contribute usage after their local midnight. Reports end on the later of the local and UTC dates. OpenCode uses UTC day boundaries and reads its SQLite database in read-only mode. A message whose own timestamp is malformed is dated by its database row. It uses an absolute `XDG_DATA_HOME` when configured and defaults to `~/.local/share`. Invalid OpenCode message rows are skipped with a count of the affected rows. A missing root or invalid argument returns a JSON error. A directory or file access failure produces an incomplete scan warning. The readers skip symbolic links and avoid opening named pipes as session streams. A damaged line does not discard the rest of the file. Check the warnings before treating totals as complete, especially before using `--reingest`.
+
+## Codex
+
+The reader uses event dates for accounting and reads earlier context to determine the model. A resumed session can live in an older directory. The reader includes those files even when their modification times were preserved during a restore. A narrow report can therefore still require reading a long history.
+
+The Codex reader counts each `token_count` record's `last_token_usage` once. `output_tokens` already include `reasoning_output_tokens`, so reasoning is not added again. A malformed usage record inside the requested dates makes the scan incomplete.
+
+Some clients also emit `token_usage_record` telemetry for the same calls. The reader ignores that stream to avoid double counting. Usage visible only in telemetry is therefore absent from the estimate.
+
+A fork can replay its parent's history. The reader prefers the fork header's payload timestamp and falls back to the outer timestamp. A numeric `task_started.started_at` at or after the fork's whole second ends replay. A missing cutoff or an unrecognized boundary can leave usage ambiguous. The reader warns and skips ambiguous usage to avoid double counting. The stats distinguish `replayed_fork_usage` from `repeated_usage`, consecutive identical usage records with usable timestamps.
+
+Rows stored by earlier versions counted reasoning twice and included fork replays and repeats. A normal `sync` preserves established historical token totals against smaller rescans. Correcting them needs a deliberate `aiusage sync --reingest --days N` over the affected window.
+
+## Pi
+
+Both Pi readers match copied message IDs against a readable parent log inside the session store. That distinguishes new messages even when their timestamps equal or precede the fork time. Without comparable IDs, only messages strictly after the fork timestamp qualify. The readers warn when incomplete parent history or IDs missing at the fork cutoff make replay detection uncertain. A clean truncated copy can contain a replayed ID absent from its parent, which is indistinguishable from a new message with clock skew.
+
+The `pi` and `pi-codex` readers select different transports. Activity on the other supported transport is normal. Provider warnings use only the requested dates.
+
+## GitHub Copilot CLI
+
+`tools` is an explicit list when set in `config.json`, so older configs created before Copilot support need this entry added (or `tools` omitted to use the built-in defaults, see `skills/aiusage/references/configuration.md`):
+
+```json
+{"name": "copilot", "detect": "test -d ~/.copilot/session-state"}
+```
+
+Copilot uses LiteLLM’s `github_copilot/` namespace when ordinary model and provider lookups find no usable rates. A failed compaction with no `compactionTokensUsed` field has no usage to import. Failed compactions that report tokens still count. Malformed metrics and successful compactions with missing metrics still trigger a warning. Usage with no known model is skipped and makes the scan incomplete.
+
+The reader checks event dates even when the file has an older modification time, as can happen after restoring a backup. It takes token counts from Copilot CLI session logs (`~/.copilot/session-state/<session>/events.jsonl`): one `session.usage_record` per model request, plus compaction usage. The cost is not what GitHub billed, whether the requests went through a Copilot subscription or BYOK. BYOK means bring your own key: your own provider key. Copilot logs a cost of 0 for it, and aiusage ignores that field.
+
+- Model ids lose Copilot's reasoning-effort suffix (`-minimal`, `-low`, `-medium`, `-high`, `-xhigh`), so `gemini-4-neon-xhigh` is priced as `gemini-4-neon`. `-max` is kept, because it is part of real model ids.
+- Copilot labels BYOK traffic by transport rather than vendor, so the provider is inferred from the model name: `claude-*` is `anthropic`, `gemini-*` is `gemini`, and everything else is recorded as `openai`.
+- A model with no LiteLLM price shows its cost as `?`, and `sync` warns once per tool: `no price for <provider>/<model>`.

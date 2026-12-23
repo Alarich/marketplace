@@ -1,0 +1,6 @@
+{
+  "session_id": "sess-1",
+  "cwd": "/repo",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "/example-workflow:prepare foo"
+}

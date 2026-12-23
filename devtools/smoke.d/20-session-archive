@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# session-archive: doctor, sync into the local mirror (only while S3 is off), report.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/session-archive/bin/session-archive"
+step "doctor" "$tool" doctor
+config="$("$tool" paths | sed -n 's/^config[^:]*: *//p' | head -n 1)"
+if python3 - "$config" <<'PY'; then
+import json, sys
+try:
+    sinks = json.load(open(sys.argv[1])).get("sinks", [])
+except (OSError, ValueError):
+    sinks = []
+sys.exit(0 if any(s.get("type") == "s3" and s.get("enabled") is True for s in sinks) else 1)
+PY
+  echo "  skipped: sync, because an S3 sink is enabled and sync would upload to it"
+else
+  step "sync (SSH and local pulls into the mirror)" "$tool" sync
+fi
+step "report" "$tool" report

@@ -1,0 +1,12 @@
+{
+  "name": "review",
+  "version": "0.1.0",
+  "description": "Code review skills for GitHub pull requests, GitLab merge requests and local work: quick single-pass review, deep four-persona review, and review-and-repair that auto-fixes local work, backed by named reviewer agents. Claude Code only.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/review",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

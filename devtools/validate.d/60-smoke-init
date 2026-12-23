@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Every tool's init creates its config and data folders in the default homes.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: init"
+
+for tool in aiusage session-archive session-analyzer topic-time gitlab-report github-report; do
+  "$tool/bin/$tool" init >/dev/null
+  [[ -f "$homes/config/$tool/config.json" ]]
+  [[ -d "$homes/share/$tool" ]]
+done

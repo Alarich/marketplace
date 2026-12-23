@@ -1,0 +1,19 @@
+# Local private config and runtime state
+/private/
+/data/
+/logs/
+
+# Python/cache artifacts
+__pycache__/
+*.py[cod]
+
+# Archive/runtime files if created at tool root
+.lastsync
+/report/
+*.jsonl
+*.jsonl.gz
+*.size
+*.source-mtime
+*.db
+*.sqlite
+*.sqlite3

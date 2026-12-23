@@ -1,0 +1,12 @@
+{
+  "name": "report",
+  "version": "0.1.0",
+  "description": "HTML reports and slide decks from versioned templates: an indexed structured report, a figure-led stylized report with inline SVG charts, and a 16:9 presentation for a projector or TV.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/html-report",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

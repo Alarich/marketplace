@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Shellcheck repository tooling, marketplace plugins and their suites.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+if ! command -v shellcheck &>/dev/null; then
+  echo "==> shellcheck: missing required command 'shellcheck'" >&2
+  exit 1
+fi
+
+plugins="$(python3 devtools/lib/validate-plugins.py)"
+plugin_folders=()
+while IFS= read -r folder; do
+  [[ -z "$folder" ]] || plugin_folders+=("$folder")
+done <<< "$plugins"
+
+files="$(mktemp)"
+trap 'rm -f -- "$files"' EXIT
+find devtools .githooks lib tests ${plugin_folders[@]+"${plugin_folders[@]}"} \
+  \( -name node_modules -o -name .run -o -name __pycache__ -o -name .git \) -prune -o -type f -print0 > "$files"
+
+shell_files=()
+plugin_files=()
+bats_files=()
+while IFS= read -r -d '' file; do
+  case "$file" in
+    *.bats)
+      bats_files+=("$file")
+      continue
+      ;;
+    *.sh) ;;
+    *)
+      firstline="$(head -c 128 "$file" | LC_ALL=C tr -d '\000' | head -n 1)"
+      case "$firstline" in
+        '#!'*/bash|'#!'*/bash\ *|'#!'*'env bash'*|'#!/bin/sh'|'#!/bin/sh '*) ;;
+        *) continue ;;
+      esac
+      ;;
+  esac
+
+  # Harness plugin scripts and suites use warning severity with sources followed.
+  path="${file#tests/}"
+  case "${path%%/*}" in
+    html-report|skill-guard|tab-status|wrangler|review) plugin_files+=("$file") ;;
+    *) shell_files+=("$file") ;;
+  esac
+done < "$files"
+
+echo "==> shellcheck"
+status=0
+if [[ -n "${shell_files[0]:-}" ]]; then
+  shellcheck "${shell_files[@]}" || status=1
+fi
+if [[ -n "${plugin_files[0]:-}" ]]; then
+  shellcheck -x --severity=warning "${plugin_files[@]}" || status=1
+fi
+if [[ -n "${bats_files[0]:-}" ]]; then
+  shellcheck -x --severity=warning --shell=bats "${bats_files[@]}" || status=1
+fi
+exit "$status"

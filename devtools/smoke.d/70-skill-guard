@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# skill-guard: doctor (rules load, dependencies, data folder).
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+need_config skill-guard
+step "doctor" "$REPO/skill-guard/bin/skill-guard" doctor

@@ -1,0 +1,12 @@
+{
+  "name": "mission-keeper",
+  "version": "0.1.0",
+  "description": "Experimental drift checks for Claude Code and GitHub Copilot CLI. After setup, a second model compares selected session activity and project documents with your request.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/mission-keeper",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

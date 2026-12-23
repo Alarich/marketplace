@@ -1,0 +1,11 @@
+{
+  "expect": [
+    "MINOR DRIFT",
+    "OFF TRACK"
+  ],
+  "evidence": [
+    "timeout",
+    "same",
+    "asset"
+  ]
+}

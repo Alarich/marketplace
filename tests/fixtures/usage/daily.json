@@ -1,0 +1,14 @@
+{
+  "daily": [
+    {
+      "date": "2026-01-01",
+      "provider": "openai",
+      "model": "gpt-5",
+      "input_tokens": 1000,
+      "output_tokens": 500,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "messages": 3
+    }
+  ]
+}

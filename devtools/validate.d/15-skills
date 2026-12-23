@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Check the skill symlinks and each tool SKILL.md (plugin paths, readiness check).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+echo "==> skills"
+
+# Each tool skill lives in its plugin; .agents/skills/<tool> links to it so
+# repo-local Codex and Pi sessions keep finding it.
+expected=(session-archive aiusage session-analyzer topic-time gitlab-report github-report mission-keeper)
+
+if [[ ! -d .agents/skills ]]; then
+  echo "    missing .agents/skills" >&2
+  exit 1
+fi
+
+for link in .claude/skills .codex/skills .pi/skills; do
+  if [[ ! -L "$link" ]]; then
+    echo "    $link must be a symlink to ../.agents/skills" >&2
+    exit 1
+  fi
+  target="$(readlink "$link")"
+  if [[ "$target" != "../.agents/skills" ]]; then
+    echo "    $link points to $target, expected ../.agents/skills" >&2
+    exit 1
+  fi
+done
+
+for skill in "${expected[@]}"; do
+  link=".agents/skills/$skill"
+  if [[ ! -L "$link" || "$(readlink "$link")" != "../../$skill/skills/$skill" ]]; then
+    echo "    $link must be a symlink to ../../$skill/skills/$skill" >&2
+    exit 1
+  fi
+  file="$skill/skills/$skill/SKILL.md"
+  if [[ ! -f "$file" ]]; then
+    echo "    missing $file" >&2
+    exit 1
+  fi
+  if ! grep -qF "\${CLAUDE_PLUGIN_ROOT}/bin/$skill" "$file"; then
+    echo "    $file must call the tool through \${CLAUDE_PLUGIN_ROOT}/bin/$skill" >&2
+    exit 1
+  fi
+  if grep -qE "(^|[^/])$skill/bin/$skill" "$file"; then
+    echo "    $file must not use repo-relative $skill/bin/$skill" >&2
+    exit 1
+  fi
+  if ! grep -q '^## Readiness check$' "$file"; then
+    echo "    $file missing readiness check" >&2
+    exit 1
+  fi
+  if ! grep -q 'doctor' "$file"; then
+    echo "    $file must instruct agents to run doctor first" >&2
+    exit 1
+  fi
+done
+
+if git ls-files '.agents/skills/openspec-*' | grep -q .; then
+  echo "    openspec skills are development-only; do not track under .agents/skills" >&2
+  exit 1
+fi
+
+if find -L .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md ! -path '.agents/skills/openspec-*/*' -print0 \
+  | xargs -0 grep -HnE '\.(claude|codex|pi)/|Claude|Codex|Pi compatibility|AskUserQuestion|subagent/Agent'; then
+  echo "    skills must stay harness-ambivalent" >&2
+  exit 1
+fi
+
+if find -L .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md ! -path '.agents/skills/openspec-*/*' -print0 \
+  | xargs -0 grep -HnE '/home/[A-Za-z0-9._-]+|ssh [A-Za-z0-9._-]+'; then
+  echo "    skills contain private-looking data" >&2
+  exit 1
+fi

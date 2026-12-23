@@ -1,0 +1,4 @@
+{"timestamp":"2026-01-01T00:00:00Z","type":"user","message":{"role":"user","content":"work on aiusage pricing"},"sessionId":"session-001"}
+{"timestamp":"2026-01-01T00:00:30Z","type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-001","name":"Bash","input":{"command":"false"}}]},"sessionId":"session-001"}
+{"timestamp":"2026-01-01T00:00:35Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-001","is_error":true,"content":"Exit code 1"}]},"sessionId":"session-001"}
+{"timestamp":"2026-01-01T00:01:00Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"updated pricing report"}],"model":"gpt-5","usage":{"input_tokens":100,"output_tokens":50}},"sessionId":"session-001"}

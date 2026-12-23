@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Smoke-check inventory-approved shared helpers."""
+
+from __future__ import annotations
+
+import gzip
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "lib"))
+from session_archive_layout import (  # noqa: E402
+    ArchiveSafetyError,
+    iter_harness_jsonl_files,
+    iter_legacy_claude_jsonl_files,
+    open_jsonl,
+    slug_to_cwd,
+)
+
+
+def check_archive_layout_contract() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "archive"
+        claude = (
+            root / "hosts/example-host/projects/-synthetic-project/session-001.jsonl"
+        )
+        claude.parent.mkdir(parents=True, exist_ok=True)
+        claude.write_text('{"type":"user"}\n', encoding="utf-8")
+        pi = root / "hosts/example-host/harnesses/pi/sessions/pi-dir/pi-001.jsonl.gz"
+        pi.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(pi, "wt", encoding="utf-8") as handle:
+            handle.write('{"type":"session"}\n')
+
+        assert slug_to_cwd("-synthetic-project") == "/synthetic/project"
+        assert [
+            (h, s, sid) for h, s, sid, _ in iter_legacy_claude_jsonl_files(root)
+        ] == [("example-host", "-synthetic-project", "session-001")]
+        assert [
+            (h, d, sid) for h, d, sid, _ in iter_harness_jsonl_files(root, "pi")
+        ] == [("example-host", "pi-dir", "pi-001")]
+        with open_jsonl(pi) as handle:
+            assert handle.readline().strip() == '{"type":"session"}'
+
+        outside = Path(tmp) / "outside.jsonl"
+        outside.write_text("{}\n", encoding="utf-8")
+        unsafe = root / "hosts/example-host/projects/unsafe/link.jsonl"
+        unsafe.parent.mkdir(parents=True, exist_ok=True)
+        unsafe.symlink_to(outside)
+        try:
+            list(iter_legacy_claude_jsonl_files(root))
+        except ArchiveSafetyError as exc:
+            assert "unsafe symlinked" in str(exc)
+            assert str(outside) not in str(exc)
+        else:  # pragma: no cover - defensive
+            raise AssertionError("expected symlinked archive file to fail")
+
+
+def main() -> int:
+    print("==> common smoke")
+    check_archive_layout_contract()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

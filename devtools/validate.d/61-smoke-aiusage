@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# aiusage: default paths, then sync and report over the fixture config.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: aiusage"
+
+aiusage/bin/aiusage paths >"$workdir/aiusage-paths.out"
+grep -qx "config: $homes/config/aiusage/config.json" "$workdir/aiusage-paths.out"
+grep -q "^data: *$homes/share/aiusage$" "$workdir/aiusage-paths.out"
+
+# Seed a fresh synthetic price list so sync never fetches the real one.
+python3 - tests/fixtures/aiusage/prices.json "$homes/share/aiusage/cache/litellm_pricing.json" <<'PY'
+import json
+import pathlib
+import sys
+from datetime import datetime, timezone
+
+models = json.loads(pathlib.Path(sys.argv[1]).read_text())
+out = pathlib.Path(sys.argv[2])
+out.parent.mkdir(parents=True, exist_ok=True)
+stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+out.write_text(json.dumps({"_fetched_at": stamp, "models": models}))
+PY
+
+ai_db="$workdir/aiusage.db"
+aiusage/bin/aiusage sync \
+  --config tests/fixtures/aiusage/smoke.config.json \
+  --db "$ai_db" \
+  --quiet >"$workdir/aiusage-sync.out"
+aiusage/bin/aiusage report \
+  --config tests/fixtures/aiusage/smoke.config.json \
+  --db "$ai_db" \
+  --no-cache \
+  --quiet >"$workdir/aiusage-report.out"
+grep -q 'Window total' "$workdir/aiusage-report.out"
+grep -q 'efficiency drivers' "$workdir/aiusage-report.out"
+grep -q 'Out/Turn' "$workdir/aiusage-report.out"
+grep -q 'Tools/100k' "$workdir/aiusage-report.out"
+if grep -Eq 'unpriced|prices unknown' "$workdir/aiusage-report.out"; then
+  echo "aiusage smoke: fixture model unexpectedly unpriced" >&2
+  exit 1
+fi

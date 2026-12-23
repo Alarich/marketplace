@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""Walk Claude Code's project JSONL files and emit daily per-model token totals as JSON.
+
+Self-contained so it can be streamed over SSH stdin:
+
+    cat claude-reader.py | ssh HOST python3 - --since 20260401 --until 20260421
+
+Emits JSON to stdout:
+    {"daily": [
+        {"date": "2026-04-21", "provider": "anthropic", "model": "claude-opus-4-7",
+         "input_tokens": ..., "output_tokens": ...,
+         "cache_creation_tokens": ..., "cache_creation_1h_tokens": ...,
+         "cache_read_tokens": ..., "messages": ...}
+     ],
+     "shape": [...],
+     "source_anchors": ["..."],
+     "warnings": [...]
+    }
+
+`cache_creation_1h_tokens` is the 1-hour-TTL share of `cache_creation_tokens`.
+Advisor iterations nested in `usage.iterations` are emitted under their own model.
+
+On fatal error (root missing, bad argument) prints a JSON error envelope and exits non-zero.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import stat
+import sys
+from collections import Counter, defaultdict
+from datetime import datetime
+
+DEFAULT_ROOT = os.path.expanduser("~/.claude/projects")
+PROVIDER = "anthropic"
+WARN_THRESHOLD = 0.05  # emit warnings when unparseable/unknown share exceeds 5%
+SHAPE_COUNTERS = [
+    "sessions",
+    "assistant_turns",
+    "user_prompts",
+    "tool_uses",
+    "tool_results",
+    "tool_errors",
+    "read_calls",
+    "edit_calls",
+    "write_calls",
+    "bash_calls",
+    "agent_calls",
+    "search_calls",
+    "other_tool_calls",
+]
+TOOL_BUCKETS = {
+    "read": "read_calls",
+    "grep": "read_calls",
+    "glob": "read_calls",
+    "ls": "read_calls",
+    "edit": "edit_calls",
+    "multiedit": "edit_calls",
+    "write": "write_calls",
+    "bash": "bash_calls",
+    "shell": "bash_calls",
+    "task": "agent_calls",
+    "agent": "agent_calls",
+    "subagent": "agent_calls",
+    "websearch": "search_calls",
+    "web_search": "search_calls",
+    "search": "search_calls",
+}
+USAGE_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_tokens",
+    "cache_creation_1h_tokens",
+    "cache_read_tokens",
+)
+
+
+def _shape_bucket():
+    return {counter: 0 for counter in SHAPE_COUNTERS}
+
+
+def _merge_shape_counts(target: dict, source: dict) -> None:
+    for counter in SHAPE_COUNTERS:
+        target[counter] += int(source.get(counter, 0) or 0)
+
+
+def _bucket_tool_name(name) -> str:
+    if not isinstance(name, str):
+        return "other_tool_calls"
+    return TOOL_BUCKETS.get(name.replace("-", "_").lower(), "other_tool_calls")
+
+
+def _iter_content_items(content):
+    if isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict):
+                yield item
+    elif isinstance(content, dict):
+        yield content
+
+
+def _parse_yyyymmdd_local(s: str) -> "datetime.date":
+    # Window bounds are interpreted in the local timezone — matches ccusage's
+    # default bucketing (Intl.DateTimeFormat with the system timezone).
+    if len(s) != 8 or not s.isascii() or not s.isdecimal():
+        raise ValueError(f"expected YYYYMMDD, got {s!r}")
+    return datetime.strptime(s, "%Y%m%d").date()
+
+
+def _parse_iso_timestamp(ts: str) -> datetime | None:
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _coerce_int(v, issues: Counter) -> int:
+    if v is None:
+        return 0
+    if type(v) in (int, float, str):
+        try:
+            value = int(v)
+        except (OverflowError, ValueError):
+            pass
+        else:
+            if value >= 0 and (not isinstance(v, float) or v == value):
+                return value
+    issues["invalid token counts"] += 1
+    return 0
+
+
+def _one_hour_writes(part: dict, issues: Counter) -> int:
+    cache_creation = part.get("cache_creation")
+    if not isinstance(cache_creation, dict):
+        return 0
+    return _coerce_int(cache_creation.get("ephemeral_1h_input_tokens"), issues)
+
+
+def _iterations(usage: dict) -> list[dict]:
+    raw = usage.get("iterations")
+    if not isinstance(raw, list):
+        return []
+    return [it for it in raw if isinstance(it, dict)]
+
+
+def _usage_tokens(part: dict, issues: Counter, one_hour: int | None = None) -> dict:
+    cache_create = _coerce_int(part.get("cache_creation_input_tokens"), issues)
+    if one_hour is None:
+        one_hour = _one_hour_writes(part, issues)
+    return {
+        "input_tokens": _coerce_int(part.get("input_tokens"), issues),
+        "output_tokens": _coerce_int(part.get("output_tokens"), issues),
+        "cache_creation_tokens": cache_create,
+        "cache_creation_1h_tokens": min(one_hour, cache_create),
+        "cache_read_tokens": _coerce_int(part.get("cache_read_input_tokens"), issues),
+    }
+
+
+def request_usage_by_model(
+    model: str, usage: dict, issues: Counter | None = None
+) -> list[tuple[str, dict]]:
+    """Split one request's usage into (model, tokens) parts.
+
+    The top-level counts cover only the executor's `message` iterations, so they
+    stay with the executor; every other iteration (advisor calls) is billed
+    under its own model. The top-level `cache_creation` split can describe only
+    the first iteration, so the 1-hour share is summed from the iterations.
+    """
+    if issues is None:
+        issues = Counter()
+    iterations = _iterations(usage)
+    executor_parts = [it for it in iterations if it.get("type") == "message"]
+    # The top-level and iteration summaries can overlap or be partial.
+    one_hour = max(
+        _one_hour_writes(usage, issues),
+        sum(_one_hour_writes(it, issues) for it in executor_parts),
+    )
+    parts = [(model, _usage_tokens(usage, issues, one_hour))]
+    for it in iterations:
+        if it.get("type") == "message":
+            continue
+        it_model = it.get("model")
+        if not isinstance(it_model, str) or not it_model:
+            it_model = f"{model}-{it.get('type') or 'iteration'}"
+        parts.append((it_model, _usage_tokens(it, issues)))
+    return parts
+
+
+def _is_prompt_text(text: str) -> bool:
+    # Claude transcripts can include command output and injected reminders
+    # without metadata flags. Ordinary markup remains valid prompt text.
+    text = text.strip()
+    return bool(text) and not text.startswith(
+        (
+            "<local-command-",
+            "<command-name>",
+            "<command-message>",
+            "<system-reminder>",
+            "<task-notification>",
+        )
+    )
+
+
+def _is_human_prompt(record: dict, content) -> bool:
+    if record.get("isMeta") or record.get("isCompactSummary"):
+        return False
+    if isinstance(content, str):
+        return _is_prompt_text(content)
+    texts = []
+    for item in _iter_content_items(content):
+        if item.get("type") == "tool_result":
+            return False
+        if item.get("type") == "text" and isinstance(item.get("text"), str):
+            texts.append(item["text"].strip())
+    return any(_is_prompt_text(text) for text in texts)
+
+
+SOURCE_ANCHOR_COUNT = 5
+
+
+def source_anchors(root: str, relative_paths: list[str]) -> list[str]:
+    """Fingerprint the transcript store by its real path and first session files.
+
+    Hosts that mount one shared home directory report overlapping anchors, so
+    the collector stores their rows once. An empty store has no anchors.
+    """
+    real_root = os.path.realpath(root)
+    return [
+        hashlib.sha256(
+            f"{real_root}\n{rel}".encode("utf-8", errors="surrogateescape")
+        ).hexdigest()[:24]
+        for rel in sorted(relative_paths)[:SOURCE_ANCHOR_COUNT]
+    ]
+
+
+def _walk_jsonl(root: str, issues: Counter):
+    def onerror(_error):
+        issues["directory scan failures"] += 1
+
+    for dirpath, _dirnames, filenames in os.walk(root, onerror=onerror):
+        for name in filenames:
+            if not name.endswith(".jsonl"):
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                mode = os.lstat(path).st_mode
+            except OSError:
+                issues["file stat failures"] += 1
+                continue
+            if stat.S_ISREG(mode):
+                yield path
+            elif not stat.S_ISLNK(mode):
+                issues["non-regular session files"] += 1
+
+
+def _session_lines(path: str, issues: Counter):
+    def open_regular(name, flags):
+        fd = os.open(
+            name, flags | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("session is not a regular file")
+        except OSError:
+            os.close(fd)
+            raise
+        return fd
+
+    try:
+        # Large transcripts otherwise incur a read syscall every few KB.
+        stream = open(path, "rb", buffering=1024 * 1024, opener=open_regular)
+    except OSError:
+        issues["file open failures"] += 1
+        return
+    try:
+        with stream:
+            yield from stream
+    except OSError:
+        issues["file read failures"] += 1
+
+
+class ReaderArgumentError(ValueError):
+    pass
+
+
+class ReaderArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ReaderArgumentError(message)
+
+
+def main(argv: list | None = None) -> int:
+    p = ReaderArgumentParser(
+        description="Dump daily token totals from Claude project JSONLs"
+    )
+    p.add_argument(
+        "--since", required=True, help="inclusive start date YYYYMMDD (local timezone)"
+    )
+    p.add_argument(
+        "--until", required=True, help="inclusive end date YYYYMMDD (local timezone)"
+    )
+    p.add_argument(
+        "--root", default=DEFAULT_ROOT, help="root directory of Claude projects"
+    )
+    try:
+        args = p.parse_args(argv)
+    except ReaderArgumentError as e:
+        print(json.dumps({"error": str(e)}))
+        return 2
+
+    try:
+        since_d = _parse_yyyymmdd_local(args.since)
+        until_d = _parse_yyyymmdd_local(args.until)
+    except ValueError as e:
+        print(json.dumps({"error": f"bad date: {e}"}))
+        return 2
+    if since_d > until_d:
+        print(json.dumps({"error": "since is after until"}))
+        return 2
+
+    root = os.path.expanduser(args.root)
+    if not os.path.isdir(root):
+        print(json.dumps({"error": f"root not found: {root}"}))
+        return 3
+
+    since_iso = since_d.isoformat()
+    until_iso = until_d.isoformat()
+    buckets: dict[tuple, dict] = defaultdict(
+        lambda: {**dict.fromkeys(USAGE_FIELDS, 0), "messages": 0}
+    )
+    shape_buckets: dict[tuple, dict] = defaultdict(_shape_bucket)
+    seen_keys: set[tuple] = set()
+    seen_tool_use_ids: set[str] = set()
+    seen_tool_result_ids: set[str] = set()
+    sessions_seen: set[tuple] = set()
+    relative_paths: list[str] = []
+    issues: Counter = Counter()
+    total_lines = 0
+    unparseable_lines = 0
+    skipped_no_usage = 0
+    skipped_synthetic = 0
+    dedup_dropped = 0
+
+    for path in _walk_jsonl(root, issues):
+        relative_paths.append(os.path.relpath(path, root))
+        is_subagent_file = os.path.basename(os.path.dirname(path)) == "subagents"
+        pending_user_shape: dict[str, dict] = defaultdict(_shape_bucket)
+        last_model_by_date: dict[str, str] = {}
+        tool_models: dict[str, str] = {}
+        for line in _session_lines(path, issues):
+            total_lines += 1
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                issues["invalid UTF-8 lines"] += 1
+                unparseable_lines += 1
+                continue
+            except (ValueError, RecursionError):
+                unparseable_lines += 1
+                continue
+
+            if not isinstance(r, dict):
+                continue
+            rtype = r.get("type")
+            if rtype not in ("assistant", "user"):
+                continue
+            # Skip API error notifications (usage limit, transient errors) —
+            # ccusage's schema flags these via isApiErrorMessage and they
+            # don't reflect billable API calls.
+            if r.get("isApiErrorMessage"):
+                if rtype == "assistant":
+                    # Count API-error friction if enough metadata exists to bucket it.
+                    err_msg = (
+                        r.get("message") if isinstance(r.get("message"), dict) else {}
+                    )
+                    err_model = (
+                        err_msg.get("model") if isinstance(err_msg, dict) else None
+                    )
+                    err_ts = _parse_iso_timestamp(r.get("timestamp"))
+                    if isinstance(err_model, str) and err_model and err_ts is not None:
+                        try:
+                            date_iso = err_ts.astimezone().date().isoformat()
+                        except (OverflowError, OSError, ValueError):
+                            issues["invalid event timestamps"] += 1
+                            continue
+                        if since_iso <= date_iso <= until_iso:
+                            shape_buckets[(date_iso, err_model)]["tool_errors"] += 1
+                continue
+            msg = r.get("message")
+            if not isinstance(msg, dict):
+                continue
+            model = msg.get("model")
+            if rtype == "assistant" and (
+                not isinstance(model, str)
+                or not model
+                or model.startswith("<synthetic")
+            ):
+                skipped_synthetic += 1
+                continue
+            ts_str = r.get("timestamp")
+            ts = _parse_iso_timestamp(ts_str)
+            if ts is None:
+                skipped_no_usage += 1
+                continue
+            # Bucket by local-timezone date to match ccusage's default
+            # (Intl.DateTimeFormat with the system timezone).
+            try:
+                date_iso = ts.astimezone().date().isoformat()
+            except (OverflowError, OSError, ValueError):
+                issues["invalid event timestamps"] += 1
+                continue
+            in_window = since_iso <= date_iso <= until_iso
+            usage = msg.get("usage")
+            if (
+                rtype == "assistant"
+                and isinstance(usage, dict)
+                and usage.get("speed") == "fast"
+            ):
+                # ccusage emits message.usage.speed === 'fast' as a separate
+                # `<model>-fast` bucket; mirror that.
+                model = f"{model}-fast"
+
+            if rtype == "assistant":
+                # Claude Code writes one line per content block, so each
+                # tool_use block usually sits on a line the dedup below drops.
+                for item in _iter_content_items(msg.get("content")):
+                    if item.get("type") != "tool_use":
+                        continue
+                    tool_use_id = item.get("id")
+                    if isinstance(tool_use_id, str) and tool_use_id:
+                        tool_models.setdefault(tool_use_id, model)
+                        if tool_use_id in seen_tool_use_ids:
+                            continue
+                        seen_tool_use_ids.add(tool_use_id)
+                    if not in_window:
+                        continue
+                    sb = shape_buckets[(date_iso, model)]
+                    sb["tool_uses"] += 1
+                    sb[_bucket_tool_name(item.get("name"))] += 1
+
+            if rtype == "assistant" and not isinstance(usage, dict):
+                skipped_no_usage += 1
+                continue
+
+            req_id = r.get("requestId")
+            msg_id = msg.get("id")
+            if (
+                isinstance(req_id, str)
+                and req_id
+                and isinstance(msg_id, str)
+                and msg_id
+            ):
+                key = (req_id, msg_id)
+                if key in seen_keys:
+                    dedup_dropped += 1
+                    continue
+                seen_keys.add(key)
+
+            if rtype == "user":
+                pending = _shape_bucket()
+                if (
+                    in_window
+                    and not is_subagent_file
+                    and _is_human_prompt(r, msg.get("content"))
+                ):
+                    pending["user_prompts"] += 1
+                for item in _iter_content_items(msg.get("content")):
+                    if item.get("type") != "tool_result":
+                        continue
+                    tool_id = item.get("tool_use_id")
+                    # User records carry no request id, so a copied transcript
+                    # repeats its results past the dedup above.
+                    if isinstance(tool_id, str) and tool_id:
+                        if tool_id in seen_tool_result_ids:
+                            continue
+                        seen_tool_result_ids.add(tool_id)
+                    if not in_window:
+                        continue
+                    target_model = (
+                        tool_models.get(tool_id) if isinstance(tool_id, str) else None
+                    ) or last_model_by_date.get(date_iso)
+                    counts = (
+                        shape_buckets[(date_iso, target_model)]
+                        if target_model
+                        else pending
+                    )
+                    counts["tool_results"] += 1
+                    if item.get("is_error"):
+                        counts["tool_errors"] += 1
+                if any(pending.values()):
+                    _merge_shape_counts(pending_user_shape[date_iso], pending)
+                continue
+            # Keep each prompt on its own day when its response arrives later.
+            for prompt_day in list(pending_user_shape):
+                if prompt_day <= date_iso:
+                    _merge_shape_counts(
+                        shape_buckets[(prompt_day, model)],
+                        pending_user_shape.pop(prompt_day),
+                    )
+            if not in_window:
+                continue
+
+            for part_model, tokens in request_usage_by_model(model, usage, issues):
+                b = buckets[(date_iso, part_model)]
+                for field in USAGE_FIELDS:
+                    b[field] += tokens[field]
+                b["messages"] += 1
+
+            sb = shape_buckets[(date_iso, model)]
+            last_model_by_date[date_iso] = model
+            sb["assistant_turns"] += 1
+            session_key = (date_iso, model, path)
+            if session_key not in sessions_seen:
+                sessions_seen.add(session_key)
+                sb["sessions"] += 1
+
+    warnings = [f"incomplete scan: {label}={n}" for label, n in sorted(issues.items())]
+    if total_lines > 0 and unparseable_lines / total_lines > WARN_THRESHOLD:
+        warnings.append(f"unparseable lines: {unparseable_lines}/{total_lines}")
+
+    daily = []
+    for (date_iso, model), b in sorted(buckets.items()):
+        daily.append(
+            {
+                "date": date_iso,
+                "provider": PROVIDER,
+                "model": model,
+                **b,
+            }
+        )
+
+    shape = []
+    for (date_iso, model), b in sorted(shape_buckets.items()):
+        shape.append(
+            {
+                "date": date_iso,
+                "provider": PROVIDER,
+                "model": model,
+                **b,
+                "supported_counters": SHAPE_COUNTERS,
+            }
+        )
+
+    out = {
+        "daily": daily,
+        "shape": shape,
+        "source_anchors": source_anchors(root, relative_paths),
+        "warnings": warnings,
+        "stats": {
+            "total_lines": total_lines,
+            "unparseable_lines": unparseable_lines,
+            "skipped_no_usage": skipped_no_usage,
+            "skipped_synthetic": skipped_synthetic,
+            "dedup_dropped": dedup_dropped,
+        },
+    }
+    print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Internal runner behind every devtools/<command>: runs the numbered items in
+# devtools/<command>.d/ in lexical order and prints a one-line summary. Each
+# item's line 2 is its one-line description (a "# ..." comment or a docstring),
+# which --list shows. Agents call the commands, not this file.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage: devtools/lib/run-parts [--keep-going] [--check-only] [--list] [--only ITEM]... COMMAND [ARGS...]
+
+Internal runner for devtools/COMMAND; call devtools/COMMAND instead.
+Runs every executable devtools/COMMAND.d/NN-name item in order, passing ARGS.
+  --keep-going  run every item, then exit 1 if any failed (default: stop at the
+                first failure and exit 1)
+  --check-only  only check that every item is executable
+  --list        print each item and its description, run nothing
+  --only ITEM   run only ITEM (NN-name or name); repeatable
+Exit: 0 all ran ok, 1 an item failed or is not executable, 2 misuse.
+EOF
+  exit 2
+}
+
+keep_going=0
+check_only=0
+list=0
+only=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep-going) keep_going=1 ;;
+    --check-only) check_only=1 ;;
+    --list) list=1 ;;
+    --only)
+      [[ $# -ge 2 && -n "$2" ]] || usage
+      only+=("$2")
+      shift
+      ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+  shift
+done
+[[ $# -ge 1 ]] || usage
+name="$1"
+shift
+
+devtools="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+parts_dir="$devtools/$name.d"
+if [[ ! -d "$parts_dir" ]]; then
+  echo "$name: missing $parts_dir; every devtools command needs its .d folder of items" >&2
+  exit 1
+fi
+
+items=()
+shopt -s nullglob
+for item in "$parts_dir"/[0-9][0-9]-*; do
+  case "$item" in
+    *~ | *.bak | *.swp | *.swo) continue ;;
+  esac
+  items+=("$item")
+done
+shopt -u nullglob
+if [[ -z "${items[0]:-}" ]]; then
+  echo "$name: no numbered checks in $parts_dir" >&2
+  exit 1
+fi
+
+describe() {
+  local line
+  [[ -f "$1" ]] || return 0
+  line="$(sed -n 2p "$1")"
+  case "$line" in
+    '# '* | '"""'*)
+      line="${line#\# }"
+      line="${line#\"\"\"}"
+      line="${line%\"\"\"}"
+      printf '%s' "$line"
+      ;;
+  esac
+}
+
+if [[ "$list" -eq 1 ]]; then
+  for item in ${items[@]+"${items[@]}"}; do
+    printf '  %-28s %s\n' "$(basename "$item")" "$(describe "$item")"
+  done
+  exit 0
+fi
+
+if [[ -n "${only[0]:-}" ]]; then
+  for want in "${only[@]}"; do
+    match=""
+    for item in ${items[@]+"${items[@]}"}; do
+      base="$(basename "$item")"
+      if [[ "$base" == "$want" || "${base#[0-9][0-9]-}" == "$want" ]]; then
+        match="$item"
+      fi
+    done
+    if [[ -z "$match" ]]; then
+      echo "$name: no item named '$want'. Items (from devtools/$name.d/):" >&2
+      for item in ${items[@]+"${items[@]}"}; do
+        echo "  $(basename "$item")" >&2
+      done
+      exit 2
+    fi
+  done
+  selected=()
+  for item in "${items[@]}"; do
+    base="${item##*/}"
+    for want in "${only[@]}"; do
+      if [[ "$base" == "$want" || "${base#[0-9][0-9]-}" == "$want" ]]; then
+        selected+=("$item")
+        break
+      fi
+    done
+  done
+  items=("${selected[@]}")
+fi
+
+for item in "${items[@]}"; do
+  if [[ ! -f "$item" || ! -x "$item" ]]; then
+    echo "$name: non-executable check: $item; run chmod +x on it (every item must be executable)" >&2
+    exit 1
+  fi
+done
+if [[ "$check_only" -eq 1 ]]; then
+  exit 0
+fi
+
+failed=()
+for item in ${items[@]+"${items[@]}"}; do
+  base="$(basename "$item")"
+  if "$item" "$@"; then
+    continue
+  else
+    rc=$?
+  fi
+  if [[ "$keep_going" -eq 1 ]]; then
+    failed+=("$base")
+    continue
+  fi
+  if [[ ${#items[@]} -gt 1 ]]; then
+    echo "$name: FAILED at $base (exit $rc). Fix what it reported above, rerun only it with 'devtools/$name --only $base', then run 'devtools/$name' in full." >&2
+  else
+    echo "$name: FAILED at $base (exit $rc); see its message above." >&2
+  fi
+  exit 1
+done
+
+if [[ -n "${failed[0]:-}" ]]; then
+  echo "$name: FAILED: ${#failed[@]} of ${#items[@]} items failed (${failed[*]}); each printed what to do above." >&2
+  exit 1
+fi
+if [[ -n "${only[0]:-}" ]]; then
+  echo "$name: ok (${#items[@]} selected item(s) passed; run 'devtools/$name' in full before handoff)"
+else
+  echo "$name: ok (${#items[@]} items passed)"
+fi

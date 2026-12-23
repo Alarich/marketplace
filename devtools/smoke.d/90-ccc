@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# ccc: the launcher in this clone prints its help.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+step "ccc --help" "$REPO/ccc/bin/ccc" --help

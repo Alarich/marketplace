@@ -1,0 +1,360 @@
+import argparse
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from test_aiusage_accounting import (
+    PRICES,
+    fixture_config,
+    fixture_payload,
+    load_aiusage,
+)
+from test_aiusage_flow import SMOKE_CONFIG
+
+
+def put_usage(aiusage, conn, date, model, tokens, cost=0, *, host="example"):
+    aiusage.upsert_daily_row(
+        conn,
+        date,
+        host,
+        "fixture",
+        "openai",
+        model,
+        {"input_tokens": tokens},
+        cost,
+        "{}",
+        "x",
+        date,
+    )
+
+
+def test_legacy_naive_pricing_timestamp_is_utc(tmp_path, monkeypatch):
+    aiusage = load_aiusage()
+    cache = tmp_path / "prices.json"
+    fetched = datetime.now(timezone.utc).replace(tzinfo=None)
+    cache.write_text(json.dumps({"_fetched_at": fetched.isoformat(), "models": PRICES}))
+    monkeypatch.setattr(aiusage, "LITELLM_PRICING_CACHE", cache)
+    assert aiusage.load_litellm_pricing() == PRICES
+    assert 0 <= aiusage.pricing_cache_age_seconds() < 60
+
+
+def test_fast_mode_requires_tier_prices():
+    aiusage = load_aiusage()
+    assert aiusage.resolve_model_pricing(PRICES, "openai", "gpt-5.5-fast") is None
+
+
+def test_ledger_keeps_stored_usage_after_damaged_and_clean_refreshes(
+    tmp_path, monkeypatch, capsys
+):
+    aiusage = load_aiusage()
+    root = tmp_path / "projects"
+    project = root / "example"
+    project.mkdir(parents=True)
+    transcript = project / "synthetic-session.jsonl"
+    db = tmp_path / "usage.db"
+    pricing = {
+        "claude-executor": {"input_cost_per_token": 1.0},
+        "claude-advisor-a": {"input_cost_per_token": 2.0},
+        "claude-advisor-b": {"input_cost_per_token": 5.0},
+    }
+
+    def record(request_id, usage):
+        return {
+            "type": "assistant",
+            "requestId": request_id,
+            "timestamp": "2026-03-04T00:00:00Z",
+            "message": {"model": "claude-executor", "usage": usage},
+        }
+
+    def write(*lines):
+        transcript.write_text(
+            "\n".join(
+                line if isinstance(line, str) else json.dumps(line) for line in lines
+            )
+        )
+
+    first = record(
+        "first",
+        {
+            "input_tokens": 2,
+            "iterations": [
+                {"type": "advisor", "model": "claude-advisor-a", "input_tokens": 3},
+                {"type": "advisor", "model": "claude-advisor-b", "input_tokens": 4},
+            ],
+        },
+    )
+    conn = aiusage.open_db(db)
+    write(record("first", {}), first, record("removed", {"input_tokens": 1}))
+    assert aiusage.ingest_claude_session(conn, root, "synthetic-session", pricing) == 2
+    assert aiusage.session_run(conn, "synthetic-session") == 0
+    table = capsys.readouterr().out
+    for model, cost in [("claude-advisor-a", "$6.00"), ("claude-advisor-b", "$20.00")]:
+        assert any(model in line and cost in line for line in table.splitlines())
+
+    write(record("first", {}), "{bad-json")
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", pricing)
+    assert dict(conn.execute("SELECT request_id, input_tokens FROM request_usage")) == {
+        "first": 2,
+        "removed": 1,
+    }
+
+    write(first)
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", pricing)
+    # The transcript may have been shortened, so a request it lost stays stored.
+    assert dict(conn.execute("SELECT request_id, input_tokens FROM request_usage")) == {
+        "first": 2,
+        "removed": 1,
+    }
+    conn.close()
+    transcript.unlink()
+
+    def unexpected_price_fetch(**_kwargs):
+        pytest.fail("reading stored rows should not load pricing")
+
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", unexpected_price_fetch)
+    assert (
+        aiusage.main(
+            [
+                "session",
+                "synthetic-session",
+                "--config",
+                str(SMOKE_CONFIG),
+                "--db",
+                str(db),
+                "--root",
+                str(root),
+            ]
+        )
+        == 0
+    )
+    assert "using stored session data" in capsys.readouterr().err
+
+
+def test_trend_uses_displayed_iso_weeks_and_literal_prefixes(tmp_path):
+    aiusage = load_aiusage()
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    monday, _ = aiusage._trend_bounds(1)
+    put_usage(
+        aiusage,
+        conn,
+        (monday - timedelta(days=1)).date().isoformat(),
+        "claude-opus-test",
+        100,
+    )
+    put_usage(aiusage, conn, monday.date().isoformat(), "literal_%model", 4)
+    put_usage(aiusage, conn, monday.date().isoformat(), "literalXXmodel", 1)
+    assert aiusage._most_used_family(conn, 1) == ("literal_%model",)
+    assert [row["model"] for row in aiusage.query_weekly(conn, 1, ("literal_%",))] == [
+        "literal_%model"
+    ]
+
+
+def test_auto_selected_model_trend_excludes_longer_model_names(tmp_path, capfd):
+    aiusage = load_aiusage()
+    db = tmp_path / "usage.db"
+    today = datetime.now().date().isoformat()
+    with aiusage.open_db(db) as conn:
+        put_usage(aiusage, conn, today, "gemini-2.5-flash", 100, cost=1)
+        put_usage(aiusage, conn, today, "gemini-2.5-flash-lite", 50, cost=1)
+    common = ["--no-sync", "--config", str(SMOKE_CONFIG), "--db", str(db)]
+
+    for command in ("trend", "report"):
+        assert aiusage.main([command, *common]) == 0
+        trend = capfd.readouterr().out.split("=== aiusage trend: ")[1]
+        assert trend.startswith("gemini-2.5-flash (")
+        assert "lite" not in trend
+    # An explicit family stays a prefix.
+    assert aiusage.main(["trend", "--family", "gemini-2.5-flash", *common]) == 0
+    assert "lite" in capfd.readouterr().out
+
+
+def test_report_includes_local_usage_dated_after_the_utc_day(
+    tmp_path, monkeypatch, capsys
+):
+    aiusage = load_aiusage()
+    local_today = datetime.now().replace(
+        hour=0, minute=0, second=0, microsecond=0, tzinfo=timezone.utc
+    )
+    monkeypatch.setattr(aiusage, "_today_utc", lambda: local_today - timedelta(days=1))
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    put_usage(aiusage, conn, local_today.date().isoformat(), "gpt-5", 1, cost=12)
+    assert aiusage.report_run(conn, 1, False) == 0
+    assert "Window total |     | $12.00" in capsys.readouterr().out
+
+
+def test_paths_requires_an_explicit_config_to_exist(tmp_path, capsys):
+    aiusage = load_aiusage()
+    missing = tmp_path / "missing.json"
+    assert aiusage.main(["paths", "--config", str(missing)]) == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert f"config file not found at {missing}" in output.err
+
+
+def test_report_refuses_active_config_as_output(tmp_path, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    config = tmp_path / "config.json"
+    config.write_text(SMOKE_CONFIG.read_text())
+    before = config.read_text()
+    alias = tmp_path / "alias.txt"
+    alias.hardlink_to(config)
+    monkeypatch.setattr(aiusage, "DEFAULT_CONFIG_PATH", config)
+    db = tmp_path / "usage.db"
+    for command in ("report", "trend"):
+        for output in (config, alias):
+            for selected in ([], ["--config", str(config)]):
+                args = [command, "--no-sync", "--db", str(db), *selected]
+                assert aiusage.main([*args, "--output", str(output)]) == 1
+                assert "overlaps the config file" in capsys.readouterr().err
+    assert config.read_text() == before
+
+
+def test_short_report_collects_daily_month_and_trend_history(monkeypatch):
+    aiusage = load_aiusage()
+    monkeypatch.setattr(
+        aiusage, "_today_utc", lambda: aiusage._parse_yyyymmdd("20260304")
+    )
+    monkeypatch.setattr(
+        aiusage, "_trend_bounds", lambda _: (datetime(2026, 2, 9), datetime(2026, 3, 8))
+    )
+    calls = []
+    monkeypatch.setattr(
+        aiusage,
+        "sync_run",
+        lambda _, __, start, end, *args, **kwargs: calls.append((start, end)) or 0,
+    )
+    aiusage._maybe_auto_sync(
+        argparse.Namespace(cmd="report", days=1, no_cache=False),
+        fixture_config(aiusage, "example"),
+        None,
+        lastsync_path=None,
+    )
+    assert calls == [("20260201", "20260305")]
+
+
+def test_config_errors_and_optional_logging(tmp_path, capsys):
+    aiusage = load_aiusage()
+    db = tmp_path / "usage.db"
+    args = ["report", "--no-sync", "--db", str(db), "--config"]
+    assert aiusage.main([*args, str(tmp_path)]) == 2
+    assert "cannot read config file" in capsys.readouterr().err
+    config = tmp_path / "config.json"
+    log = tmp_path / "log"
+    log.write_text("existing")
+    config.write_text(json.dumps({"logging": {"enabled": True, "path": str(log)}}))
+    assert aiusage.main([*args, str(config)]) == 0
+    assert "cannot write optional aiusage log" in capsys.readouterr().err
+    assert log.read_text() == "existing"
+
+
+def test_quiet_sync_prints_reader_timeout(tmp_path, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", lambda **_: PRICES)
+    monkeypatch.setattr(
+        aiusage,
+        "run_local_reader",
+        lambda *_: {"exit_code": 124, "stdout": "", "stderr": ""},
+    )
+    assert (
+        aiusage.main(
+            [
+                "sync",
+                "--quiet",
+                "--config",
+                str(SMOKE_CONFIG),
+                "--db",
+                str(tmp_path / "usage.db"),
+            ]
+        )
+        == 1
+    )
+    output = capsys.readouterr()
+    assert not output.out
+    assert "timeout" in output.err
+
+
+def test_error_rate_uses_only_tool_uses_with_error_measurements(tmp_path):
+    aiusage = load_aiusage()
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    for date, counters in [
+        ("2026-03-04", {"tool_uses": 10, "tool_errors": 5}),
+        ("2026-03-05", {"tool_uses": 90}),
+    ]:
+        put_usage(aiusage, conn, date, "gpt-5", 1)
+        aiusage.upsert_shape_row(
+            conn,
+            date,
+            "example",
+            "fixture",
+            "openai",
+            "gpt-5",
+            counters,
+            set(counters),
+            "x",
+            date,
+        )
+    [row] = aiusage.query_shape_efficiency(conn, "2026-03-04", "2026-03-05")
+    assert row["tool_uses"] == 100
+    assert row["tool_error_rate"] == 0.5
+
+
+def test_month_pace_falls_back_to_first_days_spend(tmp_path, capsys):
+    aiusage = load_aiusage()
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    put_usage(aiusage, conn, "2026-03-01", "gpt-5", 1, cost=12)
+    aiusage._render_month_pace(conn, datetime(2026, 3, 1))
+    output = capsys.readouterr().out
+    assert "pace $372.00" in output
+    assert "MTD avg $12.00/day" in output
+
+
+def test_default_database_and_bare_output_reject_checkout_paths(tmp_path, monkeypatch):
+    aiusage = load_aiusage()
+    checkout = tmp_path / "checkout"
+    reports = tmp_path / "reports"
+    for directory in (checkout, reports):
+        directory.mkdir()
+    monkeypatch.setattr(aiusage, "CHECKOUT_ROOT", checkout)
+    monkeypatch.setattr(aiusage, "DEFAULT_DB_PATH", checkout / "usage.db")
+    with pytest.raises(ValueError, match="--db inside this repo"):
+        aiusage._resolve_db_path_arg(None)
+    monkeypatch.setattr(aiusage, "DEFAULT_REPORT_DIR", checkout / "reports")
+    with pytest.raises(ValueError, match="--output inside this repo"):
+        aiusage._resolve_output_path(aiusage._OUTPUT_DEFAULT, "report")
+    assert not (checkout / "reports").exists()
+
+    monkeypatch.setattr(aiusage, "DEFAULT_REPORT_DIR", reports)
+    output = reports / f"{datetime.now().date().isoformat()}_report.txt"
+    output.symlink_to(checkout / "private.txt")
+    with pytest.raises(ValueError, match="--output inside this repo"):
+        aiusage._resolve_output_path(aiusage._OUTPUT_DEFAULT, "report")
+
+
+def test_legacy_rollup_survives_a_smaller_backfill(tmp_path, monkeypatch):
+    aiusage = load_aiusage()
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    date = "2026-03-04"
+    put_usage(aiusage, conn, date, aiusage.MODEL_ALL, 500)
+    payload = fixture_payload(date)
+    payload["daily"][0]["input_tokens"] = 100
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", lambda **_: PRICES)
+    monkeypatch.setattr(
+        aiusage,
+        "run_local_reader",
+        lambda *_: {
+            "exit_code": 0,
+            "stdout": json.dumps(payload),
+            "stderr": "",
+        },
+    )
+    cfg = fixture_config(aiusage, "example")
+    assert aiusage.sync_run(cfg, conn, "20260304", "20260304", None) == 0
+    assert conn.execute("SELECT model, input_tokens FROM daily_usage").fetchall() == [
+        (aiusage.MODEL_ALL, 500)
+    ]
+    payload["daily"][0]["input_tokens"] = 600
+    assert aiusage.sync_run(cfg, conn, "20260304", "20260304", None) == 0
+    assert conn.execute("SELECT model, input_tokens FROM daily_usage").fetchall() == [
+        ("gpt-5", 600)
+    ]

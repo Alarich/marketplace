@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Archive pipeline smoke: session-archive sync, session-analyzer, topic-time.
+# One item on purpose: each stage reads the previous stage's output (the synced
+# archive, then the analyzer DB built from it).
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> session-archive/session-analyzer/topic-time smoke"
+
+archive_root="$workdir/session-archive"
+python3 - "$ROOT" "$workdir/session-archive-smoke.json" "$archive_root" <<'PY'
+import json
+import shutil
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+out = Path(sys.argv[2])
+archive_root = Path(sys.argv[3])
+config = json.loads((root / "tests" / "fixtures" / "session-archive" / "smoke.config.json").read_text())
+source = out.parent / "archive-source"
+shutil.copytree(
+    root / "tests" / "fixtures" / "archive-source" / "hosts" / "example-host" / "projects",
+    source,
+)
+config["sources"][0]["path"] = str(source)
+# Keep both density ratios below 100% without changing the one-minute window.
+with (source / "example-project/session-001.jsonl").open("a", encoding="utf-8") as handle:
+    handle.write(json.dumps({
+        "timestamp": "2026-01-01T00:01:00Z",
+        "type": "user",
+        "message": {"role": "user", "content": "next, check the widget"},
+        "sessionId": "session-001",
+    }) + "\n")
+config["sinks"][0]["path"] = str(archive_root)
+out.write_text(json.dumps(config), encoding="utf-8")
+PY
+env -u AI_ARCHIVE_S3_ENDPOINT_URL \
+  -u AI_ARCHIVE_S3_BUCKET \
+  -u AI_ARCHIVE_S3_ACCESS_KEY_ID \
+  -u AI_ARCHIVE_S3_SECRET_ACCESS_KEY \
+  -u AI_ARCHIVE_S3_REGION \
+  session-archive/bin/session-archive sync --config "$workdir/session-archive-smoke.json" --no-cache --quiet >"$workdir/session-archive-sync.out" 2>"$workdir/session-archive-sync.err"
+session-archive/bin/session-archive report --archive-root "$archive_root" --quiet >"$workdir/session-archive-report.out"
+grep -Eq '^synthetic-fixture[[:space:]]+1' "$workdir/session-archive-report.out"
+
+python3 - "$archive_root" <<'PY'
+import gzip
+import json
+import sqlite3
+import sys
+import tempfile
+from pathlib import Path
+archive_root = Path(sys.argv[1])
+pi_path = archive_root / "hosts/synthetic-fixture/harnesses/pi/sessions/pi-smoke/pi-smoke.jsonl.gz"
+pi_path.parent.mkdir(parents=True, exist_ok=True)
+with gzip.open(pi_path, "wt", encoding="utf-8") as handle:
+    for row in [
+        {"type": "session", "id": "pi-smoke", "timestamp": "2026-01-01T00:00:00Z", "cwd": "/synthetic/pi"},
+        {"type": "message", "timestamp": "2026-01-01T00:00:01Z", "message": {"role": "user", "content": "neutral smoke"}},
+        {"type": "message", "timestamp": "2026-01-01T00:00:02Z", "message": {"role": "assistant", "provider": "openai", "model": "gpt-5", "content": [{"type": "text", "text": "neutral"}], "usage": {"input": 1, "output": 1}}},
+    ]:
+        handle.write(json.dumps(row) + "\n")
+codex_path = archive_root / "hosts/synthetic-fixture/harnesses/codex/sessions/2026/01/codex-smoke.jsonl"
+codex_path.parent.mkdir(parents=True, exist_ok=True)
+codex_path.write_text(
+    "\n".join(
+        json.dumps(row)
+        for row in [
+            {"type": "session_meta", "timestamp": "2026-01-01T00:00:00Z", "payload": {"model": "gpt-5-codex"}},
+            {"type": "event_msg", "timestamp": "2026-01-01T00:00:01Z", "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 2, "output_tokens": 1}}}},
+        ]
+    )
+    + "\n",
+    encoding="utf-8",
+)
+opencode_path = archive_root / "hosts/synthetic-fixture/harnesses/opencode/latest/opencode.db.gz"
+opencode_path.parent.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory() as temp:
+    db = Path(temp) / "opencode.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, time_created INTEGER)")
+    conn.close()
+    opencode_path.write_bytes(gzip.compress(db.read_bytes()))
+PY
+
+python3 - "$workdir/session-analyzer-smoke.json" "$archive_root" "$workdir/session-analyzer-data" <<'PY'
+import json
+import sys
+from pathlib import Path
+out = Path(sys.argv[1])
+out.write_text(
+    json.dumps(
+        {
+            "archive_root": sys.argv[2],
+            "data_dir": sys.argv[3],
+        }
+    ),
+    encoding="utf-8",
+)
+PY
+(
+  cd /tmp
+  env -u PYTHONPATH "$ROOT/session-analyzer/bin/session-analyzer" paths \
+    --config "$workdir/session-analyzer-smoke.json" >"$workdir/session-analyzer-paths.out"
+)
+grep -Fxq "archive-root: $archive_root" "$workdir/session-analyzer-paths.out"
+mkdir -p "$workdir/session-analyzer-data"
+python3 - "$workdir/session-analyzer-data/sessions.db" <<'PY'
+import sqlite3
+import sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute(
+    """
+    CREATE TABLE sessions (
+      session_id TEXT NOT NULL,
+      host TEXT NOT NULL,
+      cwd TEXT,
+      project TEXT NOT NULL,
+      started_at TEXT,
+      ended_at TEXT,
+      event_count INTEGER DEFAULT 0,
+      text_event_count INTEGER DEFAULT 0,
+      updated_at TEXT,
+      PRIMARY KEY (host, session_id)
+    )
+    """
+)
+conn.commit()
+conn.close()
+PY
+session-analyzer/bin/session-analyzer sync --config "$workdir/session-analyzer-smoke.json" --quiet
+session-analyzer/bin/session-analyzer report --config "$workdir/session-analyzer-smoke.json" >"$workdir/session-analyzer-report.out"
+grep -q '^Session-analyzer report' "$workdir/session-analyzer-report.out"
+grep -q 'Harness coverage:' "$workdir/session-analyzer-report.out"
+grep -q 'pi:1' "$workdir/session-analyzer-report.out"
+grep -q 'codex:1' "$workdir/session-analyzer-report.out"
+grep -q 'opencode:0(unsupported)' "$workdir/session-analyzer-report.out"
+session-analyzer/bin/session-analyzer forensics --config "$workdir/session-analyzer-smoke.json" --days 1 --end-date 2026-01-01 >"$workdir/session-analyzer-forensics.out"
+grep -q '^Top errors' "$workdir/session-analyzer-forensics.out"
+grep -q 'tool   Bash' "$workdir/session-analyzer-forensics.out"
+if session-analyzer/bin/session-analyzer report \
+  --config "$workdir/session-analyzer-smoke.json" \
+  --profile "$workdir/no-such-profile.json" \
+  >"$workdir/session-analyzer-missing-profile.out" \
+  2>"$workdir/session-analyzer-missing-profile.err"; then
+  echo "expected session-analyzer missing --profile to fail" >&2
+  exit 1
+fi
+grep -q 'profile not found' "$workdir/session-analyzer-missing-profile.err"
+python3 - "$workdir/session-analyzer-data/sessions.db" <<'PY'
+import sqlite3
+import sys
+conn = sqlite3.connect(sys.argv[1])
+count = conn.execute("SELECT COUNT(*) FROM sessions WHERE session_id='session-001'").fetchone()[0]
+assert count == 1, count
+conn.execute(
+    """
+    INSERT INTO sessions (
+      session_id, host, cwd, project, started_at, ended_at,
+      event_count, text_event_count, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        "session-001",
+        "other-host",
+        "/synthetic/other",
+        "other",
+        "2026-05-27T00:00:00Z",
+        "2026-05-27T00:01:00Z",
+        1,
+        1,
+        "2026-05-27T00:01:00Z",
+    ),
+)
+count = conn.execute("SELECT COUNT(*) FROM sessions WHERE session_id='session-001'").fetchone()[0]
+assert count == 2, count
+conn.commit()
+conn.close()
+PY
+python3 - "$workdir/topic-time-smoke.json" "$archive_root" "$workdir/session-analyzer-data" <<'PY'
+import json
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(
+    json.dumps({"archive_root": sys.argv[2], "session_analyzer_data": sys.argv[3]}),
+    encoding="utf-8",
+)
+PY
+(
+  cd "$ROOT/tests"
+  "$ROOT/topic-time/bin/topic-time" paths \
+    --config "$workdir/topic-time-smoke.json" \
+    --archive-root fixtures/archive >"$workdir/topic-time-paths-override.out"
+)
+grep -Fxq "archive-root: $ROOT/tests/fixtures/archive" "$workdir/topic-time-paths-override.out"
+topic-time/bin/topic-time report \
+  --config "$workdir/topic-time-smoke.json" \
+  --keywords aiusage,pricing \
+  --json >"$workdir/topic-time-report.json"
+python3 - "$workdir/topic-time-report.json" <<'PY'
+import json
+import sys
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["total_active_min"] == 1
+assert "total_api_min" in report
+assert "per_day_api" in report
+row = report["per_session"][0]
+assert "api_min" in row
+assert "api_min" in row["session_totals"]
+assert row["host"] == "synthetic-fixture", row["host"]
+assert row["cwd"] == "example/project", row["cwd"]
+assert row["started_at"] == "2026-01-01T00:00:00Z", row["started_at"]
+PY
+python3 - "$workdir/topic-time-strict.json" "$archive_root" "$workdir/session-analyzer-data" <<'PY'
+import json
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(
+    json.dumps(
+        {
+            "archive_root": sys.argv[2],
+            "session_analyzer_data": sys.argv[3],
+            "defaults": {"density_threshold": 1.0, "user_density_threshold": 1.0},
+        }
+    ),
+    encoding="utf-8",
+)
+PY
+topic-time/bin/topic-time report \
+  --config "$workdir/topic-time-strict.json" \
+  --keywords aiusage,pricing \
+  --json >"$workdir/topic-time-strict-report.json"
+python3 - "$workdir/topic-time-strict-report.json" <<'PY'
+import json
+import sys
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+assert report["total_active_min"] == 0
+assert report["incidental_excluded"] == 1
+PY

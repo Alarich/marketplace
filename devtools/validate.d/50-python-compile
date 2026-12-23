@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Byte-compile every Python file to catch syntax errors.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+echo "==> python compile"
+
+listing="$(mktemp)"
+trap 'rm -f -- "$listing"' EXIT
+devtools/lib/python-files > "$listing"
+python_files=()
+while IFS= read -r -d '' file; do
+  python_files+=("$file")
+done < "$listing"
+
+if [[ -z "${python_files[0]:-}" ]]; then
+  echo "python compile: no Python files found" >&2
+  exit 1
+fi
+
+python3 - "${python_files[@]}" <<'PY'
+from pathlib import Path
+import sys
+
+failed = False
+for path in sys.argv[1:]:
+    try:
+        compile(Path(path).read_bytes(), path, "exec", dont_inherit=True)
+    except (OSError, SyntaxError, ValueError) as exc:
+        print(f"{path}: {exc}", file=sys.stderr)
+        failed = True
+if failed:
+    print("python compile: fix the syntax error at the file and line above", file=sys.stderr)
+    sys.exit(1)
+PY

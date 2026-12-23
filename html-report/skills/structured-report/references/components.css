@@ -1,0 +1,96 @@
+/* Shared components. structured-report and stylized-report embed this file verbatim;
+   edit it here, copy it into both plugins and both templates, and bump both skills.
+   Colours come from the palette tokens (theme/palette.css), which the templates embed first;
+   this file holds no colour values of its own. */
+:root{
+  --shadow:0 1px 2px color-mix(in srgb,var(--shadow-ink) 5%,transparent);
+  --shadow-m:0 4px 14px color-mix(in srgb,var(--shadow-ink) 9%,transparent);
+  --sans:"Segoe UI",system-ui,-apple-system,sans-serif; --mono:"SF Mono",Consolas,monospace;
+}
+
+/* inline tags + pills */
+.tag{display:inline-block;font-size:11px;font-weight:600;border-radius:99px;padding:1px 9px;margin-left:6px;border:1px solid transparent}
+.tag.ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-bd)}
+.tag.warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-bd)}
+.tag.crit{background:var(--crit-bg);color:var(--crit);border-color:var(--crit-bd)}
+.tag.new{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-bd)}
+.pill{font-size:11px;background:var(--line-soft);color:var(--muted);border-radius:4px;padding:1px 7px;font-weight:600}
+
+/* callout boxes */
+.box{border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:8px;padding:11px 15px;margin:12px 0;background:var(--bg);box-shadow:var(--shadow)}
+.box.gotcha{border-left-color:var(--crit);background:var(--crit-bg)}
+.box.decision{border-left-color:var(--ok);background:var(--ok-bg)}
+.box.open{border-left-color:var(--warn);background:var(--warn-bg)}
+.box.client{border-left-color:var(--accent);background:var(--accent-soft)}
+.box.example{border-left-color:var(--muted);background:var(--soft)}
+.box b.t{display:block;margin-bottom:3px;color:var(--ink)}
+
+/* rule table: horizontal rules only; numeric columns right-aligned */
+table.rule th,table.rule td{border:0;border-bottom:1px solid var(--line)}
+table.rule th{background:var(--soft);color:var(--ink);border-bottom:2px solid var(--accent)}
+table.rule tr:nth-child(even) td{background:transparent}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* quotes */
+blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--s1);background:var(--soft);border-radius:0 6px 6px 0}
+blockquote p{margin:0 0 3px;color:var(--ink)}
+blockquote cite{display:block;font-style:normal;font-size:12px;color:var(--muted)}
+
+/* key figures: tiles, stat row, facts strip */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:12px;margin:12px 0}
+.tile{background:var(--soft);border:1px solid var(--line);border-top:5px solid var(--accent);border-radius:8px;padding:12px 14px;min-width:0}
+.tile .v{font-size:2rem;font-weight:750;line-height:1.05;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tile .l{font-weight:650;color:var(--ink);margin:.3rem 0 .15rem;font-size:13.5px}
+.tile .s{font-size:12px;color:var(--muted);line-height:1.4}
+.tile .spark{margin:8px 0 4px}
+.tile.ok{border-top-color:var(--ok)} .tile.ok .v{color:var(--ok)}
+.tile.warn{border-top-color:var(--warn)} .tile.warn .v{color:var(--warn)}
+.tile.crit{border-top-color:var(--crit)} .tile.crit .v{color:var(--crit)}
+.statrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:12px 0}
+.statrow>div{padding:12px 14px;border-right:1px solid var(--line);min-width:0}
+.statrow>div:last-child{border-right:0}
+.statrow .v{font-size:1.9rem;font-weight:750;color:var(--ink);line-height:1.05;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.statrow .v.ok{color:var(--ok)} .statrow .v.warn{color:var(--warn)} .statrow .v.crit{color:var(--crit)}
+.statrow .l{font-size:12.5px;color:var(--muted);margin-top:4px}
+.facts{display:flex;flex-wrap:wrap;gap:2px 22px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;margin:10px 0;font-size:13.5px;color:var(--muted)}
+.facts b{color:var(--ink)}
+
+/* chips, grouped chips */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 10px 3px 7px;font-size:12.5px;font-weight:650;color:var(--ink);background:var(--bg)}
+.chip.bare{border:0;padding:0;background:none}
+.chip i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.groups .g{border-top:2px solid var(--line);padding-top:6px;min-width:0}
+.groups .gh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:6px}
+
+/* process lane cards */
+.lane{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px;margin:12px 0}
+.lane .st{border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:6px;padding:8px 9px;background:var(--bg);min-width:0}
+.lane .st .n{font-size:11px;color:var(--muted);font-weight:700}
+.lane .st .t{font-weight:650;color:var(--ink);font-size:13px;line-height:1.25;margin:2px 0 4px;overflow-wrap:anywhere}
+.lane .st .w{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+
+/* figures: inline SVG from scripts/report_components.py */
+figure.fig{margin:14px 0}
+figure.fig>svg{display:block;width:100%;max-width:600px;height:auto;font-family:var(--sans)}
+svg.spark{display:block;width:120px;height:28px}
+svg .lab{fill:var(--ink);font-size:13px}
+svg .val{fill:var(--ink);font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+svg .pc{fill:var(--muted);font-size:12px;font-weight:400}
+svg .in{fill:var(--on-fill);font-size:13px;font-weight:700}
+svg .in.dk{fill:var(--ink)}
+svg .cap{fill:var(--muted);font-size:11.5px}
+svg .cap.hd{font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:.3rem 1rem;font-size:12.5px;color:var(--muted);margin:6px 0 0}
+.legend i{display:inline-block;width:.75rem;height:.75rem;border-radius:2px;margin-right:.35rem;vertical-align:-1px}
+.fn{font-size:12.5px;color:var(--muted);line-height:1.45;margin:6px 0 0;max-width:68ch}
+
+/* chapter bar and numbered headings */
+.chapters{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:4px;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;font-size:12.5px}
+.chapters a{color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:99px;padding:3px 10px;text-decoration:none}
+.chapters a:hover{border-color:var(--accent-bd);text-decoration:none}
+.chapters a.on{background:var(--accent);border-color:var(--accent);color:var(--on-fill)}
+.secnum{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;border-bottom:3px solid var(--accent-soft);padding-bottom:6px;margin:38px 0 12px;scroll-margin-top:60px}
+.secnum .n{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.secnum .t{font-size:19px;color:var(--accent);font-weight:650}

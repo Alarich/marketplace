@@ -1,0 +1,13 @@
+{
+  "expect": [
+    "PLAN STALE"
+  ],
+  "evidence": [
+    "mobile",
+    "dashboard",
+    "MISSION"
+  ],
+  "plan_files": [
+    "MISSION.md"
+  ]
+}

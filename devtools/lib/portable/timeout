@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Run COMMAND with an integer-second deadline when timeout is unavailable."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from contextlib import suppress
+
+
+def kill_group(process: subprocess.Popen) -> None:
+    # A child may ignore TERM or outlive the command that spawned it. macOS
+    # reports a group that has already exited as a permission error.
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def main(args: list[str]) -> int:
+    if len(args) < 2 or not args[0].isascii() or not args[0].isdecimal():
+        print("usage: timeout SECONDS COMMAND [ARG ...]", file=sys.stderr)
+        return 125
+    raw = args[0].lstrip("0") or "0"
+    if len(raw) > 10 or int(raw) > 2**31 - 1:
+        print("timeout: deadline exceeds 2147483647 seconds", file=sys.stderr)
+        return 125
+    seconds, command = int(raw), args[1:]
+    process = None
+    cancelled: list[int] = []
+
+    def cancel(signum: int, _frame: object) -> None:
+        cancelled.append(signum)
+        if process is not None:
+            kill_group(process)
+
+    # The command has its own session, so cancelling this wrapper must stop it.
+    for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        if signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, cancel)
+    try:
+        process = subprocess.Popen(command, start_new_session=True)
+    except FileNotFoundError as exc:
+        print(f"timeout: {exc}", file=sys.stderr)
+        return 127
+    except OSError as exc:
+        print(f"timeout: {exc}", file=sys.stderr)
+        return 126
+
+    if cancelled:  # The signal arrived while the command was starting.
+        kill_group(process)
+    try:
+        status = process.wait(timeout=seconds or None)
+    except subprocess.TimeoutExpired:
+        kill_group(process)
+        process.wait()
+        status = 124
+    if cancelled:
+        return 128 + cancelled[0]
+    return status if status >= 0 else 128 - status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

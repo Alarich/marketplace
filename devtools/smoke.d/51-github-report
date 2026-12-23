@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# github-report: doctor, then a 7-day report (GitHub API reads only).
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/github-report/bin/github-report"
+step "doctor" "$tool" doctor
+step "report --days 7" "$tool" report --days 7

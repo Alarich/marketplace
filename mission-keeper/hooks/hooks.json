@@ -1,0 +1,65 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "MISSION_KEEPER_ASYNC_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/bin/mission-keeper hook",
+            "asyncRewake": true,
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/mission-keeper hook-notice",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "MISSION_KEEPER_ASYNC_HOOK=1 MISSION_KEEPER_SKIP_GATE=1 \"${CLAUDE_PLUGIN_ROOT}\"/bin/mission-keeper hook",
+            "asyncRewake": true,
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/mission-keeper hook-notice",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "MISSION_KEEPER_ASYNC_HOOK=1 MISSION_KEEPER_SKIP_GATE=1 \"${CLAUDE_PLUGIN_ROOT}\"/bin/mission-keeper hook",
+            "asyncRewake": true,
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/setup-check mission-keeper MISSION_KEEPER_CONFIG",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

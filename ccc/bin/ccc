@@ -1,0 +1,233 @@
+#!/bin/bash
+# ccc [--copilot|--codex|--pi] [-n|--new] [-w|--worktree] [args...]
+# Resumes the latest interactive session in this directory, or starts a new one if there is none.
+#   -n  always start a new session
+#   -w  new session in a fresh git worktree (silently ignored outside a git repo, and for pi)
+# Wrapper flags are consumed anywhere before `--`; everything else passes through.
+# Interactive only: -p/--print/--prompt and codex exec/review are refused.
+# Permissions: Claude auto mode, Codex --approve-for-me, Copilot assisted mode (via
+# defaultPermissionMode in ~/.copilot/settings.json; there is no interactive flag). pi has none.
+# Copilot sessions resumed from before that setting keep their own mode: run /permissions assisted once.
+# Harness subcommands (ccc --codex login, ccc mcp list) pass straight through, without resume or flags.
+harness=claude
+new=0
+worktree=0
+args=()
+while (($#)); do
+  case "$1" in
+    -n|--new)      new=1 ;;
+    -w|--worktree) worktree=1 ;;
+    --claude)      harness=claude ;;
+    --copilot)     harness=copilot ;;
+    --codex)       harness=codex ;;
+    --pi)          harness=pi ;;
+    --)            args+=("$@"); break ;;
+    *)             args+=("$1") ;;
+  esac
+  shift
+done
+
+# Interactive only: refuse the harnesses' one-shot modes. (Codex -p is --profile, so it stays.)
+for a in "${args[@]}"; do
+  [[ $a == -- ]] && break
+  case "$harness:$a" in
+    claude:-p|claude:--print|pi:-p|pi:--print|copilot:-p|copilot:--prompt|copilot:--prompt=*)
+      echo "ccc: $a is not supported, ccc only starts interactive sessions (run $harness -p directly)" >&2
+      exit 2 ;;
+  esac
+done
+subcommand="${args[0]-}"
+codex_cwd=""
+codex_help=0
+if [[ $harness == codex ]]; then
+  # Global options with operands precede the command in Codex's CLI.
+  subcommand=""
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    a="${args[i]}"
+    case "$a" in
+      --) break ;;
+      -h|--help) codex_help=1 ;;
+      -C|--cd)
+        i=$((i + 1))
+        codex_cwd="${args[i]-}" ;;
+      --cd=*) codex_cwd="${a#*=}" ;;
+      -C?*) codex_cwd="${a#-C}"; codex_cwd="${codex_cwd#=}" ;;
+      -c|--config|--enable|--disable|--remote|--remote-auth-token-env|--env|-m|--model|--local-provider|-p|--profile|-s|--sandbox|--add-dir|-a|--ask-for-approval)
+        i=$((i + 1)) ;;
+      -i|--image|--image=*|-i?*)
+        # Codex consumes multiple operands for image options.
+        while [[ -n "${args[i+1]-}" && "${args[i+1]}" != -* ]]; do
+          i=$((i + 1))
+        done ;;
+      -*) ;;
+      *) [[ -n "$subcommand" ]] || subcommand="$a" ;;
+    esac
+  done
+fi
+if [[ $harness == codex && $subcommand =~ ^(exec|e|review)$ ]]; then
+  echo "ccc: codex $subcommand is non-interactive, ccc only starts interactive sessions (run codex $subcommand directly)" >&2
+  exit 2
+fi
+
+if ! command -v "$harness" >/dev/null 2>&1; then
+  echo "ccc: '$harness' is not installed or not on PATH" >&2
+  exit 127
+fi
+
+case "$harness" in
+  claude)  subcommands="accept-program agents attach auth auto-mode doctor gateway import install logs mcp plugin plugins purge respawn rm setup-token stop kill ultrareview update upgrade" ;;
+  copilot) subcommands="app login help init config update version workflow sessions memories plugin mcp skill instruction lsp sandbox completion" ;;
+  codex)   subcommands="agents login logout mcp plugin app-server remote-control completion update doctor sandbox debug resume queue archive delete migrate-rollouts migrate-nfs-db unarchive fork exec-server features help" ;;
+  pi)      subcommands="auth config install list mcp remove uninstall update" ;;
+esac
+if (( codex_help )) ||
+   [[ -n "$subcommand" && "$subcommand" != *[[:space:]]* && " $subcommands " == *" $subcommand "* ]]; then
+  exec "$harness" "${args[@]}"
+fi
+
+if [[ $harness == copilot || $harness == codex ]] && ! ((new)) && ! command -v python3 >/dev/null 2>&1; then
+  echo "ccc: python3 not found, cannot look up the $harness session for this directory; starting a new one" >&2
+  new=1
+fi
+
+if ((worktree)); then
+  if [[ $harness != pi && $(git -C "${codex_cwd:-.}" rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+    new=1
+  else
+    worktree=0
+  fi
+fi
+
+export NODE_OPTIONS="--max-old-space-size=4096${NODE_OPTIONS:+ $NODE_OPTIONS}"
+
+# Copilot session in this directory with the most recent user message. Copilot's own
+# --continue falls back to sessions from other folders; its sidebar index is per-cwd and
+# only holds interactive sessions (not `copilot -p` runs). Ranked by the last user message:
+# file mtime moves on a bare resume and workspace.yaml updated_at goes stale.
+copilot_last() {
+  python3 - "$PWD" "$(pwd -P)" <<'EOF'
+import hashlib, json, os, stat, sys
+from datetime import datetime
+
+def open_regular(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("session input is not a regular file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+home = os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot")
+cands = set()
+for cwd in dict.fromkeys(sys.argv[1:]):
+    idx = os.path.join(home, "sidebar-sessions-state", hashlib.sha256(os.fsencode(cwd)).hexdigest() + ".json")
+    try:
+        with open_regular(idx) as f:
+            ids = json.load(f)["sessionIds"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        continue
+    if not isinstance(ids, list):
+        continue
+    for sid in ids:
+        if (not isinstance(sid, str) or not sid or sid in (".", "..")
+                or "/" in sid or any(ord(char) < 32 for char in sid)):
+            continue
+        ev = os.path.join(home, "session-state", sid, "events.jsonl")
+        cands.add((sid, ev))
+best = None  # (epoch of last user message, id)
+for sid, ev in cands:
+    last = None
+    try:
+        with open_regular(ev) as f:
+            for line in f:
+                try:
+                    event = json.loads(line)
+                    if not isinstance(event, dict) or event.get("type") != "user.message":
+                        continue
+                    ts = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError, RecursionError):
+                    continue
+                last = ts if last is None else max(last, ts)
+    except (OSError, UnicodeError):
+        continue
+    if last is not None and (best is None or (last, sid) > best):
+        best = (last, sid)
+if best:
+    print(best[1])
+EOF
+}
+
+# Codex TUI thread in this directory with the most recent user activity (recency_at; updated_at
+# also moves on a bare resume), not archived and with its rollout file still present.
+# TUI threads are stored with source 'vscode' (app-server) or 'cli'.
+codex_last() {
+  python3 - "$PWD" "$(pwd -P)" "$codex_cwd" <<'EOF'
+import os, sqlite3, sys
+from pathlib import Path
+codex_home = os.environ.get("CODEX_HOME")
+db = (Path(codex_home).expanduser() if codex_home else Path.home() / ".codex") / "state_5.sqlite"
+if not db.is_file():
+    sys.exit(f"ccc: codex session store {db} not found, starting a new session")
+logical, physical, requested = sys.argv[1:]
+if requested:
+    physical = os.path.realpath(os.path.join(physical, requested))
+    logical = os.path.abspath(os.path.join(logical, requested))
+try:
+    c = sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True)
+    columns = {row[1] for row in c.execute("pragma table_info(threads)")}
+    order = "coalesce(recency_at, updated_at)" if "recency_at" in columns else "updated_at"
+    rows = c.execute(
+        "select id, rollout_path from threads where cwd in (?, ?) and source in ('cli', 'vscode') "
+        "and originator in ('codex-tui', 'codex_cli_rs') and archived = 0 and first_user_message != '' "
+        f"order by {order} desc",
+        (logical, physical)).fetchall()
+except sqlite3.Error as e:
+    sys.exit(f"ccc: codex session lookup failed ({e}), starting a new session")
+for tid, path in rows:
+    if isinstance(tid, str) and tid and not tid.startswith("-") and isinstance(path, str) and os.path.isfile(path):
+        print(tid)
+        break
+EOF
+}
+
+case "$harness" in
+  claude)
+    export CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000
+    export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
+    export ENABLE_TOOL_SEARCH=auto:5
+    export MCP_TIMEOUT=3000
+    export CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1
+    pre=(--enable-auto-mode)
+    ((worktree)) && pre=(-w "${pre[@]}")   # -w takes an optional name: keep a flag after it
+    ((new)) || pre+=(-c)   # -c starts fresh when the directory has no session
+    exec claude "${pre[@]}" "${args[@]}"
+    ;;
+  copilot)
+    pre=()
+    if ((worktree)); then
+      # --worktree takes an optional name: keep it after other arguments, but before --.
+      for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == -- ]] && break; done
+      args=("${args[@]:0:i}" --worktree "${args[@]:i}")
+    fi
+    if ! ((new)); then
+      id=$(copilot_last)
+      [[ -n $id ]] && pre+=("--resume=$id")
+    fi
+    exec copilot "${pre[@]}" "${args[@]}"
+    ;;
+  codex)
+    pre=(--approve-for-me)
+    ((worktree)) && pre+=(--worktree)
+    if ! ((new)); then
+      id=$(codex_last)
+      [[ -n $id ]] && exec codex resume "${pre[@]}" "$id" "${args[@]}"
+    fi
+    exec codex "${pre[@]}" "${args[@]}"
+    ;;
+  pi)
+    ((new)) || args=(-c "${args[@]}")   # -c starts fresh when the directory has no session
+    exec pi "${args[@]}"
+    ;;
+esac

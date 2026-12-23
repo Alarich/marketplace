@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# report: apply the effective local palette to temporary copies of the templates.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+command -v python3 >/dev/null || skip "python3 not installed"
+
+plugin="$REPO/html-report"
+for skill in structured-report stylized-report structured-presentation; do
+  target="$SMOKE_TMP/$skill.html"
+  step "copy $skill template" cp "$plugin/skills/$skill/template.html" "$target"
+  step "apply local palette to $skill" python3 "$plugin/scripts/palette.py" apply "$target"
+done

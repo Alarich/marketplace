@@ -1,0 +1,109 @@
+#!/bin/sh
+# SessionStart hook shared by the ai-dev-tools plugins.
+# Usage: setup-check PLUGIN [CONFIG_ENV_NAME]
+# Silent when the plugin's config exists; otherwise injects a short setup note.
+# Resolves the config and data homes the same way as lib/aidt_paths.py.
+# Copied by devtools/build from the marketplace's root lib/ into each plugin's
+# hooks/; edit lib/setup-check there, not a plugin's copy.
+
+# Expand a leading ~ the way Python's expanduser does for the current user.
+expand() {
+  case "$1" in
+    \~|\~/*) case "${HOME:-}" in /*) ;; *) return 0 ;; esac ;;
+  esac
+  case "$1" in
+    \~) printf '%s' "$HOME" ;;
+    \~/*) printf '%s/%s' "$HOME" "${1#??}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# A home from the environment must be absolute; the XDG spec says to ignore
+# others, and the overrides follow it (a relative home moves with the cwd).
+absolute() {
+  value="$(expand "$1")"
+  case "$value" in /*) printf '%s' "$value" ;; esac
+}
+
+main() {
+  plugin="$1"
+  env_name="$2"
+  [ -n "$plugin" ] || return 0
+  case "$plugin" in *[!a-z0-9-]*) return 0 ;; esac
+
+  env_config=""
+  if [ -n "$env_name" ]; then
+    case "$env_name" in *[!A-Z0-9_]*) return 0 ;; esac
+    eval "env_config=\${$env_name:-}"
+    if [ -n "$env_config" ]; then
+      env_config="$(expand "$env_config")"
+      # Empty when a ~ path cannot be expanded without a usable HOME.
+      [ -n "$env_config" ] || return 0
+      [ -f "$env_config" ] && return 0
+    fi
+  fi
+
+  # Without HOME only absolute homes resolve; the defaults below stay empty. The
+  # tools look up the account's home for ~, which sh cannot, so do not guess.
+  if [ -z "${HOME+set}" ]; then
+    for value in "${AI_DEV_TOOLS_CONFIG_HOME:-}" "${AI_DEV_TOOLS_DATA_HOME:-}"; do
+      case "$value" in \~|\~/*) return 0 ;; esac
+    done
+  fi
+  user_config="${HOME:+$HOME/.config}"
+  user_data="${HOME:+$HOME/.local/share}"
+
+  config_home="$(absolute "${AI_DEV_TOOLS_CONFIG_HOME:-}")"
+  if [ -z "$config_home" ]; then
+    base="${XDG_CONFIG_HOME:-}"
+    case "$base" in /*) ;; *) base="" ;; esac
+    base="${base:-$user_config}"
+    config_home="${base:+$base/ai-dev-tools}"
+  fi
+  data_home="$(absolute "${AI_DEV_TOOLS_DATA_HOME:-}")"
+  if [ -z "$data_home" ]; then
+    base="${XDG_DATA_HOME:-}"
+    case "$base" in /*) ;; *) base="" ;; esac
+    base="${base:-$user_data}"
+    data_home="${base:+$base/ai-dev-tools}"
+  fi
+
+  case "$config_home" in /*) ;; *) return 0 ;; esac
+  case "$data_home" in /*) ;; *) return 0 ;; esac
+
+  # A config named by environment variable wins outright, as it does in the
+  # tool: when it is missing the tool is not set up, whatever the default holds.
+  if [ -n "$env_config" ]; then
+    config="$env_config"
+  else
+    config="$config_home/$plugin/config.json"
+    [ -f "$config" ] && return 0
+    # skill-guard still loads its older guards.json when config.json is absent.
+    [ "$plugin" = skill-guard ] && [ -f "$config_home/$plugin/guards.json" ] && return 0
+  fi
+  data="$data_home/$plugin"
+
+  case "$0" in
+    */*) hook_dir="${0%/*}" ;;
+    *) hook_dir="." ;;
+  esac
+  root="$(cd "$hook_dir/.." 2>/dev/null && pwd)" || return 0
+  tool="$root/bin/$plugin"
+  reference="$root/skills/$plugin/references/configuration.md"
+
+  # Stay silent for control characters: a note cannot show such a path usefully.
+  for value in "$config" "$data" "$root"; do
+    case "$value" in *[[:cntrl:]]*) return 0 ;; esac
+  done
+
+  # Close the shell quote, escape the apostrophe, and reopen it. The C locale
+  # keeps BSD sed from rejecting bytes that are not valid UTF-8.
+  tool="$(printf '%s' "$tool" | LC_ALL=C sed "s/'/'\\\\''/g")" || return 0
+  note="The ai-dev-tools plugin '$plugin' does nothing until it is configured (no config file $config). Ask the user once, at a natural point in this session, whether they want to set it up; if several ai-dev-tools plugins need setup, ask about them in one question. If yes, read $reference first, ask about the options in its 'Ask at setup' section, run: '$tool' init (it writes $config from the defaults and creates the data folder $data), edit $config with their answers, then run: '$tool' doctor and fix what it reports. If they decline or do not aim to use this plugin, suggest disabling it: /plugin disable $plugin@ai-dev-tools (Copilot CLI: copilot plugin disable $plugin@ai-dev-tools). Never set it up without their consent."
+  # The note has no control characters, so JSON needs only \ and " escaped.
+  note="$(printf '%s' "$note" | LC_ALL=C sed 's/[\\"]/\\&/g')" || return 0
+  printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" "$note"
+}
+
+main "$@" 2>/dev/null
+exit 0

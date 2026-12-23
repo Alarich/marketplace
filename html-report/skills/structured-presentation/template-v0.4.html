@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DECK TITLE</title>
+<style>
+/* palette.css start */
+/* Report palette: every colour the report, stylized report and deck templates use.
+   This is the plugin default. To change colours, run `palette.py init` and edit the copy it
+   creates; a copy may set only the tokens it changes, the rest fall back to these. */
+:root{
+  --ink:#1F2933;          /* headings, strong text, dark band background */
+  --text:#3E4A56;         /* body copy */
+  --muted:#5F6B77;        /* secondary text, captions */
+  --dim:#A9B1BA;          /* tertiary fills, "remaining" segments */
+  --line:#E1E5EA;         /* borders and rules */
+  --line-soft:#EEF1F4;    /* faint rules, pill background */
+  --soft:#F6F7F9;         /* canvas: tiles, table heads, sidebar */
+  --bg:#FFFFFF;           /* page and card surface */
+  --zebra:#FAFBFC;        /* even table rows */
+  --on-fill:#FFFFFF;      /* text on saturated fills (accent, s2, ok, warn, crit) */
+  --accent:#3D5A80;       /* links, section titles, primary series */
+  --accent-hover:#2E4562; /* link hover */
+  --accent-soft:#EBEFF5;  /* tinted backgrounds, inline code */
+  --accent-bd:#CDD7E4;    /* borders on accent-soft */
+  --s1:#9DB4CF;           /* light series colour; takes dark text */
+  --s2:#4A7C8C;           /* mid series colour, teal-slate to stand apart from accent; takes on-fill text */
+  --ok:#2C7A4B;   --ok-bg:#EAF5EE;   --ok-bd:#C2DFCC;    /* good, done, decision */
+  --warn:#8A5D0B; --warn-bg:#FBF4E4; --warn-bd:#EBD6A6;  /* at risk, open question */
+  --crit:#B0343B; --crit-bg:#FBECED; --crit-bd:#F0C6C9;  /* blocked, risk, gotcha */
+  --sand:#6E5631; --sand-bg:#F7F1E6; --sand-bd:#E2D3B5;  /* neutral-warm category */
+  --code-bg:#23292F;      /* code block background */
+  --code-ink:#E5E8EC;     /* code block text */
+  --shadow-ink:#1F2933;   /* tint of card shadows */
+  --band-text:#D3D9E0;    /* lede on the dark header band (stylized report) */
+  --band-muted:#A9B2BC;   /* meta line on the dark header band (stylized report) */
+  --stage:#E3E6EA;        /* letterbox around a slide (deck) */
+  --deck-text:#333D47;    /* body copy on slides, darker for distance reading */
+  --deck-muted:#55606B;   /* secondary text on slides */
+  --deck-line:#D9DEE4;    /* borders on slides */
+  --notes-bg:#23292F;     /* speaker notes panel (deck) */
+  --notes-ink:#E5E8EC;    /* speaker notes text (deck) */
+}
+/* palette.css end */
+  /* Deck layout, and the slide mapping of the palette above: darker text and lines for distance
+     reading. Set colours in the palette (or a user palette), not here. Light only: there is no dark mode. */
+  :root{
+    color-scheme:light;
+    --text:var(--deck-text); --muted:var(--deck-muted); --line:var(--deck-line);
+    --shadow:0 1px 2px color-mix(in srgb,var(--shadow-ink) 6%,transparent);
+    /* one slide unit = 1% of the slide height; every size below is a multiple of it */
+    --u:min(1vh,.5625vw);
+    --sw:min(100vw,177.778vh); --sh:min(100vh,56.25vw);
+  }
+
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden}
+  body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;color:var(--text);background:var(--stage);line-height:1.35;
+    -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  a{color:var(--accent);text-decoration:underline;text-underline-offset:.15em}
+  b,strong{color:var(--ink)}
+
+  /* stage + slides: one 16:9 slide visible at a time, letterboxed to fit */
+  .deck{position:fixed;inset:0;display:grid;place-items:center;background:var(--stage);overflow:hidden}
+  .slide{display:none;grid-area:1/1;position:relative;width:var(--sw);height:var(--sh);overflow:hidden;
+    flex-direction:column;background:var(--bg);color:var(--text);
+    padding:calc(var(--u)*5.5) calc(var(--u)*6) calc(var(--u)*5.5);font-size:calc(var(--u)*2.6);line-height:1.45}
+  /* progress: a slight line along the top edge, filled to the current slide (set by the script) */
+  .slide::before{content:"";position:absolute;left:0;top:0;height:calc(var(--u)*.35);width:var(--p,0);background:var(--accent);opacity:.5}
+  .deck.overview .slide::before{display:none}
+  .slide.active{display:flex}
+  .slide>header{margin-bottom:calc(var(--u)*2.6)}
+  .slide h1,.slide h2,.slide h3{color:var(--ink);margin:0;line-height:1.12;overflow-wrap:break-word}
+  .slide h2{font-size:calc(var(--u)*3.9);font-weight:650;color:var(--accent);padding-bottom:calc(var(--u)*1);border-bottom:calc(var(--u)*.3) solid var(--accent-soft)}
+  .slide h3{font-size:calc(var(--u)*2.9);font-weight:700;margin-bottom:calc(var(--u)*1.1)}
+  .slide p{margin:0 0 calc(var(--u)*1.4)}
+  .slide .body{flex:1;min-height:0;display:flex;flex-direction:column}
+  .slide .body>*{flex-shrink:0}  /* never squeeze content: an overfull slide must overflow so the fit check catches it */
+  /* p.meta: the one status or notice line, above a table or chart */
+  .slide .meta{font-size:calc(var(--u)*2);color:var(--muted);line-height:1.4}
+  .slide .body>p.meta{margin:0 0 calc(var(--u)*1.2)}
+  /* p.fn: method and caveats, small text at the slide bottom */
+  .slide .fn{font-size:calc(var(--u)*1.8);color:var(--muted);line-height:1.35;margin:calc(var(--u)*.8) 0 0}
+  .slide .body>.fn:last-child{margin-top:auto;padding-top:calc(var(--u)*1.2)}
+
+  /* bullets; split the slide when the overflow check says so */
+  .slide ul{list-style:none;margin:0;padding:0}
+  .slide ul>li{position:relative;padding-left:calc(var(--u)*3);margin:0 0 calc(var(--u)*1.2);font-size:calc(var(--u)*2.6);line-height:1.4}
+  .slide ul>li::before{content:"";position:absolute;left:calc(var(--u)*.6);top:calc(var(--u)*1.35);width:calc(var(--u)*.9);height:calc(var(--u)*.9);border-radius:50%;background:var(--accent)}
+  .slide ul>li .meta{display:block;margin-top:calc(var(--u)*.4)}
+
+  /* layout: title = h1 + p.byline */
+  .slide.title{justify-content:center}
+  .slide.title h1{font-size:calc(var(--u)*6.4);font-weight:700;max-width:92%;margin-bottom:calc(var(--u)*3.4)}
+  .slide.title .byline{font-size:calc(var(--u)*2.4);color:var(--ink);display:inline-block;align-self:flex-start;background:var(--soft);border:1px solid var(--line);border-radius:calc(var(--u)*.6);padding:calc(var(--u)*.8) calc(var(--u)*1.6)}
+  .slide.title .byline span{color:var(--muted)}
+
+  /* layout: statement, one big number or sentence + caption */
+  .slide.statement{justify-content:center;align-items:center;text-align:center}
+  .slide.statement .big{font-size:calc(var(--u)*18);font-weight:800;line-height:1;color:var(--accent);letter-spacing:-.02em;margin:0 0 calc(var(--u)*3)}
+  .slide.statement .say{font-size:calc(var(--u)*6.4);font-weight:700;line-height:1.2;color:var(--ink);max-width:88%;margin:0 0 calc(var(--u)*3.5)}
+  .slide.statement .caption{font-size:calc(var(--u)*3.6);color:var(--muted);max-width:72%;margin:0}
+
+  /* layout: kpis, 2 to 4 big-number tiles */
+  .tiles{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:calc(var(--u)*2);margin:0 0 calc(var(--u)*2.4)}
+  .tile{background:var(--soft);border:1px solid var(--line);border-top:calc(var(--u)*.5) solid var(--accent);border-radius:calc(var(--u)*1);
+    padding:calc(var(--u)*2) calc(var(--u)*2.2);box-shadow:var(--shadow);min-width:0}
+  .tile .v{font-size:calc(var(--u)*5.4);font-weight:750;line-height:1.05;color:var(--ink);white-space:nowrap;margin-bottom:calc(var(--u)*1)}
+  .tile .l{font-size:calc(var(--u)*2.4);font-weight:650;color:var(--ink);margin-bottom:calc(var(--u)*.4)}
+  .tile .s{font-size:calc(var(--u)*2.05);color:var(--muted);line-height:1.35}
+  .tiles .tile{margin:0}
+  .tile.ok{border-top-color:var(--ok)}     .tile.ok .v{color:var(--ok)}
+  .tile.warn{border-top-color:var(--warn)} .tile.warn .v{color:var(--warn)}
+  .tile.crit{border-top-color:var(--crit)} .tile.crit .v{color:var(--crit)}
+
+  /* split: main content + side column of context boxes */
+  .split{display:grid;grid-template-columns:3fr 2fr;gap:calc(var(--u)*3);align-items:start;min-height:0}
+  .split.even{grid-template-columns:1fr 1fr}
+  .split>*{min-width:0}
+  .side .box:first-child{margin-top:0}
+
+  /* fact cells (intro layout) */
+  dl.facts{display:grid;grid-template-columns:repeat(var(--fc,4),1fr);gap:0;margin:0 0 calc(var(--u)*2.4);border:1px solid var(--line);border-radius:calc(var(--u)*1);overflow:hidden}
+  dl.facts>div{overflow-wrap:anywhere;padding:calc(var(--u)*1.6) calc(var(--u)*2);border-right:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--bg);min-width:0}
+  dl.facts dt{font-size:calc(var(--u)*1.9);color:var(--muted);margin-bottom:calc(var(--u)*.4)}
+  dl.facts dd{margin:0;font-size:calc(var(--u)*3.2);font-weight:700;color:var(--ink);line-height:1.2}
+  dl.facts dd small{display:block;font-size:calc(var(--u)*1.9);font-weight:400;color:var(--muted);margin-top:calc(var(--u)*.3)}
+  /* compact point list (about 5 points), e.g. beside a chart */
+  ul.points>li{font-size:calc(var(--u)*2.35);line-height:1.38;margin-bottom:calc(var(--u)*1)}
+  ul.points>li::before{top:calc(var(--u)*1.25)}
+
+  /* layout: two-col */
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:calc(var(--u)*2.6);align-items:start}
+  .col{background:var(--soft);border:1px solid var(--line);border-top:calc(var(--u)*.5) solid var(--muted);border-radius:calc(var(--u)*1);padding:calc(var(--u)*2.2) calc(var(--u)*2.4);min-width:0}
+  .col.for{border-top-color:var(--ok)}       .col.for h3{color:var(--ok)}
+  .col.against{border-top-color:var(--crit)} .col.against h3{color:var(--crit)}
+  .col ul>li{font-size:calc(var(--u)*2.4)}
+  .cols.plain{gap:calc(var(--u)*2.6);align-content:start}
+  .cols.plain .box{margin:0}
+
+  /* layout: table, one compact table wrapped in .scroll; tr.hl highlights our row */
+  .scroll{overflow-x:auto;max-width:100%}
+  .slide table{border-collapse:collapse;width:100%;font-size:calc(var(--u)*2.3);line-height:1.35}
+  .slide th,.slide td{border:1px solid var(--line);padding:calc(var(--u)*.85) calc(var(--u)*1.3);text-align:left;vertical-align:top}
+  .slide tr.hl td{background:var(--accent-soft)!important;color:var(--ink);font-weight:650}
+  .slide th{background:var(--soft);color:var(--ink);font-weight:700}
+  .slide tbody tr:nth-child(even) td{background:var(--zebra)}
+  .slide td.num,.slide th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .slide td.num{white-space:nowrap}
+  .slide td.num .meta{white-space:normal}
+
+  /* layout: rows, comparison rows: name | bar scaled to a cap | short text */
+  div.rows{display:grid;grid-template-columns:2fr 3fr 5fr;gap:calc(var(--u)*.7) calc(var(--u)*2);align-items:center;margin:0 0 calc(var(--u)*1.4)}
+  div.rows>.row{display:contents}
+  div.rows .h{font-size:calc(var(--u)*1.85);color:var(--muted);font-weight:700;padding-bottom:calc(var(--u)*.4);border-bottom:1px solid var(--line);align-self:end}
+  div.rows .n{font-size:calc(var(--u)*2.25);color:var(--ink);font-weight:650;line-height:1.3;min-width:0}
+  div.rows .d{font-size:calc(var(--u)*2.05);color:var(--text);line-height:1.35;min-width:0}
+  div.rows .bar{position:relative;height:calc(var(--u)*3.4);background:var(--line-soft);border-radius:calc(var(--u)*.5);overflow:hidden}
+  div.rows .bar>i{position:absolute;left:0;top:0;bottom:0;background:var(--muted)}
+  div.rows .bar>i.hi{opacity:.4}                                  /* range: the low..high part of a value */
+  div.rows .bar>i.ghost,div.rows .ours .bar>i.ghost{background:var(--line)}  /* reference bar behind the value bar; put it first */
+  div.rows .bar>b{position:absolute;top:0;line-height:calc(var(--u)*3.4);font-size:calc(var(--u)*2);color:var(--ink);white-space:nowrap}
+  div.rows .bar>b.in{color:var(--on-fill);right:calc(var(--u)*1.2)}
+  div.rows .bar.cap::after{content:"";position:absolute;right:0;top:0;bottom:0;width:calc(var(--u)*1.6);background:repeating-linear-gradient(115deg,var(--bg) 0 calc(var(--u)*.35),transparent calc(var(--u)*.35) calc(var(--u)*.9))}  /* over the cap: fill 100 % and hatch the end */
+  div.rows .bar.cap>b.in{right:calc(var(--u)*2.6)}
+  div.rows .ours .n{color:var(--accent)}
+  div.rows .ours .bar>i{background:var(--accent)}
+
+  /* layout: chart, inline SVG charts; sizes in the viewBox, colours from the classes below */
+  figure.chart{margin:0 0 calc(var(--u)*1.2)}
+  figure.chart svg{display:block;width:100%;height:auto}
+  figure.chart figcaption{font-size:calc(var(--u)*1.8);color:var(--muted);line-height:1.35;margin-top:calc(var(--u)*.6)}
+  .chart .axis{stroke:var(--muted);stroke-width:2;fill:none}
+  .chart .grid{stroke:var(--line-soft);stroke-width:1.5;fill:none}
+  .chart .tick{fill:var(--muted)}
+  .chart .label{fill:var(--ink);font-weight:600}
+  .chart .s1{stroke:var(--accent);stroke-width:5;fill:none}
+  .chart .s2{stroke:var(--muted);stroke-width:5;fill:none}
+  .chart .s-ok{stroke:var(--ok);stroke-width:5;fill:none}
+  .chart .s-warn{stroke:var(--warn);stroke-width:5;fill:none}
+  .chart .s-crit{stroke:var(--crit);stroke-width:5;fill:none}
+  .chart .band{fill:var(--accent);fill-opacity:.15;stroke:none}  /* uncertainty band: polygon from the low series to the high series */
+  .chart .bar1{fill:var(--accent)}
+  .chart .bar2{fill:var(--muted)}
+  .panels{display:grid;grid-template-columns:1fr 1fr;gap:calc(var(--u)*3);align-items:start}
+  .panels>*{min-width:0}
+  .panels h3{font-size:calc(var(--u)*2.5);margin-bottom:calc(var(--u)*.6)}
+
+  /* overview cards, 2x2 */
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:calc(var(--u)*2.2)}
+  .card{background:var(--soft);border:1px solid var(--line);border-top:calc(var(--u)*.5) solid var(--accent);border-radius:calc(var(--u)*1);padding:calc(var(--u)*1.8) calc(var(--u)*2.2);min-width:0}
+  .card h3{margin-bottom:calc(var(--u)*.2)}
+  .card .three{font-size:calc(var(--u)*2.2);color:var(--accent);font-weight:650;margin:0 0 calc(var(--u)*.9)}
+  .card p{font-size:calc(var(--u)*2.15);line-height:1.4;margin:0}
+
+  /* foot strip at the bottom of the slide */
+  .strip{margin-top:auto;padding-top:calc(var(--u)*1.2);border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:calc(var(--u)*3);font-size:calc(var(--u)*2.05);color:var(--muted);line-height:1.35}
+  .strip b{flex:none;font-size:calc(var(--u)*2.8);color:var(--ink)}
+
+  /* layout: divider, a section break with a big title and up to 4 KPI tiles */
+  .slide.divider{justify-content:center}
+  .slide.divider h1{font-size:calc(var(--u)*6.4);font-weight:700;color:var(--accent);margin-bottom:calc(var(--u)*4)}
+  .slide.divider .tiles{margin:0}
+
+  /* inline tags + pills */
+  .tag{display:inline-block;vertical-align:middle;font-size:calc(var(--u)*1.85);font-weight:700;line-height:1.3;border-radius:99px;padding:calc(var(--u)*.2) calc(var(--u)*1.1);margin-left:calc(var(--u)*.6);border:1px solid transparent}
+  .tag.ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-bd)}
+  .tag.warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-bd)}
+  .tag.crit{background:var(--crit-bg);color:var(--crit);border-color:var(--crit-bd)}
+  .tag.new{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-bd)}
+  .pill{display:inline-block;vertical-align:middle;font-size:calc(var(--u)*1.85);font-weight:700;line-height:1.3;background:var(--line-soft);color:var(--muted);border-radius:calc(var(--u)*.5);padding:calc(var(--u)*.25) calc(var(--u)*1.1)}
+
+  /* callout boxes: decisions and risks, not explanations of the slide */
+  .box{border:1px solid var(--line);border-left:calc(var(--u)*.5) solid var(--muted);border-radius:calc(var(--u)*1);
+    padding:calc(var(--u)*1.5) calc(var(--u)*2);margin:calc(var(--u)*1.6) 0;background:var(--bg);box-shadow:var(--shadow);font-size:calc(var(--u)*2.25);line-height:1.4;color:var(--text)}
+  .box.gotcha{border-left-color:var(--crit);background:var(--crit-bg)}
+  .box.decision{border-left-color:var(--ok);background:var(--ok-bg)}
+  .box.open{border-left-color:var(--warn);background:var(--warn-bg)}
+  .box.client{border-left-color:var(--accent);background:var(--accent-soft)}
+  .box b.t{display:block;margin-bottom:calc(var(--u)*.4);color:var(--ink);font-size:calc(var(--u)*2.3)}
+
+  /* progress meter */
+  .progress{display:flex;height:calc(var(--u)*5.4);border-radius:calc(var(--u)*1);overflow:hidden;border:1px solid var(--line);margin:calc(var(--u)*2.5) 0;font-size:calc(var(--u)*2.6);font-weight:700}
+  .progress span{display:flex;align-items:center;justify-content:center;color:var(--on-fill);white-space:nowrap;overflow:hidden;padding:0 calc(var(--u)*1.2)}
+
+  /* code (rare on slides) */
+  .slide code{background:var(--accent-soft);color:var(--ink);padding:0 calc(var(--u)*.6);border-radius:calc(var(--u)*.4);font-family:"SF Mono",Consolas,monospace;font-size:.9em}
+  .slide pre{background:var(--code-bg);color:var(--code-ink);padding:calc(var(--u)*2) calc(var(--u)*2.4);border-radius:calc(var(--u)*1);overflow-x:auto;font-size:calc(var(--u)*2.6);line-height:1.4}
+  .slide pre code{background:none;color:inherit;padding:0}
+
+  /* layout: closing = h2, contact line, optional link line, stamp */
+  .slide.closing{align-items:center;text-align:center}
+  .slide.closing>*{flex-shrink:0}
+  .slide.closing>:first-child{margin-top:auto}
+  .slide.closing h2{font-size:calc(var(--u)*7);font-weight:700;margin-bottom:calc(var(--u)*3);border-bottom:none}
+  .slide.closing p{font-size:calc(var(--u)*3.6);color:var(--muted);max-width:75%}
+  .slide.closing p.link{font-size:calc(var(--u)*2.8)}
+  /* version + datetime stamp: only on the closing slide */
+  .docfoot{align-self:stretch;margin-top:auto;font-size:calc(var(--u)*1.8);color:var(--muted);text-align:center;padding-top:calc(var(--u)*1.2);border-top:1px solid var(--line)}
+
+  /* speaker notes, hidden until N; never on the projected slide unless toggled */
+  aside.notes{display:none}
+  .show-notes .slide.active aside.notes{display:block;position:absolute;left:0;right:0;bottom:0;max-height:42%;overflow:auto;z-index:2;
+    background:var(--notes-bg);color:var(--notes-ink);padding:calc(var(--u)*2.4) calc(var(--u)*9);font-size:calc(var(--u)*2.6);line-height:1.4;text-align:left}
+  .show-notes .slide.active aside.notes::before{content:attr(data-label);display:block;font-size:calc(var(--u)*2);font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-bottom:calc(var(--u)*.8)}
+  aside.notes p{margin:0 0 calc(var(--u)*1)}
+
+  /* slide counter */
+  .hud{position:fixed;right:calc(var(--u)*2.4);bottom:calc(var(--u)*1.6);z-index:3;font-size:calc(var(--u)*2.2);font-weight:600;color:var(--muted);
+    font-variant-numeric:tabular-nums;pointer-events:none;user-select:none}
+  .deck.overview~.hud{display:none}
+
+  /* overview grid (O / Esc); slides re-scale because every size is in --u */
+  .deck.overview{display:grid;place-items:start;align-content:start;justify-content:center;overflow-x:hidden;overflow-y:auto;
+    --cols:3;--tw:calc((90vw - (var(--cols) - 1) * 2vw) / var(--cols));
+    grid-template-columns:repeat(var(--cols),var(--tw));gap:2vw;padding:4vw 4vw 8vw}
+  .deck.overview .slide{display:flex;grid-area:auto;width:var(--tw);height:calc(var(--tw) * .5625);--u:calc(var(--tw) * .005625);
+    cursor:pointer;outline:1px solid var(--line);border-radius:4px}
+  .deck.overview .slide.active{outline:4px solid var(--accent);outline-offset:3px}
+  .deck.overview .slide::after{content:attr(data-n);position:absolute;right:calc(var(--u)*2);top:calc(var(--u)*2);font-size:calc(var(--u)*5);font-weight:800;color:var(--accent)}
+  .deck.overview .slide.too-full{outline:4px dashed var(--crit)}
+  .deck.overview aside.notes{display:none!important}
+
+  /* phone width: stack the slide content and scroll it vertically; no horizontal page scroll */
+  @media (max-width:760px){
+    :root{--u:clamp(6px,1.9vw,9px)}
+    .deck{display:block;overflow-x:hidden;overflow-y:auto}
+    :where(.deck:not(.overview)) .slide{width:100%;height:auto;min-height:100%;padding:calc(var(--u)*8) calc(var(--u)*5) calc(var(--u)*10)}
+    :where(.deck:not(.overview)) :is(.split,.split.even){grid-template-columns:1fr}
+    :where(.deck:not(.overview)) dl.facts{grid-template-columns:1fr 1fr}
+    :where(.deck:not(.overview)) .tile .v{white-space:normal}
+    :where(.deck:not(.overview)) :is(.slide.title h1,.slide.statement .say,.slide.statement .caption,.slide.closing p){max-width:none}
+    :where(.deck:not(.overview)) .slide.statement .big{font-size:calc(var(--u)*14)}
+    :where(.deck:not(.overview)) .tiles{grid-auto-flow:row;grid-template-columns:1fr;margin:0}
+    :where(.deck:not(.overview)) .tile .v{font-size:calc(var(--u)*6)}
+    :where(.deck:not(.overview)) .slide table{font-size:calc(var(--u)*2.6)}
+    :where(.deck:not(.overview)) .slide :is(th,td){padding:calc(var(--u)*1) calc(var(--u)*1.4)}
+    :where(.deck:not(.overview)) .cols{grid-template-columns:1fr}
+    :where(.deck:not(.overview)) :is(.panels,.cards){grid-template-columns:1fr}
+    :where(.deck:not(.overview)) div.rows{grid-template-columns:1fr}
+    :where(.deck:not(.overview)) div.rows>.row{display:block;margin-bottom:calc(var(--u)*2)}
+    :where(.deck:not(.overview)) div.rows .h{display:none}
+    :where(.deck:not(.overview)) .strip{flex-direction:column;align-items:flex-start}
+    :where(.deck:not(.overview)) .docfoot{margin-top:calc(var(--u)*6)}
+    .show-notes :where(.deck:not(.overview)) .slide.active aside.notes{position:static;max-height:none;margin:calc(var(--u)*4) calc(var(--u)*-5) 0;padding:calc(var(--u)*2.4) calc(var(--u)*5)}
+    .deck.overview{--cols:2}
+    .deck.overview .slide{height:calc(var(--tw) * .5625);min-height:0;padding:calc(var(--u)*5.5) calc(var(--u)*6)}
+  }
+
+  /* print / PDF: one 16:9 landscape page per slide */
+  @media print{
+    @page{size:13.333in 7.5in;margin:0}
+    html,body{height:auto;overflow:visible;background:var(--bg)}
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .deck,.deck.overview{position:static;display:block;overflow:visible;padding:0;background:var(--bg)}
+    .deck .slide,.deck.overview .slide{--u:.075in;display:flex;width:13.333in;height:7.5in;min-height:0;outline:none;border-radius:0;
+      padding:calc(var(--u)*5.5) calc(var(--u)*6) calc(var(--u)*5.5);break-after:page;page-break-after:always}
+    .deck .slide:last-of-type{break-after:auto;page-break-after:auto}
+    .slide .scroll{overflow:visible}
+    .slide table{table-layout:fixed;overflow-wrap:anywhere}
+    .slide td.num{white-space:normal}
+    .deck.overview .slide::after{content:none}
+    .hud,aside.notes,.show-notes .slide.active aside.notes{display:none!important}
+  }
+</style>
+</head>
+<body>
+<!--
+  AUTHORING GUIDE (structured-presentation v0.4)
+  - Generate the deck from a script or source file you control; never hand-edit the output HTML.
+  - One <section class="slide LAYOUT" data-template-example> per slide, in order. Layouts: title, statement, kpis, intro, chart, rows, table, bullets, two-col, divider, closing.
+    Helpers: .split (content + side boxes), dl.facts, ul.points, figure.chart (inline SVG), .panels (two charts), .cards (2x2 overview), .strip (foot strip).
+  - Title slide: h1 + p.byline. Every other slide except divider, statement and closing: <header><h2>Two or three words</h2></header>.
+  - Status goes in one p.meta line above the table or chart; method and caveats go in p.fn at the slide bottom.
+  - Split a slide when the overflow check flags it (press O: dashed red outline). Never shrink fonts.
+  - Every size is in slide units (--u = 1% of slide height). Don't add px/em font sizes.
+  - Light only: there is no dark mode. Colours come from the palette block; run palette.py apply after generating.
+  - Give a slide an id to link it (href="#id"); refer to other slides by title, never by position.
+  - Speaker notes are optional: <aside class="notes"> as the last child of a slide; N toggles them. Translate the label with data-notes-label on main.deck.
+  - Only the closing slide carries the footer.docfoot stamp (template version + real generation datetime).
+  - Everything below is PLACEHOLDER content: replace every [bracketed] value and every NN / N.N number.
+-->
+<main class="deck" aria-label="Slide deck" data-notes-label="Speaker notes">
+
+<section class="slide title" data-template-example>
+  <h1>[Deck title, one or two lines]</h1>
+  <p class="byline"><b>[Presenter name]</b> <span>· [Role or team] · YYYY-MM-DD</span></p>
+  <aside class="notes"><p>[Placeholder note: who is in the room and what you want from them by the end.]</p></aside>
+</section>
+
+<section class="slide statement" data-template-example>
+  <p class="big">NN %</p>
+  <p class="caption">[Caption: what the number measures, over which period]</p>
+</section>
+
+<section class="slide statement" data-template-example>
+  <p class="say">[One sentence the room should remember.]</p>
+  <p class="caption">[Optional caption: the evidence in a few words]</p>
+</section>
+
+<section class="slide kpis" data-template-example id="kpis">
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="tiles">
+      <div class="tile"><div class="v">NN</div><div class="l">[Metric label]</div><div class="s">[Unit · period]</div></div>
+      <div class="tile ok"><div class="v">+N %</div><div class="l">[Metric label]</div><div class="s">[vs previous period]</div></div>
+      <div class="tile warn"><div class="v">N.N</div><div class="l">[Metric label]</div><div class="s">[Target: N.N]</div></div>
+      <div class="tile crit"><div class="v">N</div><div class="l">[Metric label]</div><div class="s">[Sub-label]</div></div>
+    </div>
+    <div class="progress"><span style="width:60%;background:var(--ok)">NN % done</span><span style="width:40%;background:var(--dim);color:var(--ink)">remaining</span></div>
+    <p class="fn">[Method and caveats in one or two lines]</p>
+  </div>
+</section>
+
+<section class="slide intro" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="split">
+      <div>
+        <ul class="points">
+          <li>[Point]</li>
+          <li>[Point]</li>
+          <li>[Point]</li>
+          <li>[Point]</li>
+        </ul>
+      </div>
+      <figure class="chart">
+        <svg viewBox="0 0 440 220" role="img" aria-label="[Chart description]">
+          <line class="axis" x1="60" y1="170" x2="430" y2="170"/>
+          <line class="axis" x1="60" y1="20" x2="60" y2="170"/>
+          <rect class="bar1" x="85" y="50" width="90" height="120"/>
+          <rect class="bar2" x="200" y="95" width="90" height="75"/>
+          <rect class="bar2" x="315" y="125" width="90" height="45"/>
+          <text class="tick" x="130" y="190" text-anchor="middle" font-size="14">[A]</text>
+          <text class="tick" x="245" y="190" text-anchor="middle" font-size="14">[B]</text>
+          <text class="tick" x="360" y="190" text-anchor="middle" font-size="14">[C]</text>
+          <text class="tick" x="52" y="175" text-anchor="end" font-size="14">0</text>
+          <text class="tick" x="52" y="55" text-anchor="end" font-size="14">NN</text>
+          <text class="label" x="245" y="214" text-anchor="middle" font-size="15">[X axis: category]</text>
+          <text class="label" x="18" y="95" text-anchor="middle" font-size="15" transform="rotate(-90 18 95)">[Y axis: unit]</text>
+        </svg>
+      </figure>
+    </div>
+    <dl class="facts">
+      <div><dt>[Fact label]</dt><dd>NN<small>[Context line]</small></dd></div>
+      <div><dt>[Fact label]</dt><dd>NN %<small>[Context line]</small></dd></div>
+      <div><dt>[Fact label]</dt><dd>NN<small>[Context line]</small></dd></div>
+      <div><dt>[Fact label]</dt><dd>NN<small>[Context line]</small></dd></div>
+    </dl>
+    <p class="fn">[Footnote: method and caveats]</p>
+  </div>
+</section>
+
+<section class="slide chart" data-template-example id="trend">
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <p class="meta">[Status: one line, e.g. data as of YYYY-MM-DD]</p>
+    <div class="panels">
+      <div>
+        <h3>[Panel A]</h3>
+        <figure class="chart">
+          <svg viewBox="0 0 800 340" role="img" aria-label="[Panel A description: series with an uncertainty band]">
+            <line class="grid" x1="80" y1="40" x2="780" y2="40"/>
+            <line class="grid" x1="80" y1="150" x2="780" y2="150"/>
+            <polygon class="band" points="80,250 200,225 320,215 440,170 560,135 680,95 780,60 780,140 680,165 560,190 440,215 320,250 200,262 80,270"/>
+            <polyline class="s1" points="80,260 200,244 320,232 440,192 560,162 680,130 780,100"/>
+            <line class="axis" x1="80" y1="280" x2="780" y2="280"/>
+            <line class="axis" x1="80" y1="30" x2="80" y2="280"/>
+            <text class="tick" x="80" y="304" text-anchor="middle" font-size="20">[t0]</text>
+            <text class="tick" x="780" y="304" text-anchor="end" font-size="20">[tN]</text>
+            <text class="tick" x="70" y="286" text-anchor="end" font-size="20">0</text>
+            <text class="tick" x="70" y="46" text-anchor="end" font-size="20">NN</text>
+            <text class="label" x="430" y="332" text-anchor="middle" font-size="22">[X axis: time]</text>
+            <text class="label" x="24" y="155" text-anchor="middle" font-size="22" transform="rotate(-90 24 155)">[Y axis: unit]</text>
+          </svg>
+        </figure>
+      </div>
+      <div>
+        <h3>[Panel B]</h3>
+        <figure class="chart">
+          <svg viewBox="0 0 800 340" role="img" aria-label="[Panel B description]">
+            <line class="grid" x1="80" y1="40" x2="780" y2="40"/>
+            <line class="grid" x1="80" y1="150" x2="780" y2="150"/>
+            <polyline class="s2" points="80,80 200,110 320,100 440,150 560,170 680,200 780,215"/>
+            <line class="axis" x1="80" y1="280" x2="780" y2="280"/>
+            <line class="axis" x1="80" y1="30" x2="80" y2="280"/>
+            <text class="tick" x="80" y="304" text-anchor="middle" font-size="20">[t0]</text>
+            <text class="tick" x="780" y="304" text-anchor="end" font-size="20">[tN]</text>
+            <text class="tick" x="70" y="286" text-anchor="end" font-size="20">0</text>
+            <text class="tick" x="70" y="46" text-anchor="end" font-size="20">NN</text>
+            <text class="label" x="430" y="332" text-anchor="middle" font-size="22">[X axis: time]</text>
+            <text class="label" x="24" y="155" text-anchor="middle" font-size="22" transform="rotate(-90 24 155)">[Y axis: unit]</text>
+          </svg>
+        </figure>
+      </div>
+    </div>
+    <p class="fn">[Footnote: the shaded band spans the low and the high series; method and caveats]</p>
+  </div>
+</section>
+
+<section class="slide rows" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="rows">
+      <div class="h">[Name]</div><div class="h">[Value, cap NN]</div><div class="h">[Short note]</div>
+      <div class="row ours"><div class="n">[Ours]</div><div class="bar"><i class="ghost" style="width:30%"></i><i style="width:12%"></i><b style="left:32%">NN</b></div><div class="d">[Short note]</div></div>
+      <div class="row"><div class="n">[Item A]</div><div class="bar"><i style="width:40%"></i><i class="hi" style="left:40%;width:15%"></i><b style="left:57%">NN–NN</b></div><div class="d">[Short note]</div></div>
+      <div class="row"><div class="n">[Item B]</div><div class="bar cap"><i style="width:100%"></i><b class="in">NN · over cap</b></div><div class="d">[Short note]</div></div>
+    </div>
+    <p class="fn">[Footnote: bars scale to a cap of NN; longer bars are capped and hatched; the pale bar behind is the reference]</p>
+  </div>
+</section>
+
+<section class="slide table" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="split">
+      <div>
+        <p class="meta">[Status: one line]</p>
+        <div class="scroll"><table>
+          <thead><tr><th>[Item]</th><th class="num">[Value]</th><th>[Key difference]</th></tr></thead>
+          <tbody>
+            <tr class="hl"><td>[Ours]</td><td class="num">NN</td><td>[Short note]</td></tr>
+            <tr><td>[Item A]</td><td class="num">NN</td><td>[Short note]</td></tr>
+            <tr><td>[Item B]</td><td class="num">NN</td><td>[Short note]</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="side">
+        <div class="box decision"><b class="t">Decision</b>[A settled choice, one line]</div>
+        <div class="box gotcha"><b class="t">Risk</b>[A non-obvious trap, one line]</div>
+      </div>
+    </div>
+    <p class="fn">[Source and as-of date]</p>
+  </div>
+</section>
+
+<section class="slide table" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <p class="meta">[Status: one line]</p>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>[Item]</th><th>[Owner]</th><th class="num">[Value]</th><th>[Status]</th></tr></thead>
+      <tbody>
+        <tr><td>[Item A]</td><td>[Name]</td><td class="num">NN</td><td>[On track] <span class="tag ok">ok</span></td></tr>
+        <tr><td>[Item B]</td><td>[Name]</td><td class="num">NN</td><td>[At risk] <span class="tag warn">warn</span></td></tr>
+        <tr><td>[Item C]</td><td>[Name]</td><td class="num">NN</td><td>[Blocked] <span class="tag crit">crit</span></td></tr>
+        <tr><td>[Item D]</td><td>[Name]</td><td class="num">NN</td><td>[New] <span class="tag new">new</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="fn">[Source and as-of date]</p>
+  </div>
+</section>
+
+<section class="slide bullets" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="cards">
+      <div class="card"><h3>[Name]</h3><p class="three">[Three words]</p><p>[Three short sentences.]</p></div>
+      <div class="card"><h3>[Name]</h3><p class="three">[Three words]</p><p>[Three short sentences.]</p></div>
+      <div class="card"><h3>[Name]</h3><p class="three">[Three words]</p><p>[Three short sentences.]</p></div>
+      <div class="card"><h3>[Name]</h3><p class="three">[Three words]</p><p>[Three short sentences.]</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide bullets" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <ul>
+      <li>[First point, short]</li>
+      <li>[Second point] <span class="pill">[label]</span></li>
+      <li>[Third point]<span class="meta">[Optional muted detail line]</span></li>
+      <li>[Fourth point], see <a href="#trend">[slide title]</a></li>
+    </ul>
+    <p class="fn">[Footnote]</p>
+  </div>
+  <aside class="notes"><p>[Placeholder note: the detail you say aloud.]</p></aside>
+</section>
+
+<section class="slide two-col" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="cols">
+      <div class="col for"><h3>For</h3><ul>
+        <li>[Argument for]</li><li>[Argument for]</li><li>[Argument for]</li>
+      </ul></div>
+      <div class="col against"><h3>Against</h3><ul>
+        <li>[Argument against]</li><li>[Argument against]</li><li>[Argument against]</li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide two-col" data-template-example>
+  <header><h2>[Two or three words]</h2></header>
+  <div class="body">
+    <div class="cols plain">
+      <div class="box decision"><b class="t">Decision</b>[A settled choice, one line]</div>
+      <div class="box open"><b class="t">Open</b>[Question · owner · due date]</div>
+      <div class="box gotcha"><b class="t">Risk</b>[A non-obvious trap, one line]</div>
+      <div class="box client"><b class="t">External</b>[A dependency on someone outside]</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide divider" data-template-example>
+  <h1>[Section title]</h1>
+  <div class="tiles">
+    <div class="tile"><div class="v">NN</div><div class="l">[Metric label]</div><div class="s">[Sub-label]</div></div>
+    <div class="tile ok"><div class="v">NN %</div><div class="l">[Metric label]</div><div class="s">[Sub-label]</div></div>
+    <div class="tile"><div class="v">NN</div><div class="l">[Metric label]</div><div class="s">[Sub-label]</div></div>
+  </div>
+</section>
+
+<section class="slide bullets" data-template-example>
+  <header><h2>[Next steps]</h2></header>
+  <div class="body">
+    <ul>
+      <li>[Action] · <b>[Owner]</b> · YYYY-MM-DD</li>
+      <li>[Action] · <b>[Owner]</b> · YYYY-MM-DD</li>
+      <li>[Action] · <b>[Owner]</b> · YYYY-MM-DD</li>
+    </ul>
+    <div class="strip"><b>[Ask]</b><span>[What the room should decide or approve today]</span></div>
+  </div>
+</section>
+
+<section class="slide closing" data-template-example>
+  <h2>Questions?</h2>
+  <p>[Presenter name] · [contact]</p>
+  <p class="link"><a href="[https://link-to-the-written-report]">[Optional link line]</a></p>
+  <!-- REQUIRED stamp, only here: template version + actual generation datetime (run: date '+%Y-%m-%d %H:%M') -->
+  <footer class="docfoot">Generated with structured-presentation v0.4 · YYYY-MM-DD HH:MM</footer>
+</section>
+
+</main>
+<div class="hud" aria-live="polite" title="← → / Space / PgUp PgDn · Home End · O overview · N notes · F fullscreen"><span id="hud-n">1</span> / <span id="hud-t">1</span></div>
+
+<!-- Deck controller. Inline because the artifact host blocks external scripts. -->
+<script>
+(function(){
+  var root=document.documentElement, deck=document.querySelector('.deck');
+  var slides=Array.prototype.slice.call(deck.querySelectorAll('section.slide'));
+  var N=slides.length, cur=-1;
+  var hudN=document.getElementById('hud-n'), hudT=document.getElementById('hud-t');
+  if(!N) return;
+  hudT.textContent=N;
+  var notesLabel=deck.getAttribute('data-notes-label')||'Speaker notes';
+  slides.forEach(function(s,i){
+    var n=s.querySelector('aside.notes'); if(n) n.setAttribute('data-label',notesLabel);
+    s.querySelectorAll('aside.notes,.scroll,pre').forEach(function(scroller){
+      if(!scroller.hasAttribute('tabindex')) scroller.tabIndex=0;
+    });
+    s.style.setProperty('--p',((i+1)/N*100)+'%');
+    s.setAttribute('data-n',i+1);
+    s.setAttribute('role','group');
+    s.setAttribute('aria-roledescription','slide');
+    s.setAttribute('aria-label',(i+1)+' / '+N);
+  });
+
+  function clamp(i){return Math.max(0,Math.min(N-1,i));}
+  /* Explicit positions use #slide:N. Legacy #N links prefer a matching ID. */
+  function fromHash(){
+    var h;
+    var raw=location.hash.slice(1), position=/^slide:([1-9]\d*)$/.exec(raw);
+    if(position){go(Number(position[1])-1);return true;}
+    try{h=decodeURIComponent(raw);}catch(e){return false;}
+    if(!h) return false;
+    var el=document.getElementById(h), s=el&&el.closest('section.slide');
+    if(s){go(slides.indexOf(s),el===s?null:el);return true;}
+    if(/^\d+$/.test(h)){go(parseInt(h,10)-1);return true;}
+    return false;
+  }
+  function isOverview(){return deck.classList.contains('overview');}
+  function checkFit(s){
+    var over=s.scrollHeight>s.clientHeight+2||s.scrollWidth>s.clientWidth+2;
+    /* a bar label clipped by its bar, or a meter label clipped by its segment, counts as overflow too */
+    Array.prototype.forEach.call(s.querySelectorAll('div.rows .bar>b'),function(b){
+      if(b.offsetLeft<0||b.offsetLeft+b.offsetWidth>b.parentNode.clientWidth+1) over=true;
+    });
+    Array.prototype.forEach.call(s.querySelectorAll('.progress>span'),function(p){
+      if(p.scrollWidth>p.clientWidth+1) over=true;
+    });
+    Array.prototype.forEach.call(s.querySelectorAll('.scroll'),function(wrapper){
+      if(wrapper.scrollWidth>wrapper.clientWidth+2) over=true;
+    });
+    s.classList.toggle('too-full',over);
+    if(over&&window.console) console.warn('structured-presentation: slide '+s.getAttribute('data-n')+' overflows; split it');
+  }
+  function go(i,anchor){
+    i=clamp(i);
+    if(i===cur&&!anchor) return;
+    if(cur>=0) slides[cur].classList.remove('active');
+    cur=i;
+    var s=slides[cur];
+    s.classList.add('active');
+    hudN.textContent=cur+1;
+    var h=anchor?location.hash:'#'+(s.id?encodeURIComponent(s.id):'slide:'+(cur+1));
+    if(location.hash!==h){try{history.replaceState(null,'',h);}catch(e){location.hash=h;}}
+    if(isOverview()) s.scrollIntoView({block:'nearest'});
+    else if(narrow.matches&&anchor) anchor.scrollIntoView({block:'start'});
+    else {deck.scrollTop=0; if(!narrow.matches) checkFit(s);}
+  }
+  /* measure every slide at presentation size, one at a time, before the overview shrinks them */
+  function checkAll(){
+    slides.forEach(function(s){var d=s.style.display;s.style.display='flex';checkFit(s);s.style.display=d;});
+  }
+  function setOverview(on){
+    if(on&&!narrow.matches) checkAll();
+    deck.classList.toggle('overview',on);
+    if(on){
+      if(narrow.matches) slides.forEach(checkFit);
+      slides[cur].scrollIntoView({block:'nearest'});
+    }
+    else deck.scrollTop=0;
+  }
+  function toggleFullscreen(){
+    var d=document;
+    if(d.fullscreenElement||d.webkitFullscreenElement){(d.exitFullscreen||d.webkitExitFullscreen).call(d);}
+    else{var r=root.requestFullscreen||root.webkitRequestFullscreen;if(r){var p=r.call(root);if(p&&p.catch)p.catch(function(){});}}
+  }
+  var narrow=window.matchMedia('(max-width:760px)');
+
+  document.addEventListener('keydown',function(e){
+    if(e.ctrlKey||e.metaKey||e.altKey) return;
+    var tg=e.target&&e.target.tagName;
+    if(tg==='INPUT'||tg==='TEXTAREA'||tg==='SELECT'||(e.target&&e.target.isContentEditable)) return;
+    var k=e.key, done=true, target=e.target;
+    if(target.closest){
+      if((k==='Enter'||k===' ')&&target.closest('a[href],button,summary')) return;
+      if(/^(Arrow(Right|Left)|Page(Down|Up)|Home|End| )$/.test(k)){
+        var scroller=target.closest('aside.notes,.scroll,pre');
+        if(scroller&&(scroller.scrollWidth>scroller.clientWidth||scroller.scrollHeight>scroller.clientHeight)) return;
+      }
+    }
+    if(k==='ArrowRight'||k==='PageDown'||(k===' '&&!e.shiftKey)) go(cur+1);
+    else if(k==='ArrowLeft'||k==='PageUp'||(k===' '&&e.shiftKey)) go(cur-1);
+    else if(k==='Home') go(0);
+    else if(k==='End') go(N-1);
+    else if(k==='o'||k==='O'||k==='Escape') setOverview(!isOverview());
+    else if(k==='Enter'&&isOverview()) setOverview(false);
+    else if(k==='f'||k==='F') toggleFullscreen();
+    else if(k==='n'||k==='N') root.classList.toggle('show-notes');
+    else done=false;
+    if(done) e.preventDefault();
+  });
+
+  /* click / tap zones: left third = back, the rest = forward; in the overview a click opens that slide */
+  deck.addEventListener('click',function(e){
+    if(e.target.closest('a,button,input,select,textarea,summary,aside.notes')) return;
+    if(isOverview()){
+      var s=e.target.closest('section.slide');
+      if(s){go(slides.indexOf(s));setOverview(false);}
+      return;
+    }
+    var sel=window.getSelection&&window.getSelection();
+    if(sel&&String(sel).length) return;
+    if(e.clientX<window.innerWidth/3) go(cur-1); else go(cur+1);
+  });
+
+  /* swipe */
+  var tx=null, ty=0;
+  /* a gesture that starts in a horizontal scroller (wide table, code) or a control scrolls it instead of changing slides */
+  deck.addEventListener('touchstart',function(e){
+    if(e.touches.length!==1||e.target.closest('.scroll,pre,a,button,input,select,textarea,aside.notes')){tx=null;return;}
+    tx=e.touches[0].clientX;ty=e.touches[0].clientY;
+  },{passive:true});
+  deck.addEventListener('touchend',function(e){
+    if(tx===null||isOverview()) return;
+    var t=e.changedTouches[0], dx=t.clientX-tx, dy=t.clientY-ty;
+    tx=null;
+    if(Math.abs(dx)>50&&Math.abs(dx)>1.5*Math.abs(dy)){e.preventDefault();go(dx<0?cur+1:cur-1);}
+  });
+
+  window.addEventListener('hashchange',fromHash);
+  if(!fromHash()) go(0);
+})();
+</script>
+</body>
+</html>

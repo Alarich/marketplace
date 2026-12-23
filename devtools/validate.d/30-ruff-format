@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Check ruff formatting of the Python files (fix: ruff format <file>).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+if ! command -v ruff &>/dev/null; then
+  echo "==> ruff format: missing required command 'ruff'" >&2
+  exit 1
+fi
+
+echo "==> ruff format"
+
+listing="$(mktemp)"
+trap 'rm -f -- "$listing"' EXIT
+devtools/lib/python-files > "$listing"
+python_files=()
+while IFS= read -r -d '' file; do
+  python_files+=("$file")
+done < "$listing"
+
+if [[ -z "${python_files[0]:-}" ]]; then
+  echo "ruff format: no Python files found" >&2
+  exit 1
+fi
+
+if ! ruff format --check "${python_files[@]}"; then
+  echo "ruff format: run ruff format <file> on each file listed above" >&2
+  exit 1
+fi

@@ -1,0 +1,11 @@
+{
+  "session_id": "sess-1",
+  "cwd": "/repo",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd /repo && devtools/validate",
+    "description": "Validate"
+  },
+  "tool_response": {}
+}

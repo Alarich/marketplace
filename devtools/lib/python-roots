@@ -1,0 +1,6 @@
+# Additional paths covered by the Python checks alongside marketplace plugin
+# folders, one per line, relative to the repo root.
+devtools
+lib
+tests
+conftest.py

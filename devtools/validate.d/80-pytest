@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run the repo pytest suite (tests/).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+paths=()
+if [[ -n "${VALIDATE_PLUGIN_FOLDER:-}" ]]; then
+  shopt -s nullglob
+  paths=(tests/"$VALIDATE_PLUGIN_FOLDER"/test_*.py)
+  [[ -n "${paths[0]:-}" ]] || exit 0
+fi
+
+if ! command -v pytest &>/dev/null; then
+  echo "==> pytest: missing required command 'pytest'" >&2
+  exit 1
+fi
+
+echo "==> pytest"
+if ! pytest -q ${paths[@]+"${paths[@]}"}; then
+  echo "pytest: rerun one failing test with: pytest -q <file>::<test name>" >&2
+  exit 1
+fi

@@ -1,0 +1,11 @@
+{
+  "local": true,
+  "hosts": [],
+  "tools": [
+    {
+      "name": "fixture",
+      "provider": "builtin",
+      "detect": "true"
+    }
+  ]
+}

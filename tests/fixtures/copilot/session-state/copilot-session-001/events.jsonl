@@ -1,0 +1,16 @@
+{"type": "session.start", "data": {"sessionId": "copilot-session-001", "producer": "copilot-agent", "startTime": "2026-02-03T10:00:00.000Z", "selectedModel": "chatgpt/gpt-5.5-high", "context": {"cwd": "/synthetic/copilot-project", "branch": "main"}}, "id": "e01", "timestamp": "2026-02-03T10:00:00.000Z"}
+{"type": "hook.start", "data": {"hookType": "sessionStart", "input": {"initialPrompt": "pricing pricing pricing hook echo"}}, "id": "e02", "timestamp": "2026-02-03T10:00:01.000Z"}
+{"type": "system.message", "data": {"role": "system", "content": "pricing system prompt text"}, "id": "e03", "timestamp": "2026-02-03T10:00:02.000Z"}
+{"type": "user.message", "data": {"content": "Please fix the pricing table"}, "id": "e04", "timestamp": "2026-02-03T10:00:05.000Z"}
+{"type": "assistant.turn_start", "data": {"turnId": "0"}, "id": "e05", "timestamp": "2026-02-03T10:00:06.000Z"}
+{"type": "session.usage_record", "data": {"usage": {"model": "gpt-5.5-high", "inputTokens": 1000, "outputTokens": 100, "cacheReadTokens": 400, "cacheWriteTokens": 0, "reasoningTokens": 30, "cost": 0.0, "isByok": true, "providerType": "openai"}}, "id": "e06", "timestamp": "2026-02-03T10:01:58.000Z"}
+{"type": "assistant.message", "data": {"messageId": "m1", "model": "gpt-5.5-high", "content": "Looking at the pricing code", "toolRequests": [{"toolCallId": "call-1", "name": "view", "arguments": {"path": "/synthetic/copilot-project/pricing.py"}}]}, "id": "e07", "timestamp": "2026-02-03T10:02:00.000Z"}
+{"type": "tool.execution_start", "data": {"toolCallId": "call-1", "toolName": "view", "arguments": {"path": "/synthetic/copilot-project/pricing.py"}, "model": "gpt-5.5-high"}, "id": "e08", "timestamp": "2026-02-03T10:02:01.000Z"}
+{"type": "tool.execution_complete", "data": {"toolCallId": "call-1", "model": "gpt-5.5-high", "success": false, "result": {"content": "def pricing(): pass"}}, "id": "e09", "timestamp": "2026-02-03T10:02:30.000Z"}
+this line is not json
+{"type": "session.usage_record", "data": {"usage": {"model": "gemini-3-pro-xhigh", "inputTokens": 200, "outputTokens": 20, "cacheReadTokens": 0, "cacheWriteTokens": 0, "cost": 0.0}}, "agentId": "agent-1", "id": "e10", "timestamp": "2026-02-03T10:03:58.000Z"}
+{"type": "assistant.message", "data": {"messageId": "m2", "model": "gemini-3-pro-xhigh", "content": "Subagent pricing notes", "toolRequests": []}, "agentId": "agent-1", "id": "e11", "timestamp": "2026-02-03T10:04:00.000Z"}
+{"type": "session.compaction_complete", "data": {"success": true, "summaryContent": "pricing pricing pricing summary", "compactionTokensUsed": {"model": "gpt-5.5", "inputTokens": 500, "outputTokens": 50, "cacheReadTokens": 100, "cacheWriteTokens": 0}}, "id": "e12", "timestamp": "2026-02-03T10:05:00.000Z"}
+{"type": "session.usage_record", "data": {"usage": {"model": "gpt-5.5-high", "inputTokens": 300, "outputTokens": 30, "cacheReadTokens": 0, "cacheWriteTokens": 7, "cost": 0.0}}, "id": "e13", "timestamp": "2026-02-03T10:05:58.000Z"}
+{"type": "assistant.message", "data": {"messageId": "m3", "model": "gpt-5.5-high", "content": "Done fixing the pricing table", "toolRequests": []}, "id": "e14", "timestamp": "2026-02-03T10:06:00.000Z"}
+{"type": "session.shutdown", "data": {}, "id": "e15", "timestamp": "2026-02-03T10:07:00.000Z"}

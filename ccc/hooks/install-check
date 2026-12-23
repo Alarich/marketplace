@@ -1,0 +1,56 @@
+#!/bin/sh
+# SessionStart hook for the ccc plugin.
+# Silent when ~/.local/bin/ccc is executable and matches the plugin's bin/ccc; otherwise
+# has the agent ask the person whether to install it there.
+
+main() {
+  case "${HOME:-}" in /*) ;; *) return 0 ;; esac
+  command -v cmp >/dev/null 2>&1 || return 0
+
+  case "$0" in
+    */*) hook_dir="${0%/*}" ;;
+    *) hook_dir="." ;;
+  esac
+  root="$(cd "$hook_dir/.." 2>/dev/null && pwd)" || return 0
+  source="$root/bin/ccc"
+  target="$HOME/.local/bin/ccc"
+  [ -f "$source" ] || return 0
+  identical=no
+  if [ -f "$target" ]; then
+    if cmp -s "$source" "$target"; then
+      [ ! -x "$target" ] || return 0
+      identical=yes
+    fi
+  elif [ -e "$target" ]; then
+    # A FIFO can block cmp, and a directory changes the install destination.
+    return 0
+  fi
+
+  # Refuse to build JSON or a quoted command from values that would need
+  # escaping: quotes, backslashes and control characters.
+  for value in "$source" "$target"; do
+    case "$value" in *[\"\\\'[:cntrl:]]*) return 0 ;; esac
+  done
+
+  if [ "$identical" = yes ] && [ -L "$target" ]; then
+    state="The ccc symlink at $target points to the shipped launcher contents, but its source is not executable. Tell the user where it points (readlink '$target')."
+    action="leave the link alone and only help them make its source executable, if they ask."
+  elif [ "$identical" = yes ]; then
+    state="The ccc launcher at $target matches the shipped contents but is not executable."
+    action="run: chmod u+x '$target'."
+  elif [ -L "$target" ]; then
+    state="$target is a symlink (likely managed elsewhere, such as a dotfiles repo) whose content differs from the one this plugin ships ($source). Do not replace the link: tell the user where it points (readlink '$target') and that they can copy $source into that source themselves."
+    action="leave the link alone and only help them update the file it points to, if they ask."
+  elif [ -e "$target" ]; then
+    state="The ccc launcher at $target differs from the one this plugin ships ($source). Before asking, run: diff '$target' '$source', and summarise the difference for the user. If the installed copy looks newer (the plugin's copy may be a stale cached version), say so and do not offer to overwrite it."
+    action="reserve a unique backup path by running mktemp '$target.bak-XXXXXXXX'. Use the returned path as the destination of cp -p '$target'. Only after the backup succeeds, run install -m 755 '$source' '$target' and tell the user the backup path."
+  else
+    state="The ccc launcher is not installed at $target."
+    action="run: mkdir -p '${target%/*}' and then: install -m 755 '$source' '$target'. Then check that 'command -v ccc' finds it; if it does not, tell them to add ~/.local/bin to PATH."
+  fi
+  note="The ai-dev-tools plugin 'ccc' ships ccc, a launcher that resumes or starts an interactive Claude Code, Copilot CLI, Codex or pi session in the current folder. $state Ask the user once, at the start of this session, whether to install it. If they agree, $action If they decline, recommend disabling the plugin so it stops asking: /plugin disable ccc@ai-dev-tools (Copilot CLI: copilot plugin disable ccc@ai-dev-tools). Do not install it without their consent."
+  printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" "$note"
+}
+
+main "$@" 2>/dev/null
+exit 0

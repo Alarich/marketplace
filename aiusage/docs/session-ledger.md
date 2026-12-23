@@ -1,0 +1,20 @@
+# Session ledger
+
+`aiusage session SESSION_ID` reads one local Claude Code session from `~/.claude/projects`, or from `--root`. It reads the main transcript plus `<session>/subagents/agent-*.jsonl` and their `.meta.json`.
+
+It writes one row per API request into the `request_usage` table. Each row has:
+
+- session, agent, and parent agent, resolved from the spawning `Agent` call
+- description, requested model and actual model
+- request start (`api-request` record) and end (last streamed line)
+- executor tokens with cache writes split by TTL, advisor tokens, and advisor costs by model
+
+It then prints per-agent cost, wall time and model time, plus cost by model. Model time is the union of request spans. Without an id it lists stored sessions. It is local only and never syncs hosts.
+
+The ledger skips special files and keeps readable requests when a transcript or metadata file is damaged. A partial-session warning on stderr summarizes the affected records. Missing timestamps can leave a request without a complete timing span.
+
+When no readable requests are available, the command can show the existing ledger without refreshing pricing. A partial refresh adds newly observed rows. It can also complete a stored request from an individually readable one when no counter or cost drops and at least one counter grows. A complete refresh replaces each request it reads.
+
+Both keep stored requests that the transcript no longer holds, because it may have been shortened. The one exception is a request first stored without its request or message ID because the record was damaged: once a complete refresh reads the same request with its IDs, the damaged copy is removed.
+
+Older rows contain a single attributed advisor aggregate. A complete refresh from the raw transcript recovers the breakdown by model.

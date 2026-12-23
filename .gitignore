@@ -1,0 +1,80 @@
+# Local development process artifacts
+*.swp
+*.swo
+*.swx
+*~
+/openspec/
+**/skills/openspec-*/
+.pi/extensions/
+
+# Legacy in-repo runtime state from before the plugins moved config and data
+# to ~/.config/ai-dev-tools and ~/.local/share/ai-dev-tools; keep ignored so a
+# stale copy can never be committed.
+aiusage/data/
+session-analyzer/data/
+session-archive/data/
+topic-time/data/
+gitlab-report/data/
+mission-keeper/data/
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+.lastsync
+report/
+reports/
+logs/
+*.jsonl
+*.jsonl.gz
+*.size
+*.source-mtime
+*.sha256
+!tests/fixtures/**/*.jsonl
+!tests/fixtures/**/*.jsonl.gz
+!tests/fixtures/**/*.size
+# Synthetic fixtures kept with individual suites under tests/.
+!tests/skill-guard/fixtures/**/*.jsonl
+!session-analyzer/schema.sql
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.serena/
+
+# Private/local config and credentials
+.env
+.env.*
+!.env.example
+*.env
+.envrc
+.aws/
+*.pem
+*.key
+config.json
+*.bak
+*.bak-*
+*.log
+.mcp.json
+CLAUDE.local.md
+.claude/worktrees/
+HANDOFF*.md
+.venv/
+node_modules/
+.idea/
+.DS_Store
+.playwright-mcp/
+.codex/auth.json
+.claude/skill-guards.json
+skill-guard/guards.json
+sources.yaml
+*.local.json
+**/private/
+.private/
+secrets/
+
+# Local mirrors/caches
+aiusage/litellm_pricing.json
+.mirror/
+.cache/
+state/

@@ -1,0 +1,158 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+const { userConfig, legacyUserRules, dataDir } = require('../scripts/paths.cjs');
+const { loadConfig } = require('../scripts/config.cjs');
+const { resolveRequirements } = require('../scripts/resolve.cjs');
+
+const DEFAULT_CONFIG = { guards: {} };
+
+function usage() {
+  process.stdout.write(
+    'Usage: skill-guard <init [--force] | paths | doctor | status ...>\n'
+  );
+}
+
+function cmdInit(args) {
+  const force = args.includes('--force');
+  const cfgPath = userConfig();
+  const data = dataDir();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  fs.chmodSync(data, 0o700);
+  if (fs.existsSync(cfgPath) && !force) {
+    process.stdout.write(`config exists: ${cfgPath}\n`);
+    process.stdout.write('use --force to overwrite\n');
+    return 0;
+  }
+  const legacy = legacyUserRules();
+  if (!force && fs.existsSync(legacy)) {
+    process.stdout.write(`legacy config remains active: ${legacy}\n`);
+    process.stdout.write(`migrate its guards into ${cfgPath} before replacing it\n`);
+    return 0;
+  }
+  fs.writeFileSync(cfgPath, `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`, 'utf8');
+  process.stdout.write(`created config: ${cfgPath}\n`);
+  process.stdout.write(`created data dir: ${data}\n`);
+  return 0;
+}
+
+function cmdPaths() {
+  const cfgPath = userConfig();
+  const data = dataDir();
+  process.stdout.write(`config: ${cfgPath}\n`);
+  process.stdout.write(`data:   ${data}\n`);
+  process.stdout.write(`sessions: ${path.join(data, 'sessions')}\n`);
+  return 0;
+}
+
+function hasCommand(name) {
+  try {
+    execFileSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', '--', name]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function cmdDoctor() {
+  const cfgPath = userConfig();
+  const legacyPath = legacyUserRules();
+  const data = dataDir();
+  let ok = true;
+
+  const cwd = process.cwd();
+  const config = loadConfig(cwd, cfgPath, { legacyUserRules: legacyPath });
+  const userTier = config.tiers[0];
+  if (userTier && userTier.found) {
+    process.stdout.write(`ok config: ${userTier.path}\n`);
+    if (config.legacyNotice) {
+      process.stdout.write(`warn legacy: ${config.legacyNotice}\n`);
+    }
+    if (userTier.error) {
+      process.stdout.write(`error config: ${userTier.error}\n`);
+      ok = false;
+    } else {
+      const overrides = config.guards.length ? ['guards'] : [];
+      const changed = overrides.length ? overrides.join(', ') : 'none (all defaults)';
+      process.stdout.write(`ok keys changed from defaults: ${changed}\n`);
+      process.stdout.write(`ok guards: ${config.guards.length} loaded\n`);
+      for (const item of config.invalid) {
+        process.stdout.write(`warn invalid guard ${item.name} (${item.source}): ${item.reason}\n`);
+      }
+      if (!config.guards.length) {
+        process.stdout.write('hint: add guards under "guards" in config.json (see skills/skill-guard/references/configuration.md)\n');
+      }
+    }
+  } else {
+    process.stdout.write(`missing config: ${cfgPath}\n`);
+    process.stdout.write('hint: run `skill-guard init`\n');
+    ok = false;
+  }
+  for (const tier of config.tiers.slice(1)) {
+    if (tier.error) {
+      process.stdout.write(`error config: ${tier.path}: ${tier.error}\n`);
+      ok = false;
+    }
+  }
+  for (const guard of config.guards) {
+    const { dropped } = resolveRequirements(guard.rule, cwd, process.env.HOME || require('os').homedir());
+    for (const item of dropped) {
+      const name = item.name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+      process.stdout.write(`warn not available here: ${guard.name}: ${item.kind} ${name}\n`);
+    }
+  }
+
+  for (const bin of ['node', 'jq']) {
+    if (hasCommand(bin)) {
+      process.stdout.write(`ok dependency: ${bin}\n`);
+    } else {
+      process.stdout.write(`missing dependency: ${bin}\n`);
+      ok = false;
+    }
+  }
+  const lockCommand = ['flock', 'perl'].find(hasCommand);
+  if (lockCommand) {
+    process.stdout.write(`ok dependency: ${lockCommand} (session locking)\n`);
+  } else {
+    process.stdout.write('missing dependency: flock or Perl (session locking)\n');
+    ok = false;
+  }
+
+  try {
+    fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+    fs.chmodSync(data, 0o700);
+    const probe = fs.mkdtempSync(path.join(data, '.doctor-write-test-'));
+    fs.rmdirSync(probe);
+    process.stdout.write(`ok writable data: ${data}\n`);
+  } catch (err) {
+    process.stdout.write(`error writable data: ${err.message}\n`);
+    ok = false;
+  }
+
+  return ok ? 0 : 1;
+}
+
+function main([cmd, ...rest]) {
+  if (!cmd || cmd === '-h' || cmd === '--help') {
+    usage();
+    return 0;
+  }
+  if (cmd === 'init') return cmdInit(rest);
+  if (cmd === 'paths') return cmdPaths();
+  if (cmd === 'doctor') return cmdDoctor();
+  if (cmd === 'status') {
+    const hookScript = path.join(__dirname, '..', 'scripts', 'hook.cjs');
+    const result = spawnSync(process.execPath, [hookScript, 'status', ...rest], { stdio: 'inherit' });
+    if (result.error) process.stderr.write(`skill-guard status: ${result.error.message}\n`);
+    return result.status ?? 1;
+  }
+  process.stderr.write(`skill-guard: unknown command '${cmd}'\n`);
+  usage();
+  return 2;
+}
+
+process.exitCode = main(process.argv.slice(2));

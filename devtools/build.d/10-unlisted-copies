@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Fail on a helper copy shared-helpers.txt does not list (it would drift).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+# shellcheck source=devtools/lib/shared-helpers.sh
+source "$ROOT/devtools/lib/shared-helpers.sh"
+
+copies="$(shared_copies)"
+listed=" "
+names=()
+while read -r src dst; do
+  listed+="$dst "
+  names+=(-o -name "$(basename "$src")")
+done <<<"$copies"
+
+found="$(find . \( -path ./.git -o -path ./lib -o -name node_modules -o -name data -o -name private -o -name logs \) -prune \
+  -o -type f \( "${names[@]:1}" \) -print | sort)"
+status=0
+while IFS= read -r copy; do
+  [[ -z "$copy" ]] && continue
+  copy="${copy#./}"
+  if [[ "$listed" != *" $copy "* ]]; then
+    echo "build: unlisted copy $copy; add '$copy' to $SHARED_HELPERS_LIST with its lib/ source so build keeps it current, or delete it" >&2
+    status=1
+  fi
+done <<<"$found"
+
+if [[ "$status" -eq 0 ]]; then
+  echo "build: every shared-helper copy in the plugins is listed in $SHARED_HELPERS_LIST"
+fi
+exit "$status"

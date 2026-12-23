@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# session-archive: paths resolves with no config.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: session-archive"
+
+session-archive/bin/session-archive paths >/dev/null

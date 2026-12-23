@@ -1,0 +1,97 @@
+name: validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: validate
+            os: ubuntu-latest
+            advisory: false
+            gitleaks: linux_x64
+            sha256: 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
+          - check: validate-macos
+            os: macos-26
+            advisory: true
+            gitleaks: darwin_arm64
+            sha256: cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.advisory }}
+    timeout-minutes: 30
+    env:
+      GITLEAKS_VERSION: 8.21.2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Linux tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck bats jq git
+
+      - name: Install macOS tools
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew install bats-core jq shellcheck
+          # Exercise the system shell even if Homebrew installs another Bash.
+          mkdir -p "$RUNNER_TEMP/ci-bin"
+          ln -s /bin/bash "$RUNNER_TEMP/ci-bin/bash"
+          echo "$RUNNER_TEMP/ci-bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          echo "TMPDIR=$(pwd -P)" >> "$GITHUB_ENV"
+
+      - name: Install Python tools and verified Gitleaks binary
+        env:
+          PLATFORM: ${{ matrix.gitleaks }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ruff==0.15.5" pytest
+          cd "$RUNNER_TEMP"
+          archive="gitleaks_${GITLEAKS_VERSION}_${PLATFORM}.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          printf '%s  %s\n' "$SHA256" "$archive" | shasum -a 256 -c -
+          mkdir -p scanner
+          tar -xzf "$archive" -C scanner gitleaks
+          echo "$RUNNER_TEMP/scanner" >> "$GITHUB_PATH"
+
+      - name: Git identity for tests that commit in temp repos
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.com"
+
+      - name: devtools/validate
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            devtools/validate --keep-going
+          else
+            devtools/validate
+          fi
+
+      - name: Flag macOS failures during rollout
+        if: failure() && matrix.advisory
+        run: echo "::warning::macOS validation failed. Inspect validate-macos before making it required."

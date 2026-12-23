@@ -1,0 +1,12 @@
+{
+  "name": "skill-guard",
+  "version": "0.1.0",
+  "description": "Tracks required workflow steps in Claude Code and GitHub Copilot CLI using your own private rules. Includes no active rules by default.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/skill-guard",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

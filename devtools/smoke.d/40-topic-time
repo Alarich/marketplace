@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# topic-time: doctor, then a report on "plugin" over the last 7 days (no Jira).
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/topic-time/bin/topic-time"
+since="$(python3 -c 'import datetime; print(datetime.date.today() - datetime.timedelta(days=7))')"
+step "doctor" "$tool" doctor
+step "report --keywords plugin --since $since --no-jira" "$tool" report --keywords plugin --since "$since" --no-jira

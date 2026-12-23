@@ -1,0 +1,95 @@
+# session-analyzer
+
+session-analyzer builds a public-safe quality index and weekly report over your local AI session archive.
+
+## Why
+
+It shows how your agent sessions go, such as blind edits, frustration and blocked tools, without you reading them.
+
+## How it works
+
+- It reads the archive mirror that the `session-archive` plugin writes, by default `~/.local/share/ai-dev-tools/session-archive`. It never reads live harness home directories.
+- `sync` indexes that copy into a small SQLite database, `sessions.db`, of counts and metadata, never the text.
+- `report` prints week-by-week quality numbers. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
+- The `session-analyzer` skill runs the commands for you. With a mirror in the default location, it runs from built-in defaults. Use `init` to create editable settings or `--config` with an existing file.
+
+## Install
+
+Claude Code
+
+```text
+/plugin marketplace add /absolute/path/to/clone
+/plugin install session-analyzer@ai-dev-tools
+```
+
+GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin install session-analyzer@ai-dev-tools
+```
+
+Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+
+## Usage
+
+`session-analyzer` below means the executable `<plugin root>/bin/session-analyzer`. With a local clone that is `<clone>/session-analyzer/bin/session-analyzer`.
+
+```sh
+session-analyzer doctor
+session-analyzer sync
+session-analyzer report
+session-analyzer forensics
+session-analyzer calibrate --profile ~/.config/ai-dev-tools/session-analyzer/profiles/default.json --dry-run
+```
+
+`session-analyzer paths` prints the resolved locations. Rendered reports are saved under `<data_dir>/report` unless `--output PATH` is used. Choose an output path outside the repo checkout and away from the session index.
+
+The plugin ships no scheduler. A weekly cron entry that indexes and then reports can call the clone directly:
+
+```cron
+7 22 * * 0  { <clone>/session-analyzer/bin/session-analyzer sync --quiet && <clone>/session-analyzer/bin/session-analyzer report --days 7; } >> <log> 2>&1
+```
+
+Reports require a sync with the selected profile. Default reports save a separate copy of the displayed output, including archive warnings. Report files must be outside the checkout. Daily ratio columns use the tool-call volume of the harnesses that support each ratio. Calibration preserves bands without qualifying observations. Skill counts cover distinct sessions across the report window after the next sync.
+
+## Configuration
+
+
+Config is `~/.config/ai-dev-tools/session-analyzer/config.json` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. The default config and profile files are optional. Run `init` to create both when you want to customize them. A path supplied with `--config` or `--profile`, or as `profile` or `projects` in the config, must point to an existing file. Unknown settings warn. An unknown harness ID fails validation. `init --force` overwrites `config.json` and resets `profiles/default.json` to the defaults. See [skills/session-analyzer/references/configuration.md](skills/session-analyzer/references/configuration.md) for every key and a worked example.
+
+## Data
+
+The index stores public-safe metadata, redacted cwd labels, counters, skill and subagent usage, supported-counter markers, harness coverage and hashed error signatures. It does not store raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
+
+Local files:
+
+```text
+~/.config/ai-dev-tools/session-analyzer/config.json
+~/.config/ai-dev-tools/session-analyzer/projects.json          # optional
+~/.config/ai-dev-tools/session-analyzer/profiles/default.json  # optional
+~/.local/share/ai-dev-tools/session-analyzer/
+~/.local/share/ai-dev-tools/session-analyzer/logs/
+```
+
+The index is derived local state. To rebuild after a schema migration, or to roll back a bad index, stop the tool, remove the DB and report files under your `data_dir` (by default `~/.local/share/ai-dev-tools/session-analyzer/`), then run:
+
+```sh
+session-analyzer sync
+```
+
+Rebuilds leave the raw archives in session-archive's data folder unchanged.
+
+## Limits
+
+Indexed: Claude Code, Pi and Codex archives. OpenCode is detected but not indexed. Copilot sessions are archived for topic-time but not indexed here yet. Input paths, session identity and how ratio columns treat unsupported counters: [docs/harness-coverage.md](docs/harness-coverage.md).
+
+Archive mirrors are often partial: not every host is online for every sync, and not every host has every harness. Incomplete or failed sync metadata, absent harnesses, unsupported OpenCode coverage and missing cost joins are informational. The analyzer uses the local data it has. Treat those warnings as a possible undercount for hosts that were unreachable.
+
+Sync warns about damaged records, unreadable session files and ambiguous fork history. If a previously indexed file becomes unreadable or is replaced by a nonregular entry, sync keeps the prior index and exits with an error. Re-run sync after repairing the file. Sync also keeps the prior index when a scan yields no sessions, when a previously indexed file is missing from the archive (for example an unmounted host folder), or when a damaged or empty file has fewer readable records than before. Coverage-only snapshots do not count as sessions. After removing files or changing `archive_root` on purpose, use `sync --allow-empty` to accept the smaller or empty index. An intact file that got shorter is indexed with a warning.
+
+If the archive root is missing, run `session-archive sync` to create the mirror or set `archive_root` to an existing mirror. Invalid config, unreadable archive roots, unsafe paths or symlinks, and index or report write failures still cause errors.
+
+## Development
+
+Run `devtools/validate --plugin session-analyzer` from the marketplace root. Use the analyzer flow tests with the synthetic archive fixtures to check index and report generation.

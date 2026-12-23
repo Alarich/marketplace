@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Check each plugin's hooks.json, its hook scripts and the setup-check wiring."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from plugin_checks import (  # noqa: E402
+    CONFIG_ENV,
+    CONFIGURED_PLUGINS,
+    load_json,
+    plugin_dirs,
+    report,
+)
+
+HOOK_SCRIPT = re.compile(r'\$\{CLAUDE_PLUGIN_ROOT\}"?/([^\s"]+)')
+SETUP_PATH = "${CLAUDE_PLUGIN_ROOT}/hooks/setup-check"
+
+
+def setup_command(command: str) -> list[str]:
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return []
+    return parts if parts and parts[0] == SETUP_PATH else []
+
+
+def check_hooks(name: str, plugin_dir: Path, errors: list[str]) -> None:
+    hooks_file = plugin_dir / "hooks" / "hooks.json"
+    commands: list[str] = []
+    setup_args: list[str] = []
+    if hooks_file.exists():
+        hooks = load_json(hooks_file, errors)
+        if not isinstance(hooks, dict) or not isinstance(hooks.get("hooks"), dict):
+            errors.append(
+                f"{name}: hooks/hooks.json must be an object with a hooks map"
+            )
+            hooks = {"hooks": {}}
+        for event, groups in hooks["hooks"].items():
+            if not isinstance(groups, list):
+                errors.append(f"{name}: {event} hook groups must be an array")
+                continue
+            for group_index, group in enumerate(groups, 1):
+                group_label = f"{name}: {event} hook group {group_index}"
+                if not isinstance(group, dict) or not isinstance(
+                    group.get("hooks"), list
+                ):
+                    errors.append(f"{group_label} must be an object with a hooks array")
+                    continue
+                for hook_index, hook in enumerate(group["hooks"], 1):
+                    if not isinstance(hook, dict):
+                        errors.append(
+                            f"{group_label}, hook {hook_index} must be an object"
+                        )
+                        continue
+                    if hook.get("type") != "command" and "command" not in hook:
+                        continue
+                    command = hook.get("command")
+                    if not isinstance(command, str) or not command.strip():
+                        errors.append(
+                            f"{group_label}, hook {hook_index} command must be a non-empty string"
+                        )
+                        continue
+                    commands.append(command)
+                    setup = setup_command(command)
+                    if "hooks/setup-check" in command:
+                        if event != "SessionStart":
+                            errors.append(
+                                f"{name}: setup-check is wired to {event}; use SessionStart only"
+                            )
+                        elif not setup:
+                            # A wrapper such as bash still runs the prompt.
+                            setup_args.append(command)
+                    if event == "SessionStart" and setup:
+                        if len(setup) not in (2, 3):
+                            errors.append(f"{name}: setup-check has invalid arguments")
+                            continue
+                        plugin = setup[1]
+                        config_env = setup[2] if len(setup) == 3 else None
+                        setup_args.append(plugin)
+                        if group.get("matcher") != "startup":
+                            errors.append(
+                                f"{name}: the setup-check hook needs matcher "
+                                '"startup" (not resume, clear or compact)'
+                            )
+                        if config_env != CONFIG_ENV.get(plugin):
+                            errors.append(
+                                f"{name}: setup-check takes config env "
+                                f"{CONFIG_ENV.get(plugin) or 'none'}, "
+                                f"got {config_env or 'none'}"
+                            )
+    for command in commands:
+        for rel in HOOK_SCRIPT.findall(command):
+            script = plugin_dir / rel
+            if not script.is_file():
+                errors.append(f"{name}: hook script missing: {rel}")
+            elif not script.stat().st_mode & 0o111:
+                errors.append(f"{name}: hook script not executable: {rel}")
+    if name in CONFIGURED_PLUGINS and setup_args != [name]:
+        errors.append(
+            f"{name}: needs one SessionStart hook running "
+            f'"${{CLAUDE_PLUGIN_ROOT}}"/hooks/setup-check {name} with matcher '
+            f'"startup", and a {name} line for lib/setup-check in '
+            f"devtools/lib/shared-helpers.txt (then run devtools/build)"
+        )
+    elif name not in CONFIGURED_PLUGINS and setup_args:
+        errors.append(f"{name}: works from code defaults and must not run setup-check")
+
+
+def main() -> int:
+    print("==> plugins: hooks")
+    errors: list[str] = []
+    for name, plugin_dir in plugin_dirs(errors):
+        check_hooks(name, plugin_dir, errors)
+    return report(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Scan the public git scope for secrets with gitleaks.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCOPE="$ROOT"
+if [[ $# -ne 0 ]]; then
+  [[ $# == 2 && "$1" == --root && -e "$2/.git" ]] || exit 2
+  SCOPE="$2"
+fi
+MIN_VERSION="${GITLEAKS_MIN_VERSION:-8.18.0}"
+
+echo "==> gitleaks"
+if ! command -v gitleaks &>/dev/null; then
+  echo "gitleaks: missing required command; install gitleaks >= v${MIN_VERSION}" >&2
+  exit 1
+fi
+
+version_pattern='v?([0-9]+(\.[0-9]+){1,2})'
+if ! version_output="$(gitleaks version 2>/dev/null)" ||
+   [[ ! "${version_output%%$'\n'*}" =~ $version_pattern ]]; then
+  echo "gitleaks: could not determine version" >&2
+  exit 1
+fi
+version_raw="${BASH_REMATCH[1]}"
+python3 - "$version_raw" "$MIN_VERSION" <<'PY'
+import sys
+
+def parse(v):
+    parts = [int(p) for p in v.split('.')]
+    return tuple(parts + [0] * (3 - len(parts)))
+
+have, need = sys.argv[1], sys.argv[2]
+if parse(have) < parse(need):
+    print(f"gitleaks: version {have} is too old; need >= {need}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+
+tmp="$(mktemp -d)"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT
+
+python3 - "$ROOT" "$tmp" "$SCOPE" <<'PY'
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[3])
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(sys.argv[1]) / "devtools/lib"))
+from git_snapshot import copy_index
+
+out = Path(sys.argv[2]) / "checkout"
+copy_index(root, Path(sys.argv[2]) / "index")
+try:
+    result = subprocess.run(
+        ["git", "ls-files", "-co", "--exclude-standard", "-z"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+except (OSError, subprocess.CalledProcessError) as exc:
+    print(f"gitleaks: cannot enumerate public git scope: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+
+for raw in result.stdout.split(b"\0"):
+    if not raw:
+        continue
+    rel = Path(raw.decode("utf-8", errors="surrogateescape"))
+    src = root / rel
+    if not src.is_file() or src.is_symlink():
+        continue
+    dest = out / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+PY
+
+status=0
+gitleaks detect --no-git --source "$tmp" --redact --no-banner --exit-code 23 || status=$?
+if [[ "$status" == 23 ]]; then
+  echo "gitleaks: a secret-like value is in the public scope (paths above are relative to the repo); remove it or replace it with a synthetic value, and rotate it if it was real" >&2
+  exit 1
+fi
+if [[ "$status" != 0 ]]; then
+  echo "gitleaks: scanner failed (exit $status)" >&2
+  exit 1
+fi

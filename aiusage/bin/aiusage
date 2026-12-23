@@ -1,0 +1,5156 @@
+#!/usr/bin/env python3
+"""aiusage — collect daily AI tool usage from multiple hosts into a local SQLite DB."""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable
+
+CMD_TIMEOUT_SECS = 60
+# Scanning full session histories can take longer than command probes.
+READER_TIMEOUT_SECS = 180
+PING_TIMEOUT_SECS = 5
+PRICING_FRESHNESS_DAYS = 7
+SCRIPT_DIR = Path(__file__).resolve().parent
+TOOL_ROOT = SCRIPT_DIR.parent
+TOOL_NAME = "aiusage"
+sys.path.insert(0, str(TOOL_ROOT / "lib"))
+import aidt_paths  # noqa: E402
+
+CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
+
+DATA_ROOT = aidt_paths.data_dir(TOOL_NAME)
+DEFAULT_CONFIG_PATH = aidt_paths.default_config(TOOL_NAME)
+DEFAULT_DB_PATH = DATA_ROOT / "aiusage.db"
+DEFAULT_REPORT_DIR = DATA_ROOT / "report"
+DEFAULT_LOG_DIR = DATA_ROOT / "logs"
+
+DEFAULT_TOOLS = [
+    {"name": "claude", "detect": "test -d ~/.claude/projects"},
+    {"name": "codex", "detect": "test -d ~/.codex/sessions"},
+    {"name": "copilot", "detect": "test -d ~/.copilot/session-state"},
+    {
+        "name": "opencode",
+        "detect": 'case "$XDG_DATA_HOME" in /*) test -f "$XDG_DATA_HOME/opencode/opencode.db" ;; '
+        '*) test -f "$HOME/.local/share/opencode/opencode.db" ;; esac',
+    },
+    {"name": "pi", "detect": "test -d ~/.pi/agent/sessions"},
+    {"name": "pi-codex", "detect": "test -d ~/.pi/agent/sessions"},
+]
+DEFAULT_CONFIG = {
+    "local": True,
+    "hosts": [],
+    "tools": DEFAULT_TOOLS,
+    "pricing": {
+        "source": "litellm",
+        "refresh_days": PRICING_FRESHNESS_DAYS,
+    },
+    "logging": {
+        "enabled": False,
+    },
+}
+LASTSYNC_PATH = DATA_ROOT / ".lastsync"
+LASTSYNC_TTL_SECONDS = 2 * 3600
+MODEL_ALL = "__all__"
+SHAPE_COUNTERS = [
+    "sessions",
+    "assistant_turns",
+    "user_prompts",
+    "tool_uses",
+    "tool_results",
+    "tool_errors",
+    "hook_blocks",
+    "read_calls",
+    "edit_calls",
+    "write_calls",
+    "bash_calls",
+    "agent_calls",
+    "search_calls",
+    "other_tool_calls",
+]
+TOOL_BUCKET_COUNTERS = {
+    "read": "read_calls",
+    "grep": "read_calls",
+    "glob": "read_calls",
+    "ls": "read_calls",
+    "edit": "edit_calls",
+    "multiedit": "edit_calls",
+    "write": "write_calls",
+    "bash": "bash_calls",
+    "shell": "bash_calls",
+    "task": "agent_calls",
+    "agent": "agent_calls",
+    "subagent": "agent_calls",
+    "websearch": "search_calls",
+    "web_search": "search_calls",
+    "search": "search_calls",
+}
+DRIVER_THRESHOLD = 0.15
+
+# --output sentinels: distinguish "flag absent" from "flag with no PATH".
+_OUTPUT_NONE = object()
+_OUTPUT_DEFAULT = object()
+
+# Options injected into every `ssh ...` command string at config-load time.
+# accept-new: don't block on first-time host-key verification (non-interactive sync)
+# ConnectTimeout: fail fast on an unreachable host instead of hanging for the OS default
+SSH_AUTO_OPTS = ["-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5"]
+# ssh appends 17 characters while it creates a control socket, and macOS allows
+# 103 in total.
+SSH_SOCKET_MAX = 86
+
+TOOL_ALIASES = {"claude-code": "claude"}
+
+READERS_DIR = TOOL_ROOT / "readers"
+READERS = {
+    "claude": READERS_DIR / "claude-reader.py",
+    "claude-code": READERS_DIR / "claude-reader.py",
+    "codex": READERS_DIR / "codex-reader.py",
+    "copilot": READERS_DIR / "copilot-reader.py",
+    "opencode": READERS_DIR / "opencode-reader.py",
+    "fixture": READERS_DIR / "fixture-reader.py",
+    "pi": READERS_DIR / "pi-reader.py",
+    "pi-codex": READERS_DIR / "pi-codex-reader.py",
+}
+LITELLM_PRICING_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
+LITELLM_PRICING_CACHE = DATA_ROOT / "cache" / "litellm_pricing.json"
+LITELLM_PRICING_ERROR = DATA_ROOT / "cache" / "litellm_pricing.last_error.json"
+# Some readers report models (e.g. ChatGPT-subscription variants) that don't
+# exist on the public API. To price them at "what would this cost at API rates",
+# alias them to the nearest metered equivalent in the fetched LiteLLM list.
+MODEL_ALIASES = {
+    # Pi reports this model name (pi-codex-reader.py) and LiteLLM has no entry
+    # of its own for it.
+    "gpt-5.3-codex-spark": "gpt-5.3-codex",  # ChatGPT-only fast codex → metered codex rate
+    # Codex auto-review mode can report this harness label instead of a billable
+    # model. Price it at the current Codex default until logs expose a better
+    # underlying model field.
+    "codex-auto-review": "gpt-5.5",
+}
+
+# Models LiteLLM prices only as a service-tier variant of a base model, not as
+# a standalone key. Codex "Fast mode" runs on OpenAI's priority service tier,
+# whose rates LiteLLM carries as *_priority sub-fields on the base entry (e.g.
+# input_cost_per_token_priority). {model: (base_litellm_key, tier)} — `tier`
+# selects the *_<tier> cost fields, so the override tracks LiteLLM base updates.
+MODEL_TIER_OVERRIDES = {
+    "gpt-5.5-fast": ("gpt-5.5", "priority"),
+}
+
+PRICING_PREFIXES = ("", "openai/", "anthropic/", "azure/", "openrouter/", "chatgpt/")
+
+STATUS_OK = "ok"
+STATUS_PARTIAL = "partial"
+SYNC_WITH_SOURCE_GAPS = 3  # Still incomplete. Never advance the freshness marker.
+STATUS_NO_DATA = "no_data"
+STATUS_TOOL_ABSENT = "tool_absent"
+STATUS_UNREACHABLE = "unreachable"
+STATUS_INVALID_JSON = "invalid_json"
+STATUS_EXEC_ERROR = "exec_error"
+STATUS_DUPLICATE_SOURCE = "duplicate_source"
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS daily_usage (
+  date                TEXT    NOT NULL,
+  host                TEXT    NOT NULL,
+  tool                TEXT    NOT NULL,
+  provider            TEXT    NOT NULL DEFAULT '',
+  model               TEXT    NOT NULL,
+  input_tokens        INTEGER NOT NULL DEFAULT 0,
+  output_tokens       INTEGER NOT NULL DEFAULT 0,
+  cache_create_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+  cost_usd            REAL    NOT NULL DEFAULT 0,
+  last_ingested_at    TEXT    NOT NULL,
+  source_raw          TEXT,
+  cache_create_1h_tokens INTEGER NOT NULL DEFAULT 0,
+  partial             INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, host, tool, provider, model)
+);
+CREATE TABLE IF NOT EXISTS request_usage (
+  session_id              TEXT    NOT NULL,
+  agent_id                TEXT    NOT NULL,
+  request_id              TEXT    NOT NULL,
+  message_id              TEXT    NOT NULL,
+  parent_agent_id         TEXT,
+  description             TEXT,
+  agent_type              TEXT,
+  requested_model         TEXT,
+  model                   TEXT    NOT NULL,
+  started_at              TEXT,
+  ended_at                TEXT,
+  input_tokens            INTEGER NOT NULL DEFAULT 0,
+  output_tokens           INTEGER NOT NULL DEFAULT 0,
+  cache_create_5m_tokens  INTEGER NOT NULL DEFAULT 0,
+  cache_create_1h_tokens  INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens       INTEGER NOT NULL DEFAULT 0,
+  advisor_model           TEXT,
+  advisor_calls           INTEGER NOT NULL DEFAULT 0,
+  advisor_input_tokens    INTEGER NOT NULL DEFAULT 0,
+  advisor_output_tokens   INTEGER NOT NULL DEFAULT 0,
+  advisor_cache_create_tokens INTEGER NOT NULL DEFAULT 0,
+  advisor_cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+  cost_usd                REAL    NOT NULL DEFAULT 0,
+  advisor_cost_usd        REAL    NOT NULL DEFAULT 0,
+  advisor_breakdown       TEXT,
+  advisor_unpriced        INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (session_id, agent_id, request_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS source_hosts (
+  tool            TEXT NOT NULL,
+  host            TEXT NOT NULL,
+  anchors         TEXT NOT NULL,
+  canonical_host  TEXT NOT NULL,
+  last_seen_at    TEXT NOT NULL,
+  PRIMARY KEY (tool, host)
+);
+CREATE TABLE IF NOT EXISTS daily_usage_shape (
+  date                TEXT    NOT NULL,
+  host                TEXT    NOT NULL,
+  tool                TEXT    NOT NULL,
+  provider            TEXT    NOT NULL DEFAULT '',
+  model               TEXT    NOT NULL,
+  sessions            INTEGER NOT NULL DEFAULT 0,
+  assistant_turns     INTEGER NOT NULL DEFAULT 0,
+  user_prompts        INTEGER NOT NULL DEFAULT 0,
+  tool_uses           INTEGER NOT NULL DEFAULT 0,
+  tool_results        INTEGER NOT NULL DEFAULT 0,
+  tool_errors         INTEGER NOT NULL DEFAULT 0,
+  hook_blocks         INTEGER NOT NULL DEFAULT 0,
+  read_calls          INTEGER NOT NULL DEFAULT 0,
+  edit_calls          INTEGER NOT NULL DEFAULT 0,
+  write_calls         INTEGER NOT NULL DEFAULT 0,
+  bash_calls          INTEGER NOT NULL DEFAULT 0,
+  agent_calls         INTEGER NOT NULL DEFAULT 0,
+  search_calls        INTEGER NOT NULL DEFAULT 0,
+  other_tool_calls    INTEGER NOT NULL DEFAULT 0,
+  supported_counters  TEXT    NOT NULL DEFAULT '[]',
+  last_ingested_at    TEXT    NOT NULL,
+  partial             INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, host, tool, provider, model)
+);
+CREATE TABLE IF NOT EXISTS ingest_log (
+  started_at    TEXT NOT NULL,
+  host          TEXT NOT NULL,
+  tool          TEXT NOT NULL,
+  since         TEXT NOT NULL,
+  until         TEXT NOT NULL,
+  status        TEXT NOT NULL,
+  rows_written  INTEGER NOT NULL DEFAULT 0,
+  error         TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_generation (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  token TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS host_tool_state (
+  host                   TEXT NOT NULL,
+  tool                   TEXT NOT NULL,
+  last_fresh_pricing_at  TEXT NOT NULL,
+  PRIMARY KEY (host, tool)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_usage_date ON daily_usage(date);
+CREATE INDEX IF NOT EXISTS idx_daily_usage_shape_date ON daily_usage_shape(date);
+CREATE INDEX IF NOT EXISTS idx_ingest_log_started ON ingest_log(started_at);
+"""
+
+
+class ConfigError(Exception):
+    pass
+
+
+class InvalidJsonError(Exception):
+    pass
+
+
+# --- Config -------------------------------------------------------------------
+
+
+@dataclass
+class HostCfg:
+    name: str
+    ssh: str = ""
+    enabled: bool = True
+
+
+@dataclass
+class ToolCfg:
+    name: str
+    detect: str
+
+
+@dataclass
+class PricingCfg:
+    refresh_days: int = PRICING_FRESHNESS_DAYS
+
+
+@dataclass
+class Config:
+    hosts: list[HostCfg]
+    tools: list[ToolCfg]
+    pricing: PricingCfg
+    logging_enabled: bool = False
+    log_dir: Path = DEFAULT_LOG_DIR
+    overrides: tuple[str, ...] = ()
+
+
+def _warn_unknown_keys(data: dict, allowed: set[str], prefix: str = "") -> None:
+    for key in sorted(set(data.keys()) - allowed):
+        label = f"{prefix}.{key}" if prefix else key
+        print(f"warning: unknown config key '{label}' ignored", file=sys.stderr)
+
+
+def _augment_ssh_command(ssh_str: str) -> str:
+    """Inject SSH_AUTO_OPTS right after the ssh binary token.
+
+    Public configs must start with an `ssh` token. Expands leading `~` in each
+    token before re-quoting, since shlex.quote wraps the result in single quotes
+    and POSIX shells don't perform tilde expansion inside single quotes.
+    """
+    try:
+        toks = shlex.split(ssh_str)
+    except ValueError as exc:
+        raise ConfigError(f"invalid ssh command: {exc}") from exc
+    if not toks or toks[0] != "ssh":
+        raise ConfigError("host ssh command must start with 'ssh'")
+    augmented = [toks[0]] + SSH_AUTO_OPTS + toks[1:]
+    return " ".join(shlex.quote(os.path.expanduser(t)) for t in augmented)
+
+
+def load_config(path: Path | None = None) -> Config:
+    implicit = path is None
+    if path is None:
+        path = DEFAULT_CONFIG_PATH
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as e:
+        if not implicit or path.is_symlink():
+            raise ConfigError(f"config file not found at {path}") from e
+        data = {}
+    except (OSError, UnicodeError) as e:
+        raise ConfigError(f"cannot read config file {path}: {e}") from e
+    except json.JSONDecodeError as e:
+        raise ConfigError(
+            f"config JSON is invalid at line {e.lineno} col {e.colno}: {e.msg}"
+        ) from e
+
+    if not isinstance(data, dict):
+        raise ConfigError("Config must be a JSON object")
+
+    _warn_unknown_keys(
+        data, {"local", "hosts", "external", "tools", "pricing", "logging"}
+    )
+
+    local_enabled = data.get("local", True)
+    if not isinstance(local_enabled, bool):
+        raise ConfigError("Config 'local' must be a boolean (default: true)")
+
+    external_data = data.get("hosts", data.get("external", []))
+    tools_data = DEFAULT_TOOLS if data.get("tools") is None else data.get("tools")
+    if not isinstance(external_data, list):
+        raise ConfigError("Config 'hosts' must be an array (may be empty)")
+    if not isinstance(tools_data, list) or not tools_data:
+        raise ConfigError("Config 'tools' must be a non-empty array")
+
+    hosts: list[HostCfg] = []
+    seen_host: set[str] = set()
+    if local_enabled:
+        local_name = socket.gethostname()
+        hosts.append(HostCfg(name=local_name, ssh="", enabled=True))
+        seen_host.add(local_name)
+
+    for i, h in enumerate(external_data):
+        if not isinstance(h, dict):
+            raise ConfigError(f"hosts[{i}] must be an object")
+        _warn_unknown_keys(h, {"name", "ssh", "enabled"}, f"hosts[{i}]")
+        name = h.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"hosts[{i}].name must be a non-empty string")
+        ssh = h.get("ssh")
+        if not isinstance(ssh, str) or not ssh.strip():
+            raise ConfigError(f"hosts[{i}].ssh must be a non-empty string")
+        if name in seen_host:
+            raise ConfigError(
+                f"hosts[{i}].name '{name}' collides with an earlier entry (or with the local hostname)"
+            )
+        seen_host.add(name)
+        enabled = h.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ConfigError(f"hosts[{i}].enabled must be a boolean")
+        hosts.append(HostCfg(name=name, ssh=_augment_ssh_command(ssh), enabled=enabled))
+
+    tools: list[ToolCfg] = []
+    seen_tool: set[str] = set()
+    seen_canonical_tool: set[str] = set()
+    known_canonical_tools = {canonical_tool_name(name) for name in READERS}
+    for i, t in enumerate(tools_data):
+        if not isinstance(t, dict):
+            raise ConfigError(f"tools[{i}] must be an object")
+        _warn_unknown_keys(
+            t, {"name", "detect", "provider", "bin", "offline_flag"}, f"tools[{i}]"
+        )
+        name = t.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"tools[{i}].name must be a non-empty string")
+        if name in seen_tool:
+            raise ConfigError(f"tools[{i}].name '{name}' is a duplicate")
+        canonical_name = canonical_tool_name(name)
+        if canonical_name not in known_canonical_tools:
+            raise ConfigError(
+                f"tools[{i}].name '{name}' is unknown (known: {sorted(known_canonical_tools)})"
+            )
+        if canonical_name in seen_canonical_tool:
+            raise ConfigError(
+                f"tools[{i}].name '{name}' duplicates canonical tool '{canonical_name}'"
+            )
+        seen_tool.add(name)
+        seen_canonical_tool.add(canonical_name)
+        detect = t.get("detect")
+        if not isinstance(detect, str) or not detect.strip():
+            raise ConfigError(f"tools[{i}].detect must be a non-empty string")
+        tools.append(ToolCfg(name=name, detect=detect))
+
+    pricing = _load_pricing_config(data)
+    logging_enabled, log_dir = _load_logging_config(data, path.parent)
+    overrides: list[str] = []
+    if local_enabled is not True:
+        overrides.append("local")
+    if external_data:
+        overrides.append("hosts")
+    default_tool_pairs = [(t["name"], t["detect"]) for t in DEFAULT_TOOLS]
+    if [(t.name, t.detect) for t in tools] != default_tool_pairs:
+        overrides.append("tools")
+    if pricing.refresh_days != PRICING_FRESHNESS_DAYS:
+        overrides.append("pricing.refresh_days")
+    if logging_enabled:
+        overrides.append("logging.enabled")
+    if log_dir != DEFAULT_LOG_DIR:
+        overrides.append("logging.path")
+    return Config(
+        hosts=hosts,
+        tools=tools,
+        pricing=pricing,
+        logging_enabled=logging_enabled,
+        log_dir=log_dir,
+        overrides=tuple(overrides),
+    )
+
+
+def _load_pricing_config(data: dict) -> PricingCfg:
+    raw = data.get("pricing", {})
+    if raw in ({}, None):
+        return PricingCfg()
+    if not isinstance(raw, dict):
+        raise ConfigError("Config 'pricing' must be an object")
+    _warn_unknown_keys(raw, {"source", "refresh_days"}, "pricing")
+    source = raw.get("source", "litellm")
+    if source != "litellm":
+        raise ConfigError(
+            "Config 'pricing.source' must be 'litellm' (prices come only from the "
+            "fetched LiteLLM list; remove the key or set it to 'litellm')"
+        )
+    refresh_days = raw.get("refresh_days", PRICING_FRESHNESS_DAYS)
+    if (
+        isinstance(refresh_days, bool)
+        or not isinstance(refresh_days, int)
+        or refresh_days < 1
+    ):
+        raise ConfigError("Config 'pricing.refresh_days' must be an integer >= 1")
+    return PricingCfg(refresh_days=refresh_days)
+
+
+def _load_logging_config(data: dict, base_dir: Path) -> tuple[bool, Path]:
+    raw = data.get("logging", {})
+    if raw in ({}, None):
+        return False, DEFAULT_LOG_DIR
+    if not isinstance(raw, dict):
+        raise ConfigError("Config 'logging' must be an object")
+    _warn_unknown_keys(raw, {"enabled", "path"}, "logging")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("Config 'logging.enabled' must be a boolean")
+    raw_path = raw.get("path", str(DEFAULT_LOG_DIR))
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ConfigError("Config 'logging.path' must be a non-empty string")
+    return enabled, aidt_paths.resolve_in(base_dir, raw_path)
+
+
+def cmd_init(_args: argparse.Namespace) -> int:
+    DEFAULT_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DATA_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    DATA_ROOT.chmod(0o700)
+    if DEFAULT_CONFIG_PATH.exists() and not getattr(_args, "force", False):
+        print(f"config exists: {DEFAULT_CONFIG_PATH}")
+        print("use --force to overwrite")
+        return 0
+    DEFAULT_CONFIG_PATH.write_text(
+        json.dumps(DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"created config: {DEFAULT_CONFIG_PATH}")
+    print(f"created data dir: {DATA_ROOT}")
+    return 0
+
+
+def cmd_paths(args: argparse.Namespace) -> int:
+    config_path = Path(args.config).expanduser() if args.config else DEFAULT_CONFIG_PATH
+    logging_enabled = False
+    log_dir = DEFAULT_LOG_DIR
+    if args.config and not config_path.exists():
+        raise ConfigError(f"config file not found at {config_path}")
+    if config_path.exists():
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                logging_enabled, log_dir = _load_logging_config(
+                    data, config_path.parent
+                )
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+    print(f"config: {config_path}")
+    print(f"data:   {DATA_ROOT}")
+    print(f"db:     {DEFAULT_DB_PATH}")
+    print(f"cache:  {LITELLM_PRICING_CACHE.parent}")
+    print(f"report: {DEFAULT_REPORT_DIR}")
+    print(f"logs:   {log_dir} ({'enabled' if logging_enabled else 'off'})")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    explicit_path = Path(args.config).expanduser() if args.config is not None else None
+    config_path = explicit_path if explicit_path is not None else DEFAULT_CONFIG_PATH
+    ok = True
+    try:
+        cfg = load_config(explicit_path)
+        if config_path.exists():
+            print(f"ok config: {config_path}")
+        else:
+            print(f"ok config: using built-in defaults ({config_path} absent)")
+        changed = ", ".join(cfg.overrides) or "none (all defaults)"
+        print(f"ok keys changed from defaults: {changed}")
+        print(f"ok tools: {len(cfg.tools)} configured")
+        print(f"ok hosts: {len([h for h in cfg.hosts if h.enabled])} enabled")
+        if cfg.logging_enabled:
+            try:
+                cfg.log_dir.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryFile(dir=cfg.log_dir):
+                    pass
+            except OSError as exc:
+                print(f"warn logs: {exc}")
+            else:
+                print(f"ok logs: {cfg.log_dir}")
+        else:
+            print(f"ok logs: disabled (default {cfg.log_dir})")
+    except ConfigError as exc:
+        print(f"error config: {exc}")
+        ok = False
+    try:
+        DATA_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=DATA_ROOT) as probe:
+            probe.write(b"ok")
+        print(f"ok writable data: {DATA_ROOT}")
+    except OSError as exc:
+        print(f"error writable data: {exc}")
+        ok = False
+    for line in _doctor_pricing_lines():
+        print(line)
+    return 0 if ok else 1
+
+
+def _doctor_pricing_lines() -> list[str]:
+    """Price-list state; a missing list is a warning, since sync fetches it."""
+    models, fetched_at = _read_pricing_cache()
+    err = last_pricing_error()
+    lines = []
+    if models is None:
+        lines.append(
+            f"warn prices: no LiteLLM price list cached at {LITELLM_PRICING_CACHE}"
+        )
+        lines.append(
+            "hint: run `aiusage sync`; until a fetch succeeds, costs show as ?"
+        )
+    else:
+        lines.append(
+            f"ok prices: {len(models)} models cached{_cache_age_phrase(fetched_at)}"
+        )
+    if err:
+        lines.append(
+            f"warn prices: last fetch failed at {err.get('at')}: {err['error']}"
+        )
+    return lines
+
+
+def _write_internal_log(cfg: Config, message: str) -> None:
+    if not cfg.logging_enabled:
+        return
+    try:
+        cfg.log_dir.mkdir(parents=True, exist_ok=True)
+        path = cfg.log_dir / "aiusage.log"
+        ts = datetime.now(timezone.utc).isoformat()
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"{ts} {message}\n")
+    except OSError as exc:
+        print(f"warning: cannot write optional aiusage log: {exc}", file=sys.stderr)
+
+
+# --- DB -----------------------------------------------------------------------
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> list[str]:
+    return [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+
+
+def _pk_columns(conn: sqlite3.Connection, table: str) -> list[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return [
+        row[1] for row in sorted((row for row in rows if row[5]), key=lambda r: r[5])
+    ]
+
+
+def canonical_provider_name(name: object, model: object = "") -> str:
+    provider = str(name or "").strip().lower()
+    if provider:
+        return provider
+    model_l = str(model or "").lower()
+    if "claude" in model_l:
+        return "anthropic"
+    if "gpt" in model_l or "codex" in model_l:
+        return "openai"
+    return ""
+
+
+def _provider_from_source_raw(source_raw: object, model: object = "") -> str:
+    if isinstance(source_raw, str) and source_raw.strip():
+        try:
+            data = json.loads(source_raw)
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, dict):
+            provider = data.get("provider")
+            if isinstance(provider, str) and provider.strip():
+                return canonical_provider_name(provider, model)
+    return canonical_provider_name("", model)
+
+
+def _create_schema(conn: sqlite3.Connection) -> None:
+    # executescript would implicitly commit a pending SQLite transaction.
+    for statement in SCHEMA_SQL.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
+def _migrate_provider_keys(conn: sqlite3.Connection) -> None:
+    old_table = "daily_usage_old_provider_key"
+    if _pk_columns(conn, "daily_usage") != [
+        "date",
+        "host",
+        "tool",
+        "provider",
+        "model",
+    ]:
+        conn.execute(f"ALTER TABLE daily_usage RENAME TO {old_table}")
+        _create_schema(conn)
+    columns = _table_columns(conn, old_table)
+    if columns:
+        rows = conn.execute(f"SELECT * FROM {old_table}").fetchall()
+        for row in rows:
+            item = dict(zip(columns, row))
+            provider = canonical_provider_name(
+                item.get("provider")
+                or _provider_from_source_raw(item.get("source_raw"), item.get("model")),
+                item.get("model"),
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO daily_usage (
+                  date, host, tool, provider, model, input_tokens, output_tokens,
+                  cache_create_tokens, cache_read_tokens, cost_usd,
+                  last_ingested_at, source_raw, cache_create_1h_tokens
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    item.get("date") or "",
+                    item.get("host") or "",
+                    item.get("tool") or "",
+                    provider,
+                    item.get("model") or "unknown",
+                    int(item.get("input_tokens") or 0),
+                    int(item.get("output_tokens") or 0),
+                    int(item.get("cache_create_tokens") or 0),
+                    int(item.get("cache_read_tokens") or 0),
+                    float(item.get("cost_usd") or 0.0),
+                    item.get("last_ingested_at") or _now_iso(),
+                    item.get("source_raw"),
+                    int(item.get("cache_create_1h_tokens") or 0),
+                ),
+            )
+        conn.execute("DROP TABLE daily_usage_old_provider_key")
+
+    required_shape_cols = {
+        "date",
+        "host",
+        "tool",
+        "provider",
+        "model",
+        *SHAPE_COUNTERS,
+        "supported_counters",
+        "last_ingested_at",
+    }
+    old_table = "daily_usage_shape_old_provider_key"
+    if _pk_columns(conn, "daily_usage_shape") != [
+        "date",
+        "host",
+        "tool",
+        "provider",
+        "model",
+    ] or not required_shape_cols.issubset(
+        set(_table_columns(conn, "daily_usage_shape"))
+    ):
+        conn.execute(f"ALTER TABLE daily_usage_shape RENAME TO {old_table}")
+        _create_schema(conn)
+    columns = _table_columns(conn, old_table)
+    if columns:
+        rows = conn.execute(f"SELECT * FROM {old_table}").fetchall()
+        for row in rows:
+            item = dict(zip(columns, row))
+            provider = canonical_provider_name(item.get("provider"), item.get("model"))
+            if "supported_counters" in item and item.get("supported_counters"):
+                supported_counters = item.get("supported_counters")
+            else:
+                supported_counters = json.dumps(
+                    SHAPE_COUNTERS,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            conn.execute(
+                f"""
+                INSERT OR IGNORE INTO daily_usage_shape (
+                  date, host, tool, provider, model, {", ".join(SHAPE_COUNTERS)},
+                  supported_counters, last_ingested_at
+                ) VALUES (?, ?, ?, ?, ?, {", ".join("?" for _ in SHAPE_COUNTERS)}, ?, ?)
+                """,
+                (
+                    item.get("date") or "",
+                    item.get("host") or "",
+                    item.get("tool") or "",
+                    provider,
+                    item.get("model") or "unknown",
+                    *[int(item.get(counter) or 0) for counter in SHAPE_COUNTERS],
+                    supported_counters,
+                    item.get("last_ingested_at") or _now_iso(),
+                ),
+            )
+        conn.execute("DROP TABLE daily_usage_shape_old_provider_key")
+
+
+def _json_union(left: object, right: object) -> str:
+    out: set[str] = set()
+    for raw in (left, right):
+        try:
+            values = json.loads(raw) if isinstance(raw, str) else raw
+        except json.JSONDecodeError:
+            values = []
+        if isinstance(values, list):
+            out.update(str(item) for item in values if isinstance(item, str))
+    return json.dumps(sorted(out), separators=(",", ":"))
+
+
+def open_db(path: Path) -> sqlite3.Connection:
+    mode = 0o700 if path.parent == DATA_ROOT else 0o777
+    path.parent.mkdir(mode=mode, parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.create_function("_json_union", 2, _json_union)
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            _create_schema(conn)
+            _add_missing_usage_columns(conn)
+            _migrate_provider_keys(conn)
+            request_columns = _table_columns(conn, "request_usage")
+            for column, definition in (
+                ("advisor_breakdown", "TEXT"),
+                ("advisor_unpriced", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if column not in request_columns:
+                    conn.execute(
+                        f"ALTER TABLE request_usage ADD COLUMN {column} {definition}"
+                    )
+            for table in ("daily_usage", "daily_usage_shape"):
+                if "partial" not in _table_columns(conn, table):
+                    conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN partial INTEGER NOT NULL DEFAULT 0"
+                    )
+            _create_schema(
+                conn
+            )  # Recreate indexes formerly attached to renamed tables.
+            _canonicalize_tool_aliases(conn)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _add_missing_usage_columns(conn: sqlite3.Connection) -> None:
+    if "cache_create_1h_tokens" not in _table_columns(conn, "daily_usage"):
+        conn.execute(
+            "ALTER TABLE daily_usage ADD COLUMN "
+            "cache_create_1h_tokens INTEGER NOT NULL DEFAULT 0"
+        )
+
+
+def canonical_model_name(name: str) -> str:
+    return str(name or "unknown").strip() or "unknown"
+
+
+def _canonicalize_tool_aliases(conn: sqlite3.Connection) -> None:
+    for alias, canonical in TOOL_ALIASES.items():
+        conn.execute(
+            """
+            INSERT INTO daily_usage (
+              date, host, tool, provider, model, input_tokens, output_tokens,
+              cache_create_tokens, cache_create_1h_tokens, cache_read_tokens, cost_usd,
+              last_ingested_at, source_raw
+            )
+            SELECT date, host, ?, provider, model, input_tokens, output_tokens,
+                   cache_create_tokens, cache_create_1h_tokens, cache_read_tokens, cost_usd,
+                   last_ingested_at, source_raw
+            FROM daily_usage WHERE tool=?
+            ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+              input_tokens=daily_usage.input_tokens + excluded.input_tokens,
+              output_tokens=daily_usage.output_tokens + excluded.output_tokens,
+              cache_create_tokens=daily_usage.cache_create_tokens + excluded.cache_create_tokens,
+              cache_create_1h_tokens=daily_usage.cache_create_1h_tokens + excluded.cache_create_1h_tokens,
+              cache_read_tokens=daily_usage.cache_read_tokens + excluded.cache_read_tokens,
+              cost_usd=daily_usage.cost_usd + excluded.cost_usd,
+              last_ingested_at=MAX(daily_usage.last_ingested_at, excluded.last_ingested_at),
+              source_raw=excluded.source_raw
+            """,
+            (canonical, alias),
+        )
+        conn.execute("DELETE FROM daily_usage WHERE tool=?", (alias,))
+        conn.execute(
+            """
+            INSERT INTO daily_usage_shape (
+              date, host, tool, provider, model, sessions, assistant_turns, user_prompts,
+              tool_uses, tool_results, tool_errors, hook_blocks, read_calls,
+              edit_calls, write_calls, bash_calls, agent_calls, search_calls,
+              other_tool_calls, supported_counters, last_ingested_at
+            )
+            SELECT date, host, ?, provider, model, sessions, assistant_turns, user_prompts,
+                   tool_uses, tool_results, tool_errors, hook_blocks, read_calls,
+                   edit_calls, write_calls, bash_calls, agent_calls, search_calls,
+                   other_tool_calls, supported_counters, last_ingested_at
+            FROM daily_usage_shape WHERE tool=?
+            ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+              sessions=daily_usage_shape.sessions + excluded.sessions,
+              assistant_turns=daily_usage_shape.assistant_turns + excluded.assistant_turns,
+              user_prompts=daily_usage_shape.user_prompts + excluded.user_prompts,
+              tool_uses=daily_usage_shape.tool_uses + excluded.tool_uses,
+              tool_results=daily_usage_shape.tool_results + excluded.tool_results,
+              tool_errors=daily_usage_shape.tool_errors + excluded.tool_errors,
+              hook_blocks=daily_usage_shape.hook_blocks + excluded.hook_blocks,
+              read_calls=daily_usage_shape.read_calls + excluded.read_calls,
+              edit_calls=daily_usage_shape.edit_calls + excluded.edit_calls,
+              write_calls=daily_usage_shape.write_calls + excluded.write_calls,
+              bash_calls=daily_usage_shape.bash_calls + excluded.bash_calls,
+              agent_calls=daily_usage_shape.agent_calls + excluded.agent_calls,
+              search_calls=daily_usage_shape.search_calls + excluded.search_calls,
+              other_tool_calls=daily_usage_shape.other_tool_calls + excluded.other_tool_calls,
+              supported_counters=_json_union(daily_usage_shape.supported_counters, excluded.supported_counters),
+              last_ingested_at=MAX(daily_usage_shape.last_ingested_at, excluded.last_ingested_at)
+            """,
+            (canonical, alias),
+        )
+        conn.execute("DELETE FROM daily_usage_shape WHERE tool=?", (alias,))
+        conn.execute("UPDATE ingest_log SET tool=? WHERE tool=?", (canonical, alias))
+
+
+def upsert_daily_row(
+    conn: sqlite3.Connection,
+    date: str,
+    host: str,
+    tool: str,
+    provider: str,
+    model: str,
+    tokens: dict,
+    cost_usd: float,
+    source_raw: str,
+    last_ingested_at: str,
+    today: str,
+    reingest: bool = False,
+    partial: bool = False,
+    allow_gap_growth: bool = False,
+) -> bool:
+    """Insert or update a daily_usage row.
+
+    Today's row is always overwritten because tokens accumulate through the day.
+
+    Historical rows (date != today) self-heal monotonically: a re-sync overwrites
+    the stored row only when this collection captured more billed tokens than
+    the existing row. This recovers days first synced mid-day and later frozen
+    by insert-only history, while leaving complete days untouched so ingest-time
+    pricing is not churned by later rate drift. It also still guards against a
+    misconfigured host-name collision shrinking history.
+
+    `reingest=True` forces an unconditional overwrite of historical rows (for
+    example, a deliberate re-pricing pass), bypassing the monotonic guard.
+
+    Returns True if the row was written (inserted or updated), False if an
+    existing historical row was left alone.
+    """
+    _set_cols = """input_tokens        = excluded.input_tokens,
+          output_tokens       = excluded.output_tokens,
+          cache_create_tokens = excluded.cache_create_tokens,
+          cache_create_1h_tokens = excluded.cache_create_1h_tokens,
+          cache_read_tokens   = excluded.cache_read_tokens,
+          cost_usd            = excluded.cost_usd,
+          last_ingested_at    = excluded.last_ingested_at,
+          source_raw          = excluded.source_raw,
+          partial             = excluded.partial"""
+
+    if partial and allow_gap_growth:
+        # A persistent NUL gap must not freeze the day's first usable totals.
+        # Only advance a whole observation, without mixing multiple scans.
+        covers = " AND ".join(
+            f"excluded.{key} >= daily_usage.{key}" for key in DUPLICATE_KEY_COLS
+        )
+        grows = " OR ".join(
+            f"excluded.{key} > daily_usage.{key}" for key in DUPLICATE_KEY_COLS
+        )
+        conflict_clause = f"""ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+          {_set_cols}
+          WHERE (daily_usage.partial OR daily_usage.date >= ?)
+            AND excluded.cost_usd >= COALESCE(daily_usage.cost_usd, 0)
+            AND {covers} AND ({grows})"""
+    elif partial:
+        conflict_clause = "ON CONFLICT(date, host, tool, provider, model) DO NOTHING"
+    elif date >= today or reingest:
+        conflict_clause = f"""ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+          {_set_cols}"""
+    else:
+        # Monotonic self-heal: only overwrite a historical row when this
+        # collection saw more billed tokens than the stored row. A frozen
+        # partial day gets repaired; a complete day is left alone (rowcount 0).
+        # A complete day stored before the 1-hour cache split was recorded is
+        # also rewritten when the same total arrives with more 1-hour writes.
+        new_total = """excluded.input_tokens + excluded.output_tokens
+                + excluded.cache_create_tokens + excluded.cache_read_tokens"""
+        old_total = """daily_usage.input_tokens + daily_usage.output_tokens
+                + daily_usage.cache_create_tokens + daily_usage.cache_read_tokens"""
+        conflict_clause = f"""ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+          {_set_cols}
+          WHERE daily_usage.partial OR {new_total} > {old_total}
+             OR ({new_total} = {old_total}
+                 AND excluded.cache_create_1h_tokens > daily_usage.cache_create_1h_tokens)"""
+
+    cur = conn.execute(
+        f"""
+        INSERT INTO daily_usage (date, host, tool, provider, model, input_tokens, output_tokens,
+                                 cache_create_tokens, cache_create_1h_tokens,
+                                 cache_read_tokens, cost_usd,
+                                 last_ingested_at, source_raw, partial)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        {conflict_clause}
+        """,
+        (
+            date,
+            host,
+            tool,
+            canonical_provider_name(provider, model),
+            model,
+            int(tokens.get("input_tokens", 0) or 0),
+            int(tokens.get("output_tokens", 0) or 0),
+            int(tokens.get("cache_create_tokens", 0) or 0),
+            int(tokens.get("cache_create_1h_tokens", 0) or 0),
+            int(tokens.get("cache_read_tokens", 0) or 0),
+            float(cost_usd or 0.0),
+            last_ingested_at,
+            source_raw,
+            partial,
+            *((today,) if partial and allow_gap_growth else ()),
+        ),
+    )
+    # rowcount is 0 when DO NOTHING skipped the insert; 1 when inserted or updated.
+    return bool(cur.rowcount)
+
+
+def upsert_shape_row(
+    conn: sqlite3.Connection,
+    date: str,
+    host: str,
+    tool: str,
+    provider: str,
+    model: str,
+    counters: dict,
+    supported_counters: set[str],
+    last_ingested_at: str,
+    today: str,
+    reingest: bool = False,
+    partial: bool = False,
+    allow_gap_growth: bool = False,
+) -> bool:
+    values = [int(counters.get(c, 0) or 0) for c in SHAPE_COUNTERS]
+    supported = sorted(c for c in supported_counters if c in SHAPE_COUNTERS)
+    assignments = ",\n          ".join(f"{c}=excluded.{c}" for c in SHAPE_COUNTERS)
+    if partial and not allow_gap_growth:
+        conflict_clause = "ON CONFLICT(date, host, tool, provider, model) DO NOTHING"
+    elif not partial and (date >= today or reingest):
+        conflict_clause = f"""ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+          {assignments},
+          supported_counters=excluded.supported_counters,
+          last_ingested_at=excluded.last_ingested_at,
+          partial=excluded.partial"""
+    else:
+        monotonic = " AND ".join(
+            f"excluded.{counter} >= daily_usage_shape.{counter}"
+            for counter in SHAPE_COUNTERS
+        )
+        growth = " OR ".join(
+            f"excluded.{counter} > daily_usage_shape.{counter}"
+            for counter in SHAPE_COUNTERS
+        )
+        new_coverage = "excluded.supported_counters"
+        old_coverage = "daily_usage_shape.supported_counters"
+        guard = (
+            "(daily_usage_shape.partial OR daily_usage_shape.date >= ?) AND"
+            if partial
+            else "daily_usage_shape.partial OR"
+        )
+        conflict_clause = f"""ON CONFLICT(date, host, tool, provider, model) DO UPDATE SET
+          {assignments},
+          supported_counters=excluded.supported_counters,
+          last_ingested_at=excluded.last_ingested_at,
+          partial=excluded.partial
+          WHERE {guard} (({monotonic})
+                 AND _json_union({old_coverage}, {new_coverage}) = {new_coverage}
+                 AND (({growth}) OR _json_union({old_coverage}, '[]') != {new_coverage}))"""
+    cur = conn.execute(
+        f"""
+        INSERT INTO daily_usage_shape (
+          date, host, tool, provider, model, {", ".join(SHAPE_COUNTERS)},
+          supported_counters, last_ingested_at, partial
+        )
+        VALUES (?, ?, ?, ?, ?, {", ".join("?" for _ in SHAPE_COUNTERS)}, ?, ?, ?)
+        {conflict_clause}
+        """,
+        (
+            date,
+            host,
+            tool,
+            canonical_provider_name(provider, model),
+            model,
+            *values,
+            json.dumps(supported, sort_keys=True, separators=(",", ":")),
+            last_ingested_at,
+            partial,
+            *((today,) if partial and allow_gap_growth else ()),
+        ),
+    )
+    return bool(cur.rowcount)
+
+
+def log_ingest(
+    conn: sqlite3.Connection,
+    started_at: str,
+    host: str,
+    tool: str,
+    since: str,
+    until: str,
+    status: str,
+    rows_written: int,
+    error: str | None,
+) -> None:
+    conn.execute(
+        """INSERT INTO ingest_log (started_at, host, tool, since, until, status,
+                                   rows_written, error)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (started_at, host, tool, since, until, status, rows_written, error),
+    )
+
+
+# --- Shell composition --------------------------------------------------------
+
+
+def _shell_quote(s: str) -> str:
+    return "'" + s.replace("'", "'\"'\"'") + "'"
+
+
+_SSH_SOCKETS: dict[str, str] = {}  # ssh command -> socket, "" when not shared
+
+
+def _choose_ssh_socket(argv: list[str]) -> str:
+    """Return a private control socket path, or "" to leave connections alone."""
+    if any(
+        arg.startswith("-S")
+        or re.match(r"(-o)?\s*control(master|path|persist)\b", arg, re.IGNORECASE)
+        for arg in argv
+    ):
+        return ""
+    try:
+        resolved = subprocess.run(
+            [argv[0], "-G", *argv[1:]],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=PING_TIMEOUT_SECS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    # The user's own ssh_config may already share connections.
+    if resolved.returncode or re.search(
+        r"^control(path |master (?!false|no))", resolved.stdout, re.MULTILINE
+    ):
+        return ""
+    for base in dict.fromkeys((tempfile.gettempdir(), "/tmp")):
+        # ssh expands % and $ in the path and splits it at spaces.
+        if not re.fullmatch(r"[\w./+-]+", base, re.ASCII):
+            continue
+        if len(f"{base}/ai-ssh-12345678/s") > SSH_SOCKET_MAX:
+            continue
+        try:
+            folder = tempfile.mkdtemp(prefix="ai-ssh-", dir=base)  # mode 0700
+        except OSError:
+            continue
+        atexit.register(_close_ssh, f"{folder}/s")
+        return f"{folder}/s"
+    return ""
+
+
+def _close_ssh(control_socket: str) -> None:
+    if os.path.exists(control_socket):
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                ["ssh", "-o", f"ControlPath={control_socket}", "-O", "exit", "x"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+    shutil.rmtree(os.path.dirname(control_socket), ignore_errors=True)
+
+
+def _ssh_argv(ssh_prefix: str) -> list[str]:
+    """Split a host's ssh command, adding a shared connection when possible."""
+    argv = shlex.split(ssh_prefix)
+    if argv[:1] != ["ssh"]:
+        return argv
+    if ssh_prefix not in _SSH_SOCKETS:
+        _SSH_SOCKETS[ssh_prefix] = _choose_ssh_socket(argv)
+    control_socket = _SSH_SOCKETS[ssh_prefix]
+    if not control_socket:
+        return argv
+    shared = [argv[0], "-o", f"ControlPath={control_socket}", *argv[1:]]
+    if not os.path.exists(control_socket):
+        # Open the connection in a call of its own: in older OpenSSH the
+        # background master keeps the caller's stderr pipe open.
+        options = ["-o", "ControlMaster=auto", "-o", "ControlPersist=60"]
+        if "serveralive" not in ssh_prefix.lower():
+            # Drop a dead connection instead of stalling every later command.
+            options += ["-o", "ServerAliveInterval=15"]
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                [shared[0], *options, *shared[1:], "true"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=PING_TIMEOUT_SECS,
+            )
+        if not os.path.exists(control_socket):
+            _SSH_SOCKETS[ssh_prefix] = ""
+            return argv
+    return shared
+
+
+def _ssh_command(host: HostCfg) -> str:
+    # Kept out of HostCfg.ssh, which is part of the freshness scope.
+    return shlex.join(_ssh_argv(host.ssh))
+
+
+def compose_remote_cmd(host: HostCfg, inner_command: str) -> str:
+    # For SSH hosts, ssh joins its trailing argv with spaces before handing
+    # them to the remote login shell — which destroys a local `sh -c 'cmd'`
+    # wrapper (the remote ends up seeing `sh -c cmd extra args` and runs just
+    # `sh -c cmd`). Pass the command as a single pre-quoted argument so the
+    # remote's login shell receives and executes it verbatim.
+    if host.ssh:
+        return f"{_ssh_command(host)} {_shell_quote(inner_command)}"
+    return f"sh -c {_shell_quote(inner_command)}"
+
+
+def _timeout_output(error: subprocess.TimeoutExpired) -> tuple[str, str]:
+    # TimeoutExpired can carry raw partial streams even in text mode.
+    def decode(stream):
+        if isinstance(stream, bytes):
+            return stream.decode("utf-8", errors="replace")
+        return stream or ""
+
+    detail = f"\n[aiusage] timeout after {error.timeout}s"
+    return decode(error.stdout), decode(error.stderr) + detail
+
+
+def _run(cmd: str, timeout: int = CMD_TIMEOUT_SECS) -> tuple[int, str, str]:
+    try:
+        p = subprocess.run(
+            cmd,
+            shell=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        out, err = _timeout_output(e)
+        return 124, out, err
+
+
+def ping_host(host: HostCfg) -> tuple[bool, str]:
+    if not host.ssh:
+        return True, ""
+    code, _, stderr = _run(f"{_ssh_command(host)} true", timeout=PING_TIMEOUT_SECS)
+    if code == 0:
+        return True, ""
+    return False, (stderr.strip() or f"exit {code}")
+
+
+def detect_tool(host: HostCfg, tool: ToolCfg) -> bool:
+    cmd = compose_remote_cmd(host, tool.detect)
+    code, _, stderr = _run(cmd)
+    if code not in (0, 1):
+        raise RuntimeError(f"tool probe failed: {stderr.strip() or f'exit {code}'}")
+    return code == 0
+
+
+def run_local_reader(host: HostCfg, reader_path: Path, since: str, until: str) -> dict:
+    """Ship an in-repo reader script over SSH stdin (or run locally) and capture its JSON output.
+
+    The reader is streamed to `python3 -` on the executing host, so nothing is
+    installed remotely and no network registry is consulted at runtime.
+    """
+    try:
+        script = reader_path.read_text()
+    except OSError as e:
+        return {
+            "exit_code": 127,
+            "stdout": "",
+            "stderr": f"{reader_path.name} missing: {e}",
+        }
+
+    args = f"--since {since} --until {until}"
+    if host.ssh:
+        inner = f"python3 - {args}"
+        cmd = f"{_ssh_command(host)} {_shell_quote(inner)}"
+    else:
+        cmd = ["python3", "-", "--since", since, "--until", until]
+
+    try:
+        p = subprocess.run(
+            cmd,
+            shell=bool(host.ssh),
+            input=script,
+            capture_output=True,
+            text=True,
+            timeout=READER_TIMEOUT_SECS,
+        )
+        return {"exit_code": p.returncode, "stdout": p.stdout, "stderr": p.stderr}
+    except subprocess.TimeoutExpired as e:
+        out, err = _timeout_output(e)
+        return {"exit_code": 124, "stdout": out, "stderr": err}
+
+
+# --- LiteLLM pricing ----------------------------------------------------------
+
+
+# Set when a fetch failed in this process, so one sync does not retry it.
+LAST_PRICING_FETCH_ERROR: str | None = None
+
+
+def _read_pricing_cache() -> tuple[dict | None, datetime | None]:
+    """Return the cached LiteLLM models and their fetch time, or (None, None)."""
+    try:
+        raw = json.loads(LITELLM_PRICING_CACHE.read_text())
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(raw, dict):
+        return None, None
+    models = raw.get("models") if "_fetched_at" in raw else raw
+    if not isinstance(models, dict) or not models:
+        return None, None
+    fetched_at = None
+    fa = raw.get("_fetched_at")
+    if isinstance(fa, str):
+        try:
+            fetched_at = datetime.fromisoformat(fa.replace("Z", "+00:00"))
+            if fetched_at.tzinfo is None:
+                fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            fetched_at = None
+    return models, fetched_at
+
+
+def _record_pricing_error(message: str | None) -> None:
+    """Remember (or clear) the last fetch failure for reports and doctor."""
+    try:
+        if message is None:
+            LITELLM_PRICING_ERROR.unlink(missing_ok=True)
+            return
+        LITELLM_PRICING_ERROR.parent.mkdir(parents=True, exist_ok=True)
+        LITELLM_PRICING_ERROR.write_text(
+            json.dumps({"at": _now_iso(), "error": message}), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
+def last_pricing_error() -> dict | None:
+    try:
+        raw = json.loads(LITELLM_PRICING_ERROR.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) and raw.get("error") else None
+
+
+def load_litellm_pricing(
+    refresh: bool = False,
+    *,
+    freshness_days: int = PRICING_FRESHNESS_DAYS,
+) -> dict:
+    """Return model pricing from the LiteLLM list, fetched or cached.
+
+    The cache at <data root>/cache/litellm_pricing.json is reused until it is
+    `freshness_days` old. When a fetch fails, a cached copy of any age is used;
+    with no cache the result is empty and every model stays unpriced, so
+    reports show its cost as unknown instead of guessing a rate.
+    """
+    global LAST_PRICING_FETCH_ERROR
+    now = datetime.now(timezone.utc)
+    cached, fetched_at = _read_pricing_cache()
+    fresh = (
+        cached is not None
+        and fetched_at is not None
+        and (now - fetched_at).total_seconds() < freshness_days * 86400
+    )
+    if fresh and not refresh:
+        return dict(cached)
+
+    try:
+        from urllib.request import urlopen
+
+        with urlopen(LITELLM_PRICING_URL, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(data, dict) or not data:
+            raise ValueError("pricing JSON is not a non-empty object")
+        # Drop the sample_spec stub.
+        data.pop("sample_spec", None)
+        envelope = {"_fetched_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "models": data}
+        LITELLM_PRICING_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        LITELLM_PRICING_CACHE.write_text(json.dumps(envelope, sort_keys=True))
+        _record_pricing_error(None)
+        LAST_PRICING_FETCH_ERROR = None
+        return data
+    except Exception as e:
+        LAST_PRICING_FETCH_ERROR = str(e) or type(e).__name__
+        _record_pricing_error(LAST_PRICING_FETCH_ERROR)
+        if cached is not None:
+            print(
+                f"WARN: LiteLLM price list fetch failed ({e}); using the cached copy"
+                f"{_cache_age_phrase(fetched_at)}",
+                file=sys.stderr,
+            )
+            return dict(cached)
+        print(
+            f"WARN: LiteLLM price list fetch failed ({e}) and no cached copy exists "
+            f"at {LITELLM_PRICING_CACHE}; costs stay unknown until a fetch succeeds",
+            file=sys.stderr,
+        )
+        return {}
+
+
+def _cache_age_phrase(fetched_at: datetime | None) -> str:
+    if fetched_at is None:
+        return " (fetch time unknown)"
+    days = (datetime.now(timezone.utc) - fetched_at).total_seconds() / 86400
+    return f" from {fetched_at.strftime('%Y-%m-%d')} ({days:.0f} days old)"
+
+
+def _has_pricing_rates(entry: dict) -> bool:
+    return any(
+        float(entry.get(key) or 0) > 0
+        for key in (
+            "input_cost_per_token",
+            "output_cost_per_token",
+            "cache_read_input_token_cost",
+            "cache_creation_input_token_cost",
+        )
+    )
+
+
+def resolve_model_pricing(
+    pricing: dict, provider: str, model: str, *, tool: str = ""
+) -> dict | None:
+    """Try candidate keys and return the first entry with actual rates.
+
+    Tries the raw model name first, then consults MODEL_ALIASES so synthetic
+    harness labels can fall back to a metered API rate without masking a future
+    native priced entry. Zero-rate/stub entries are skipped so aliases can price
+    subscription-only labels that appear in LiteLLM without usable rates.
+    Models in MODEL_TIER_OVERRIDES resolve to a base entry with its standard
+    cost fields replaced by the named service tier's *_<tier> sub-fields.
+    Copilot can fall back to LiteLLM's github_copilot namespace.
+    """
+    tier_override = MODEL_TIER_OVERRIDES.get(model)
+    if tier_override:
+        base_name, tier = tier_override
+        base = resolve_model_pricing(pricing, provider, base_name, tool=tool)
+        if not base:
+            return None
+        suffix = f"_{tier}"
+        entry = {
+            key[: -len(suffix)]: value
+            for key, value in base.items()
+            if key.endswith(suffix) and type(value) in (int, float)
+        }
+        if not (
+            entry.get("input_cost_per_token") and entry.get("output_cost_per_token")
+        ):
+            return None
+        return entry
+
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def add(name: str) -> None:
+        if not name or name in seen:
+            return
+        seen.add(name)
+        candidates.append(name)
+
+    names: list[str] = [model]
+    alias = MODEL_ALIASES.get(model)
+    if alias:
+        names.append(alias)
+
+    for name in names:
+        add(name)
+        if provider:
+            add(f"{provider}/{name}")
+        for prefix in PRICING_PREFIXES:
+            add(f"{prefix}{name}")
+
+    if tool == "copilot":
+        for name in names:
+            add(f"github_copilot/{name}")
+
+    for c in candidates:
+        entry = pricing.get(c)
+        if entry and isinstance(entry, dict) and _has_pricing_rates(entry):
+            return entry
+    return None
+
+
+ONE_HOUR_WRITE_INPUT_MULTIPLIER = 2.0
+
+
+def compute_cost_from_pricing(tokens: dict, entry: dict | None) -> float:
+    """Price a token row. `cache_create_1h_tokens` is the 1-hour share of
+    `cache_create_tokens`; a model without a 1-hour rate pays 2x input for it."""
+    if not entry:
+        return 0.0
+    in_tok = int(tokens.get("input_tokens", 0) or 0)
+    out_tok = int(tokens.get("output_tokens", 0) or 0)
+    cw_tok = int(tokens.get("cache_create_tokens", 0) or 0)
+    cw_1h_tok = min(int(tokens.get("cache_create_1h_tokens", 0) or 0), cw_tok)
+    cr_tok = int(tokens.get("cache_read_tokens", 0) or 0)
+    input_rate = float(entry.get("input_cost_per_token") or 0)
+    one_hour_rate = float(
+        entry.get("cache_creation_input_token_cost_above_1hr")
+        or input_rate * ONE_HOUR_WRITE_INPUT_MULTIPLIER
+    )
+    return (
+        in_tok * input_rate
+        + out_tok * float(entry.get("output_cost_per_token") or 0)
+        + (cw_tok - cw_1h_tok)
+        * float(entry.get("cache_creation_input_token_cost") or 0)
+        + cw_1h_tok * one_hour_rate
+        + cr_tok * float(entry.get("cache_read_input_token_cost") or 0)
+    )
+
+
+# An unpriced model triggers at most one refetch per hour.
+UNPRICED_REFETCH_MIN_AGE_SEC = 3600
+
+
+def pricing_cache_age_seconds() -> float:
+    """Seconds since the LiteLLM cache was fetched; inf when unknown."""
+    _, fetched = _read_pricing_cache()
+    if fetched is None:
+        return float("inf")
+    return (datetime.now(timezone.utc) - fetched).total_seconds()
+
+
+def unpriced_models(conn: sqlite3.Connection, pricing: dict) -> list[str]:
+    """Models of stored zero-cost rows with tokens that pricing cannot resolve."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT provider, model, tool FROM daily_usage
+        WHERE COALESCE(cost_usd, 0) = 0 AND model != ?
+          AND input_tokens + output_tokens + cache_create_tokens + cache_read_tokens > 0
+        """,
+        (MODEL_ALL,),
+    ).fetchall()
+    return sorted(
+        {
+            model
+            for provider, model, tool in rows
+            if resolve_model_pricing(pricing, provider, model, tool=tool) is None
+        }
+    )
+
+
+def heal_zero_cost_rows(conn: sqlite3.Connection, pricing: dict) -> int:
+    """Reprice stored rows whose cost is 0 or NULL once their model has a price."""
+    rows = conn.execute(
+        """
+        SELECT rowid, provider, model, tool, input_tokens, output_tokens,
+               cache_create_tokens, cache_create_1h_tokens, cache_read_tokens
+        FROM daily_usage
+        WHERE COALESCE(cost_usd, 0) = 0 AND model != ?
+        """,
+        (MODEL_ALL,),
+    ).fetchall()
+    healed = 0
+    for rowid, provider, model, tool, *counts in rows:
+        tokens = dict(
+            zip(
+                (
+                    "input_tokens",
+                    "output_tokens",
+                    "cache_create_tokens",
+                    "cache_create_1h_tokens",
+                    "cache_read_tokens",
+                ),
+                counts,
+            )
+        )
+        cost = compute_cost_from_pricing(
+            tokens, resolve_model_pricing(pricing, provider, model, tool=tool)
+        )
+        if cost > 0:
+            conn.execute(
+                "UPDATE daily_usage SET cost_usd=? WHERE rowid=?", (cost, rowid)
+            )
+            healed += 1
+    return healed
+
+
+def canonical_host_for_source(
+    conn: sqlite3.Connection,
+    tool: str,
+    host: str,
+    anchors: list[str],
+    seen_at: str,
+    *,
+    record: bool = True,
+    independently_collected: bool = False,
+) -> str:
+    """Return the host name that stores rows for this tool's source.
+
+    Two hosts read the same store when their anchors overlap. The first host
+    that reported the store owns it; a host whose anchors match no stored host,
+    including its own past anchors, owns its rows.
+    """
+    wanted = set(anchors)
+    canonical = host
+    owners = conn.execute(
+        "SELECT host, anchors, canonical_host FROM source_hosts WHERE tool=? "
+        "ORDER BY host != ?, last_seen_at",
+        (tool, host),
+    ).fetchall()
+    for _other, raw, owner in () if independently_collected else owners:
+        try:
+            stored = set(json.loads(raw))
+        except (TypeError, ValueError):
+            continue
+        if stored & wanted:
+            canonical = owner
+            break
+    if not record:
+        return canonical
+    conn.execute(
+        """
+        INSERT INTO source_hosts (tool, host, anchors, canonical_host, last_seen_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(tool, host) DO UPDATE SET
+          anchors=excluded.anchors,
+          canonical_host=excluded.canonical_host,
+          last_seen_at=excluded.last_seen_at
+        """,
+        (tool, host, json.dumps(sorted(wanted)), canonical, seen_at),
+    )
+    return canonical
+
+
+DUPLICATE_KEY_COLS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_create_tokens",
+    "cache_create_1h_tokens",
+    "cache_read_tokens",
+)
+
+
+def find_duplicate_host_rows(conn: sqlite3.Connection) -> list[dict]:
+    """Rows that repeat another host's (date, tool, provider, model) token-for-token.
+
+    A row is eligible only when source_hosts identifies its matching owner.
+    """
+    owners = {
+        (tool, host): canonical
+        for tool, host, canonical in conn.execute(
+            "SELECT tool, host, canonical_host FROM source_hosts"
+        )
+    }
+    groups: dict[tuple, list[tuple]] = {}
+    for row in conn.execute(
+        f"""
+        SELECT date, tool, provider, model, host, cost_usd, {", ".join(DUPLICATE_KEY_COLS)}
+        FROM daily_usage
+        WHERE input_tokens + output_tokens + cache_create_tokens + cache_read_tokens > 0
+        ORDER BY date, tool, provider, model, host
+        """
+    ):
+        date, tool, provider, model, host, cost, *counts = row
+        groups.setdefault((date, tool, provider, model, *counts), []).append(
+            (host, cost)
+        )
+    dupes = []
+    for (date, tool, provider, model, *_counts), members in groups.items():
+        if len(members) < 2:
+            continue
+        hosts = {host for host, _ in members}
+        for host, cost in members:
+            kept = owners.get((tool, host))
+            if kept in hosts and host != kept and owners.get((tool, kept)) == kept:
+                dupes.append(
+                    {
+                        "date": date,
+                        "tool": tool,
+                        "provider": provider,
+                        "model": model,
+                        "host": host,
+                        "kept_host": kept,
+                        "cost_usd": cost or 0.0,
+                    }
+                )
+    return dupes
+
+
+def delete_duplicate_host_rows(conn: sqlite3.Connection, dupes: list[dict]) -> int:
+    identity = ("date", "host", "tool", "provider", "model", "kept_host")
+    requested = {tuple(candidate[column] for column in identity) for candidate in dupes}
+    deleted = 0
+    with conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        for candidate in find_duplicate_host_rows(conn):
+            match = tuple(candidate[column] for column in identity)
+            if match not in requested:
+                continue
+            key = match[:-1]
+            cur = conn.execute(
+                "DELETE FROM daily_usage WHERE date=? AND host=? AND tool=? AND provider=? AND model=?",
+                key,
+            )
+            if cur.rowcount:
+                conn.execute(
+                    "DELETE FROM daily_usage_shape WHERE date=? AND host=? AND tool=? AND provider=? AND model=?",
+                    key,
+                )
+                deleted += cur.rowcount
+    return deleted
+
+
+# --- Parser -------------------------------------------------------------------
+
+
+def _normalize_date(raw) -> str:
+    if not isinstance(raw, str) or not raw:
+        raise InvalidJsonError("row is missing the 'date' field")
+    s = raw.strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return s
+    if re.match(r"^\d{8}$", s):
+        return f"{s[0:4]}-{s[4:6]}-{s[6:8]}"
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return d.date().isoformat()
+    except ValueError:
+        pass
+    for fmt in ("%b %d, %Y", "%B %d, %Y", "%Y/%m/%d", "%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise InvalidJsonError(f"row has unparseable 'date' field: {raw!r}")
+
+
+def parse_reader_envelope(raw_stdout: str) -> tuple[list, list, list, list[str], int]:
+    """Parse a reader's stdout envelope.
+
+    Returns (daily_rows, shape_rows, warnings, source_anchors, nul_only_lines); the anchors are
+    empty when the reader does not fingerprint its source.
+
+    Raises InvalidJsonError if the JSON cannot be parsed or the shape is wrong.
+    Every in-repo reader emits `{"daily": [...], "warnings": [...], ...}`; this
+    is the single source of truth for what aiusage ingests.
+    """
+    try:
+        data = json.loads(raw_stdout)
+    except (ValueError, RecursionError) as e:
+        raise InvalidJsonError(f"JSON decode failed: {e}")
+    if not isinstance(data, dict):
+        raise InvalidJsonError(f"unexpected top-level JSON type: {type(data).__name__}")
+    if "error" in data:
+        raise InvalidJsonError(f"reader error: {data.get('error')}")
+    rows = data.get("daily")
+    if not isinstance(rows, list):
+        raise InvalidJsonError("reader envelope 'daily' is not a list")
+    shape_rows = data.get("shape", [])
+    if not isinstance(shape_rows, list):
+        raise InvalidJsonError("reader envelope 'shape' is not a list")
+    warnings = data.get("warnings", [])
+    if not isinstance(warnings, list) or not all(
+        isinstance(item, str) for item in warnings
+    ):
+        raise InvalidJsonError("reader envelope 'warnings' is not a list of strings")
+    raw_anchors = data.get("source_anchors")
+    if not isinstance(raw_anchors, list):
+        raw_anchors = []
+    anchors = sorted(
+        {a.strip() for a in raw_anchors if isinstance(a, str) and a.strip()}
+    )
+    gaps = data.get("nul_only_lines", 0)
+    if type(gaps) is not int or gaps < 0:
+        raise InvalidJsonError("invalid NUL-only line count")
+    return rows, shape_rows, warnings, anchors, gaps
+
+
+def _coerce_counter(value) -> int | None:
+    if type(value) not in (int, float, str):
+        return None
+    try:
+        count = int(value)
+    except (ValueError, OverflowError):
+        return None
+    return count if 0 <= count <= 2**63 - 1 else None
+
+
+def _parse_daily_row(row) -> tuple | None:
+    if not isinstance(row, dict):
+        return None
+    try:
+        date = _normalize_date(row.get("date"))
+    except InvalidJsonError:
+        return None
+    model = row.get("model") or "unknown"
+    provider = row.get("provider")
+    if not isinstance(model, str) or (
+        provider is not None and not isinstance(provider, str)
+    ):
+        return None
+    tokens = {}
+    for key in (
+        "input_tokens",
+        "output_tokens",
+        "cache_create_tokens",
+        "cache_create_1h_tokens",
+        "cache_read_tokens",
+    ):
+        field = key.replace("cache_create", "cache_creation")
+        raw = row.get(field)
+        count = _coerce_counter(raw) if raw is not None else 0
+        if count is None:
+            return None
+        tokens[key] = count
+    model = canonical_model_name(model)
+    return date, canonical_provider_name(provider, model), model, tokens, row
+
+
+def parse_shape_row(row: dict) -> tuple[str, str, str, dict, set[str]] | None:
+    if not isinstance(row, dict):
+        return None
+    try:
+        date = _normalize_date(row.get("date"))
+    except InvalidJsonError:
+        return None
+    model_raw = row.get("model")
+    if not isinstance(model_raw, str) or not model_raw.strip():
+        return None
+    model = canonical_model_name(model_raw)
+    provider = canonical_provider_name(row.get("provider"), model)
+    counters: dict[str, int] = {}
+    supported: set[str] = set()
+    raw_supported = row.get("supported_counters")
+    supported_hint = (
+        {c for c in raw_supported if isinstance(c, str)}
+        if isinstance(raw_supported, list)
+        else None
+    )
+    for counter in SHAPE_COUNTERS:
+        if counter not in row:
+            if supported_hint and counter in supported_hint:
+                counters[counter] = 0
+                supported.add(counter)
+            continue
+        value = _coerce_counter(row.get(counter))
+        if value is None:
+            return None
+        counters[counter] = value
+        supported.add(counter)
+    if not supported:
+        return None
+    return date, provider, model, counters, supported
+
+
+# --- Sync ---------------------------------------------------------------------
+
+
+@dataclass
+class ToolOutcome:
+    tool: str
+    status: str
+    rows: int = 0
+    skipped: int = 0  # historical rows left alone because the row already existed
+    error: str = ""
+    stored_as: str = ""
+    usable_with_gaps: bool = False
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _today_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _report_today() -> datetime:
+    """The later of the UTC and local dates, since readers can use either for a day."""
+    local = datetime.now().replace(
+        hour=0, minute=0, second=0, microsecond=0, tzinfo=timezone.utc
+    )
+    return max(_today_utc(), local)
+
+
+def _yyyymmdd(d: datetime) -> str:
+    return d.date().isoformat().replace("-", "")
+
+
+def _parse_yyyymmdd(s: str) -> datetime:
+    try:
+        return datetime.strptime(s, "%Y%m%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise SystemExit(f"ERROR: expected YYYYMMDD, got {s!r}")
+
+
+def canonical_tool_name(name: str) -> str:
+    return TOOL_ALIASES.get(name, name)
+
+
+def sync_run(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    since: str,
+    until: str,
+    tool_filter: list | None,
+    refresh_pricing: bool = False,
+    reingest: bool = False,
+    quiet: bool = False,
+) -> int:
+    tool_names = {canonical_tool_name(t) for t in tool_filter} if tool_filter else None
+
+    known_tools = {canonical_tool_name(t.name) for t in cfg.tools}
+    if tool_names:
+        bad = tool_names - known_tools
+        if bad:
+            print(f"ERROR: unknown tool(s): {', '.join(sorted(bad))}", file=sys.stderr)
+            return 2
+
+    # Width for the tool column in streamed output — computed once so lines stay aligned.
+    active_tools = [
+        t
+        for t in cfg.tools
+        if tool_names is None or canonical_tool_name(t.name) in tool_names
+    ]
+    tool_col = max((len(t.name) for t in active_tools), default=1) + 2
+
+    pricing_cache: dict | None = None
+
+    def get_pricing() -> dict:
+        nonlocal pricing_cache
+        if pricing_cache is None:
+            pricing_cache = load_litellm_pricing(
+                refresh=refresh_pricing,
+                freshness_days=cfg.pricing.refresh_days,
+            )
+        return pricing_cache
+
+    collected_sources: dict[tuple[str, str], tuple[HostCfg, str, list]] = {}
+    first_host_printed = False
+    had_collection_failure = False
+    had_source_gaps = False
+    enabled_hosts = 0
+    reachable_hosts = 0
+    for host in cfg.hosts:
+        if not host.enabled:
+            if first_host_printed:
+                print(flush=True)
+            print(f"{host.name}: (disabled)", flush=True)
+            first_host_printed = True
+            continue
+
+        enabled_hosts += 1
+        if first_host_printed:
+            print(flush=True)
+        print(f"{host.name}:", flush=True)
+        first_host_printed = True
+
+        reachable, ping_err = ping_host(host)
+        if not reachable:
+            had_collection_failure = True
+            print(
+                f"    ✗ {host.name} unreachable{(' — ' + ping_err) if ping_err else ''}",
+                file=sys.stderr if quiet else sys.stdout,
+                flush=True,
+            )
+            started = _now_iso()
+            for t in active_tools:
+                log_ingest(
+                    conn,
+                    started,
+                    host.name,
+                    canonical_tool_name(t.name),
+                    since,
+                    until,
+                    STATUS_UNREACHABLE,
+                    0,
+                    ping_err or "ping failed",
+                )
+            conn.commit()
+            continue
+
+        reachable_hosts += 1
+        for tool in active_tools:
+            outcome = _sync_one(
+                conn,
+                host,
+                tool,
+                since,
+                until,
+                get_pricing,
+                reingest,
+                collected_sources,
+                quiet=quiet,
+            )
+            failed = outcome.status in (STATUS_INVALID_JSON, STATUS_EXEC_ERROR)
+            print(
+                _format_tool_line(outcome, tool_col),
+                file=sys.stderr if quiet and failed else sys.stdout,
+                flush=True,
+            )
+            if outcome.status == STATUS_PARTIAL and outcome.usable_with_gaps:
+                had_source_gaps = True
+            elif failed or outcome.status == STATUS_PARTIAL:
+                had_collection_failure = True
+
+    if reachable_hosts:
+        pricing = get_pricing()
+        unpriced = unpriced_models(conn, pricing)
+        if (
+            unpriced
+            and pricing
+            and LAST_PRICING_FETCH_ERROR is None
+            and not refresh_pricing
+            and pricing_cache_age_seconds() > UNPRICED_REFETCH_MIN_AGE_SEC
+        ):
+            # A model newer than the cached price list: refetch now instead of
+            # waiting out the freshness window.
+            print(
+                f"refreshing pricing for unpriced model(s): {', '.join(unpriced)}",
+                flush=True,
+            )
+            pricing = load_litellm_pricing(refresh=True)
+            still = unpriced_models(conn, pricing)
+            if still:
+                print(
+                    f"still unpriced (cost shows as ?): {', '.join(still)}", flush=True
+                )
+        elif unpriced and pricing:
+            print(f"unpriced (cost shows as ?): {', '.join(unpriced)}", flush=True)
+        healed = heal_zero_cost_rows(conn, pricing)
+        conn.commit()
+        if healed:
+            print(f"repriced {healed} zero-cost row(s)", flush=True)
+
+    if had_collection_failure:
+        return 1
+    if enabled_hosts > 0 and reachable_hosts == 0:
+        return 1
+    return SYNC_WITH_SOURCE_GAPS if had_source_gaps else 0
+
+
+def _format_tool_line(outcome: "ToolOutcome", tool_col: int) -> str:
+    marker = _STATUS_MARKER.get(outcome.status, "?")
+    label = _STATUS_LABEL.get(outcome.status, outcome.status)
+    detail = ""
+    if outcome.status in (STATUS_OK, STATUS_PARTIAL):
+        detail = f"{outcome.rows} row{'s' if outcome.rows != 1 else ''}"
+        if outcome.skipped:
+            detail += f" (+{outcome.skipped} kept)"
+        if outcome.stored_as:
+            detail += f" as {outcome.stored_as}"
+    elif outcome.status == STATUS_DUPLICATE_SOURCE:
+        detail = outcome.error
+    elif outcome.status in (STATUS_INVALID_JSON, STATUS_EXEC_ERROR) and outcome.error:
+        msg = outcome.error.replace("\n", " ")
+        if len(msg) > 120:
+            msg = msg[:117] + "..."
+        detail = msg
+    line = f"    {marker} {outcome.tool:<{tool_col}}{label}"
+    if detail:
+        line += f"  —  {detail}"
+    return line
+
+
+ROLLUP_COUNTERS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_create_tokens",
+    "cache_read_tokens",
+)
+
+
+def _prepare_model_breakdown(
+    conn: sqlite3.Connection,
+    host: str,
+    tool: str,
+    daily: list,
+    partial: bool,
+    reingest: bool,
+) -> set[str]:
+    """Keep legacy totals until a complete breakdown covers them or is requested explicitly."""
+    totals: dict[str, Counter] = {}
+    for date, _, model, tokens, _ in daily:
+        if model != MODEL_ALL:
+            totals.setdefault(date, Counter()).update(tokens)
+
+    protected = set()
+    for date, *counts in conn.execute(
+        f"SELECT date, {', '.join(ROLLUP_COUNTERS)} FROM daily_usage "
+        "WHERE host=? AND tool=? AND model=?",
+        (host, tool, MODEL_ALL),
+    ).fetchall():
+        if date not in totals:
+            continue
+        if partial or (
+            not reingest
+            and any(
+                totals[date][key] < old for key, old in zip(ROLLUP_COUNTERS, counts)
+            )
+        ):
+            protected.add(date)
+            continue
+        for table in ("daily_usage", "daily_usage_shape"):
+            conn.execute(
+                f"DELETE FROM {table} WHERE date=? AND host=? AND tool=? AND model=?",
+                (date, host, tool, MODEL_ALL),
+            )
+    return protected
+
+
+def _discard_relabeled_provisional_rows(
+    conn: sqlite3.Connection, host: str, tool: str, daily: list, protected: set[str]
+) -> None:
+    """Drop provisional rows whose usage a complete scan now reports under other models.
+
+    Only an exact match of the day's totals shows that. With any other total
+    the usage may be genuine and its logs gone, so the rows stay.
+    """
+    scanned: dict[str, tuple[Counter, set]] = {}
+    for date, provider, model, tokens, _ in daily:
+        if date not in protected:
+            totals, models = scanned.setdefault(date, (Counter(), set()))
+            totals.update(tokens)
+            models.add((provider, model))
+    for date, (totals, models) in scanned.items():
+        stored: Counter = Counter()
+        relabeled = []
+        for provider, model, partial, *counts in conn.execute(
+            f"SELECT provider, model, partial, {', '.join(DUPLICATE_KEY_COLS)} "
+            "FROM daily_usage WHERE date=? AND host=? AND tool=?",
+            (date, host, tool),
+        ):
+            stored.update(dict(zip(DUPLICATE_KEY_COLS, counts)))
+            if partial and any(counts) and (provider, model) not in models:
+                relabeled.append((provider, model))
+        if any(totals[key] != stored[key] for key in DUPLICATE_KEY_COLS):
+            continue
+        for table in ("daily_usage", "daily_usage_shape"):
+            conn.executemany(
+                f"DELETE FROM {table} WHERE date=? AND host=? AND tool=? "
+                "AND provider=? AND model=? AND partial",
+                [(date, host, tool, *key) for key in relabeled],
+            )
+
+
+def _daily_covers(newer: list, older: list) -> bool:
+    """Whether every row of an older scan is in the newer one with no counter lower."""
+    current = {tuple(row[:3]): row[3] for row in newer}
+    return all(
+        (date, provider, model) in current
+        and all(
+            current[date, provider, model][key] >= tokens[key]
+            for key in DUPLICATE_KEY_COLS
+        )
+        for date, provider, model, tokens, _ in older
+    )
+
+
+def _is_growing_shared_store(
+    first: tuple[HostCfg, str, list],
+    later: tuple[HostCfg, str, list],
+    reader_path: Path,
+    since: str,
+    until: str,
+) -> bool:
+    """Whether two scans differ only because one shared store grew between them.
+
+    Copied stores can report the same anchors, so rescan both hosts in turn.
+    Scans of one store match, or each covers the one before it. Two copies
+    diverge as soon as one of them stands still.
+    """
+    first_host, _, first_daily = first
+    later_host, latest_payload, latest_daily = later
+    if not _daily_covers(latest_daily, first_daily):
+        return False
+    for host in (first_host, later_host):
+        result = run_local_reader(host, reader_path, since, until)
+        if result["exit_code"] != 0:
+            break
+        rows, shape_rows, warnings, _, gaps = parse_reader_envelope(result["stdout"])
+        payload = json.dumps([rows, shape_rows], sort_keys=True)
+        if payload == latest_payload:
+            return True
+        daily = [row for row in map(_parse_daily_row, rows) if row is not None]
+        if not _daily_covers(daily, latest_daily):
+            if warnings or gaps or len(daily) != len(rows):
+                break
+            return False
+        latest_payload, latest_daily = payload, daily
+    else:
+        return True
+    raise RuntimeError(
+        f"cannot tell whether this store is shared with {first_host.name}; "
+        "its usage was not stored, sync again"
+    )
+
+
+def _discard_provisional_alias_rows(
+    conn: sqlite3.Connection, host: str, tool: str, daily: list
+) -> None:
+    """Remove provisional copies covered by a verified matching source scan."""
+    covered = " AND ".join(f"{key} <= ?" for key in DUPLICATE_KEY_COLS)
+    for date, provider, model, tokens, _ in daily:
+        key = (date, host, tool, provider, model)
+        removed = conn.execute(
+            "DELETE FROM daily_usage WHERE date=? AND host=? AND tool=? AND provider=? "
+            f"AND model=? AND partial AND {covered}",
+            (*key, *(tokens[column] for column in DUPLICATE_KEY_COLS)),
+        )
+        if removed.rowcount:
+            conn.execute(
+                "DELETE FROM daily_usage_shape WHERE date=? AND host=? AND tool=? "
+                "AND provider=? AND model=? AND partial",
+                key,
+            )
+
+
+def _sync_one(
+    conn: sqlite3.Connection,
+    host: HostCfg,
+    tool: ToolCfg,
+    since: str,
+    until: str,
+    get_pricing: Callable[[], dict],
+    reingest: bool = False,
+    collected_sources: dict[tuple[str, str], tuple[HostCfg, str, list]] | None = None,
+    *,
+    quiet: bool = False,
+) -> ToolOutcome:
+    """Ingest one tool's usage via its in-repo reader, applying LiteLLM pricing locally.
+
+    The reader (claude-reader.py / codex-reader.py / opencode-reader.py) is
+    streamed over SSH stdin to `python3 -`, emits a `{"daily": [...]}`
+    envelope, and aiusage applies pricing centrally — every tool follows this
+    same path.
+    """
+    started = _now_iso()
+    storage_tool = canonical_tool_name(tool.name)
+    reader_path = READERS.get(tool.name)
+    if reader_path is None:
+        msg = f"no in-repo reader for tool {tool.name!r} (known: {sorted(READERS)})"
+        log_ingest(
+            conn,
+            started,
+            host.name,
+            storage_tool,
+            since,
+            until,
+            STATUS_EXEC_ERROR,
+            0,
+            msg,
+        )
+        conn.commit()
+        return ToolOutcome(tool=storage_tool, status=STATUS_EXEC_ERROR, error=msg)
+
+    try:
+        if not detect_tool(host, tool):
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                STATUS_TOOL_ABSENT,
+                0,
+                None,
+            )
+            conn.commit()
+            return ToolOutcome(tool=storage_tool, status=STATUS_TOOL_ABSENT)
+
+        r = run_local_reader(host, reader_path, since, until)
+        code, stdout, stderr = r["exit_code"], r["stdout"], r["stderr"]
+
+        if code == 124:
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                STATUS_EXEC_ERROR,
+                0,
+                f"timeout after {READER_TIMEOUT_SECS}s",
+            )
+            conn.commit()
+            return ToolOutcome(
+                tool=storage_tool, status=STATUS_EXEC_ERROR, error="timeout"
+            )
+
+        if code != 0:
+            # The reader emits a single-line JSON error envelope on failure;
+            # surface that if we can parse it, otherwise fall back to stderr.
+            err_msg = (stderr or "").strip()
+            try:
+                envelope = json.loads((stdout or "").strip() or "{}")
+                if isinstance(envelope, dict) and envelope.get("error"):
+                    err_msg = envelope["error"]
+            except json.JSONDecodeError:
+                pass
+            brief = (err_msg.splitlines() or [f"exit {code}"])[0]
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                STATUS_EXEC_ERROR,
+                0,
+                err_msg[:2000] or f"exit {code}",
+            )
+            conn.commit()
+            return ToolOutcome(tool=storage_tool, status=STATUS_EXEC_ERROR, error=brief)
+
+        try:
+            rows, shape_rows, reader_warnings, anchors, gaps = parse_reader_envelope(
+                stdout
+            )
+        except InvalidJsonError as e:
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                STATUS_INVALID_JSON,
+                0,
+                str(e)[:2000],
+            )
+            conn.commit()
+            return ToolOutcome(
+                tool=storage_tool, status=STATUS_INVALID_JSON, error=str(e)
+            )
+
+        daily = []
+        shape = []
+        for row in rows:
+            parsed = _parse_daily_row(row)
+            if parsed is not None:
+                daily.append(parsed)
+        for row in shape_rows:
+            parsed = parse_shape_row(row)
+            if parsed is not None:
+                shape.append(parsed)
+        invalid_rows = len(rows) - len(daily) + len(shape_rows) - len(shape)
+        if invalid_rows:
+            reader_warnings.append(
+                f"incomplete scan: malformed usage rows={invalid_rows}"
+            )
+        # Zero-filled holes carry no recoverable metadata. Keep the same
+        # accounting protections as a partial read even with usable records.
+        usable_with_gaps = bool(
+            gaps and storage_tool == "codex" and daily and not reader_warnings
+        )
+        if gaps:
+            reader_warnings.append(
+                f"incomplete scan: NUL-only lines={gaps}. Usage may be incomplete."
+            )
+        partial = bool(reader_warnings)
+        if not quiet:
+            for warning in reader_warnings:
+                print(f"    ⚠ {tool.name}: {warning}", file=sys.stderr)
+
+        storage_host = host.name
+        source_key = None
+        payload = ""
+        if anchors and (daily or shape):
+            # A partial scan may use an existing source mapping but cannot
+            # publish one or prevent a later complete scan from contributing.
+            storage_host = canonical_host_for_source(
+                conn, storage_tool, host.name, anchors, _now_iso(), record=not partial
+            )
+            source_key = (storage_tool, storage_host)
+            payload = json.dumps([rows, shape_rows], sort_keys=True)
+            previously_collected = (collected_sources or {}).get(source_key)
+            if previously_collected is not None:
+                other_host, other_payload, _ = previously_collected
+                if payload == other_payload and not partial:
+                    if host.name != storage_host:
+                        _discard_provisional_alias_rows(
+                            conn, host.name, storage_tool, daily
+                        )
+                    note = f"already collected from {other_host.name}"
+                    log_ingest(
+                        conn,
+                        started,
+                        host.name,
+                        storage_tool,
+                        since,
+                        until,
+                        STATUS_DUPLICATE_SOURCE,
+                        0,
+                        note,
+                    )
+                    conn.commit()
+                    return ToolOutcome(
+                        tool=storage_tool, status=STATUS_DUPLICATE_SOURCE, error=note
+                    )
+                if (
+                    not partial
+                    and host.name != storage_host
+                    and not _is_growing_shared_store(
+                        previously_collected,
+                        (host, payload, daily),
+                        reader_path,
+                        since,
+                        until,
+                    )
+                ):
+                    storage_host = host.name
+                    source_key = (storage_tool, storage_host)
+                    canonical_host_for_source(
+                        conn,
+                        storage_tool,
+                        host.name,
+                        anchors,
+                        _now_iso(),
+                        independently_collected=True,
+                    )
+
+        if not daily and not shape:
+            status = STATUS_PARTIAL if partial else STATUS_NO_DATA
+            log_ingest(
+                conn, started, host.name, storage_tool, since, until, status, 0, None
+            )
+            conn.commit()
+            return ToolOutcome(tool=storage_tool, status=status)
+
+        try:
+            pricing = get_pricing()
+        except Exception as e:
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                STATUS_EXEC_ERROR,
+                0,
+                f"pricing load failed: {e}",
+            )
+            conn.commit()
+            return ToolOutcome(
+                tool=storage_tool, status=STATUS_EXEC_ERROR, error=str(e)
+            )
+
+        ingested_at = _now_iso()
+        today = _today_utc().date().isoformat()
+        written = 0
+        skipped = 0
+        written_usage_keys: set[tuple[str, str, str]] = set()
+        missing_prices: set[str] = set()
+        try:
+            protected = _prepare_model_breakdown(
+                conn, storage_host, storage_tool, daily, partial, reingest
+            )
+            if not partial:
+                _discard_relabeled_provisional_rows(
+                    conn, storage_host, storage_tool, daily, protected
+                )
+            if protected and not quiet:
+                print(
+                    f"    ⚠ {tool.name}: kept legacy totals for {len(protected)} dates with incomplete model detail",
+                    file=sys.stderr,
+                )
+            for date, provider, model, tokens, row in daily:
+                if date in protected and model != MODEL_ALL:
+                    skipped += 1
+                    continue
+                entry = resolve_model_pricing(
+                    pricing, provider, model, tool=storage_tool
+                )
+                if entry is None and model != "unknown":
+                    missing_prices.add(f"{provider}/{model}")
+                cost = compute_cost_from_pricing(tokens, entry)
+                wrote = upsert_daily_row(
+                    conn,
+                    date=date,
+                    host=storage_host,
+                    tool=storage_tool,
+                    provider=provider,
+                    model=model,
+                    tokens=tokens,
+                    cost_usd=cost,
+                    source_raw=json.dumps(row, sort_keys=True, separators=(",", ":")),
+                    last_ingested_at=ingested_at,
+                    today=today,
+                    reingest=reingest,
+                    partial=partial,
+                    allow_gap_growth=usable_with_gaps,
+                )
+                storage_provider = canonical_provider_name(provider, model)
+                if wrote:
+                    written += 1
+                    written_usage_keys.add((date, storage_provider, model))
+                else:
+                    skipped += 1
+            for date, provider, model, counters, supported in shape:
+                if date in protected and model != MODEL_ALL:
+                    continue
+                storage_provider = canonical_provider_name(provider, model)
+                upsert_shape_row(
+                    conn,
+                    date=date,
+                    host=storage_host,
+                    tool=storage_tool,
+                    provider=provider,
+                    model=model,
+                    counters=counters,
+                    supported_counters=supported,
+                    last_ingested_at=ingested_at,
+                    today=today,
+                    reingest=reingest
+                    or (date, storage_provider, model) in written_usage_keys,
+                    partial=partial,
+                    allow_gap_growth=usable_with_gaps,
+                )
+            # With no price list at all the loader already said so once.
+            if missing_prices and pricing and not quiet:
+                print(
+                    f"    ⚠ {tool.name}: no price for {', '.join(sorted(missing_prices))}",
+                    file=sys.stderr,
+                )
+            status = STATUS_PARTIAL if partial else STATUS_OK
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                status,
+                written,
+                None,
+            )
+            conn.commit()
+            if collected_sources is not None and source_key is not None and not partial:
+                collected_sources[source_key] = (host, payload, daily)
+            return ToolOutcome(
+                tool=storage_tool,
+                status=status,
+                rows=written,
+                skipped=skipped,
+                usable_with_gaps=usable_with_gaps,
+                stored_as=storage_host if storage_host != host.name else "",
+            )
+        except Exception as e:
+            conn.rollback()
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                STATUS_EXEC_ERROR,
+                0,
+                f"db write failed: {e}",
+            )
+            conn.commit()
+            return ToolOutcome(
+                tool=storage_tool, status=STATUS_EXEC_ERROR, error=str(e)
+            )
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        log_ingest(
+            conn,
+            started,
+            host.name,
+            storage_tool,
+            since,
+            until,
+            STATUS_EXEC_ERROR,
+            0,
+            f"unhandled: {e}",
+        )
+        conn.commit()
+        return ToolOutcome(tool=storage_tool, status=STATUS_EXEC_ERROR, error=str(e))
+
+
+_STATUS_MARKER = {
+    STATUS_OK: "✓",
+    STATUS_PARTIAL: "⚠",
+    STATUS_NO_DATA: "∅",
+    STATUS_TOOL_ABSENT: "·",
+    STATUS_INVALID_JSON: "⚠",
+    STATUS_EXEC_ERROR: "⚠",
+    STATUS_UNREACHABLE: "✗",
+    STATUS_DUPLICATE_SOURCE: "=",
+}
+
+_STATUS_LABEL = {
+    STATUS_OK: "ok",
+    STATUS_PARTIAL: "partial",
+    STATUS_NO_DATA: "no data",
+    STATUS_TOOL_ABSENT: "absent",
+    STATUS_INVALID_JSON: "invalid_json",
+    STATUS_EXEC_ERROR: "exec_error",
+    STATUS_DUPLICATE_SOURCE: "same source",
+}
+
+
+# --- Session ledger -----------------------------------------------------------
+
+DEFAULT_CLAUDE_ROOT = Path("~/.claude/projects").expanduser()
+AGENT_TOOL_NAMES = {"Agent", "Task"}
+REQUEST_USAGE_COLS = (
+    "session_id",
+    "agent_id",
+    "request_id",
+    "message_id",
+    "parent_agent_id",
+    "description",
+    "agent_type",
+    "requested_model",
+    "model",
+    "started_at",
+    "ended_at",
+    "input_tokens",
+    "output_tokens",
+    "cache_create_5m_tokens",
+    "cache_create_1h_tokens",
+    "cache_read_tokens",
+    "advisor_model",
+    "advisor_calls",
+    "advisor_input_tokens",
+    "advisor_output_tokens",
+    "advisor_cache_create_tokens",
+    "advisor_cache_read_tokens",
+    "cost_usd",
+    "advisor_cost_usd",
+    "advisor_breakdown",
+    "advisor_unpriced",
+)
+
+
+def _load_claude_reader():
+    path = READERS["claude"]
+    loader = importlib.machinery.SourceFileLoader("aiusage_claude_reader", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    loader.exec_module(module)
+    return module
+
+
+def _iso_z(raw: object) -> str | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (
+            parsed.astimezone(timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z")
+        )
+    except (ValueError, OverflowError):
+        return None
+
+
+def _ledger_files(directory: Path, pattern: str, issues: Counter):
+    try:
+        yield from sorted(path for path in directory.iterdir() if path.match(pattern))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        issues["directory scan failures"] += 1
+
+
+def _ledger_regular(path: Path, issues: Counter) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    except OSError:
+        issues["file stat failures"] += 1
+        return False
+    if not stat.S_ISREG(mode) and not stat.S_ISLNK(mode):
+        issues["non-regular session files"] += 1
+    return stat.S_ISREG(mode)
+
+
+def _session_agent_files(root: Path, session_id: str, reader, issues: Counter):
+    """Yield (agent_id, transcript path, meta) for a session's main and subagents."""
+    for project in _ledger_files(root, "*", issues):
+        try:
+            if not project.is_dir():
+                continue
+        except OSError:
+            issues["file stat failures"] += 1
+            continue
+        main = project / f"{session_id}.jsonl"
+        if _ledger_regular(main, issues):
+            yield "main", main, {}
+        subagents = project / session_id / "subagents"
+        for path in _ledger_files(subagents, "agent-*.jsonl", issues):
+            if not _ledger_regular(path, issues):
+                continue
+            meta_path = path.with_name(f"{path.stem}.meta.json")
+            meta = {}
+            if _ledger_regular(meta_path, issues):
+                meta = _ledger_object(
+                    b"".join(reader._session_lines(meta_path, issues)), issues
+                )
+            yield path.stem[len("agent-") :], path, meta
+
+
+def _ledger_object(raw: bytes, issues: Counter) -> dict:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        issues["malformed JSON records"] += 1
+        return {}
+    if not isinstance(data, dict):
+        issues["invalid JSON records"] += 1
+        return {}
+    return data
+
+
+def _ledger_string(value: object, issues: Counter) -> str | None:
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            pass
+        else:
+            return value or None
+    if value is not None:
+        issues["invalid string fields"] += 1
+    return None
+
+
+def _has_request_usage(usage: object) -> bool:
+    if not isinstance(usage, dict):
+        return False
+    counters = (
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    )
+    if any(usage.get(key) is not None for key in counters):
+        return True
+    iterations = usage.get("iterations")
+    return isinstance(iterations, list) and any(
+        isinstance(item, dict) and any(item.get(key) is not None for key in counters)
+        for item in iterations
+    )
+
+
+def _parse_agent_requests(
+    path: Path, reader, issues: Counter
+) -> tuple[list[dict], set[str]]:
+    """Collect one transcript's API requests and the Agent tool calls it made."""
+    request_start: dict[str, str] = {}
+    requests: dict[tuple, dict] = {}
+    spawned: set[str] = set()
+    for line in reader._session_lines(path, issues):
+        record = _ledger_object(line, issues)
+        record_type = record.get("type")
+        if record_type not in ("api-request", "assistant") or record.get(
+            "isApiErrorMessage"
+        ):
+            continue
+        when = _iso_z(record.get("timestamp"))
+        if when is None:
+            issues["missing or invalid timestamps"] += 1
+        if record_type == "api-request":
+            request_id = _ledger_string(record.get("id"), issues)
+            if request_id and when:
+                request_start[request_id] = when
+            continue
+        msg = record.get("message")
+        if not isinstance(msg, dict):
+            issues["invalid assistant messages"] += 1
+            continue
+        model = _ledger_string(msg.get("model"), issues)
+        if not model or model.startswith("<synthetic"):
+            continue
+        content = msg.get("content")
+        if content is not None and not isinstance(content, (str, list)):
+            issues["invalid assistant content"] += 1
+        if isinstance(content, list):
+            for item in content:
+                if not isinstance(item, dict) or item.get("type") != "tool_use":
+                    continue
+                name = _ledger_string(item.get("name"), issues)
+                if name in AGENT_TOOL_NAMES:
+                    tool_id = _ledger_string(item.get("id"), issues)
+                    if tool_id:
+                        spawned.add(tool_id)
+        key = (
+            _ledger_string(record.get("requestId"), issues) or "",
+            _ledger_string(msg.get("id"), issues) or "",
+        )
+        if key == ("", ""):
+            key = ("", _ledger_string(record.get("uuid"), issues) or str(len(requests)))
+        # A bad uuid only matters when it is the key, so do not report it here.
+        uuid = _ledger_string(record.get("uuid"), Counter())
+        req = requests.setdefault(
+            key,
+            {
+                "request_id": key[0],
+                "message_id": key[1],
+                "model": model,
+                "usage": None,
+                "ref": _ledger_string(record.get("requestRef"), issues),
+                "first_at": when,
+                "ended_at": when,
+                "uuids": set(),
+            },
+        )
+        if uuid:
+            req["uuids"].add(uuid)
+        usage = msg.get("usage")
+        if usage is not None and not isinstance(usage, dict):
+            issues["invalid usage records"] += 1
+        if req["usage"] is None and _has_request_usage(usage):
+            req["usage"] = usage
+        if when:
+            if req["first_at"] is None:
+                req["first_at"] = when
+            if req["ended_at"] is None or when > req["ended_at"]:
+                req["ended_at"] = when
+    for req in requests.values():
+        req["started_at"] = request_start.get(req.pop("ref")) or req["first_at"]
+    return list(requests.values()), spawned
+
+
+def _priced(pricing: dict, model: str, tokens: dict) -> float:
+    entry = resolve_model_pricing(pricing, "anthropic", model)
+    return compute_cost_from_pricing(
+        {
+            "input_tokens": tokens["input_tokens"],
+            "output_tokens": tokens["output_tokens"],
+            "cache_create_tokens": tokens["cache_creation_tokens"],
+            "cache_create_1h_tokens": tokens["cache_creation_1h_tokens"],
+            "cache_read_tokens": tokens["cache_read_tokens"],
+        },
+        entry,
+    )
+
+
+def _ledger_tokens(value: int, issues: Counter) -> int:
+    if value <= 2**63 - 1:
+        return value
+    issues["invalid token counts"] += 1
+    return 0
+
+
+def _request_row(reader, pricing: dict, req: dict, issues: Counter) -> dict:
+    usage = req["usage"] or {}
+    model = req["model"] + ("-fast" if usage.get("speed") == "fast" else "")
+    parts = [
+        (
+            part_model,
+            {key: _ledger_tokens(value, issues) for key, value in tokens.items()},
+        )
+        for part_model, tokens in reader.request_usage_by_model(model, usage, issues)
+    ]
+    (_, executor), *advisor_parts = parts
+    advisor_breakdown = {}
+    for advisor_model, tokens in advisor_parts:
+        advisor_model = _ledger_string(advisor_model, issues) or "unknown"
+        cost = _priced(pricing, advisor_model, tokens)
+        advisor = advisor_breakdown.setdefault(
+            advisor_model, {"cost": 0.0, "unpriced": False}
+        )
+        advisor["cost"] += cost
+        advisor["unpriced"] |= not cost and any(tokens.values())
+    row = {
+        "request_id": req["request_id"],
+        "message_id": req["message_id"],
+        "model": model,
+        "started_at": req["started_at"],
+        "ended_at": req["ended_at"],
+        "input_tokens": executor["input_tokens"],
+        "output_tokens": executor["output_tokens"],
+        "cache_create_5m_tokens": max(
+            0, executor["cache_creation_tokens"] - executor["cache_creation_1h_tokens"]
+        ),
+        "cache_create_1h_tokens": executor["cache_creation_1h_tokens"],
+        "cache_read_tokens": executor["cache_read_tokens"],
+        "advisor_model": advisor_parts[0][0] if advisor_parts else None,
+        "advisor_calls": len(advisor_parts),
+        "advisor_input_tokens": sum(t["input_tokens"] for _, t in advisor_parts),
+        "advisor_output_tokens": sum(t["output_tokens"] for _, t in advisor_parts),
+        "advisor_cache_create_tokens": sum(
+            t["cache_creation_tokens"] for _, t in advisor_parts
+        ),
+        "advisor_cache_read_tokens": sum(
+            t["cache_read_tokens"] for _, t in advisor_parts
+        ),
+        "cost_usd": _priced(pricing, model, executor),
+        "advisor_cost_usd": sum(item["cost"] for item in advisor_breakdown.values()),
+        "advisor_breakdown": json.dumps(advisor_breakdown),
+        "advisor_unpriced": any(
+            item["unpriced"] for item in advisor_breakdown.values()
+        ),
+    }
+    row["advisor_model"] = _ledger_string(row["advisor_model"], issues)
+    for key in (
+        "advisor_input_tokens",
+        "advisor_output_tokens",
+        "advisor_cache_create_tokens",
+        "advisor_cache_read_tokens",
+    ):
+        row[key] = _ledger_tokens(row[key], issues)
+    return row
+
+
+def ingest_claude_session(
+    conn: sqlite3.Connection,
+    root: Path,
+    session_id: str,
+    pricing: dict | Callable[[], dict],
+) -> int:
+    """Store one row per API request of a local Claude Code session and its subagents."""
+    reader = _load_claude_reader()
+    issues: Counter = Counter()
+    agents = []
+    spawned_by: dict[str, str] = {}
+    for agent_id, path, meta in _session_agent_files(root, session_id, reader, issues):
+        requests, spawned = _parse_agent_requests(path, reader, issues)
+        agents.append((agent_id, meta, requests))
+        for tool_use_id in spawned:
+            spawned_by[tool_use_id] = agent_id
+    if callable(pricing):
+        pricing = pricing() if any(requests for _, _, requests in agents) else {}
+    rows = []
+    repairable = []
+    # Keys the same requests get when a damaged record lacks an id.
+    damaged_keys = set()
+    for agent_id, meta, requests in agents:
+        agent = {
+            "session_id": session_id,
+            "agent_id": agent_id,
+            "parent_agent_id": spawned_by.get(
+                _ledger_string(meta.get("toolUseId"), issues) or ""
+            ),
+            "description": _ledger_string(meta.get("description"), issues)
+            or ("main session" if agent_id == "main" else None),
+            "agent_type": _ledger_string(meta.get("agentType"), issues)
+            or ("main" if agent_id == "main" else None),
+            "requested_model": _ledger_string(meta.get("model"), issues),
+        }
+        for req in requests:
+            if req["usage"] is None:
+                issues["missing request usage"] += 1
+            issue_count = sum(issues.values())
+            row = {**agent, **_request_row(reader, pricing, req, issues)}
+            rows.append(row)
+            damaged_keys.update(
+                (session_id, agent_id, *ids)
+                for ids in (
+                    (req["request_id"], ""),
+                    ("", req["message_id"]),
+                    *(("", uuid) for uuid in req["uuids"]),
+                )
+            )
+            if (
+                req["usage"] is not None
+                and sum(issues.values()) == issue_count
+                and any(row[key] for key in (*SESSION_TOKEN_COLUMNS, "advisor_calls"))
+            ):
+                repairable.append(row)
+    observed_agents = {row["agent_id"] for row in rows}
+    complete = not issues and "main" in observed_agents
+    with conn:
+        insert = (
+            f"INSERT INTO request_usage ({', '.join(REQUEST_USAGE_COLS)}) "
+            f"VALUES ({', '.join('?' for _ in REQUEST_USAGE_COLS)})"
+        )
+        key = ("session_id", "agent_id", "request_id", "message_id")
+        conflict = f"ON CONFLICT ({', '.join(key)})"
+        # A shortened transcript or damaged metadata must not blank known context.
+        context = {
+            "parent_agent_id",
+            "description",
+            "agent_type",
+            "requested_model",
+            "started_at",
+            "ended_at",
+        }
+        assignments = ", ".join(
+            f"{column}=COALESCE(excluded.{column}, request_usage.{column})"
+            if column in context
+            else f"{column}=excluded.{column}"
+            for column in REQUEST_USAGE_COLS
+            if column not in key
+        )
+        if complete:
+            # The transcript may have been shortened, so stored requests it no
+            # longer holds stay, except copies of these stored without an id.
+            observed: dict[tuple, dict] = {}
+            for row in rows:
+                observed.setdefault(tuple(row[col] for col in key), row)
+            conn.executemany(
+                "DELETE FROM request_usage WHERE "
+                + " AND ".join(f"{column}=?" for column in key),
+                sorted(damaged_keys - observed.keys()),
+            )
+            conn.executemany(
+                f"{insert} {conflict} DO UPDATE SET {assignments}",
+                ([row[col] for col in REQUEST_USAGE_COLS] for row in observed.values()),
+            )
+        else:
+            # A recovered 1-hour share moves tokens out of the 5-minute
+            # column, so compare their sum.
+            counters = (
+                "{0}.input_tokens",
+                "{0}.output_tokens",
+                "{0}.cache_create_5m_tokens + {0}.cache_create_1h_tokens",
+                "{0}.cache_create_1h_tokens",
+                "{0}.cache_read_tokens",
+                "{0}.advisor_calls",
+                "{0}.advisor_input_tokens",
+                "{0}.advisor_output_tokens",
+                "{0}.advisor_cache_create_tokens",
+                "{0}.advisor_cache_read_tokens",
+            )
+            covers = " AND ".join(
+                f"{column.format('excluded')} >= {column.format('request_usage')}"
+                for column in (*counters, "{0}.cost_usd", "{0}.advisor_cost_usd")
+            )
+            grows = " OR ".join(
+                f"{column.format('excluded')} > {column.format('request_usage')}"
+                for column in counters
+            )
+            # Without any id the key is a position, which a damaged line shifts.
+            same_request = (
+                "(request_usage.request_id != '' "
+                "OR request_usage.started_at IS excluded.started_at)"
+            )
+            conn.executemany(
+                f"{insert} {conflict} DO UPDATE SET {assignments} "
+                f"WHERE {same_request} AND {covers} AND ({grows})",
+                ([row[col] for col in REQUEST_USAGE_COLS] for row in repairable),
+            )
+        conn.executemany(
+            f"{insert} {conflict} DO NOTHING",
+            ([row[col] for col in REQUEST_USAGE_COLS] for row in rows),
+        )
+    if issues:
+        details = ", ".join(
+            f"{count} {issue}" for issue, count in sorted(issues.items())
+        )
+        print(f"warning: partial session ledger ({details})", file=sys.stderr)
+    return len(rows)
+
+
+def query_session_requests(conn: sqlite3.Connection, session_id: str) -> list[dict]:
+    cur = conn.execute(
+        f"SELECT {', '.join(REQUEST_USAGE_COLS)} FROM request_usage WHERE session_id=? "
+        "ORDER BY started_at",
+        (session_id,),
+    )
+    return [dict(zip(REQUEST_USAGE_COLS, row)) for row in cur.fetchall()]
+
+
+def _seconds_between(start: str | None, end: str | None) -> float:
+    if not start or not end:
+        return 0.0
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return max(
+        0.0,
+        (datetime.strptime(end, fmt) - datetime.strptime(start, fmt)).total_seconds(),
+    )
+
+
+def _union_seconds(spans: list[tuple[str, str]]) -> float:
+    total = 0.0
+    current: list[str] | None = None
+    for start, end in sorted(s for s in spans if s[0] and s[1] and s[1] > s[0]):
+        if current is None or start > current[1]:
+            if current is not None:
+                total += _seconds_between(*current)
+            current = [start, end]
+        else:
+            current[1] = max(current[1], end)
+    if current is not None:
+        total += _seconds_between(*current)
+    return total
+
+
+SESSION_TOKEN_COLUMNS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_create_5m_tokens",
+    "cache_create_1h_tokens",
+    "cache_read_tokens",
+)
+
+
+def _unpriced_request(row: dict) -> bool:
+    return not row["cost_usd"] and any(row[key] for key in SESSION_TOKEN_COLUMNS)
+
+
+def _advisor_breakdown(row: dict) -> dict:
+    if row["advisor_breakdown"] is not None:
+        return json.loads(row["advisor_breakdown"])
+    if row["advisor_model"]:
+        return {
+            row["advisor_model"]: {
+                "cost": row["advisor_cost_usd"],
+                "unpriced": not row["advisor_cost_usd"] and bool(row["advisor_calls"]),
+            }
+        }
+    return {}
+
+
+def summarize_session_agents(rows: list[dict]) -> list[dict]:
+    agents: dict[str, dict] = {}
+    for row in rows:
+        agent = agents.setdefault(
+            row["agent_id"],
+            {
+                "agent_id": row["agent_id"],
+                "parent_agent_id": row["parent_agent_id"],
+                "description": row["description"] or "",
+                "models": set(),
+                "requests": 0,
+                "advisor_calls": 0,
+                "cost_usd": 0.0,
+                "unpriced": False,
+                "spans": [],
+            },
+        )
+        agent["models"].add(row["model"])
+        advisor_breakdown = _advisor_breakdown(row)
+        agent["models"].update(advisor_breakdown)
+        agent["requests"] += 1
+        agent["advisor_calls"] += row["advisor_calls"]
+        agent["cost_usd"] += row["cost_usd"] + row["advisor_cost_usd"]
+        if _unpriced_request(row) or any(
+            item["unpriced"] for item in advisor_breakdown.values()
+        ):
+            agent["unpriced"] = True
+        agent["spans"].append((row["started_at"], row["ended_at"]))
+    for agent in agents.values():
+        starts = [s for s, _ in agent["spans"] if s]
+        ends = [e for _, e in agent["spans"] if e]
+        agent["wall_s"] = _seconds_between(
+            min(starts, default=None), max(ends, default=None)
+        )
+        agent["model_s"] = _union_seconds(agent.pop("spans"))
+    return sorted(agents.values(), key=lambda a: -a["cost_usd"])
+
+
+def session_run(conn: sqlite3.Connection, session_id: str | None) -> int:
+    if not session_id:
+        rows = conn.execute(
+            f"""
+            SELECT session_id, COUNT(DISTINCT agent_id), COUNT(*),
+                   SUM(cost_usd + advisor_cost_usd), MIN(started_at), MAX(ended_at),
+                   SUM((cost_usd = 0 AND ({" OR ".join(f"{key} > 0" for key in SESSION_TOKEN_COLUMNS)}))
+                       OR advisor_unpriced
+                       OR (advisor_breakdown IS NULL AND advisor_cost_usd = 0 AND advisor_calls > 0))
+            FROM request_usage GROUP BY session_id ORDER BY MAX(ended_at) DESC LIMIT 20
+            """
+        ).fetchall()
+        if not rows:
+            print("no sessions stored; run `aiusage session SESSION_ID`")
+            return 0
+        _print_table(
+            ["Session", "Agents", "Requests", "Cost USD", "Start", "End"],
+            [
+                [
+                    r[0],
+                    _fmt_int(r[1]),
+                    _fmt_int(r[2]),
+                    _fmt_cost(r[3], bool(r[6])),
+                    r[4] or "",
+                    r[5] or "",
+                ]
+                for r in rows
+            ],
+        )
+        return 0
+
+    rows = query_session_requests(conn, session_id)
+    if not rows:
+        print(f"no requests stored for session {session_id}", file=sys.stderr)
+        return 1
+    agents = summarize_session_agents(rows)
+    _print_table(
+        [
+            "Agent",
+            "Parent",
+            "Description",
+            "Models",
+            "Requests",
+            "Advisor",
+            "Cost USD",
+            "Wall h",
+            "Model h",
+        ],
+        [
+            [
+                a["agent_id"],
+                a["parent_agent_id"] or "",
+                a["description"][:40],
+                "+".join(sorted(a["models"])),
+                _fmt_int(a["requests"]),
+                _fmt_int(a["advisor_calls"]),
+                _fmt_cost(a["cost_usd"], a["unpriced"]),
+                f"{a['wall_s'] / 3600:.2f}",
+                f"{a['model_s'] / 3600:.2f}",
+            ]
+            for a in agents
+        ],
+    )
+    by_model: dict[str, float] = {}
+    unpriced: set[str] = set()
+    for row in rows:
+        by_model[row["model"]] = by_model.get(row["model"], 0.0) + row["cost_usd"]
+        if _unpriced_request(row):
+            unpriced.add(row["model"])
+        for model, advisor in _advisor_breakdown(row).items():
+            by_model[model] = by_model.get(model, 0.0) + advisor["cost"]
+            if advisor["unpriced"]:
+                unpriced.add(model)
+    print()
+    _print_table(
+        ["Model", "Cost USD"],
+        [
+            [m, _fmt_cost(c, m in unpriced)]
+            for m, c in sorted(by_model.items(), key=lambda i: -i[1])
+        ],
+    )
+    total = _fmt_cost(sum(by_model.values()), bool(unpriced))
+    print(f"\nSession total: {total} across {len(agents)} agents")
+    if unpriced:
+        print(f"unpriced (no LiteLLM price): {', '.join(sorted(unpriced))}")
+    return 0
+
+
+# --- Report -------------------------------------------------------------------
+
+NUMERIC_COLS = [
+    ("input_tokens", "Input"),
+    ("output_tokens", "Output"),
+    ("cache_create_tokens", "CacheWrite"),
+    ("cache_read_tokens", "CacheRead"),
+    ("cost_usd", "Cost USD"),
+    # output tokens per $ spent — higher = more visible work per dollar.
+    # Computed in query_totals from the summed output_tokens / cost_usd.
+    ("output_per_dollar", "Out/$"),
+]
+
+
+def query_totals(
+    conn: sqlite3.Connection, start_date: str, end_date: str, by_host: bool = False
+) -> list:
+    if by_host:
+        sql = """
+        SELECT host, tool, model,
+               SUM(input_tokens), SUM(output_tokens),
+               SUM(cache_create_tokens), SUM(cache_read_tokens),
+               SUM(cost_usd), SUM({unpriced})
+        FROM daily_usage
+        WHERE date >= ? AND date <= ?
+        GROUP BY host, tool, model
+        ORDER BY host, tool, SUM(cost_usd) DESC
+        """
+    else:
+        sql = """
+        SELECT tool, model,
+               SUM(input_tokens), SUM(output_tokens),
+               SUM(cache_create_tokens), SUM(cache_read_tokens),
+               SUM(cost_usd), SUM({unpriced})
+        FROM daily_usage
+        WHERE date >= ? AND date <= ?
+        GROUP BY tool, model
+        ORDER BY tool, SUM(cost_usd) DESC
+        """
+    sql = sql.format(unpriced=_unpriced_expr())
+    rows = conn.execute(sql, (start_date, end_date)).fetchall()
+
+    def _with_efficiency(d: dict) -> dict:
+        cost = d.get("cost_usd") or 0.0
+        d["output_per_dollar"] = (
+            int(d["output_tokens"] / cost) if cost > 0 and not d["unpriced"] else 0
+        )
+        return d
+
+    if by_host:
+        return [
+            _with_efficiency(
+                {
+                    "host": r[0],
+                    "tool": r[1],
+                    "model": r[2] or MODEL_ALL,
+                    "input_tokens": r[3] or 0,
+                    "output_tokens": r[4] or 0,
+                    "cache_create_tokens": r[5] or 0,
+                    "cache_read_tokens": r[6] or 0,
+                    "cost_usd": r[7] or 0.0,
+                    "unpriced": bool(r[8]),
+                }
+            )
+            for r in rows
+        ]
+    return [
+        _with_efficiency(
+            {
+                "tool": r[0],
+                "model": r[1] or MODEL_ALL,
+                "input_tokens": r[2] or 0,
+                "output_tokens": r[3] or 0,
+                "cache_create_tokens": r[4] or 0,
+                "cache_read_tokens": r[5] or 0,
+                "cost_usd": r[6] or 0.0,
+                "unpriced": bool(r[7]),
+            }
+        )
+        for r in rows
+    ]
+
+
+def _fmt_int(n) -> str:
+    return f"{int(n):,}"
+
+
+def _fmt_cost(c, unpriced: bool = False) -> str:
+    """Format a cost; `unpriced` marks a sum that leaves out models with no price."""
+    if unpriced:
+        return f"≥${c:,.2f}" if c and c > 0 else "?"
+    return f"${c:,.2f}"
+
+
+def _unpriced_expr(prefix: str = "") -> str:
+    """SQL truth value: a usage row with tokens but no cost (its model has no price)."""
+    p = prefix
+    return (
+        f"(COALESCE({p}cost_usd, 0) = 0 AND {p}input_tokens + {p}output_tokens"
+        f" + {p}cache_create_tokens + {p}cache_read_tokens > 0)"
+    )
+
+
+def _pricing_notice_lines(
+    conn: sqlite3.Connection, start_date: str, end_date: str
+) -> list[str]:
+    """Warnings for the top of a report: missing price list and unpriced models."""
+    lines: list[str] = []
+    models, fetched_at = _read_pricing_cache()
+    err = last_pricing_error()
+    if models is None:
+        why = (
+            f"the last fetch failed at {err.get('at')}: {err['error']}"
+            if err
+            else "no fetch has succeeded yet"
+        )
+        lines.append(
+            f"⚠ prices unknown: no LiteLLM price list is cached at "
+            f"{LITELLM_PRICING_CACHE} ({why}). Costs show as ?. Check network "
+            "access to raw.githubusercontent.com, then run "
+            "`aiusage sync --refresh-pricing`."
+        )
+    elif err:
+        lines.append(
+            f"⚠ prices may be stale: the cached list{_cache_age_phrase(fetched_at)} "
+            f"could not be refreshed ({err['error']}). Run "
+            "`aiusage sync --refresh-pricing` once the network is back."
+        )
+    rows = conn.execute(
+        f"""
+        SELECT model, SUM(input_tokens + output_tokens + cache_create_tokens
+                          + cache_read_tokens)
+        FROM daily_usage
+        WHERE date >= ? AND date <= ? AND {_unpriced_expr()}
+        GROUP BY model ORDER BY 2 DESC
+        """,
+        (start_date, end_date),
+    ).fetchall()
+    if rows:
+        listed = ", ".join(f"{m} ({_fmt_int(t)} tok)" for m, t in rows)
+        lines.append(
+            f"⚠ {len(rows)} model(s) unpriced, shown as ?; totals marked ≥ leave "
+            f"them out: {listed}"
+        )
+        if fetched_at:
+            lines.append(
+                f"  LiteLLM price list fetched {fetched_at.astimezone(timezone.utc):%Y-%m-%d %H:%M UTC}."
+            )
+    return lines
+
+
+def _print_pricing_notice(
+    conn: sqlite3.Connection, start_date: str, end_date: str
+) -> None:
+    lines = _pricing_notice_lines(conn, start_date, end_date)
+    for line in lines:
+        print(line)
+    if lines:
+        print()
+
+
+def _print_table(headers: list, rows: list) -> None:
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+    sep = "+" + "+".join("-" * (w + 2) for w in widths) + "+"
+    print(sep)
+    print("|" + "|".join(f" {h:<{widths[i]}} " for i, h in enumerate(headers)) + "|")
+    print(sep)
+    for row in rows:
+        print(
+            "|" + "|".join(f" {cell:<{widths[i]}} " for i, cell in enumerate(row)) + "|"
+        )
+    print(sep)
+
+
+def _render_totals(rows: list, by_host: bool) -> None:
+    if not rows:
+        print("(no rows in window)")
+        return
+    headers = (
+        (["Host", "Tool"] if by_host else ["Tool"])
+        + ["Model"]
+        + [h for _, h in NUMERIC_COLS]
+    )
+    table: list = []
+    for r in rows:
+        cells = []
+        if by_host:
+            cells.append(r["host"])
+        cells.append(r["tool"])
+        cells.append(r.get("model") or MODEL_ALL)
+        for k, _ in NUMERIC_COLS:
+            v = r[k]
+            if k == "cost_usd":
+                cells.append(_fmt_cost(v, r.get("unpriced", False)))
+            elif k == "output_per_dollar" and not v:
+                cells.append("—")
+            else:
+                cells.append(_fmt_int(v))
+        table.append(cells)
+    _print_table(headers, table)
+
+
+def _cache_pct(r: dict) -> float:
+    cr = r.get("cache_read_tokens", 0) or 0
+    denom = (
+        (r.get("input_tokens", 0) or 0) + (r.get("cache_create_tokens", 0) or 0) + cr
+    )
+    return (cr / denom * 100) if denom > 0 else 0.0
+
+
+def _dollar_per_mtok(r: dict) -> float | None:
+    """Cost per million billed-equivalent tokens. Lower is better."""
+    cost = r.get("cost_usd") or 0.0
+    if cost <= 0 or r.get("unpriced"):
+        return None
+    tokens = (
+        (r.get("input_tokens", 0) or 0)
+        + (r.get("cache_create_tokens", 0) or 0)
+        + (r.get("cache_read_tokens", 0) or 0)
+        + (r.get("output_tokens", 0) or 0)
+    )
+    if tokens <= 0:
+        return None
+    return cost / tokens * 1_000_000
+
+
+def _supported_set(raw: str | None) -> set[str]:
+    try:
+        parsed = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return set()
+    if not isinstance(parsed, list):
+        return set()
+    return {x for x in parsed if isinstance(x, str) and x in SHAPE_COUNTERS}
+
+
+def _shape_key(row: dict, by_host: bool) -> tuple:
+    model = row.get("model") or MODEL_ALL
+    return (row["host"], row["tool"], model) if by_host else (row["tool"], model)
+
+
+def query_shape_efficiency(
+    conn: sqlite3.Connection, start_date: str, end_date: str, by_host: bool = False
+) -> list[dict]:
+    key_cols = "u.host, u.tool, u.model" if by_host else "u.tool, u.model"
+    rows = conn.execute(
+        f"""
+        SELECT u.date, {key_cols},
+               u.input_tokens, u.output_tokens,
+               u.cache_create_tokens, u.cache_read_tokens, u.cost_usd,
+               {_unpriced_expr("u.")},
+               s.sessions, s.assistant_turns, s.user_prompts,
+               s.tool_uses, s.tool_results, s.tool_errors, s.hook_blocks,
+               s.read_calls, s.edit_calls, s.write_calls, s.bash_calls,
+               s.agent_calls, s.search_calls, s.other_tool_calls,
+               s.supported_counters
+        FROM daily_usage u
+        LEFT JOIN daily_usage_shape s
+          ON s.date = u.date AND s.host = u.host AND s.tool = u.tool
+         AND s.provider = u.provider AND s.model = u.model
+        WHERE u.date >= ? AND u.date <= ?
+        """,
+        (start_date, end_date),
+    ).fetchall()
+    buckets: dict[tuple, dict] = {}
+    for row in rows:
+        i = 1
+        if by_host:
+            host, tool, model = row[i], row[i + 1], row[i + 2]
+            i += 3
+            key = (host, tool, model or MODEL_ALL)
+            seed = {"host": host, "tool": tool, "model": model or MODEL_ALL}
+        else:
+            tool, model = row[i], row[i + 1]
+            i += 2
+            key = (tool, model or MODEL_ALL)
+            seed = {"tool": tool, "model": model or MODEL_ALL}
+        b = buckets.setdefault(
+            key,
+            {
+                **seed,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_create_tokens": 0,
+                "cache_read_tokens": 0,
+                "cost_usd": 0.0,
+                "unpriced": False,
+                "shape_rows": 0,
+                "assistant_turns": 0,
+                "assistant_turn_output_tokens": 0,
+                "tool_uses": 0,
+                "tool_use_output_tokens": 0,
+                "tool_errors": 0,
+                "measured_error_uses": 0,
+            },
+        )
+        in_t, out_t, cc_t, cr_t, cost, row_unpriced = row[i : i + 6]
+        i += 6
+        b["unpriced"] = b["unpriced"] or bool(row_unpriced)
+        b["input_tokens"] += in_t or 0
+        b["output_tokens"] += out_t or 0
+        b["cache_create_tokens"] += cc_t or 0
+        b["cache_read_tokens"] += cr_t or 0
+        b["cost_usd"] += cost or 0.0
+        shape_values = row[i : i + len(SHAPE_COUNTERS)]
+        supported = _supported_set(row[i + len(SHAPE_COUNTERS)])
+        if supported:
+            b["shape_rows"] += 1
+        shape_map = dict(zip(SHAPE_COUNTERS, shape_values))
+        if "assistant_turns" in supported:
+            b["assistant_turns"] += shape_map.get("assistant_turns") or 0
+            b["assistant_turn_output_tokens"] += out_t or 0
+        if "tool_uses" in supported:
+            b["tool_uses"] += shape_map.get("tool_uses") or 0
+            b["tool_use_output_tokens"] += out_t or 0
+        if {"tool_uses", "tool_errors"} <= supported:
+            b["tool_errors"] += shape_map.get("tool_errors") or 0
+            b["measured_error_uses"] += shape_map.get("tool_uses") or 0
+    out = []
+    for b in buckets.values():
+        cost = b["cost_usd"]
+        output = b["output_tokens"]
+        b["output_per_dollar"] = (
+            int(output / cost) if cost > 0 and not b["unpriced"] else None
+        )
+        overhead = b["input_tokens"] + b["cache_create_tokens"] + b["cache_read_tokens"]
+        b["ctx_out"] = (overhead / output) if output > 0 else None
+        turns = b["assistant_turns"]
+        turn_output = b["assistant_turn_output_tokens"]
+        b["out_turn"] = (turn_output / turns) if turns > 0 else None
+        tool_output = b["tool_use_output_tokens"]
+        b["tools_100k"] = (
+            (b["tool_uses"] / tool_output * 100000) if tool_output > 0 else None
+        )
+        b["tool_error_rate"] = (
+            b["tool_errors"] / b["measured_error_uses"]
+            if b["measured_error_uses"] > 0
+            else None
+        )
+        out.append(b)
+    return sorted(out, key=lambda r: -(r.get("cost_usd") or 0.0))
+
+
+def _median(values: list[float]) -> float | None:
+    values = sorted(values)
+    if not values:
+        return None
+    mid = len(values) // 2
+    if len(values) % 2:
+        return values[mid]
+    return (values[mid - 1] + values[mid]) / 2
+
+
+def _driver_for_row(row: dict, peers: list[dict]) -> str:
+    if not row.get("shape_rows"):
+        return "unknown"
+    if len([p for p in peers if p.get("shape_rows")]) < 2:
+        return "mixed"
+
+    def high(metric: str, value: float | None) -> bool:
+        if value is None:
+            return False
+        med = _median([p[metric] for p in peers if p.get(metric) is not None])
+        return bool(med and value >= med * (1 + DRIVER_THRESHOLD))
+
+    def favorable_high(metric: str, value: float | None) -> bool:
+        if value is None:
+            return False
+        med = _median([p[metric] for p in peers if p.get(metric) is not None])
+        return bool(med and value >= med * (1 + DRIVER_THRESHOLD))
+
+    if high("tool_error_rate", row.get("tool_error_rate")):
+        return "error-heavy"
+    if high("tools_100k", row.get("tools_100k")):
+        return "tool-heavy"
+    if high("ctx_out", row.get("ctx_out")):
+        return "context-heavy"
+    if favorable_high("out_turn", row.get("out_turn")):
+        return "turn-efficient"
+    return "mixed"
+
+
+def _fmt_ratio(v: float | None, digits: int = 1) -> str:
+    return "—" if v is None else f"{v:,.{digits}f}"
+
+
+def _render_efficiency_drivers(rows: list[dict], by_host: bool) -> None:
+    print("=== efficiency drivers ===")
+    if not rows:
+        print("(no rows in window)")
+        return
+    headers = (["Host", "Tool"] if by_host else ["Tool"]) + [
+        "Model",
+        "Cost",
+        "Out/$",
+        "Ctx/Out",
+        "Out/Turn",
+        "Tools/100k",
+        "Driver",
+    ]
+    table: list[list[str]] = []
+    for r in rows:
+        cells = []
+        if by_host:
+            cells.extend([r["host"], r["tool"]])
+        else:
+            cells.append(r["tool"])
+        cells.extend(
+            [
+                r.get("model") or MODEL_ALL,
+                _fmt_cost(r.get("cost_usd") or 0.0, r.get("unpriced", False)),
+                _fmt_int(r["output_per_dollar"]) if r.get("output_per_dollar") else "—",
+                _fmt_ratio(r.get("ctx_out")),
+                _fmt_ratio(r.get("out_turn"), digits=0),
+                _fmt_ratio(r.get("tools_100k")),
+                _driver_for_row(r, rows),
+            ]
+        )
+        table.append(cells)
+    _print_table(headers, table)
+
+
+# Family aliases for `aiusage trend --family <name>` — short names users say in
+# conversation map to the actual model-name prefix used in `daily_usage.model`.
+_FAMILY_ALIASES = {
+    "opus": ("claude-opus",),
+    "haiku": ("claude-haiku",),
+    "sonnet": ("claude-sonnet",),
+    "fable": ("claude-fable",),
+    "claude": ("claude-",),
+    # Codex-family data can arrive as OpenAI model names or as harness labels
+    # such as codex-auto-review. Include both prefixes in the conversational alias.
+    "codex": ("gpt-5", "codex"),
+    "gpt-5": ("gpt-5",),
+    "gpt5": ("gpt-5",),
+}
+
+
+def _resolve_family(name: str) -> tuple[str, ...]:
+    key = name.lower().strip()
+    return _FAMILY_ALIASES.get(key, (name,))
+
+
+# Families `_most_used_family` groups models into, most specific first.
+_AUTO_FAMILIES = ("opus", "sonnet", "haiku", "fable", "codex")
+
+
+def _most_used_family(conn: sqlite3.Connection, weeks: int) -> tuple[str, ...]:
+    """Prefixes of the family with the most tokens in the last `weeks` weeks.
+
+    Models outside the known aliases count as a family of their own. Ranked by
+    tokens, not cost, so unpriced models are not ranked out.
+    """
+    start, end = _trend_bounds(weeks)
+    rows = conn.execute(
+        """
+        SELECT model, SUM(input_tokens + output_tokens + cache_create_tokens
+                          + cache_read_tokens)
+        FROM daily_usage WHERE date BETWEEN ? AND ? AND model != ?
+        GROUP BY model
+        """,
+        (start.date().isoformat(), end.date().isoformat(), MODEL_ALL),
+    ).fetchall()
+    totals: dict[tuple[str, ...], int] = {}
+    for model, tokens in rows:
+        family = next(
+            (
+                _FAMILY_ALIASES[alias]
+                for alias in _AUTO_FAMILIES
+                if any(model.startswith(pfx) for pfx in _FAMILY_ALIASES[alias])
+            ),
+            (model,),
+        )
+        totals[family] = totals.get(family, 0) + (tokens or 0)
+    if not totals:
+        return _FAMILY_ALIASES["claude"]
+    return max(totals.items(), key=lambda kv: kv[1])[0]
+
+
+def _is_single_model(family: tuple[str, ...]) -> bool:
+    """Whether `_most_used_family` picked one model outside the known aliases."""
+    return family not in _FAMILY_ALIASES.values()
+
+
+def _family_display(prefixes: tuple[str, ...], exact: bool = False) -> str:
+    return ", ".join(prefix if exact else f"{prefix}*" for prefix in prefixes)
+
+
+def _family_clause(prefixes: tuple[str, ...], exact: bool) -> str:
+    test = "model = ?" if exact else "instr(model, ?) = 1"
+    return "(" + " OR ".join(test for _ in prefixes) + ")"
+
+
+def _iso_week_label(d: datetime) -> tuple[str, str]:
+    """Return ('W14', '04-20→26') for the ISO week containing d (local time)."""
+    iso_year, iso_week, _ = d.isocalendar()
+    monday, sunday = _iso_week_bounds(iso_year, iso_week)
+    if monday.month == sunday.month:
+        span = f"{monday.strftime('%m-%d')}→{sunday.strftime('%d')}"
+    else:
+        span = f"{monday.strftime('%m-%d')}→{sunday.strftime('%m-%d')}"
+    return f"W{iso_week:02d}", span
+
+
+def _iso_week_bounds(iso_year: int, iso_week: int) -> tuple[datetime, datetime]:
+    """Monday and Sunday (inclusive) of an ISO week, as naive local datetimes."""
+    monday = datetime.fromisocalendar(iso_year, iso_week, 1)
+    sunday = monday + timedelta(days=6)
+    return monday, sunday
+
+
+def _trend_bounds(weeks: int) -> tuple[datetime, datetime]:
+    year, week, _ = datetime.now().isocalendar()
+    monday, sunday = _iso_week_bounds(year, week)
+    return monday - timedelta(weeks=weeks - 1), sunday
+
+
+def query_weekly(
+    conn: sqlite3.Connection,
+    weeks: int,
+    family_prefixes: tuple[str, ...],
+    exact: bool = False,
+) -> list:
+    """Aggregate daily_usage by ISO week for models matching family_prefixes.
+
+    With `exact`, the values are whole model names instead of prefixes.
+
+    Returns list[dict] with keys: iso_year, iso_week, week_label, span, model,
+    input_tokens, output_tokens, cache_create_tokens, cache_read_tokens, cost_usd,
+    output_per_dollar.
+    """
+    if weeks < 1 or not family_prefixes:
+        return []
+    earliest_monday, latest_sunday = _trend_bounds(weeks)
+    rows = conn.execute(
+        f"""
+        SELECT date, model,
+               SUM(input_tokens), SUM(output_tokens),
+               SUM(cache_create_tokens), SUM(cache_read_tokens),
+               SUM(cost_usd), SUM({_unpriced_expr()})
+        FROM daily_usage
+        WHERE date >= ? AND date <= ? AND {_family_clause(family_prefixes, exact)}
+        GROUP BY date, model
+        """,
+        (
+            earliest_monday.strftime("%Y-%m-%d"),
+            latest_sunday.strftime("%Y-%m-%d"),
+            *family_prefixes,
+        ),
+    ).fetchall()
+
+    # Bucket into (iso_year, iso_week, model)
+    buckets: dict[tuple, dict] = {}
+    for date_str, model, in_t, out_t, cc, cr, cost, unpriced in rows:
+        d = datetime.strptime(date_str, "%Y-%m-%d")
+        y, w, _ = d.isocalendar()
+        key = (y, w, model)
+        b = buckets.setdefault(
+            key,
+            {
+                "iso_year": y,
+                "iso_week": w,
+                "model": model,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_create_tokens": 0,
+                "cache_read_tokens": 0,
+                "cost_usd": 0.0,
+                "unpriced": False,
+            },
+        )
+        b["unpriced"] = b["unpriced"] or bool(unpriced)
+        b["input_tokens"] += in_t or 0
+        b["output_tokens"] += out_t or 0
+        b["cache_create_tokens"] += cc or 0
+        b["cache_read_tokens"] += cr or 0
+        b["cost_usd"] += cost or 0.0
+
+    out = []
+    for (y, w, _model), b in buckets.items():
+        label, span = _iso_week_label(datetime.fromisocalendar(y, w, 1))
+        b["week_label"] = label
+        b["span"] = span
+        cost = b["cost_usd"]
+        b["output_per_dollar"] = (
+            int(b["output_tokens"] / cost) if cost > 0 and not b["unpriced"] else 0
+        )
+        out.append(b)
+    return out
+
+
+def _render_compact(cur: list, prev: list, by_host: bool) -> None:
+    """One-table compact view: per-(tool,model) Cost, Δ$, Out/$, ΔOut/$, Cache%."""
+
+    def keyfn(r: dict) -> tuple:
+        m = r.get("model") or MODEL_ALL
+        return (r["host"], r["tool"], m) if by_host else (r["tool"], m)
+
+    cur_map = {keyfn(r): r for r in cur}
+    prev_map = {keyfn(r): r for r in prev}
+    # Only show models that had real spend (or unpriced usage) this window.
+    # Models that retired (present last week, gone this week) just clutter it.
+    keys = sorted(
+        [
+            k
+            for k in cur_map
+            if (cur_map[k].get("cost_usd") or 0) >= 0.01 or cur_map[k].get("unpriced")
+        ],
+        key=lambda k: -(cur_map[k].get("cost_usd") or 0),
+    )
+
+    headers = (["Host", "Tool"] if by_host else ["Tool"]) + [
+        "Model",
+        "Cost",
+        "Δ$ %",
+        "Out/$",
+        "Δ Out/$",
+        "$/Mtok",
+        "Cache%",
+        "Δ Cache%",
+    ]
+    table: list = []
+    for k in keys:
+        c = cur_map.get(k, {})
+        p = prev_map.get(k, {})
+        cur_cost = c.get("cost_usd") or 0.0
+        prev_cost = p.get("cost_usd") or 0.0
+        if c.get("unpriced") or p.get("unpriced"):
+            pct = "?"
+        elif prev_cost < 1.0:
+            pct = "new" if cur_cost >= 1.0 else "—"
+        else:
+            pct = f"{((cur_cost - prev_cost) / prev_cost * 100):+.1f}%"
+        opd_cur = c.get("output_per_dollar") or 0
+        opd_prev = p.get("output_per_dollar") or 0
+        opd_delta = f"{opd_cur - opd_prev:+,}" if (opd_cur and opd_prev) else "—"
+        cells = []
+        if by_host:
+            cells.append(k[0])
+            cells.append(k[1])
+            model_cell = k[2]
+        else:
+            cells.append(k[0])
+            model_cell = k[1]
+        if model_cell == MODEL_ALL:
+            model_cell = "__all__ (stale)"
+        cache_cur = _cache_pct(c) if c else 0.0
+        cache_prev = _cache_pct(p) if p else 0.0
+        cache_delta = f"{cache_cur - cache_prev:+.1f}pp" if (c and p) else "—"
+        dpm = _dollar_per_mtok(c) if c else None
+        cells.extend(
+            [
+                model_cell,
+                _fmt_cost(cur_cost, c.get("unpriced", False)),
+                pct,
+                f"{opd_cur:,}" if opd_cur else "—",
+                opd_delta,
+                f"${dpm:.2f}" if dpm is not None else "—",
+                f"{cache_cur:.1f}%" if c else "—",
+                cache_delta,
+            ]
+        )
+        table.append(cells)
+    _print_table(headers, table)
+
+
+def _render_delta(cur: list, prev: list, by_host: bool) -> None:
+    def keyfn(r):
+        m = r.get("model") or MODEL_ALL
+        return (r["host"], r["tool"], m) if by_host else (r["tool"], m)
+
+    cur_map = {keyfn(r): r for r in cur}
+    prev_map = {keyfn(r): r for r in prev}
+    keys = sorted(set(cur_map) | set(prev_map))
+    headers = (
+        (["Host", "Tool"] if by_host else ["Tool"])
+        + ["Model"]
+        + [h for _, h in NUMERIC_COLS]
+        + ["% Cost"]
+    )
+    table: list = []
+    for k in keys:
+        c = cur_map.get(k)
+        p = prev_map.get(k)
+        cells = []
+        if by_host:
+            cells.append(k[0])
+            cells.append(k[1])
+            cells.append(k[2])
+        else:
+            cells.append(k[0])
+            cells.append(k[1])
+        unknown = bool((c or {}).get("unpriced") or (p or {}).get("unpriced"))
+        for col, _ in NUMERIC_COLS:
+            cv = (c or {}).get(col, 0) or 0
+            pv = (p or {}).get(col, 0) or 0
+            delta = cv - pv
+            if col in ("cost_usd", "output_per_dollar") and unknown:
+                cells.append("?")
+            else:
+                cells.append(
+                    f"{delta:+,.2f}" if col == "cost_usd" else f"{int(delta):+,}"
+                )
+        cur_cost = (c or {}).get("cost_usd", 0) or 0
+        prev_cost = (p or {}).get("cost_usd", 0) or 0
+        # A previous cost under $1 is rounding noise from a probe/test call;
+        # dividing by it produces an arbitrarily huge percent. Treat as "new".
+        if unknown:
+            pct = "?"
+        elif prev_cost < 1.0:
+            pct = "—" if cur_cost < 1.0 else f"new (was ${prev_cost:.2f})"
+        else:
+            pct = f"{((cur_cost - prev_cost) / prev_cost * 100):+.1f}%"
+        cells.append(pct)
+        table.append(cells)
+    _print_table(headers, table)
+
+
+def _render_daily(
+    conn: sqlite3.Connection, cur_start: datetime, cur_end: datetime
+) -> None:
+    """Print a day-by-day glance: today vs same-weekday last week + 7d rolling avg.
+
+    Fetches a window that extends 13 days before cur_start so the rolling-average
+    column has the full lookback it needs even on the first displayed row.
+    """
+    n_days = (cur_end - cur_start).days + 1
+    # Pull enough history to cover both the same-weekday-last-week column (7 extra
+    # days back) and the 7-day rolling average at the left edge (6 more days).
+    fetch_start = cur_start - timedelta(days=13)
+    rows = conn.execute(
+        f"SELECT date, SUM(cost_usd), SUM({_unpriced_expr()}) FROM daily_usage "
+        "WHERE date >= ? AND date <= ? GROUP BY date",
+        (fetch_start.strftime("%Y-%m-%d"), cur_end.strftime("%Y-%m-%d")),
+    ).fetchall()
+    day_cost = {d: (c or 0.0) for d, c, _ in rows}
+    day_unpriced = {d for d, _, u in rows if u}
+
+    def at(day: datetime) -> float:
+        return day_cost.get(day.strftime("%Y-%m-%d"), 0.0)
+
+    def unknown(day: datetime) -> bool:
+        return day.strftime("%Y-%m-%d") in day_unpriced
+
+    def rolling_7d(day: datetime) -> float:
+        total = sum(at(day - timedelta(days=i)) for i in range(7))
+        return total / 7
+
+    def rolling_unknown(day: datetime) -> bool:
+        return any(unknown(day - timedelta(days=i)) for i in range(7))
+
+    # Precompute all per-row 7d averages so we can scale the sparkline bars to the
+    # window's max — this is what makes the rising/falling shape legible at a glance.
+    avgs = [rolling_7d(cur_start + timedelta(days=i)) for i in range(n_days)]
+    max_avg = max(avgs) if avgs else 0.0
+    BAR_W = 20
+
+    def _bar(v: float) -> str:
+        if max_avg <= 0 or v <= 0:
+            return ""
+        n = int(round(v / max_avg * BAR_W))
+        return "█" * max(1, n)
+
+    print(f"=== daily ({cur_start.date()} → {cur_end.date()}) ===")
+    headers = ["Date", "Day", "This wk", "Last wk", "Δ", "% ", "7d avg", "Trend"]
+    rows_out: list[list[str]] = []
+    week_total_now = 0.0
+    week_total_prev = 0.0
+    any_now_unknown = False
+    any_prev_unknown = False
+    for i in range(n_days):
+        d = cur_start + timedelta(days=i)
+        now_v = at(d)
+        prev_v = at(d - timedelta(days=7))
+        now_u = unknown(d)
+        prev_u = unknown(d - timedelta(days=7))
+        delta = now_v - prev_v
+        if now_u or prev_u:
+            pct = "?"
+        elif prev_v > 0:
+            pct = f"{(delta / prev_v * 100):+.1f}%"
+        elif now_v > 0:
+            pct = "new"
+        else:
+            pct = "—"
+        avg = avgs[i]
+        rows_out.append(
+            [
+                d.strftime("%Y-%m-%d"),
+                d.strftime("%a"),
+                _fmt_cost(now_v, now_u),
+                _fmt_cost(prev_v, prev_u),
+                "?" if now_u or prev_u else f"{delta:+,.2f}",
+                pct,
+                _fmt_cost(avg, rolling_unknown(d)),
+                _bar(avg),
+            ]
+        )
+        week_total_now += now_v
+        week_total_prev += prev_v
+        any_now_unknown = any_now_unknown or now_u
+        any_prev_unknown = any_prev_unknown or prev_u
+
+    wk_unknown = any_now_unknown or any_prev_unknown
+    wk_delta = week_total_now - week_total_prev
+    if wk_unknown:
+        wk_pct = "?"
+    else:
+        wk_pct = (
+            f"{(wk_delta / week_total_prev * 100):+.1f}%"
+            if week_total_prev > 0
+            else ("new" if week_total_now > 0 else "—")
+        )
+    rows_out.append(
+        ["─" * 10, "─" * 3, "─" * 8, "─" * 8, "─" * 8, "─" * 6, "─" * 8, "─" * BAR_W]
+    )
+    rows_out.append(
+        [
+            "Window total",
+            "",
+            _fmt_cost(week_total_now, any_now_unknown),
+            _fmt_cost(week_total_prev, any_prev_unknown),
+            "?" if wk_unknown else f"{wk_delta:+,.2f}",
+            wk_pct,
+            "",
+            "",
+        ]
+    )
+    rows_out.append(
+        [
+            "Avg / day",
+            "",
+            _fmt_cost(week_total_now / n_days, any_now_unknown),
+            _fmt_cost(week_total_prev / n_days, any_prev_unknown),
+            "",
+            "",
+            "",
+            "",
+        ]
+    )
+    _print_table(headers, rows_out)
+
+    # Trajectory line: how the 7d avg itself shifted across the window. Skipped
+    # when unpriced days would make the shift meaningless.
+    traj_unknown = any(
+        rolling_unknown(cur_start + timedelta(days=i)) for i in range(n_days)
+    )
+    if len(avgs) >= 2 and avgs[0] > 0 and not traj_unknown:
+        shift_pct = (avgs[-1] - avgs[0]) / avgs[0] * 100
+        verdict = (
+            "accelerating" if shift_pct > 3 else "slowing" if shift_pct < -3 else "flat"
+        )
+        print(
+            f"  7d-avg trajectory: ${avgs[0]:,.0f} → ${avgs[-1]:,.0f}  "
+            f"({shift_pct:+.1f}%, {verdict})"
+        )
+
+    _render_month_pace(conn, cur_end)
+
+
+def _render_month_pace(conn: sqlite3.Connection, today: datetime) -> None:
+    """One-liner: MTD actuals + remaining days projected at trailing-7d daily avg.
+
+    Linear MTD extrapolation is brittle on day 1-2 of the month, and ignores
+    weekday-vs-weekend mix. Using trailing-7d as the rate for remaining days
+    captures recent usage tempo across a balanced weekday set.
+    """
+    import calendar
+
+    yr, mo = today.year, today.month
+    days_in_month = calendar.monthrange(yr, mo)[1]
+    mtd_start = today.replace(day=1)
+    pace_sql = (
+        f"SELECT COALESCE(SUM(cost_usd), 0), COALESCE(SUM({_unpriced_expr()}), 0), COUNT(*) "
+        "FROM daily_usage WHERE date >= ? AND date <= ?"
+    )
+    (mtd_cost, mtd_unknown, _) = conn.execute(
+        pace_sql,
+        (mtd_start.strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d")),
+    ).fetchone()
+    mtd_cost = mtd_cost or 0.0
+    days_so_far = today.day
+    days_remaining = days_in_month - days_so_far
+
+    # Trailing 7d (yesterday and 6 days prior) — exclude today since it may be
+    # partial. Falls back to MTD avg if there's no trailing data.
+    trail_end = today - timedelta(days=1)
+    trail_start = trail_end - timedelta(days=6)
+    (trail_cost, trail_unknown, trail_rows) = conn.execute(
+        pace_sql,
+        (trail_start.strftime("%Y-%m-%d"), trail_end.strftime("%Y-%m-%d")),
+    ).fetchone()
+    rate = (trail_cost or 0.0) / 7 if trail_rows else mtd_cost / days_so_far
+    rate_name = "trailing 7d avg" if trail_rows else "MTD avg"
+    pace = mtd_cost + days_remaining * rate
+
+    if mo == 1:
+        prev_yr, prev_mo = yr - 1, 12
+    else:
+        prev_yr, prev_mo = yr, mo - 1
+    prev_start = datetime(prev_yr, prev_mo, 1)
+    prev_end = datetime(prev_yr, prev_mo, calendar.monthrange(prev_yr, prev_mo)[1])
+    (prev_total, prev_unknown, _) = conn.execute(
+        pace_sql,
+        (prev_start.strftime("%Y-%m-%d"), prev_end.strftime("%Y-%m-%d")),
+    ).fetchone()
+    prev_total = prev_total or 0.0
+    prev_label = prev_start.strftime("%b")
+    cur_label = today.strftime("%b")
+
+    pace_unknown = bool(mtd_unknown or trail_unknown)
+    if prev_total > 0 and not (pace_unknown or prev_unknown):
+        pace_vs_prev = f" (vs {prev_label} {_fmt_cost(prev_total)}, {(pace - prev_total) / prev_total * 100:+.0f}%)"
+    elif prev_total > 0:
+        pace_vs_prev = f" (vs {prev_label} {_fmt_cost(prev_total, bool(prev_unknown))})"
+    else:
+        pace_vs_prev = ""
+    print(
+        f"  {cur_label} MTD: {_fmt_cost(mtd_cost, bool(mtd_unknown))} "
+        f"(day {days_so_far}/{days_in_month}) → pace {_fmt_cost(pace, pace_unknown)} "
+        f"@ {rate_name} {_fmt_cost(rate, bool(trail_unknown if trail_rows else mtd_unknown))}/day"
+        f"{pace_vs_prev}"
+    )
+
+
+def _report_history_start(today, days: int, by_host: bool):
+    start = min(
+        today - timedelta(days=2 * days - 1),
+        _trend_bounds(4)[0].date(),
+    )
+    if days <= 14 and not by_host:
+        month_start = today.replace(day=1)
+        previous_month_start = (month_start - timedelta(days=1)).replace(day=1)
+        start = min(start, today - timedelta(days=days - 1 + 13), previous_month_start)
+    return start
+
+
+def _print_coverage_notice(
+    conn: sqlite3.Connection,
+    start: str,
+    end: str,
+    prefixes: tuple[str, ...] = (),
+    exact: bool = False,
+) -> None:
+    condition = "partial AND date BETWEEN ? AND ?"
+    if prefixes:
+        condition += f" AND {_family_clause(prefixes, exact)}"
+    params = (start, end, *prefixes)
+    rows = conn.execute(
+        f"""
+        SELECT tool, min(date), max(date), sum(usage), sum(shape)
+        FROM (
+            SELECT tool, date, 1 AS usage, 0 AS shape FROM daily_usage WHERE {condition}
+            UNION ALL
+            SELECT tool, date, 0, 1 FROM daily_usage_shape WHERE {condition}
+        ) GROUP BY tool ORDER BY tool
+        """,
+        (*params, *params),
+    ).fetchall()
+    for tool, first, last, usage, shape in rows:
+        span = first if first == last else f"{first} to {last}"
+        impact = (
+            "Totals may be understated."
+            if usage
+            else "Activity counters may be understated."
+        )
+        print(
+            f"⚠ incomplete collection: {tool} ({span}), {usage} provisional usage rows "
+            f"and {shape} provisional counter rows. {impact}"
+        )
+    if rows:
+        print()
+
+
+def report_run(
+    conn: sqlite3.Connection,
+    days: int,
+    by_host: bool,
+    verbose: bool = False,
+) -> int:
+    today = _report_today()
+    cur_end = today
+    cur_start = cur_end - timedelta(days=days - 1)
+    prev_end = cur_start - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=days - 1)
+
+    (count,) = conn.execute("SELECT COUNT(*) FROM daily_usage").fetchone()
+    if count == 0:
+        print("no data yet — run `aiusage sync` first")
+        return 0
+
+    _print_coverage_notice(
+        conn,
+        _report_history_start(today.date(), days, by_host).isoformat(),
+        max(today.date(), _trend_bounds(4)[1].date()).isoformat(),
+    )
+    _print_pricing_notice(
+        conn, prev_start.strftime("%Y-%m-%d"), cur_end.strftime("%Y-%m-%d")
+    )
+
+    # Daily glance table for short windows — not useful beyond two weeks.
+    if days <= 14 and not by_host:
+        _render_daily(conn, cur_start, cur_end)
+        print()
+
+    cur = query_totals(
+        conn,
+        cur_start.strftime("%Y-%m-%d"),
+        cur_end.strftime("%Y-%m-%d"),
+        by_host=by_host,
+    )
+    prev = query_totals(
+        conn,
+        prev_start.strftime("%Y-%m-%d"),
+        prev_end.strftime("%Y-%m-%d"),
+        by_host=by_host,
+    )
+
+    if not verbose:
+        print(
+            f"=== aiusage {days}-day report: {cur_start.date()} .. {cur_end.date()} "
+            f"(vs {prev_start.date()} .. {prev_end.date()}) ==="
+        )
+        _render_compact(cur, prev, by_host=by_host)
+
+        if not by_host:
+            _render_per_host_efficiency(
+                conn,
+                cur_start.strftime("%Y-%m-%d"),
+                cur_end.strftime("%Y-%m-%d"),
+            )
+    else:
+        # --verbose: keep the legacy three-table layout.
+        print(
+            f"=== aiusage {days}-day report: {cur_start.date()} .. {cur_end.date()} ==="
+        )
+        _render_totals(cur, by_host=by_host)
+        print()
+        print(
+            f"=== previous {days}-day window: {prev_start.date()} .. {prev_end.date()} ==="
+        )
+        _render_totals(prev, by_host=by_host)
+        print()
+        print("=== delta (current − previous) ===")
+        _render_delta(cur, prev, by_host=by_host)
+
+    print()
+    _render_efficiency_drivers(
+        query_shape_efficiency(
+            conn,
+            cur_start.strftime("%Y-%m-%d"),
+            cur_end.strftime("%Y-%m-%d"),
+            by_host=by_host,
+        ),
+        by_host=by_host,
+    )
+
+    # Trend section — the most-used family over 4 weeks, out_per_dollar, regardless of --days.
+    print()
+    family = _most_used_family(conn, 4)
+    trend_run(
+        conn,
+        weeks=4,
+        family_prefixes=family,
+        metric="out_per_dollar",
+        notice=False,
+        exact=_is_single_model(family),
+    )
+    print()
+    print(
+        "For other families/metrics: aiusage trend --family <NAME> --weeks <N> --metric <M>"
+    )
+    return 0
+
+
+def _render_per_host_efficiency(
+    conn: sqlite3.Connection,
+    start_date: str,
+    end_date: str,
+) -> None:
+    """Same-(tool, model) per-host comparison so cache-leverage gaps stand out.
+
+    Only renders for (tool, model) pairs that ran on >1 host in the window —
+    a single-host model has nothing to compare against. Sorted so the top
+    spender per pair shows first; the table reads cleanly when one host
+    runs the same workflow more efficiently than another.
+    """
+    rows = conn.execute(
+        """
+        SELECT host, tool, model,
+               SUM(input_tokens), SUM(output_tokens),
+               SUM(cache_create_tokens), SUM(cache_read_tokens),
+               SUM(cost_usd)
+        FROM daily_usage
+        WHERE date >= ? AND date <= ? AND model != ?
+        GROUP BY host, tool, model
+        HAVING SUM(cost_usd) >= 1.0 AND SUM({unpriced}) = 0
+        """.format(unpriced=_unpriced_expr()),
+        (start_date, end_date, MODEL_ALL),
+    ).fetchall()
+    if not rows:
+        return
+
+    # Group by (tool, model); only keep groups with >1 host.
+    groups: dict[tuple, list[dict]] = {}
+    for host, tool, model, in_t, out_t, cc, cr, cost in rows:
+        rec = {
+            "host": host,
+            "tool": tool,
+            "model": model,
+            "input_tokens": in_t or 0,
+            "output_tokens": out_t or 0,
+            "cache_create_tokens": cc or 0,
+            "cache_read_tokens": cr or 0,
+            "cost_usd": cost or 0.0,
+        }
+        groups.setdefault((tool, model), []).append(rec)
+    multi = {k: v for k, v in groups.items() if len(v) > 1}
+    if not multi:
+        return
+
+    print()
+    print("=== per-host efficiency (same model, different machines) ===")
+    headers = ["Host", "Tool", "Model", "Cost", "$/Mtok", "Cache%"]
+    table: list[list[str]] = []
+    # Order groups by total spend (most-used pair first); within each, by host cost desc.
+    sorted_groups = sorted(
+        multi.items(), key=lambda kv: -sum(r["cost_usd"] for r in kv[1])
+    )
+    for (tool, model), recs in sorted_groups:
+        for r in sorted(recs, key=lambda x: -x["cost_usd"]):
+            dpm = _dollar_per_mtok(r)
+            table.append(
+                [
+                    r["host"],
+                    tool,
+                    model,
+                    _fmt_cost(r["cost_usd"]),
+                    f"${dpm:.2f}" if dpm is not None else "—",
+                    f"{_cache_pct(r):.1f}%",
+                ]
+            )
+    _print_table(headers, table)
+
+
+def trend_run(
+    conn: sqlite3.Connection,
+    weeks: int,
+    family_prefixes: tuple[str, ...],
+    metric: str,
+    notice: bool = True,
+    exact: bool = False,
+) -> int:
+    """Per-(week, model) table for one model family across N ISO weeks."""
+    if weeks < 1:
+        print("weeks must be >= 1")
+        return 2
+    rows = query_weekly(conn, weeks, family_prefixes, exact)
+    if notice:
+        first_day, last_day = _trend_bounds(weeks)
+        _print_coverage_notice(
+            conn,
+            first_day.date().isoformat(),
+            last_day.date().isoformat(),
+            family_prefixes,
+            exact,
+        )
+    if notice and rows:
+        first = min(
+            datetime.fromisocalendar(r["iso_year"], r["iso_week"], 1) for r in rows
+        )
+        _print_pricing_notice(
+            conn, first.strftime("%Y-%m-%d"), datetime.now().strftime("%Y-%m-%d")
+        )
+    family_label = _family_display(family_prefixes, exact)
+    if not rows:
+        print(f"no data for family prefix '{family_label}' in last {weeks} weeks")
+        return 0
+
+    # Discover versions actually present in the window; sort alphabetically so
+    # later versions (claude-opus-4-7 > 4-6) sit to the right of earlier ones.
+    versions = sorted({r["model"] for r in rows})
+
+    # Index rows by (iso_year, iso_week, model) for quick lookup.
+    by_key: dict[tuple, dict] = {
+        (r["iso_year"], r["iso_week"], r["model"]): r for r in rows
+    }
+
+    # Build the ordered week list (oldest first).
+    today = datetime.now()
+    cur_year, cur_week, _ = today.isocalendar()
+    cur_monday, _ = _iso_week_bounds(cur_year, cur_week)
+    week_keys: list[tuple[int, int]] = []
+    for offset in range(weeks - 1, -1, -1):
+        d = cur_monday - timedelta(weeks=offset)
+        y, w, _ = d.isocalendar()
+        week_keys.append((y, w))
+
+    def _metric_str(r: dict | None) -> str:
+        if not r:
+            return "—"
+        if metric == "cache_pct":
+            return f"{_cache_pct(r):.1f}%"
+        if r.get("unpriced"):
+            return _fmt_cost(r["cost_usd"], True) if metric == "cost" else "?"
+        if (r.get("cost_usd") or 0) <= 0:
+            return "—"
+        if metric == "out_per_dollar":
+            v = r["output_per_dollar"]
+            return f"{v:,}" if v else "—"
+        if metric == "cost":
+            return _fmt_cost(r["cost_usd"])
+        if metric == "cache_pct":
+            return f"{_cache_pct(r):.1f}%"
+        if metric == "dollar_per_mtok":
+            v = _dollar_per_mtok(r)
+            return f"${v:.2f}" if v is not None else "—"
+        return "—"
+
+    def _short_label(model: str) -> str:
+        for prefix in family_prefixes:
+            if model.startswith(prefix):
+                return model[len(prefix) :].lstrip("-") or model
+        return model
+
+    short_labels = [_short_label(v) for v in versions]
+
+    print(f"=== aiusage trend: {family_label} ({weeks} weeks, metric={metric}) ===")
+    headers = ["Week", "Span", "Cost", "Out/$", "$/Mtok", "Cache%"] + short_labels
+    table: list[list[str]] = []
+    for y, w in week_keys:
+        # Aggregate row across all matching models for this week.
+        wk_rows = [r for r in rows if r["iso_year"] == y and r["iso_week"] == w]
+        agg = {
+            "input_tokens": sum(r["input_tokens"] for r in wk_rows),
+            "output_tokens": sum(r["output_tokens"] for r in wk_rows),
+            "cache_create_tokens": sum(r["cache_create_tokens"] for r in wk_rows),
+            "cache_read_tokens": sum(r["cache_read_tokens"] for r in wk_rows),
+            "cost_usd": sum(r["cost_usd"] for r in wk_rows),
+            "unpriced": any(r["unpriced"] for r in wk_rows),
+        }
+        agg["output_per_dollar"] = (
+            int(agg["output_tokens"] / agg["cost_usd"])
+            if agg["cost_usd"] > 0 and not agg["unpriced"]
+            else 0
+        )
+        agg_tokens = (
+            agg["input_tokens"]
+            + agg["output_tokens"]
+            + agg["cache_create_tokens"]
+            + agg["cache_read_tokens"]
+        )
+        if wk_rows:
+            label, span = wk_rows[0]["week_label"], wk_rows[0]["span"]
+        else:
+            label, span = _iso_week_label(datetime.fromisocalendar(y, w, 1))
+        cells = [
+            label,
+            span,
+            _fmt_cost(agg["cost_usd"], agg["unpriced"]),
+            f"{agg['output_per_dollar']:,}" if agg["output_per_dollar"] else "—",
+        ]
+        dpm = _dollar_per_mtok(agg)
+        cells.append(f"${dpm:.2f}" if dpm is not None else "—")
+        cells.append(f"{_cache_pct(agg):.1f}%" if agg_tokens > 0 else "—")
+        for v in versions:
+            cells.append(_metric_str(by_key.get((y, w, v))))
+        table.append(cells)
+    _print_table(headers, table)
+    return 0
+
+
+# --- Universal CLI contract helpers -------------------------------------------
+
+
+def _lastsync_path_for_db(db_path: Path) -> Path:
+    if db_path == DEFAULT_DB_PATH:
+        return LASTSYNC_PATH
+    return db_path.with_name(f"{db_path.name}.lastsync")
+
+
+def _collection_scope(cfg: Config, tools: list | None = None) -> str:
+    enabled_tools = {canonical_tool_name(name) for name in tools} if tools else None
+    entries = [
+        sorted((host.name, host.ssh) for host in cfg.hosts if host.enabled),
+        sorted(
+            (tool.name, tool.detect)
+            for tool in cfg.tools
+            if enabled_tools is None or canonical_tool_name(tool.name) in enabled_tools
+        ),
+    ]
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
+def _lastsync_is_fresh(
+    path: Path,
+    *,
+    since: str = "",
+    until: str = "",
+    scope: str = "",
+    conn: sqlite3.Connection | None = None,
+) -> bool:
+    try:
+        marker = json.loads(path.read_text())
+        if conn is not None:
+            current = conn.execute(
+                "SELECT token FROM sync_generation WHERE singleton=1"
+            ).fetchone()
+            if current is None or marker["generation"] != current[0]:
+                return False
+        if (
+            marker["scope"] != scope
+            or marker["since"] > since
+            or marker["until"] < until
+        ):
+            return False
+        ts = datetime.fromisoformat(marker["collected_at"])
+        age = (datetime.now(timezone.utc) - ts).total_seconds()
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+        return False
+    return 0 <= age < LASTSYNC_TTL_SECONDS
+
+
+def _lastsync_write(
+    path: Path,
+    *,
+    since: str = "",
+    until: str = "",
+    scope: str = "",
+    conn: sqlite3.Connection | None = None,
+) -> None:
+    temporary = None
+    try:
+        generation = None
+        if conn is not None:
+            generation = uuid.uuid4().hex
+            with conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_generation (singleton, token) VALUES (1, ?)",
+                    (generation,),
+                )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(
+                {
+                    "collected_at": datetime.now(timezone.utc).isoformat(),
+                    "since": since,
+                    "until": until,
+                    "scope": scope,
+                    "generation": generation,
+                },
+                stream,
+            )
+            stream.write("\n")
+        temporary.replace(path)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"WARNING: cannot write sync freshness marker: {exc}", file=sys.stderr)
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
+def _sync_window(days: int) -> tuple[str, str]:
+    today = _today_utc()
+    # Local reader dates can already be tomorrow in UTC terms.
+    return _yyyymmdd(today - timedelta(days=days)), _yyyymmdd(today + timedelta(days=1))
+
+
+def _add_universal_flags(
+    p: argparse.ArgumentParser, *, has_days: bool, days_default: int, has_output: bool
+) -> None:
+    """Append the universal-contract flags to a subparser, in canonical order."""
+    if has_days:
+        p.add_argument(
+            "--days",
+            type=int,
+            default=days_default,
+            help=f"window in days (default: {days_default})",
+        )
+    p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="bypass the 2h sync TTL gate (does not delete cached data)",
+    )
+    p.add_argument(
+        "--debug",
+        action="store_true",
+        help="verbose stderr (per-file decisions, SQL, SSH, S3)",
+    )
+    p.add_argument("--quiet", action="store_true", help="suppress non-error stderr")
+    if has_output:
+        p.add_argument(
+            "--output",
+            nargs="?",
+            const=_OUTPUT_DEFAULT,
+            default=_OUTPUT_NONE,
+            metavar="PATH",
+            help=f"also save to {DEFAULT_REPORT_DIR.name}/<YYYY-MM-DD>_<subcmd>.txt or PATH",
+        )
+
+
+def _add_no_sync_flag(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--no-sync",
+        action="store_true",
+        help="render from the local DB only: no SSH, no host readers, no price fetch",
+    )
+
+
+def dedupe_hosts_run(conn: sqlite3.Connection, *, apply: bool) -> int:
+    dupes = find_duplicate_host_rows(conn)
+    if not dupes:
+        print("no duplicate host rows")
+        return 0
+    _print_table(
+        ["Date", "Tool", "Model", "Host", "Kept under", "Cost USD"],
+        [
+            [
+                d["date"],
+                d["tool"],
+                d["model"],
+                d["host"],
+                d["kept_host"],
+                _fmt_cost(d["cost_usd"]),
+            ]
+            for d in dupes
+        ],
+    )
+    total = sum(d["cost_usd"] for d in dupes)
+    if apply:
+        deleted = delete_duplicate_host_rows(conn, dupes)
+        print(f"deleted {deleted} duplicate row(s)")
+        if deleted < len(dupes):
+            print(
+                f"kept {len(dupes) - deleted} candidate row(s) that no longer matched"
+            )
+    else:
+        print(
+            f"{len(dupes)} duplicate row(s), {_fmt_cost(total)}; rerun with --apply to delete"
+        )
+    return 0
+
+
+def _path_is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _ensure_report_overlay_safe() -> None:
+    for path in (DEFAULT_REPORT_DIR.parent, DEFAULT_REPORT_DIR):
+        if path.exists() and path.is_symlink():
+            raise ValueError(f"{DEFAULT_REPORT_DIR} must not traverse symlinks")
+
+
+def _ensure_repo_path_under(path: Path, allowed_root: Path, flag: str) -> None:
+    if CHECKOUT_ROOT is not None and _path_is_relative_to(path, CHECKOUT_ROOT):
+        raise ValueError(
+            f"{flag} inside this repo is refused; use a path outside it, such as under {allowed_root}"
+        )
+
+
+def _resolve_db_path_arg(db_arg: str | None) -> Path:
+    path = Path(db_arg).expanduser() if db_arg else DEFAULT_DB_PATH
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    resolved = path.resolve()
+    _ensure_repo_path_under(resolved, DATA_ROOT, "--db")
+    return resolved
+
+
+def _resolve_output_path(output_arg, subcommand: str) -> Path | None:
+    if output_arg is _OUTPUT_NONE:
+        return None
+    _ensure_report_overlay_safe()
+    if output_arg is _OUTPUT_DEFAULT:
+        path = (
+            DEFAULT_REPORT_DIR / f"{datetime.now().date().isoformat()}_{subcommand}.txt"
+        )
+    else:
+        path = Path(output_arg).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    resolved = path.resolve()
+    _ensure_repo_path_under(resolved, DEFAULT_REPORT_DIR, "--output")
+    return resolved
+
+
+def _resolve_verbosity(args) -> None:
+    """Mutate args so --debug wins when both are passed; warn on stderr once."""
+    if getattr(args, "debug", False) and getattr(args, "quiet", False):
+        print("note: --debug overrides --quiet", file=sys.stderr)
+        args.quiet = False
+
+
+@contextlib.contextmanager
+def _route_stdout_for_sync(quiet: bool):
+    """Sync uses stdout for progress today; route to stderr (default) or discard (--quiet)."""
+    target = io.StringIO() if quiet else sys.stderr
+    with contextlib.redirect_stdout(target):
+        yield
+
+
+@contextlib.contextmanager
+def _capture_stdout():
+    """Capture stdout during a report-shaped subcommand for later --output handling."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        yield buf
+
+
+def _check_report_destination(output: Path, db_path: Path, config_path: Path) -> None:
+    message = (
+        "report output overlaps the config file, the usage database or its state files"
+    )
+    paths = [
+        config_path,
+        db_path,
+        *(
+            db_path.with_name(db_path.name + suffix)
+            for suffix in ("-wal", "-shm", "-journal")
+        ),
+        _lastsync_path_for_db(db_path),
+    ]
+    for path in paths:
+        if path.resolve() == output.resolve():
+            raise ValueError(message)
+        try:
+            if output.samefile(path):
+                raise ValueError(message)
+        except FileNotFoundError:
+            continue
+
+
+def _emit_report(
+    buf: str, output: Path | None, db_path: Path, config_path: Path
+) -> int:
+    """Write captured report to the real stdout, then optionally to a file."""
+    sys.__stdout__.write(buf)
+    sys.__stdout__.flush()
+    try:
+        if output is not None:
+            _check_report_destination(output, db_path, config_path)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(buf)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: cannot write output: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _maybe_auto_sync(args, cfg, conn, *, lastsync_path: Path | None) -> None:
+    """Run sync_run if the TTL gate is stale or --no-cache was passed.
+
+    Failures are reported on stderr and the report proceeds against existing local state.
+    """
+    today = _today_utc()
+    if args.cmd == "trend":
+        start = _trend_bounds(args.weeks)[0].date()
+    else:
+        start = _report_history_start(
+            today.date(), args.days, getattr(args, "by_host", False)
+        )
+    since = start.isoformat().replace("-", "")
+    until = _yyyymmdd(today + timedelta(days=1))
+    scope = _collection_scope(cfg)
+    if (
+        lastsync_path is not None
+        and not args.no_cache
+        and _lastsync_is_fresh(
+            lastsync_path, since=since, until=until, scope=scope, conn=conn
+        )
+    ):
+        return
+    verbose = bool(getattr(args, "debug", False))
+    if verbose:
+        print(
+            f"syncing aiusage ({since} through {until})…", file=sys.stderr, flush=True
+        )
+    try:
+        with _route_stdout_for_sync(quiet=not verbose):
+            rc = sync_run(cfg, conn, since, until, None, refresh_pricing=False)
+    except Exception as e:
+        print(
+            f"WARNING: aiusage auto-sync failed: {e}; rendering against existing local state",
+            file=sys.stderr,
+        )
+        return
+    if rc == 0:
+        if lastsync_path is not None:
+            _lastsync_write(
+                lastsync_path, since=since, until=until, scope=scope, conn=conn
+            )
+    elif rc == SYNC_WITH_SOURCE_GAPS:
+        print(
+            "WARNING: Codex has unreadable NUL-only records. Displaying available usage and retaining the previous freshness marker.",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"WARNING: aiusage auto-sync exited {rc}; rendering against existing local state",
+            file=sys.stderr,
+        )
+
+
+# --- CLI ----------------------------------------------------------------------
+
+
+def main(argv: list | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="aiusage",
+        description="Collect and report AI coding tool usage across hosts.",
+    )
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_init = sub.add_parser("init", help="Create the config file and data folder")
+    p_init.add_argument(
+        "--force", action="store_true", help="overwrite an existing config file"
+    )
+    p_init.set_defaults(func=cmd_init)
+
+    p_paths = sub.add_parser("paths", help="Print config and data paths")
+    p_paths.add_argument("--config", default=None, help="override config path")
+    p_paths.set_defaults(func=cmd_paths)
+
+    p_doctor = sub.add_parser(
+        "doctor", help="Check local config, writable paths and the price cache"
+    )
+    p_doctor.add_argument("--config", default=None, help="override config path")
+    p_doctor.set_defaults(func=cmd_doctor)
+
+    p_sync = sub.add_parser(
+        "sync",
+        help="Collect daily usage from configured hosts into the local SQLite DB",
+        description=(
+            "Examples:\n"
+            "  aiusage sync\n"
+            "  aiusage sync --days 30\n"
+            "  aiusage sync --tool claude\n"
+            "  aiusage sync --days 365   # one-time bootstrap on a fresh machine"
+        ),
+        epilog="Exit 0 for complete sync, 3 for usable Codex usage with NUL-only gaps, "
+        "1 for other incomplete or failed collections, 2 for usage errors.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_sync.add_argument(
+        "--tool",
+        action="append",
+        default=None,
+        help="only this tool (repeatable)",
+    )
+    p_sync.add_argument(
+        "--refresh-pricing",
+        action="store_true",
+        help=f"force fresh pricing fetch (ignore the {PRICING_FRESHNESS_DAYS}-day cache)",
+    )
+    p_sync.add_argument(
+        "--reingest",
+        action="store_true",
+        help=(
+            "unconditionally overwrite historical usage rows "
+            "(bypass the monotonic self-heal guard; e.g. a deliberate re-pricing pass)"
+        ),
+    )
+    p_sync.add_argument("--config", default=None, help="override config path")
+    p_sync.add_argument("--db", default=None, help="override database path")
+    _add_universal_flags(p_sync, has_days=True, days_default=7, has_output=False)
+
+    p_report = sub.add_parser(
+        "report",
+        help="Print a report from the local SQLite DB",
+        description=(
+            "Examples:\n"
+            "  aiusage report\n"
+            "  aiusage report --days 30\n"
+            "  aiusage report --by-host"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_report.add_argument("--by-host", action="store_true", help="break out per host")
+    p_report.add_argument(
+        "--verbose",
+        action="store_true",
+        help="show full token columns (Input/Output/CacheWrite/CacheRead) instead of the compact view",
+    )
+    p_report.add_argument("--config", default=None, help="override config path")
+    p_report.add_argument("--db", default=None, help="override database path")
+    _add_no_sync_flag(p_report)
+    _add_universal_flags(p_report, has_days=True, days_default=7, has_output=True)
+
+    p_trend = sub.add_parser(
+        "trend",
+        help="Per-model multi-week trend table for one model family",
+        description=(
+            "Examples:\n"
+            "  aiusage trend\n"
+            "  aiusage trend --family haiku --weeks 8\n"
+            "  aiusage trend --family opus --metric dollar_per_mtok\n"
+            "  aiusage trend --family gpt-5 --metric cost\n"
+            "\n"
+            "Family aliases: opus, haiku, sonnet, fable, claude, codex, gpt-5\n"
+            "(or pass an exact prefix like 'claude-opus-4').\n"
+            "Metrics: out_per_dollar (default, higher better), cost,\n"
+            "         cache_pct (higher better), dollar_per_mtok (lower better)."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_trend.add_argument(
+        "--family",
+        default=None,
+        help="model-name prefix or alias (default: the most-used family by tokens)",
+    )
+    p_trend.add_argument(
+        "--metric",
+        default="out_per_dollar",
+        choices=["out_per_dollar", "cost", "cache_pct", "dollar_per_mtok"],
+        help="metric for per-version columns (default: out_per_dollar)",
+    )
+    p_trend.add_argument(
+        "--weeks",
+        type=int,
+        default=12,
+        help="ISO weeks of history to show (default: 12)",
+    )
+    p_trend.add_argument("--config", default=None, help="override config path")
+    p_trend.add_argument("--db", default=None, help="override database path")
+    _add_no_sync_flag(p_trend)
+    _add_universal_flags(p_trend, has_days=False, days_default=7, has_output=True)
+
+    p_session = sub.add_parser(
+        "session",
+        help="Per-agent cost and time for one local Claude Code session",
+        description=(
+            "With SESSION_ID, reads that session's main and subagent transcripts\n"
+            "from the local Claude projects directory into the request_usage\n"
+            "table and reports per agent. Without it, lists stored sessions.\n"
+            "Local only: no SSH, no host sync."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_session.add_argument("session_id", nargs="?", help="Claude Code session id")
+    p_session.add_argument(
+        "--root",
+        default=str(DEFAULT_CLAUDE_ROOT),
+        help=f"Claude projects directory (default: {DEFAULT_CLAUDE_ROOT})",
+    )
+    p_session.add_argument("--config", default=None, help="override config path")
+    p_session.add_argument("--db", default=None, help="override database path")
+
+    p_dedupe = sub.add_parser(
+        "dedupe-hosts",
+        help="List (or with --apply delete) rows repeated token-for-token under several hosts",
+    )
+    p_dedupe.add_argument(
+        "--apply", action="store_true", help="delete the duplicate rows"
+    )
+    p_dedupe.add_argument("--db", default=None, help="override database path")
+
+    args = parser.parse_args(argv)
+    if args.cmd is None:
+        # Bare invocation runs report with default flags, per the universal contract.
+        args = parser.parse_args(["report"])
+    _resolve_verbosity(args)
+    if getattr(args, "no_sync", False) and getattr(args, "no_cache", False):
+        print("ERROR: --no-sync and --no-cache contradict each other", file=sys.stderr)
+        return 2
+
+    if args.cmd == "dedupe-hosts":
+        try:
+            db_path = _resolve_db_path_arg(args.db)
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        conn = open_db(db_path)
+        try:
+            return dedupe_hosts_run(conn, apply=args.apply)
+        finally:
+            conn.close()
+
+    if args.cmd in {"init", "paths", "doctor"}:
+        try:
+            return args.func(args)
+        except ConfigError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+
+    try:
+        if args.cmd in {"sync", "report"}:
+            if args.days < 1:
+                raise ValueError("--days must be >= 1")
+            if args.cmd == "sync":
+                since, until = _sync_window(args.days)
+            else:
+                _report_history_start(_today_utc().date(), args.days, args.by_host)
+        elif args.cmd == "trend":
+            if args.weeks < 1:
+                raise ValueError("--weeks must be >= 1")
+            _trend_bounds(args.weeks)
+    except OverflowError:
+        option = "--weeks" if args.cmd == "trend" else "--days"
+        print(f"ERROR: {option} exceeds the supported date range", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    config_path = Path(args.config).expanduser() if args.config is not None else None
+    try:
+        db_path = _resolve_db_path_arg(args.db)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    try:
+        cfg = load_config(config_path)
+    except ConfigError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+
+    active_config = config_path or DEFAULT_CONFIG_PATH
+    output = None
+    if args.cmd in {"report", "trend"}:
+        try:
+            output = _resolve_output_path(args.output, args.cmd)
+            if output is not None:
+                _check_report_destination(output, db_path, active_config)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: cannot write output: {exc}", file=sys.stderr)
+            return 1
+
+    _write_internal_log(cfg, f"start command={args.cmd}")
+
+    conn = open_db(db_path)
+    try:
+        if args.cmd == "session":
+            if args.session_id:
+                root = Path(args.root).expanduser()
+                observed = ingest_claude_session(
+                    conn,
+                    root,
+                    args.session_id,
+                    lambda: load_litellm_pricing(
+                        freshness_days=cfg.pricing.refresh_days
+                    ),
+                )
+                if not observed:
+                    stored = conn.execute(
+                        "SELECT 1 FROM request_usage WHERE session_id=? LIMIT 1",
+                        (args.session_id,),
+                    ).fetchone()
+                    if not stored:
+                        print(
+                            f"ERROR: no transcripts for session {args.session_id} under {root}",
+                            file=sys.stderr,
+                        )
+                        return 1
+                    print(
+                        "warning: using stored session data because no requests were read",
+                        file=sys.stderr,
+                    )
+            return session_run(conn, args.session_id)
+        if args.cmd == "sync":
+            with _route_stdout_for_sync(quiet=args.quiet):
+                rc = sync_run(
+                    cfg,
+                    conn,
+                    since,
+                    until,
+                    args.tool,
+                    refresh_pricing=args.refresh_pricing,
+                    reingest=args.reingest,
+                    quiet=args.quiet,
+                )
+            if rc == 0:
+                _lastsync_write(
+                    _lastsync_path_for_db(db_path),
+                    since=since,
+                    until=until,
+                    scope=_collection_scope(cfg, args.tool),
+                    conn=conn,
+                )
+            return rc
+        elif args.cmd == "report":
+            if not args.no_sync:
+                _maybe_auto_sync(
+                    args, cfg, conn, lastsync_path=_lastsync_path_for_db(db_path)
+                )
+            with _capture_stdout() as buf:
+                rc = report_run(conn, args.days, args.by_host, verbose=args.verbose)
+            emit_rc = _emit_report(buf.getvalue(), output, db_path, active_config)
+            return emit_rc if emit_rc else rc
+        elif args.cmd == "trend":
+            if not args.no_sync:
+                _maybe_auto_sync(
+                    args, cfg, conn, lastsync_path=_lastsync_path_for_db(db_path)
+                )
+            with _capture_stdout() as buf:
+                family = (
+                    _resolve_family(args.family)
+                    if args.family
+                    else _most_used_family(conn, args.weeks)
+                )
+                rc = trend_run(
+                    conn,
+                    args.weeks,
+                    family,
+                    args.metric,
+                    exact=not args.family and _is_single_model(family),
+                )
+            emit_rc = _emit_report(buf.getvalue(), output, db_path, active_config)
+            return emit_rc if emit_rc else rc
+        else:
+            parser.print_help()
+            return 2
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

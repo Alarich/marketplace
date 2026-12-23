@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# github-report: paths, then doctor, sync and report against the fake gh provider.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: github-report"
+
+github-report/bin/github-report paths >/dev/null
+
+python3 - "$ROOT" "$workdir" <<'PY'
+import json
+import shlex
+import sys
+from pathlib import Path
+root, workdir = map(Path, sys.argv[1:])
+data = workdir / 'github-report-data'
+config = {
+    'provider': {'command': shlex.quote(str(root / 'tests/fixtures/github-report/fake-gh')), 'timeout_sec': 5},
+    'quality': {
+        'review_bot_usernames': ['example-review-bot'],
+        'release_title_patterns': ['^Release '],
+    },
+    'paths': {
+        'data_dir': str(data),
+        'cache_dir': str(data / 'cache'),
+        'reports_dir': str(data / 'reports'),
+        'log_dir': str(workdir / 'github-report-logs'),
+        'lastsync_path': str(data / '.lastsync'),
+    },
+    'logging': {'enabled': False},
+}
+(workdir / 'github-report.json').write_text(json.dumps(config), encoding='utf-8')
+PY
+export GITHUB_REPORT_TODAY=2026-02-10
+github-report/bin/github-report doctor \
+  --config "$workdir/github-report.json" >"$workdir/github-doctor.out"
+grep -q 'signed in as dev-one on github.example.invalid' "$workdir/github-doctor.out"
+github-report/bin/github-report sync \
+  --config "$workdir/github-report.json" \
+  --days 7 \
+  --quality >"$workdir/github-sync.out"
+github-report/bin/github-report report \
+  --config "$workdir/github-report.json" \
+  --days 7 \
+  --quality >"$workdir/github-report.out"
+grep -q 'dev-one — Productivity Report' "$workdir/github-report.out"
+grep -q '^## Quality$' "$workdir/github-report.out"
+grep -q 'Per-Repository Breakdown' "$workdir/github-report.out"

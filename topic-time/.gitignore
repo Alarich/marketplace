@@ -1,0 +1,14 @@
+# Local private config and runtime state
+/private/
+/data/
+/logs/
+
+# Python/cache artifacts
+__pycache__/
+*.py[cod]
+
+# Runtime files if created at tool root
+/report/
+*.db
+*.sqlite
+*.sqlite3

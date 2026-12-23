@@ -1,0 +1,3 @@
+{"timestamp":"2026-02-03T12:00:00Z","type":"user","message":{"role":"user","content":"general cleanup notes"},"sessionId":"incidental"}
+{"timestamp":"2026-02-03T12:01:00Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Unrelated cleanup mention pricing once in passing."}]},"sessionId":"incidental"}
+{"timestamp":"2026-02-03T12:02:00Z","type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"No related task here."}]},"sessionId":"incidental"}

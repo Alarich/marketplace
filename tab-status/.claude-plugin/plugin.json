@@ -1,0 +1,12 @@
+{
+  "name": "tab-status",
+  "version": "0.1.0",
+  "description": "Terminal tab title shows the agent's live state (working, thinking, ready, waiting for input) and the tool name, never the command itself.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/tab-status",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

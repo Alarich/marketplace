@@ -1,0 +1,33 @@
+{
+  "sources": [
+    {
+      "name": "synthetic-fixture",
+      "type": "fixture",
+      "enabled": true,
+      "path": "../archive-source/hosts/example-host/projects"
+    },
+    {
+      "name": "optional-remote",
+      "type": "missing",
+      "enabled": true,
+      "available": false,
+      "optional": true
+    }
+  ],
+  "sinks": [
+    {
+      "name": "local-mirror",
+      "type": "local",
+      "enabled": true,
+      "path": "/tmp/session-archive-public-smoke"
+    },
+    {
+      "name": "optional-s3-compatible",
+      "type": "missing",
+      "enabled": true,
+      "available": false,
+      "optional": true
+    }
+  ],
+  "hosts": []
+}

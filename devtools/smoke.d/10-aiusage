@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# aiusage: doctor, sync usage into the local DB, verify the weekly report.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/aiusage/bin/aiusage"
+step "doctor" "$tool" doctor
+
+sync_status=0
+"$tool" sync >"$SMOKE_TMP/out" 2>"$SMOKE_TMP/err" || sync_status=$?
+case "$sync_status" in
+  0) echo "  ok: sync (local DB, price list download)" ;;
+  3)
+    echo "  ok: sync with incomplete data"
+    # Do not echo the progress stream, which includes configured host names.
+    echo "    warning: Codex logs contain NUL-only lines. Stored totals remain protected and sync is partial." >&2
+    ;;
+  *)
+    echo "  FAILED: sync (exit $sync_status)"
+    sed 's/^/    /' "$SMOKE_TMP/err" >&2
+    exit 1
+    ;;
+esac
+
+check_report() {
+  "$tool" report --no-sync >"$SMOKE_TMP/report" || return "$?"
+  if grep -Eq '^=== aiusage [0-9]+-day report:' "$SMOKE_TMP/report" &&
+    grep -Fq 'Window total' "$SMOKE_TMP/report"; then
+    return 0
+  fi
+  if [[ "$sync_status" -eq 0 ]] && grep -q '^no data yet ' "$SMOKE_TMP/report"; then
+    return 0
+  fi
+  echo "report did not render a usage summary" >&2
+  return 1
+}
+
+step "report --no-sync" check_report

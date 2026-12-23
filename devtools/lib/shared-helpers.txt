@@ -1,0 +1,21 @@
+# Which plugin gets a copy of which shared helper: one copy per line,
+# "lib/<helper> -> <plugin>/<path>". devtools/build copies lib/ to every
+# destination listed here; devtools/build --check fails on a copy that differs
+# or is missing, and on a copy of a listed helper that is not listed here.
+# Every plugin with configuration (CONFIGURED_PLUGINS in
+# devtools/lib/plugin_checks.py) gets setup-check; the Python tools among them
+# also get aidt_paths.py.
+
+lib/aidt_paths.py -> aiusage/lib/aidt_paths.py
+lib/aidt_paths.py -> session-archive/lib/aidt_paths.py
+lib/aidt_paths.py -> session-analyzer/lib/aidt_paths.py
+lib/aidt_paths.py -> topic-time/lib/aidt_paths.py
+lib/aidt_paths.py -> gitlab-report/lib/aidt_paths.py
+lib/aidt_paths.py -> github-report/lib/aidt_paths.py
+lib/aidt_paths.py -> mission-keeper/lib/aidt_paths.py
+
+lib/setup-check -> mission-keeper/hooks/setup-check
+lib/setup-check -> skill-guard/hooks/setup-check
+
+lib/session_archive_layout.py -> session-analyzer/lib/session_archive_layout.py
+lib/session_archive_layout.py -> topic-time/lib/session_archive_layout.py

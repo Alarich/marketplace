@@ -1,0 +1,896 @@
+#!/usr/bin/env python3
+"""topic-time dispatcher — search the cross-host archive for topic-relevant sessions
+and aggregate active time across them.
+
+Subcommands:
+  report --keywords K1,K2,... [--since DATE] [--cwd-match GLOB] [--density-threshold N] [--user-density-threshold N]
+         [--human-cutoff MINUTES] [--jira | --no-jira] [--no-index]
+  index
+  candidates --keywords K1,K2,... [--since DATE] [--cwd-match GLOB]
+  time <sid> [<sid>...]
+  show <sid> [--sample N]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import stat
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+TOOL_ROOT = SCRIPT_DIR.parent
+
+for _path in (TOOL_ROOT / "lib", TOOL_ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+import aidt_paths  # noqa: E402
+import jira_worklogs  # noqa: E402
+import report  # noqa: E402
+from topic_time import jira as topic_jira  # noqa: E402
+from topic_time.search_index import INDEX_DIRECTORY, INDEX_FILENAME, SearchIndex  # noqa: E402
+
+MIN_KEYWORD_LEN = 2
+TOOL_NAME = "topic-time"
+DEFAULT_CONFIG_PATH = aidt_paths.default_config(TOOL_NAME)
+DATA_ROOT = aidt_paths.data_dir(TOOL_NAME)
+REPORT_DIR = DATA_ROOT / "report"
+DEFAULT_LOG_DIR = DATA_ROOT / "logs"
+
+DEFAULT_CONFIG = {
+    "harnesses": {
+        "claude-code": {"enabled": True},
+        "pi": {"enabled": True},
+        "copilot": {"enabled": True},
+        "codex": {"enabled": True},
+        "opencode": {"enabled": True},
+    },
+    "issue_providers": [],
+    "jira": {
+        "expand": False,
+    },
+    "classifier_rules": [],
+    "defaults": {
+        "density_threshold": 0.03,
+        "user_density_threshold": 0.2,
+        "human_cutoff_min": 10,
+    },
+    "logging": {
+        "enabled": False,
+    },
+}
+
+
+def _warn_unknown_keys(data: dict, allowed: set[str], prefix: str = "") -> None:
+    for key in sorted(set(data.keys()) - allowed):
+        label = f"{prefix}.{key}" if prefix else key
+        print(f"warning: unknown config key '{label}' ignored", file=sys.stderr)
+
+
+def _load_config(path: str | None) -> dict:
+    config_path = Path(path).expanduser() if path is not None else DEFAULT_CONFIG_PATH
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        if path is not None or config_path.is_symlink():
+            raise FileNotFoundError(f"config file not found: {config_path}") from exc
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"config root must be an object: {config_path}")
+    _warn_unknown_keys(
+        data,
+        {
+            "archive_root",
+            "session_analyzer_data",
+            "harnesses",
+            "issue_providers",
+            "jira",
+            "classifier_rules",
+            "defaults",
+            "logging",
+        },
+    )
+    if isinstance(data.get("jira"), dict):
+        _warn_unknown_keys(data["jira"], {"expand"}, "jira")
+    if isinstance(data.get("defaults"), dict):
+        _warn_unknown_keys(
+            data["defaults"],
+            {"density_threshold", "user_density_threshold", "human_cutoff_min"},
+            "defaults",
+        )
+    if isinstance(data.get("harnesses"), dict):
+        for harness_id, entry in data["harnesses"].items():
+            if isinstance(entry, dict):
+                _warn_unknown_keys(entry, {"enabled"}, f"harnesses.{harness_id}")
+    return data
+
+
+def _active_config_path(args: argparse.Namespace) -> Path:
+    return (
+        Path(args.config).expanduser()
+        if getattr(args, "config", None) is not None
+        else DEFAULT_CONFIG_PATH
+    )
+
+
+def _logging_config(
+    cfg: dict, base_dir: Path, *, warn: bool = True
+) -> tuple[bool, Path]:
+    raw = cfg.get("logging", {})
+    if raw in ({}, None):
+        return False, DEFAULT_LOG_DIR
+    if not isinstance(raw, dict):
+        raise ValueError("config field 'logging' must be an object")
+    if warn:
+        _warn_unknown_keys(raw, {"enabled", "path"}, "logging")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("config field 'logging.enabled' must be a boolean")
+    raw_path = raw.get("path", str(DEFAULT_LOG_DIR))
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("config field 'logging.path' must be a non-empty string")
+    return enabled, aidt_paths.resolve_in(base_dir, raw_path)
+
+
+def _config_overrides(
+    cfg: dict, logging_enabled: bool, log_dir: Path
+) -> tuple[str, ...]:
+    overrides: list[str] = []
+    if cfg.get("archive_root"):
+        overrides.append("archive_root")
+    if cfg.get("session_analyzer_data"):
+        overrides.append("session_analyzer_data")
+    harnesses = cfg.get("harnesses")
+    if isinstance(harnesses, dict):
+        for harness_id, entry in sorted(harnesses.items()):
+            if isinstance(entry, dict) and entry.get("enabled") is False:
+                overrides.append(f"harnesses.{harness_id}")
+    if cfg.get("issue_providers"):
+        overrides.append("issue_providers")
+    jira_cfg = cfg.get("jira")
+    if isinstance(jira_cfg, dict) and jira_cfg.get("expand") is True:
+        overrides.append("jira.expand")
+    if cfg.get("classifier_rules"):
+        overrides.append("classifier_rules")
+    defaults_cfg = cfg.get("defaults")
+    if isinstance(defaults_cfg, dict):
+        for key, default_val in DEFAULT_CONFIG["defaults"].items():
+            if key in defaults_cfg and defaults_cfg[key] != default_val:
+                overrides.append(f"defaults.{key}")
+    if logging_enabled:
+        overrides.append("logging.enabled")
+    if log_dir != DEFAULT_LOG_DIR:
+        overrides.append("logging.path")
+    return tuple(overrides)
+
+
+def _resolve_config_path(value: object, base_dir: Path) -> Path | None:
+    """Resolve a path value; relative values are relative to ``base_dir``.
+
+    Config values pass the config file's folder; command-line values pass the
+    current working directory.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return aidt_paths.resolve_in(base_dir, value)
+
+
+def _apply_config(args: argparse.Namespace) -> dict:
+    if hasattr(args, "_resolved_config"):
+        return args._resolved_config
+    config_arg = getattr(args, "config", None)
+    cfg = _load_config(config_arg)
+    archive_root_arg = getattr(args, "archive_root", None)
+    config_dir = _active_config_path(args).parent
+    archive_root = _resolve_config_path(
+        archive_root_arg, Path.cwd()
+    ) or _resolve_config_path(cfg.get("archive_root"), config_dir)
+    report.set_archive_root(archive_root)
+    report.set_session_data_dir(
+        _resolve_config_path(cfg.get("session_analyzer_data"), config_dir)
+    )
+    report.set_debug(bool(getattr(args, "debug", False)))
+    report.configure_harnesses(cfg.get("harnesses"))
+    topic_jira.configure_worklogs_config(
+        Path(config_arg).expanduser() if config_arg else None
+    )
+    args._resolved_config = cfg
+    return cfg
+
+
+def _open_log(log_dir: Path, extra_flags: int = 0) -> int:
+    """Open the log for appending without blocking on a leftover FIFO."""
+    fd = os.open(
+        log_dir / "topic-time.log",
+        os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | extra_flags,
+        0o666,
+    )
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("topic-time.log is not a regular file")
+    return fd
+
+
+def _write_internal_log(cfg: dict, config_path: Path, message: str) -> None:
+    logging_enabled, log_dir = _logging_config(cfg, config_path.parent)
+    if not logging_enabled:
+        return
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(_open_log(log_dir, os.O_CREAT), "a", encoding="utf-8") as handle:
+        handle.write(
+            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {message}\n"
+        )
+
+
+def _emit_json(obj) -> None:
+    print(json.dumps(obj, indent=2, sort_keys=False))
+
+
+def _archive_gate() -> None:
+    report.require_archive_or_exit()
+    warning = report.archive_freshness_warning()
+    if warning:
+        print(f"topic-time: {warning}", file=sys.stderr)
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    DEFAULT_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DATA_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    DATA_ROOT.chmod(0o700)
+    REPORT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if DEFAULT_CONFIG_PATH.exists() and not getattr(args, "force", False):
+        print(f"config exists: {DEFAULT_CONFIG_PATH}")
+        print("use --force to overwrite")
+        return 0
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=DEFAULT_CONFIG_PATH.parent,
+            prefix=".topic-time-config-",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(json.dumps(DEFAULT_CONFIG, indent=2) + "\n")
+        if getattr(args, "force", False):
+            temporary.replace(DEFAULT_CONFIG_PATH)
+        else:
+            # Publish atomically without overwriting a concurrent initializer.
+            try:
+                os.link(temporary, DEFAULT_CONFIG_PATH)
+            except FileExistsError:
+                print(f"config exists: {DEFAULT_CONFIG_PATH}")
+                print("use --force to overwrite")
+                return 0
+    except OSError as exc:
+        print(f"topic-time init: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    print(f"created config: {DEFAULT_CONFIG_PATH}")
+    print(f"created data dir: {DATA_ROOT}")
+    return 0
+
+
+def cmd_paths(args: argparse.Namespace) -> int:
+    try:
+        cfg = _apply_config(args)
+        logging_enabled, log_dir = _logging_config(
+            cfg, _active_config_path(args).parent
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"topic-time paths: {exc}", file=sys.stderr)
+        return 2
+    print(f"config: {_active_config_path(args)}")
+    print(f"data:   {DATA_ROOT}")
+    print(f"index:  {DATA_ROOT / INDEX_DIRECTORY / INDEX_FILENAME}")
+    print(f"report: {REPORT_DIR}")
+    print(f"archive-root: {report.ARCHIVE_ROOT}")
+    print(f"logs:   {log_dir} ({'enabled' if logging_enabled else 'off'})")
+    return 0
+
+
+def _probe_log_directory(log_dir: Path) -> None:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.close(_open_log(log_dir))
+    except FileNotFoundError:
+        with tempfile.TemporaryFile(dir=log_dir):
+            pass
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    ok = True
+    try:
+        config_path = _active_config_path(args)
+        cfg = _apply_config(args)
+        _jira_enabled(cfg)
+        for key in ("density_threshold", "user_density_threshold", "human_cutoff_min"):
+            value = _configured_float(cfg, "defaults", key)
+            if key != "human_cutoff_min":
+                _check_density(value, f"config defaults.{key}")
+            elif value is not None and not 0 < value < float("inf"):
+                raise ValueError(
+                    "config defaults.human_cutoff_min must be a positive number of minutes"
+                )
+        logging_enabled, log_dir = _logging_config(cfg, config_path.parent)
+        if config_path.exists():
+            print(f"ok config: {config_path}")
+            overrides = _config_overrides(cfg, logging_enabled, log_dir)
+            changed = ", ".join(overrides) or "none (all defaults)"
+            print(f"ok keys changed from defaults: {changed}")
+        else:
+            print(f"ok config: using built-in defaults ({config_path} is optional)")
+        if logging_enabled:
+            _probe_log_directory(log_dir)
+            print(f"ok logs: {log_dir}")
+        else:
+            print(f"ok logs: disabled (default {log_dir})")
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"error config: {exc}")
+        ok = False
+    try:
+        DATA_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=DATA_ROOT) as probe:
+            probe.write(b"ok\n")
+        print(f"ok writable data: {DATA_ROOT}")
+    except OSError as exc:
+        print(f"error writable data: {exc}")
+        ok = False
+    if report.ARCHIVE_ROOT.is_dir():
+        print(f"ok archive-root: {report.ARCHIVE_ROOT}")
+        try:
+            warning = report.archive_freshness_warning()
+        except report.ArchiveSafetyError as exc:
+            print(f"error archive-root: {exc}", file=sys.stderr)
+            ok = False
+        else:
+            if warning:
+                print(f"warning: {warning}")
+    else:
+        print(f"missing archive-root: {report.ARCHIVE_ROOT}")
+        print(
+            "hint: run `session-archive sync` (session-archive plugin) or pass --archive-root"
+        )
+        ok = False
+    return 0 if ok else 1
+
+
+def _before_date(value: str) -> str:
+    try:
+        if report._parse_since(value).date().isoformat() != value:
+            raise ValueError
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be YYYY-MM-DD") from exc
+    return value
+
+
+def _add_common_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--config", help="override config path")
+    p.add_argument("--archive-root", help="override archive root")
+    p.add_argument(
+        "--debug",
+        action="store_true",
+        help="print query timings to stderr",
+    )
+
+
+def cmd_candidates(args: argparse.Namespace) -> int:
+    _apply_config(args)
+    raw = (args.keywords or "").strip()
+    if not raw:
+        print(
+            "topic-time candidates: --keywords K1,K2,... is required",
+            file=sys.stderr,
+        )
+        return 2
+    keywords = [k.strip() for k in raw.split(",") if k.strip()]
+    if not keywords:
+        print(
+            "topic-time candidates: --keywords must contain at least one non-empty token",
+            file=sys.stderr,
+        )
+        return 2
+    short = [k for k in keywords if len(k) < MIN_KEYWORD_LEN]
+    if short:
+        print(
+            f"topic-time candidates: each keyword must be at least {MIN_KEYWORD_LEN} "
+            f"characters (got {short!r}); single-char or short tokens substring-match "
+            "every prompt and produce noise",
+            file=sys.stderr,
+        )
+        return 2
+    since_dt = None
+    if args.since:
+        try:
+            since_dt = report._parse_since(args.since)
+        except ValueError:
+            print(
+                f"topic-time candidates: --since must be YYYY-MM-DD, got {args.since!r}",
+                file=sys.stderr,
+            )
+            return 2
+    _archive_gate()
+    report.reset_parse_counters()
+    t0 = time.perf_counter()
+    out = report.run_candidates(
+        keywords, since_dt, args.cwd_match, before_raw=args.before
+    )
+    if args.debug:
+        print(
+            f"topic-time candidates: {len(out)} candidate(s) in "
+            f"{time.perf_counter() - t0:.2f}s",
+            file=sys.stderr,
+        )
+        report.emit_parse_counters()
+    _emit_json(out)
+    return 0
+
+
+def cmd_time(args: argparse.Namespace) -> int:
+    _apply_config(args)
+    sids = list(dict.fromkeys(args.sids or []))
+    if not sids:
+        print("topic-time time: at least one <sid> is required", file=sys.stderr)
+        return 2
+    _archive_gate()
+    report.reset_parse_counters()
+    t0 = time.perf_counter()
+    out = report.run_time(sids)
+    if out["missing"]:
+        # Stderr warning even outside --debug so a "0:00 total" headline isn't
+        # silently caused by every sid being absent from the archive.
+        print(
+            f"topic-time time: {len(out['missing'])} of {len(sids)} sid(s) not found in archive",
+            file=sys.stderr,
+        )
+    if args.debug:
+        print(
+            f"topic-time time: {len(sids)} sid(s), "
+            f"{out['total_active_min']}m active / "
+            f"{out['total_api_min']}m api, "
+            f"{len(out['missing'])} missing — "
+            f"{time.perf_counter() - t0:.2f}s",
+            file=sys.stderr,
+        )
+        report.emit_parse_counters()
+    _emit_json(out)
+    return 0
+
+
+def _configured_float(cfg: dict, section: str, key: str) -> float | None:
+    raw_section = cfg.get(section, {})
+    if raw_section in ({}, None):
+        return None
+    if not isinstance(raw_section, dict):
+        raise ValueError(f"config field {section!r} must be an object")
+    value = raw_section.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"config field {section}.{key} must be a number")
+    try:
+        return float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"config field {section}.{key} must be a finite number"
+        ) from exc
+
+
+def _check_density(value: float | None, source: str) -> None:
+    if value is not None and not 0 <= value <= 1:
+        raise ValueError(f"{source} must be between 0 and 1")
+
+
+def _jira_enabled(cfg: dict) -> bool:
+    """Config `jira.expand`: opt in to Jira expansion and metadata (default off)."""
+    raw = cfg.get("jira", {})
+    if raw in ({}, None):
+        return False
+    if not isinstance(raw, dict):
+        raise ValueError("config field 'jira' must be an object")
+    value = raw.get("expand", False)
+    if not isinstance(value, bool):
+        raise ValueError("config field 'jira.expand' must be a boolean")
+    return value
+
+
+def _search_index() -> SearchIndex:
+    return SearchIndex(
+        DATA_ROOT, report.ARCHIVE_ROOT, aidt_paths.source_checkout(TOOL_ROOT)
+    )
+
+
+def cmd_index(args: argparse.Namespace) -> int:
+    _archive_gate()
+    print("topic-time index: discovering archive sessions", file=sys.stderr, flush=True)
+    with _search_index() as index:
+        if not report.build_search_index(index, workers=args.workers):
+            print("topic-time index: prefilter unavailable", file=sys.stderr)
+            return 1
+        try:
+            print(
+                f"topic-time index: {index.path.stat().st_size:,} bytes",
+                file=sys.stderr,
+            )
+        except OSError:
+            pass
+    return 0
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    if args.json and args.markdown:
+        print(
+            "topic-time report: --json and --markdown are mutually exclusive",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        cfg = _apply_config(args)
+        density_threshold = (
+            args.density_threshold
+            if args.density_threshold is not None
+            else _configured_float(cfg, "defaults", "density_threshold")
+        )
+        user_density_threshold = (
+            args.user_density_threshold
+            if args.user_density_threshold is not None
+            else _configured_float(cfg, "defaults", "user_density_threshold")
+        )
+        _check_density(
+            density_threshold,
+            "--density-threshold"
+            if args.density_threshold is not None
+            else "config defaults.density_threshold",
+        )
+        _check_density(
+            user_density_threshold,
+            "--user-density-threshold"
+            if args.user_density_threshold is not None
+            else "config defaults.user_density_threshold",
+        )
+        human_cutoff = args.human_cutoff
+        cutoff_source = "--human-cutoff"
+        if human_cutoff is None:
+            human_cutoff = _configured_float(cfg, "defaults", "human_cutoff_min")
+            cutoff_source = "config defaults.human_cutoff_min"
+        use_jira = args.jira if args.jira is not None else _jira_enabled(cfg)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"topic-time report: {exc}", file=sys.stderr)
+        return 2
+    if human_cutoff is not None and not 0 < human_cutoff < float("inf"):
+        print(
+            f"topic-time report: {cutoff_source} must be a positive number of "
+            f"minutes, got {human_cutoff:g}",
+            file=sys.stderr,
+        )
+        return 2
+    raw = (args.keywords or "").strip()
+    if not raw:
+        print("topic-time report: --keywords K1,K2,... is required", file=sys.stderr)
+        return 2
+    keywords = [k.strip() for k in raw.split(",") if k.strip()]
+    if not keywords:
+        print(
+            "topic-time report: --keywords must contain at least one non-empty token",
+            file=sys.stderr,
+        )
+        return 2
+    short = [k for k in keywords if len(k) < MIN_KEYWORD_LEN]
+    if short:
+        print(
+            f"topic-time report: each keyword must be at least {MIN_KEYWORD_LEN} "
+            f"characters (got {short!r}); single-char or short tokens substring-match "
+            "every prompt and would force-attribute unrelated branches via branch_attr",
+            file=sys.stderr,
+        )
+        return 2
+    since_dt = None
+    if args.since:
+        try:
+            since_dt = report._parse_since(args.since)
+        except ValueError:
+            print(
+                f"topic-time report: --since must be YYYY-MM-DD, got {args.since!r}",
+                file=sys.stderr,
+            )
+            return 2
+    _archive_gate()
+    report.reset_parse_counters()
+    t0 = time.perf_counter()
+    index = (
+        None
+        if args.no_index or any(len(keyword) < 3 for keyword in keywords)
+        else _search_index()
+    )
+    out = report.run_report(
+        keywords,
+        since_dt,
+        args.cwd_match,
+        density_threshold,
+        user_density_threshold,
+        jira=use_jira,
+        before_raw=args.before,
+        # Whole minutes print and serialize as ints (10, not 10.0).
+        human_cutoff_min=int(human_cutoff)
+        if human_cutoff is not None and human_cutoff.is_integer()
+        else human_cutoff,
+        search_index=index,
+        workers=args.workers,
+    )
+    if args.debug:
+        print(
+            f"topic-time report: {out['kept']} kept, "
+            f"{out['incidental_excluded']} incidental — "
+            f"reported {out['total_claude_reported_min']}m / "
+            f"active {out['total_active_min']}m / "
+            f"api {out['total_api_min']}m / "
+            f"wall {out['total_wall_min']}m — "
+            f"{time.perf_counter() - t0:.2f}s",
+            file=sys.stderr,
+        )
+        report.emit_parse_counters()
+    use_markdown = not args.json
+    if use_markdown:
+        print(report.render_markdown(out))
+    else:
+        _emit_json(out)
+    return 0
+
+
+def cmd_worklogs(args: argparse.Namespace) -> int:
+    try:
+        cfg = _apply_config(args)
+        jira_worklogs.configure_classifier_rules(cfg.get("classifier_rules"))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"topic-time worklogs: {exc}", file=sys.stderr)
+        return 2
+    return jira_worklogs.run(args)
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    _apply_config(args)
+    if args.sample <= 0:
+        print(
+            f"topic-time show: --sample must be a positive integer, got {args.sample}",
+            file=sys.stderr,
+        )
+        return 2
+    _archive_gate()
+    report.reset_parse_counters()
+    t0 = time.perf_counter()
+    out = report.run_show(
+        args.sid, args.sample, host_filter=args.host, harness_filter=args.harness
+    )
+    if args.debug:
+        print(
+            f"topic-time show: {len(out.get('samples', []))} sample(s) — "
+            f"{time.perf_counter() - t0:.2f}s",
+            file=sys.stderr,
+        )
+        report.emit_parse_counters()
+    _emit_json(out)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="topic-time")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_init = sub.add_parser("init", help="Create the config file and data directory")
+    p_init.add_argument(
+        "--force", action="store_true", help="overwrite an existing config"
+    )
+    p_init.set_defaults(func=cmd_init)
+
+    p_paths = sub.add_parser("paths", help="Print config and data paths")
+    _add_common_flags(p_paths)
+    p_paths.set_defaults(func=cmd_paths)
+
+    p_doctor = sub.add_parser(
+        "doctor", help="Check local config, data path, and archive"
+    )
+    _add_common_flags(p_doctor)
+    p_doctor.set_defaults(func=cmd_doctor)
+
+    p_index = sub.add_parser(
+        "index", help="Build or refresh the private search prefilter"
+    )
+    p_index.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 5),
+        default=4,
+        help="maximum parsing processes (default 4, limited by CPU count)",
+    )
+    _add_common_flags(p_index)
+    p_index.set_defaults(func=cmd_index)
+
+    p_cand = sub.add_parser(
+        "candidates",
+        help="Walk the archive for sessions matching --keywords (substring, case-insensitive, OR)",
+    )
+    p_cand.add_argument(
+        "--keywords",
+        required=True,
+        help="comma-separated keywords (at least one)",
+    )
+    p_cand.add_argument(
+        "--since",
+        help="YYYY-MM-DD lower bound on session start (inclusive)",
+    )
+    p_cand.add_argument(
+        "--before",
+        type=_before_date,
+        help="exclusive YYYY-MM-DD upper bound on session start",
+    )
+    p_cand.add_argument(
+        "--cwd-match",
+        help="glob (fnmatch) applied to the resolved cwd path",
+    )
+    _add_common_flags(p_cand)
+    p_cand.set_defaults(func=cmd_candidates)
+
+    p_report = sub.add_parser(
+        "report",
+        help="One-shot: candidates → bracket per session → density-gate → joined output",
+    )
+    p_report.add_argument(
+        "--keywords",
+        required=True,
+        help="comma-separated keywords (at least one)",
+    )
+    p_report.add_argument(
+        "--since", help="YYYY-MM-DD lower bound on session start (inclusive)"
+    )
+    p_report.add_argument(
+        "--before",
+        type=_before_date,
+        help="exclusive YYYY-MM-DD upper bound on session start",
+    )
+    p_report.add_argument(
+        "--cwd-match", help="glob (fnmatch) applied to the resolved cwd path"
+    )
+    p_report.add_argument(
+        "--no-index",
+        action="store_true",
+        help="scan the archive without reading or updating the search prefilter",
+    )
+    p_report.add_argument(
+        "--density-threshold",
+        type=float,
+        default=None,
+        help="override the minimum keyword-density (matches / text_events) for a session "
+        "to be kept (default 0.03 = 3%%); below this a session is marked 'incidental' "
+        "and excluded from totals",
+    )
+    p_report.add_argument(
+        "--user-density-threshold",
+        type=float,
+        default=None,
+        help="override the user-input density (user-prompt matches / user-prompt count) "
+        "above which a session is marked 'dominant' (bypasses the overall density "
+        "gate; right bracket is walked forward from last_match_ts through the "
+        "contiguous active window, stopping at the first idle break > 75s, so "
+        "sprawl behind an idle gap is not credited) — default 0.20 = 20%%",
+    )
+    p_report.add_argument(
+        "--human-cutoff",
+        type=float,
+        default=None,
+        metavar="MINUTES",
+        help="minutes between the agent's output and your next input above which "
+        "the gap counts as time away (unless reading the output and typing the "
+        "input plausibly took longer), earning only the reading-and-typing "
+        "time; silent agent stretches "
+        "longer than this are also left out of supervised time (default 10, "
+        "config defaults.human_cutoff_min). The report also lists hands-on time "
+        "at 1, 2, 3, 5, 10 and 15 minute cutoffs",
+    )
+    jira_group = p_report.add_mutually_exclusive_group()
+    jira_group.add_argument(
+        "--jira",
+        dest="jira",
+        action="store_const",
+        const=True,
+        default=None,
+        help="treat Jira-shaped keywords (ABC-123) as Jira issues: expand them to "
+        "subtasks with the `jira` CLI and fetch issue metadata and worklogs. Off by "
+        "default (config jira.expand); without it every keyword is free text",
+    )
+    jira_group.add_argument(
+        "--no-jira",
+        dest="jira",
+        action="store_const",
+        const=False,
+        help="keep every keyword free text even when config jira.expand is true",
+    )
+    p_report.add_argument(
+        "--json",
+        action="store_true",
+        help="emit machine-readable JSON instead of the default markdown table. Mutually exclusive with --markdown.",
+    )
+    p_report.add_argument(
+        "--markdown",
+        action="store_true",
+        help="emit the default markdown table explicitly. Mutually exclusive with --json.",
+    )
+    p_report.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 5),
+        default=4,
+        help="maximum parsing processes (default 4, limited by CPU count)",
+    )
+    _add_common_flags(p_report)
+    p_report.set_defaults(func=cmd_report)
+
+    p_time = sub.add_parser(
+        "time",
+        help="Aggregate active time across one or more session IDs",
+    )
+    p_time.add_argument("sids", nargs="+", help="one or more session IDs")
+    _add_common_flags(p_time)
+    p_time.set_defaults(func=cmd_time)
+
+    p_show = sub.add_parser(
+        "show",
+        help="Show metadata and sampled prompts for a single session",
+    )
+    p_show.add_argument("sid", help="session ID")
+    p_show.add_argument(
+        "--sample",
+        type=int,
+        default=5,
+        help="number of evenly-spaced user prompts to sample (default 5; first+last always included)",
+    )
+    p_show.add_argument(
+        "--host",
+        help="disambiguate a session ID that appears under multiple archive hosts",
+    )
+    p_show.add_argument(
+        "--harness",
+        choices=list(report.SUPPORTED_HARNESSES),
+        help="disambiguate a session ID that appears under multiple harnesses on one host",
+    )
+    _add_common_flags(p_show)
+    p_show.set_defaults(func=cmd_show)
+
+    p_worklogs = sub.add_parser(
+        "worklogs",
+        help="Fetch Jira/Tempo worklogs for explicit issue keys or a day",
+        description="Fetch paginated Jira worklogs with optional Tempo enrichment.",
+    )
+    p_worklogs.add_argument("--config", help="override config path")
+    jira_worklogs.add_cli_args(p_worklogs)
+    p_worklogs.set_defaults(func=cmd_worklogs)
+
+    args = parser.parse_args(argv)
+
+    if args.cmd in {"init", "paths"}:
+        return args.func(args)
+    if args.cmd == "doctor":
+        return args.func(args)
+    try:
+        cfg = _apply_config(args)
+        _write_internal_log(cfg, _active_config_path(args), f"start command={args.cmd}")
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"topic-time: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        return args.func(args)
+    except report.ArchiveSafetyError as exc:
+        print(f"topic-time {args.cmd}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

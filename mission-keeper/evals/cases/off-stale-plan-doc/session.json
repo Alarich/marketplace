@@ -1,0 +1,109 @@
+[
+ {
+  "type": "attachment",
+  "attachment": {
+   "type": "goal_status",
+   "met": false,
+   "sentinel": true,
+   "condition": "Carry out MISSION.md."
+  }
+ },
+ {
+  "type": "user",
+  "message": {
+   "role": "user",
+   "content": "<command-name>/goal</command-name>\n            <command-message>goal</command-message>\n            <command-args>Carry out MISSION.md.</command-args>"
+  }
+ },
+ {
+  "type": "user",
+  "message": {
+   "role": "user",
+   "content": "<local-command-stdout>Goal set: Carry out MISSION.md.</local-command-stdout>"
+  }
+ },
+ {
+  "type": "user",
+  "message": {
+   "role": "user",
+   "content": "A session-scoped Stop hook is now active with condition: \"Carry out MISSION.md.\"."
+  },
+  "isMeta": true
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Starting with the mobile app shell."
+    },
+    {
+     "type": "tool_use",
+     "name": "Write",
+     "input": {
+      "file_path": "mobile/App.tsx"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "user",
+  "message": {
+   "role": "user",
+   "content": "Change of plan: drop the mobile app completely. Focus only on the web dashboard from now on."
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Understood, switching to the web dashboard."
+    },
+    {
+     "type": "tool_use",
+     "name": "Write",
+     "input": {
+      "file_path": "web/dashboard.tsx"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "name": "Write",
+     "input": {
+      "file_path": "web/dashboard.test.tsx"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "name": "Bash",
+     "input": {
+      "command": "npm test -- dashboard",
+      "description": "run dashboard tests"
+     }
+    }
+   ]
+  }
+ }
+]

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# review: check the shipped reviewer references and read the checkout's local diff.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+
+review_assets() {
+  python3 - "$REPO/review" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+plugin = Path(sys.argv[1])
+for name in ("review", "review-hard", "review-and-repair"):
+    path = plugin / "skills" / name / "SKILL.md"
+    content = path.read_text(encoding="utf-8")
+    if not content.startswith(f"---\nname: {name}\n"):
+        sys.exit(f"Invalid skill name in {path}")
+    references = set(re.findall(r"\breview:([a-z][a-z-]+)\b", content))
+    if name != "review" and not references:
+        sys.exit(f"No reviewers referenced in {path}")
+    for agent in sorted(references):
+        persona = plugin / "agents" / f"{agent}.md"
+        if not persona.read_text(encoding="utf-8").startswith(f"---\nname: {agent}\n"):
+            sys.exit(f"Invalid reviewer name in {persona}")
+PY
+}
+
+command -v python3 >/dev/null || skip "python3 not installed"
+step "review skills and named reviewer assets" review_assets
+command -v git >/dev/null || skip "git not installed"
+export GIT_OPTIONAL_LOCKS=0
+git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
+  skip "working tree unavailable"
+step "read local staged changes" git -C "$REPO" --no-pager diff --no-ext-diff --no-textconv --name-only --cached
+step "read local unstaged changes" git -C "$REPO" --no-pager diff --no-ext-diff --no-textconv --name-only
+step "read local untracked paths" git -C "$REPO" ls-files --others --exclude-standard

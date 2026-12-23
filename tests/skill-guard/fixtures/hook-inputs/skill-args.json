@@ -1,0 +1,11 @@
+{
+  "session_id": "sess-1",
+  "cwd": "/repo",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Skill",
+  "tool_input": {
+    "skill": "example-workflow:prepare",
+    "args": "foo"
+  },
+  "tool_response": {}
+}

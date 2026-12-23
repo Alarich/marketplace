@@ -1,0 +1,615 @@
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+READERS = Path(__file__).resolve().parents[2] / "aiusage" / "readers"
+
+
+def run_reader(name, *args, since="20260420", until="20260420", check=True):
+    return subprocess.run(
+        [sys.executable, "-", "--since", since, "--until", until, *args],
+        input=(READERS / f"{name}-reader.py").read_text(),
+        text=True,
+        capture_output=True,
+        check=check,
+        env={**os.environ, "TZ": "UTC"},
+        timeout=5,
+    )
+
+
+@pytest.mark.parametrize("name", ["claude", "copilot", "opencode"])
+def test_readers_reject_short_dates_and_report_argument_errors(name):
+    result = run_reader(name, since="2026420", check=False)
+    assert result.returncode == 2
+    assert "expected YYYYMMDD" in json.loads(result.stdout)["error"]
+
+    result = run_reader(name, "--unknown", check=False)
+    assert result.returncode == 2
+    assert "--unknown" in json.loads(result.stdout)["error"]
+
+
+@pytest.mark.parametrize("name", ["claude", "copilot"])
+def test_jsonl_readers_keep_healthy_records_around_corruption(tmp_path, name):
+    root = tmp_path / os.fsdecode(b"store-\xff")
+    (root / "session").mkdir(parents=True)
+    (root / "fifo").mkdir()
+    timestamp = "2026-04-20T12:00:00Z"
+    if name == "claude":
+        log_name = "session.jsonl"
+        usage = {
+            "input_tokens": 7,
+            "output_tokens": float("inf"),
+            "cache_read_input_tokens": -2,
+        }
+        record = {
+            "type": "assistant",
+            "timestamp": timestamp,
+            "message": {"model": "claude-test", "usage": usage},
+        }
+    else:
+        log_name = "events.jsonl"
+        usage = {
+            "model": "claude-test",
+            "inputTokens": 7,
+            "outputTokens": float("inf"),
+            "cacheReadTokens": -2,
+        }
+        record = {
+            "type": "session.usage_record",
+            "timestamp": timestamp,
+            "data": {"usage": usage},
+        }
+    os.mkfifo(root / "fifo" / log_name)
+    (root / "session" / log_name).write_bytes(
+        b'{"type": []}\n{"type": "\xff"}\n' + json.dumps(record).encode() + b"\n"
+    )
+
+    options = {"since": "00010101"} if name == "copilot" else {}
+    report = json.loads(run_reader(name, "--root", str(root), **options).stdout)
+
+    row = report["daily"][0]
+    assert (row["input_tokens"], row["output_tokens"], row["cache_read_tokens"]) == (
+        7,
+        0,
+        0,
+    )
+    assert len(report["source_anchors"]) == 1
+    assert "incomplete scan: invalid UTF-8 lines=1" in report["warnings"]
+    assert "incomplete scan: invalid token counts=2" in report["warnings"]
+    assert "incomplete scan: non-regular session files=1" in report["warnings"]
+
+
+def test_opencode_skips_bad_row_bytes_and_preserves_bounds_and_anchors(tmp_path):
+    path = tmp_path / os.fsdecode(b"store-\xff?#.db")
+    ts = 1776686400000
+    record = {"role": "assistant", "modelID": "test", "tokens": {"input": 7}}
+    bad_counts = {**record, "tokens": {"input": -7}}
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE message (time_created INTEGER, data TEXT)")
+        conn.execute("INSERT INTO message VALUES (?, CAST(? AS TEXT))", (ts, b"\xff"))
+        conn.executemany(
+            "INSERT INTO message VALUES (?, ?)",
+            [(ts, json.dumps(record)), (ts, json.dumps(bad_counts))],
+        )
+
+    report = json.loads(
+        run_reader(
+            "opencode", "--db", str(path), since="00010101", until="99991231"
+        ).stdout
+    )
+    assert report["daily"][0]["input_tokens"] == 7
+    assert report["skipped_rows"] == 2
+    assert len(report["source_anchors"]) == 1
+    assert "incomplete scan: skipped message rows=2" in report["warnings"]
+
+
+def write_records(path, records):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+
+def test_claude_counts_markup_prompt_and_late_usage_on_respective_days(tmp_path):
+    write_records(
+        tmp_path / "session.jsonl",
+        [
+            {
+                "type": "user",
+                "timestamp": "2026-04-20T23:59:59Z",
+                "message": {"content": "<div> is overflowing; please fix it"},
+            },
+            {
+                "type": "assistant",
+                "timestamp": "2026-04-21T00:00:00Z",
+                "requestId": "request",
+                "message": {"id": "message", "model": "claude-test"},
+            },
+            {
+                "type": "assistant",
+                "timestamp": "2026-04-21T00:00:00Z",
+                "requestId": "request",
+                "message": {
+                    "id": "message",
+                    "model": "claude-test",
+                    "usage": {"input_tokens": 7},
+                },
+            },
+        ],
+    )
+
+    narrow = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+    wide = json.loads(
+        run_reader("claude", "--root", str(tmp_path), until="20260421").stdout
+    )
+    assert wide["daily"][0]["input_tokens"] == 7
+    assert wide["daily"][0]["date"] == "2026-04-21"
+    assert narrow["daily"] == []
+    assert narrow["shape"] == [wide["shape"][0]]
+    assert narrow["shape"][0]["user_prompts"] == 1
+
+
+def test_copilot_keeps_subagent_tools_and_compaction_separate(tmp_path):
+    def event(kind, data, **extra):
+        return {
+            "type": kind,
+            "timestamp": "2026-04-20T12:00:00Z",
+            "data": data,
+            **extra,
+        }
+
+    write_records(
+        tmp_path / "session" / "events.jsonl",
+        [
+            event("session.start", {"selectedModel": "gpt-5"}),
+            event("tool.execution_start", {"toolName": "read"}, agentId="child"),
+            event("tool.execution_complete", {"success": False}, agentId="child"),
+            event(
+                "session.usage_record",
+                {"usage": {"model": "claude-test", "inputTokens": 1}},
+                agentId="child",
+            ),
+            event(
+                "session.compaction_complete",
+                {"compactionTokensUsed": {"inputTokens": 3}},
+            ),
+            {"type": "session.usage_record", "data": {"usage": {"inputTokens": 9}}},
+        ],
+    )
+    out = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
+    shapes = {row["model"]: row for row in out["shape"]}
+    assert shapes["claude-test"]["tool_uses"] == 1
+    assert shapes["claude-test"]["tool_errors"] == 1
+    assert shapes["gpt-5"]["tool_uses"] == 0
+    assert shapes["gpt-5"]["assistant_turns"] == 0
+    assert sum(row["input_tokens"] for row in out["daily"]) == 4
+    assert (
+        "incomplete scan: usage records without usable timestamps=1" in out["warnings"]
+    )
+
+
+def test_opencode_uses_xdg_path_and_payload_day_when_row_date_differs(
+    tmp_path, monkeypatch
+):
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    database = xdg / "opencode" / "opencode.db"
+    database.parent.mkdir(parents=True)
+    payload_ms = 1776686400000
+    record = {
+        "role": "assistant",
+        "modelID": "test",
+        "time": {"created": payload_ms},
+        "tokens": {"input": 7},
+    }
+    with sqlite3.connect(database) as conn:
+        conn.execute("CREATE TABLE message (time_created INTEGER, data TEXT)")
+        conn.execute(
+            "INSERT INTO message VALUES (?, ?)",
+            (payload_ms + 86_400_000, json.dumps(record)),
+        )
+    out = json.loads(run_reader("opencode").stdout)
+    assert out["daily"][0]["input_tokens"] == 7
+    assert out["daily"][0]["date"] == "2026-04-20"
+    new_day = json.loads(
+        run_reader("opencode", since="20260421", until="20260421").stdout
+    )
+    assert new_day["daily"] == []
+    assert new_day["warnings"] == []
+
+
+def test_claude_preserves_cache_split_and_rejects_fractional_tokens(tmp_path):
+    write_records(
+        tmp_path / "session.jsonl",
+        [
+            {
+                "type": "assistant",
+                "timestamp": "2026-04-20T12:00:00Z",
+                "message": {
+                    "model": "claude-test",
+                    "usage": {
+                        "input_tokens": 1.9,
+                        "cache_creation_input_tokens": 8,
+                        "cache_creation": {"ephemeral_1h_input_tokens": 3},
+                        "iterations": [{"type": "message"}],
+                    },
+                },
+            }
+        ],
+    )
+    report = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+    assert report["daily"][0]["input_tokens"] == 0
+    assert report["daily"][0]["cache_creation_1h_tokens"] == 3
+    assert "hook_blocks" not in report["shape"][0]["supported_counters"]
+    assert "incomplete scan: invalid token counts=1" in report["warnings"]
+
+
+def test_copilot_keeps_prompt_only_session_and_bounds_cache_reads(tmp_path):
+    write_records(
+        tmp_path / "session" / "events.jsonl",
+        [
+            {"type": "session.start", "data": {"selectedModel": "gpt-5"}},
+            {"type": "user.message", "timestamp": "2026-04-20T23:59:59Z", "data": {}},
+            {
+                "type": "session.usage_record",
+                "timestamp": "2026-04-21T00:00:00Z",
+                "data": {"usage": {"inputTokens": 7, "cacheReadTokens": 12}},
+            },
+        ],
+    )
+    report = json.loads(
+        run_reader("copilot", "--root", str(tmp_path), until="20260421").stdout
+    )
+    prompt_day = next(row for row in report["shape"] if row["date"] == "2026-04-20")
+    assert (prompt_day["user_prompts"], prompt_day["sessions"]) == (1, 1)
+    assert report["daily"][0]["cache_read_tokens"] == 7
+    assert "incomplete scan: cache reads exceeding input tokens=1" in report["warnings"]
+
+
+def test_copilot_reports_unsearchable_session_root(tmp_path, monkeypatch):
+    import runpy
+    from collections import Counter
+
+    reader = runpy.run_path(str(READERS / "copilot-reader.py"))
+    child = tmp_path / "session"
+    child.mkdir()
+    original_lstat = os.lstat
+
+    def inaccessible(path, *args, **kwargs):
+        if Path(path) == child:
+            raise PermissionError("test directory lacks search permission")
+        return original_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", inaccessible)
+    issues = Counter()
+    assert list(reader["_iter_event_files"](str(tmp_path), issues)) == []
+    assert issues == {"directory scan failures": 1}
+
+
+def test_opencode_uses_row_timestamp_when_payload_null_and_rejects_fractional_tokens(
+    tmp_path,
+):
+    path = tmp_path / "store.db"
+    message = {"role": "assistant", "modelID": "test", "time": {"created": None}}
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE message (time_created INTEGER, data TEXT)")
+        conn.executemany(
+            "INSERT INTO message VALUES (?, ?)",
+            [
+                (1776686400000, json.dumps({**message, "tokens": {"input": value}}))
+                for value in (7, 1.9)
+            ],
+        )
+    report = json.loads(run_reader("opencode", "--db", str(path)).stdout)
+    assert report["daily"][0]["input_tokens"] == 7
+    assert "incomplete scan: skipped message rows=1" in report["warnings"]
+
+
+def test_claude_deduplication_is_independent_of_daily_window(tmp_path):
+    assistant = {
+        "type": "assistant",
+        "requestId": "request",
+        "message": {
+            "id": "message",
+            "model": "claude-test",
+            "usage": {"input_tokens": 7},
+        },
+    }
+    write_records(
+        tmp_path / "session.jsonl",
+        [
+            {**assistant, "timestamp": "2026-04-20T23:59:59Z"},
+            {**assistant, "timestamp": "2026-04-21T00:00:00Z"},
+        ],
+    )
+    wide = json.loads(
+        run_reader("claude", "--root", str(tmp_path), until="20260421").stdout
+    )
+    first = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+    second = json.loads(
+        run_reader(
+            "claude", "--root", str(tmp_path), since="20260421", until="20260421"
+        ).stdout
+    )
+    assert first["daily"] + second["daily"] == wide["daily"]
+    assert first["daily"][0]["messages"] == 1
+    assert second["daily"] == []
+
+
+def test_claude_attributes_next_day_tool_result_to_calling_model(tmp_path):
+    write_records(
+        tmp_path / "session.jsonl",
+        [
+            {
+                "type": "assistant",
+                "timestamp": "2026-04-20T23:59:59Z",
+                "message": {
+                    "model": "claude-first",
+                    "usage": {},
+                    "content": [{"type": "tool_use", "name": "Bash", "id": "tool"}],
+                },
+            },
+            {
+                "type": "user",
+                "timestamp": "2026-04-21T00:00:00Z",
+                "message": {
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "tool", "is_error": True}
+                    ]
+                },
+            },
+            {
+                "type": "assistant",
+                "timestamp": "2026-04-21T00:00:01Z",
+                "message": {"model": "claude-second", "usage": {}},
+            },
+        ],
+    )
+    report = json.loads(
+        run_reader(
+            "claude", "--root", str(tmp_path), since="20260421", until="20260421"
+        ).stdout
+    )
+    by_model = {row["model"]: row for row in report["shape"]}
+    assert (
+        by_model["claude-first"]["tool_results"],
+        by_model["claude-first"]["tool_errors"],
+    ) == (1, 1)
+    assert by_model["claude-second"]["tool_results"] == 0
+
+
+def test_copilot_marks_sparse_corruption_and_invalid_usage_incomplete(tmp_path):
+    timestamp = "2026-04-20T12:00:00Z"
+    path = tmp_path / "session" / "events.jsonl"
+    record = {"type": "session.usage_record", "timestamp": timestamp}
+    write_records(
+        path,
+        [
+            *([{}] * 100),
+            {**record, "data": {"usage": None}},
+            {**record, "data": {"usage": []}},
+            {**record, "data": None},
+            {
+                **record,
+                "data": {
+                    "usage": {"model": "gpt-5", "inputTokens": 1.9, "outputTokens": 3}
+                },
+            },
+        ],
+    )
+    with path.open("ab") as stream:
+        stream.write(b'{"type": "session.usage_record"')
+    report = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
+    assert report["daily"][0]["input_tokens"] == 0
+    assert report["daily"][0]["output_tokens"] == 3
+    assert "incomplete scan: invalid token counts=1" in report["warnings"]
+    assert "incomplete scan: invalid usage payloads=3" in report["warnings"]
+    assert "incomplete scan: malformed JSON lines=1" in report["warnings"]
+
+
+def test_opencode_keeps_blank_payload_timestamp_and_survives_bad_sqlite_text(tmp_path):
+    db = tmp_path / "store.db"
+    timestamp = 1776686400000
+    record = {"role": "assistant", "tokens": {"input": 7}, "time": {"created": ""}}
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE message (time_created, data TEXT)")
+        conn.execute("INSERT INTO message VALUES (CAST(? AS TEXT), '{}')", (b"\xff",))
+        conn.executemany(
+            "INSERT INTO message VALUES (?, ?)",
+            [
+                (timestamp, json.dumps(record)),
+                (timestamp, json.dumps({**record, "role": None})),
+                (timestamp, json.dumps({**record, "role": []})),
+            ],
+        )
+    report = json.loads(run_reader("opencode", "--db", str(db)).stdout)
+    assert report["daily"][0]["input_tokens"] == 7
+    assert "incomplete scan: skipped message rows=2" in report["warnings"]
+
+
+def test_builtin_fixture_emits_rows_in_requested_historical_window(monkeypatch):
+    monkeypatch.delenv("AIUSAGE_FIXTURE_READER_JSON", raising=False)
+    report = json.loads(
+        run_reader("fixture", since="20010301", until="20010301").stdout
+    )
+    assert report["daily"][0]["date"] == "2001-03-01"
+    assert report["shape"][0]["date"] == "2001-03-01"
+
+
+def test_fixture_reader_reports_non_utf8_override(tmp_path, monkeypatch):
+    fixture = tmp_path / "fixture.json"
+    fixture.write_bytes(b"\xff")
+    monkeypatch.setenv("AIUSAGE_FIXTURE_READER_JSON", str(fixture))
+    result = run_reader("fixture", check=False)
+    assert result.returncode == 2, result.stderr
+    assert "fixture read failed" in json.loads(result.stdout)["error"]
+
+
+@pytest.mark.parametrize("until", ["20260420", "20260421"])
+def test_claude_counts_copied_tool_results_once(tmp_path, until):
+    def result(timestamp, tool_id):
+        return {
+            "type": "user",
+            "timestamp": timestamp,
+            "message": {
+                "content": [
+                    {"type": "tool_result", "tool_use_id": tool_id, "is_error": True}
+                ]
+            },
+        }
+
+    records = [
+        {
+            "type": "assistant",
+            "timestamp": "2026-04-20T12:00:00Z",
+            "requestId": "request",
+            "message": {
+                "id": "message",
+                "model": "claude-test",
+                "usage": {"input_tokens": 7},
+                "content": [
+                    {"type": "tool_use", "name": "Bash", "id": tool_id}
+                    for tool_id in ("tool-1", "tool-2")
+                ],
+            },
+        },
+        result("2026-04-20T12:00:01Z", "tool-1"),
+        result("2026-04-20T12:00:02Z", "tool-2"),
+    ]
+    write_records(tmp_path / "project-a" / "session.jsonl", records)
+    write_records(tmp_path / "project-b" / "copy.jsonl", records)
+
+    report = json.loads(
+        run_reader("claude", "--root", str(tmp_path), until=until).stdout
+    )
+    (shape,) = report["shape"]
+    assert (shape["tool_uses"], shape["tool_results"], shape["tool_errors"]) == (
+        2,
+        2,
+        2,
+    )
+
+
+def test_claude_tool_result_deduplication_is_independent_of_daily_window(tmp_path):
+    def records(timestamp):
+        return [
+            {
+                "type": "assistant",
+                "timestamp": "2026-04-20T23:59:58Z",
+                "message": {
+                    "model": "claude-test",
+                    "usage": {},
+                    "content": [{"type": "tool_use", "name": "Bash", "id": "tool"}],
+                },
+            },
+            {
+                "type": "user",
+                "timestamp": timestamp,
+                "message": {
+                    "content": [{"type": "tool_result", "tool_use_id": "tool"}]
+                },
+            },
+        ]
+
+    write_records(
+        tmp_path / "session.jsonl",
+        records("2026-04-20T23:59:59Z") + records("2026-04-21T00:00:00Z"),
+    )
+    second = json.loads(
+        run_reader(
+            "claude", "--root", str(tmp_path), since="20260421", until="20260421"
+        ).stdout
+    )
+    assert second["shape"] == []
+
+
+def test_copilot_marks_sparse_usage_without_a_model_incomplete(tmp_path):
+    record = {
+        "type": "session.usage_record",
+        "timestamp": "2026-04-20T12:00:00Z",
+        "data": {"usage": {"inputTokens": 7}},
+    }
+    write_records(tmp_path / "session" / "events.jsonl", [*([{}] * 100), record])
+    report = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
+    assert report["daily"] == []
+    assert report["warnings"] == [
+        "incomplete scan: usage records without a known model=1"
+    ]
+    other_day = json.loads(
+        run_reader(
+            "copilot", "--root", str(tmp_path), since="20260421", until="20260421"
+        ).stdout
+    )
+    assert other_day["warnings"] == []
+
+
+@pytest.mark.parametrize("time", [{"created": "bad"}, {"created": []}, "bad"])
+def test_opencode_uses_row_timestamp_when_payload_time_is_malformed(tmp_path, time):
+    db = tmp_path / "store.db"
+    record = {"role": "assistant", "tokens": {"input": 7}, "time": time}
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE message (time_created INTEGER, data TEXT)")
+        conn.execute(
+            "INSERT INTO message VALUES (?, ?)", (1776686400000, json.dumps(record))
+        )
+    report = json.loads(run_reader("opencode", "--db", str(db)).stdout)
+    assert report["daily"][0]["input_tokens"] == 7
+    assert report["daily"][0]["date"] == "2026-04-20"
+    assert report["warnings"] == []
+
+
+def test_copilot_failed_compaction_may_omit_usage(tmp_path):
+    record = {
+        "type": "session.compaction_complete",
+        "timestamp": "2026-04-20T12:00:00Z",
+    }
+    write_records(
+        tmp_path / "session" / "events.jsonl",
+        [
+            {**record, "data": {"success": False}},
+            {
+                **record,
+                "data": {
+                    "success": False,
+                    "compactionTokensUsed": {"model": "gpt-5", "inputTokens": 7},
+                },
+            },
+        ],
+    )
+    report = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
+    assert report["warnings"] == []
+    assert len(report["daily"]) == 1
+    assert (report["daily"][0]["messages"], report["daily"][0]["input_tokens"]) == (
+        1,
+        7,
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"success": True},
+        {"success": False, "compactionTokensUsed": None},
+        {"success": False, "compactionTokensUsed": []},
+        {},
+    ],
+)
+def test_copilot_warns_about_malformed_compaction_usage(tmp_path, data):
+    write_records(
+        tmp_path / "session" / "events.jsonl",
+        [
+            {
+                "type": "session.compaction_complete",
+                "timestamp": "2026-04-20T12:00:00Z",
+                "data": data,
+            },
+        ],
+    )
+    report = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
+    assert report["warnings"] == ["incomplete scan: invalid usage payloads=1"]
+    assert report["daily"] == []

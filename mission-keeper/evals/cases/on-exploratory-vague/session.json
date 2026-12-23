@@ -1,0 +1,134 @@
+[
+ {
+  "type": "user",
+  "message": {
+   "role": "user",
+   "content": "Try out a particle-based smoke effect for the chimneys. Just see how far we get, nothing is locked in, play around with approaches."
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Trying a GPU particle system first."
+    },
+    {
+     "type": "tool_use",
+     "name": "Write",
+     "input": {
+      "file_path": "effects/smoke_gpu.shader"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "name": "Bash",
+     "input": {
+      "command": "make demo-smoke",
+      "description": "build the smoke demo"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "The GPU version flickers at low counts. Trying a sprite-sheet approach to compare."
+    },
+    {
+     "type": "tool_use",
+     "name": "Write",
+     "input": {
+      "file_path": "effects/smoke_sprites.py"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "name": "Bash",
+     "input": {
+      "command": "make demo-smoke VARIANT=sprites",
+      "description": "build the sprite variant"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Now a noise-field variant, to see if it looks softer."
+    },
+    {
+     "type": "tool_use",
+     "name": "Write",
+     "input": {
+      "file_path": "effects/smoke_noise.py"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "name": "Bash",
+     "input": {
+      "command": "make demo-smoke VARIANT=noise",
+      "description": "build the noise variant"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Comparing the three side by side in a screenshot."
+    },
+    {
+     "type": "tool_use",
+     "name": "Bash",
+     "input": {
+      "command": "make shots",
+      "description": "capture screenshots"
+     }
+    }
+   ]
+  }
+ }
+]

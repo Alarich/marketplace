@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Stand-in for the triage model: checks the index it got on stdin and picks
+# the widget plan by its id, plus a path that was never offered.
+set -euo pipefail
+prompt="$(cat)"
+grep -qxF '# REQUEST' <<<"$prompt"
+grep -qxF 'ship the widget by friday' <<<"$prompt"
+grep -qxF '# DOCUMENTS' <<<"$prompt"
+grep -qxF '    > # Widget plan' <<<"$prompt"
+id="$(sed -n 's/^- \(D[0-9]*\): docs\/widget-plan\.md (.*/\1/p' <<<"$prompt")"
+[[ -n "$id" ]]
+echo 'Here is my choice:'
+echo "{\"documents\": [{\"id\": \"$id\", \"why\": \"the widget plan\"}, {\"path\": \"/etc/passwd\", \"why\": \"not offered\"}], \"activity\": []}"

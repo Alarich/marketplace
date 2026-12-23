@@ -1,0 +1,12 @@
+{
+  "name": "github-report",
+  "version": "0.1.0",
+  "description": "Local GitHub productivity and quality reports for the login gh is signed in as: pull request, commit and review counts, current-versus-previous comparisons and quality-panel signals. Needs the gh CLI signed in.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/github-report",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

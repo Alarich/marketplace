@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Synthetic stand-in for `gh api`; never talks to a network."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from urllib.parse import parse_qs, urlparse
+
+REPO = "example-org/example-repo"
+REPO_URL = f"https://api.example.invalid/repos/{REPO}"
+USERS = {
+    "dev-one": {"id": 501, "login": "dev-one", "name": "Dev One", "type": "User"},
+    "dev-two": {"id": 502, "login": "dev-two", "name": "Dev Two", "type": "User"},
+}
+BOT = {"login": "example-review-bot", "type": "User"}
+ACTIONS_BOT = {"login": "example-actions[bot]", "type": "Bot"}
+MAINTAINER = {"id": 999, "login": "dev-maintainer", "type": "User"}
+
+
+def gh_commit(sha, message, email, date, parents):
+    return {
+        "sha": sha,
+        "commit": {
+            "message": message,
+            "author": {"email": email, "date": date},
+            "committer": {"email": email, "date": date},
+        },
+        "parents": [{"sha": parent} for parent in parents],
+    }
+
+
+COMMITS = {
+    "dev-one": {
+        "2026-02-10": [
+            gh_commit(
+                "101aaa0001",
+                "PROJ-101 implement feature",
+                "dev-one@example.invalid",
+                "2026-02-10T10:00:00Z",
+                ["p1"],
+            ),
+            gh_commit(
+                "101merge01",
+                "Merge branch feature",
+                "dev-one@example.invalid",
+                "2026-02-10T11:00:00Z",
+                ["p1", "p2"],
+            ),
+        ],
+        "2026-02-03": [
+            gh_commit(
+                "101bbb0002",
+                "PROJ-099 previous work",
+                "dev-one@example.invalid",
+                "2026-02-03T10:00:00Z",
+                ["p0"],
+            )
+        ],
+        "2026-02-04": [
+            gh_commit(
+                "101ccc0003",
+                "misc no ticket",
+                "dev-one@example.invalid",
+                "2026-02-04T09:00:00Z",
+                ["p3"],
+            )
+        ],
+    },
+    "dev-two": {
+        "2026-02-10": [
+            gh_commit(
+                "102aaa0001",
+                "PROJ-201 implement feature",
+                "dev-two@example.invalid",
+                "2026-02-10T12:00:00Z",
+                ["p1"],
+            )
+        ],
+        "2026-02-03": [
+            gh_commit(
+                "102bbb0002",
+                "PROJ-198 previous work",
+                "dev-two@example.invalid",
+                "2026-02-03T12:00:00Z",
+                ["p0"],
+            )
+        ],
+    },
+}
+FORK = "dev-one/example-repo"
+GONE = "example-org/gone-repo"
+EMPTY = "example-org/empty-repo"
+
+
+def extra_commits(login):
+    """Commits switched on per test through FAKE_GH_* toggles."""
+    out = {}
+    if login != "dev-one":
+        return out
+    if os.environ.get("FAKE_GH_LATE_COMMIT"):
+        # Authored on an old day but only now on the default branch.
+        out.setdefault("2026-02-04", []).append(
+            gh_commit(
+                "101late0004",
+                "PROJ-104 late merged",
+                "dev-one@example.invalid",
+                "2026-02-04T12:00:00Z",
+                ["p4"],
+            )
+        )
+    if os.environ.get("FAKE_GH_SAME_TITLE"):
+        out.setdefault("2026-02-05", []).append(
+            gh_commit(
+                "101ddd0005",
+                "misc no ticket",
+                "dev-one@example.invalid",
+                "2026-02-05T09:00:00Z",
+                ["p5"],
+            )
+        )
+    if os.environ.get("FAKE_GH_SELF_REVERT"):
+        out.setdefault("2026-02-09", []).append(
+            gh_commit(
+                "101rev0006",
+                'Revert "misc no ticket"\n\nThis reverts commit 101ccc0003.',
+                "dev-one@example.invalid",
+                "2026-02-09T09:00:00Z",
+                ["p6"],
+            )
+        )
+    return out
+
+
+def user_commits(login, since, until):
+    days = {day: list(items) for day, items in COMMITS.get(login, {}).items()}
+    for day, items in extra_commits(login).items():
+        days.setdefault(day, []).extend(items)
+    return [
+        dict(commit)
+        for day in sorted(days, reverse=True)
+        if since <= day <= until
+        for commit in days[day]
+    ]
+
+
+FILES = {
+    "101late0004": [("src/late.py", 5, 0)],
+    "101ddd0005": [("src/misc2.py", 3, 0)],
+    "101rev0006": [("src/misc.py", 0, 8)],
+    "101aaa0001": [("src/feature.py", 6, 2), ("README.md", 4, 0)],
+    "101merge01": [("src/merged.py", 50, 50)],
+    "101bbb0002": [("src/previous.py", 4, 1)],
+    "101ccc0003": [("src/misc.py", 8, 0)],
+    "102aaa0001": [("src/user2.py", 7, 1)],
+    "102bbb0002": [("src/user2_previous.py", 3, 1)],
+    "revert0001": [("src/feature.py", 0, 5)],
+}
+
+
+def pull(
+    number, author, title, created, merged, merge_sha, merged_by, head="feature/x"
+):
+    return {
+        "number": number,
+        "title": title,
+        "state": "closed" if merged else "open",
+        "created_at": created,
+        "updated_at": merged or created,
+        "merged_at": merged,
+        "merge_commit_sha": merge_sha,
+        "head": {"ref": head},
+        "user": USERS.get(author) or {"id": 503, "login": author, "type": "User"},
+        "merged_by": merged_by,
+    }
+
+
+def release_head():
+    if os.environ.get("FAKE_GH_TITLE_ONLY_RELEASE"):
+        return "feature/release-title"
+    return "release/1.0"
+
+
+def many_pulls():
+    """FAKE_GH_MANY_PRS=N adds N merged PRs for each synthetic user."""
+    out = {}
+    for index in range(int(os.environ.get("FAKE_GH_MANY_PRS", "0"))):
+        for base, author in ((1000, "dev-one"), (2000, "dev-two")):
+            out[base + index] = pull(
+                base + index,
+                author,
+                f"PROJ-{base + index} change",
+                "2026-02-09T09:00:00Z",
+                "2026-02-09T11:00:00Z",
+                f"abc{base + index}",
+                MAINTAINER,
+            )
+    return out
+
+
+def pulls():
+    one, two = USERS["dev-one"], USERS["dev-two"]
+    return {
+        1: pull(
+            1,
+            "dev-one",
+            "PROJ-101 PR",
+            "2026-02-10T09:00:00Z",
+            "2026-02-10T11:00:00Z",
+            "101aaa0001",
+            one,
+        ),
+        9: pull(
+            9,
+            "dev-one",
+            "PROJ-099 previous",
+            "2026-02-03T09:00:00Z",
+            "2026-02-03T11:00:00Z",
+            "101bbb0002",
+            MAINTAINER,
+        ),
+        77: pull(
+            77,
+            "dev-one",
+            "Release 1.0",
+            "2026-02-10T09:00:00Z",
+            "2026-02-10T11:00:00Z",
+            "release000",
+            one,
+            release_head(),
+        ),
+        3: pull(
+            3, "dev-one", "PROJ-OPEN stale", "2026-01-26T09:00:00Z", None, None, None
+        ),
+        2: pull(
+            2,
+            "dev-two",
+            "PROJ-201 PR",
+            "2026-02-10T09:00:00Z",
+            "2026-02-10T11:00:00Z",
+            "102aaa0001",
+            MAINTAINER,
+        ),
+        8: pull(
+            8,
+            "dev-two",
+            "PROJ-198 previous",
+            "2026-02-03T09:00:00Z",
+            "2026-02-03T11:00:00Z",
+            "102bbb0002",
+            MAINTAINER,
+        ),
+        78: pull(
+            78,
+            "dev-two",
+            "Release 1.0",
+            "2026-02-10T09:00:00Z",
+            "2026-02-10T11:00:00Z",
+            "release001",
+            two,
+            release_head(),
+        ),
+        4: pull(
+            4, "dev-two", "PROJ-OPEN fresh", "2026-02-10T09:00:00Z", None, None, None
+        ),
+        5: pull(
+            5,
+            "dev-three",
+            "PROJ-301 PR",
+            "2026-02-10T09:00:00Z",
+            "2026-02-10T12:00:00Z",
+            "103aaa0001",
+            MAINTAINER,
+        ),
+        **many_pulls(),
+    }
+
+
+def review(user, state, submitted):
+    return {"user": user, "state": state, "submitted_at": submitted}
+
+
+REVIEWS = {
+    1: [review(BOT, "COMMENTED", "2026-02-10T09:10:00Z")],
+    2: [
+        review(USERS["dev-one"], "COMMENTED", "2026-02-10T09:00:00Z"),
+        review(USERS["dev-one"], "APPROVED", "2026-02-10T09:30:00Z"),
+        # None of these count for dev-one: another reviewer, a pending draft,
+        # and a review submitted before either window.
+        review(MAINTAINER, "COMMENTED", "2026-02-10T09:40:00Z"),
+        review(MAINTAINER, "APPROVED", "2026-02-10T09:45:00Z"),
+        review(USERS["dev-one"], "PENDING", "2026-02-10T09:50:00Z"),
+        review(USERS["dev-one"], "COMMENTED", "2026-01-01T09:00:00Z"),
+    ],
+    5: [review(USERS["dev-two"], "APPROVED", "2026-02-10T10:00:00Z")],
+    8: [review(USERS["dev-one"], "COMMENTED", "2026-02-03T09:30:00Z")],
+    9: [review(USERS["dev-two"], "COMMENTED", "2026-02-03T10:00:00Z")],
+}
+COMMENTS = {
+    1: [{"user": USERS["dev-one"]}, {"user": ACTIONS_BOT}],
+}
+REVIEWED_BY = {"dev-one": [2, 8], "dev-two": [5, 9]}
+GHOST = {"id": 10137, "login": "ghost", "type": "User"}
+
+
+def reviews_of(number):
+    """Reviews in REST form; the many-PRs set cycles through every kind."""
+    if number < 1000:
+        return REVIEWS.get(number, [])
+    other = USERS["dev-two" if number < 2000 else "dev-one"]
+    kinds = [
+        [review(other, "APPROVED", "2026-02-09T10:00:00Z")],
+        [review(other, "CHANGES_REQUESTED", "2026-02-09T10:00:00Z")],
+        [review(other, "DISMISSED", "2026-02-09T10:00:00Z")],
+        [review(other, "PENDING", None)],
+        [review(ACTIONS_BOT, "COMMENTED", "2026-02-09T10:00:00Z")],
+        [review(GHOST, "COMMENTED", "2026-02-09T10:00:00Z")],
+        [review(other, "COMMENTED", "2026-02-09T10:00:00Z")] * 101,
+        [],
+    ]
+    return kinds[number % len(kinds)]
+
+
+def comments_of(number):
+    if number < 1000:
+        return COMMENTS.get(number, [])
+    return [[], [{"user": ACTIONS_BOT}], [{"user": MAINTAINER}]][number % 3]
+
+
+def rest_page(endpoint, items):
+    size = int(query(endpoint).get("per_page", ["30"])[0])
+    start = (page(endpoint) - 1) * size
+    return items[start : start + size]
+
+
+GRAPHQL_PULL = re.compile(
+    r'(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) '
+    r"\{ pullRequest\(number: (\d+)\)"
+)
+
+
+def graphql_connection(items, reviews):
+    """GitHub's GraphQL shape: no [bot] suffix, null for deleted accounts."""
+    nodes = []
+    for item in items[:100]:
+        user = item["user"]
+        author = {
+            "__typename": user["type"],
+            "login": user["login"].replace("[bot]", ""),
+        }
+        node = {"author": None if user is GHOST else author}
+        if reviews:
+            node.update(state=item["state"], submittedAt=item["submitted_at"])
+        nodes.append(node)
+    return {"pageInfo": {"hasNextPage": len(items) > 100}, "nodes": nodes}
+
+
+def handle_graphql(text):
+    if not text.startswith("query=query {"):
+        print("only read-only queries are supported", file=sys.stderr)
+        return 2
+    if os.environ.get("FAKE_GH_GRAPHQL_FAIL"):
+        return fail_http(502, "Bad Gateway")
+    missing = os.environ.get("FAKE_GH_GRAPHQL_MISSING")
+    data, errors = {}, []
+    for alias, owner, name, number in GRAPHQL_PULL.findall(text):
+        known = f"{owner}/{name}" == REPO and int(number) in pulls()
+        if not known or number == missing:
+            data[alias] = {"pullRequest": None}
+            errors.append(
+                {
+                    "type": "NOT_FOUND",
+                    "path": [alias, "pullRequest"],
+                    "message": "Could not resolve to a PullRequest.",
+                }
+            )
+            continue
+        found = {
+            "number": int(number),
+            "reviews": graphql_connection(reviews_of(int(number)), True),
+        }
+        if "comments(" in text:
+            found["comments"] = graphql_connection(comments_of(int(number)), False)
+        data[alias] = {"pullRequest": found}
+    if not errors:
+        emit({"data": data})
+        return 0
+    # Like gh: the body still goes to stdout, the messages to stderr, exit 1.
+    emit({"data": data, "errors": errors})
+    print(f"gh: {errors[0]['message']}", file=sys.stderr)
+    return 1
+
+
+def emit(data):
+    print(json.dumps(data))
+
+
+def query(endpoint):
+    return parse_qs(urlparse(endpoint).query)
+
+
+def page(endpoint):
+    return int(query(endpoint).get("page", ["1"])[0])
+
+
+def path_parts(endpoint):
+    return urlparse(endpoint).path.split("/")
+
+
+def search_terms(endpoint):
+    terms = {}
+    for term in query(endpoint).get("q", [""])[0].split():
+        key, _, value = term.partition(":")
+        terms[key] = value
+    return terms
+
+
+def in_range(day, value):
+    since, _, until = value.partition("..")
+    return since <= day <= until
+
+
+def search_item(pr):
+    repo_url = REPO_URL
+    if os.environ.get("FAKE_GH_EVIL_SEARCH_URL"):
+        repo_url = "https://api.example.invalid/repos/example-org/.."
+    return {
+        "number": pr["number"],
+        "title": pr["title"],
+        "state": pr["state"],
+        "created_at": pr["created_at"],
+        "updated_at": pr["updated_at"],
+        "repository_url": repo_url,
+        "user": {"login": pr["user"]["login"]},
+        "pull_request": {"merged_at": pr["merged_at"]},
+    }
+
+
+def handle_search(endpoint):
+    if os.environ.get("FAKE_GH_SEARCH_OVERCAP"):
+        emit({"total_count": 1500, "items": []})
+        return 0
+    if page(endpoint) > 1:
+        emit({"total_count": 0, "items": []})
+        return 0
+    terms = search_terms(endpoint)
+    if os.environ.get("FAKE_GH_SEARCH_INCOMPLETE") and terms.get("type") == "pr":
+        emit({"total_count": 0, "incomplete_results": True, "items": []})
+        return 0
+    if endpoint.startswith("search/commits"):
+        login = terms.get("author", "")
+        days = [
+            day
+            for day in COMMITS.get(login, {})
+            if in_range(day, terms.get("committer-date", ""))
+        ]
+        items = [{"repository": {"id": 1001, "full_name": REPO}} for _ in days]
+        emit({"total_count": len(items), "items": items})
+        return 0
+    all_pulls = pulls()
+    if "reviewed-by" in terms:
+        login = terms["reviewed-by"]
+        numbers = REVIEWED_BY.get(login, []) + [
+            n for n, pr in many_pulls().items() if pr["user"]["login"] != login
+        ]
+        items = [
+            search_item(all_pulls[n])
+            for n in numbers
+            if in_range(all_pulls[n]["updated_at"][:10], terms.get("updated", ""))
+        ]
+    else:
+        items = [
+            search_item(pr)
+            for pr in all_pulls.values()
+            if pr["user"]["login"] == terms.get("author")
+            and in_range(pr["created_at"][:10], terms.get("created", ""))
+        ]
+    emit({"total_count": len(items), "items": items})
+    return 0
+
+
+def handle_events(endpoint):
+    login = path_parts(endpoint)[1]
+    if page(endpoint) > 1:
+        emit([])
+        return 0
+    repo = {"id": 1001, "name": REPO}
+    other = {"id": 2002, "name": "example-org/starred-repo"}
+    if os.environ.get("FAKE_GH_BAD_REPO_ID"):
+        repo = {"id": "../escape", "name": REPO}
+    if os.environ.get("FAKE_GH_EVIL_EVENT_REPO"):
+        repo = {"id": 1001, "name": "example-org/.."}
+    head = "101aaa0001" if login == "dev-one" else "102aaa0001"
+    created = "2026-02-10T08:00:00Z" if login == "dev-one" else "2026-02-10T08:30:00Z"
+
+    def push(target):
+        return {
+            "type": "PushEvent",
+            "created_at": created,
+            "repo": target,
+            "payload": {"ref": "refs/heads/main", "head": head, "size": 1},
+        }
+
+    events = [push(repo), {"type": "WatchEvent", "created_at": created, "repo": other}]
+    if os.environ.get("FAKE_GH_FORK") and login == "dev-one":
+        events.append(push({"id": 3003, "name": FORK}))
+    if os.environ.get("FAKE_GH_GONE_STATUS"):
+        events.append(push({"id": 4004, "name": GONE}))
+    if os.environ.get("FAKE_GH_EMPTY_REPO"):
+        events.append(push({"id": 5005, "name": EMPTY}))
+    emit(events)
+    return 0
+
+
+def fail_http(status, message):
+    print(f"gh: {message} (HTTP {status})", file=sys.stderr)
+    return 1
+
+
+def repo_meta(full_name):
+    if full_name == REPO:
+        return {"id": 1001, "fork": False}
+    if full_name == FORK and os.environ.get("FAKE_GH_FORK"):
+        return {"id": 3003, "fork": True}
+    if full_name == EMPTY and os.environ.get("FAKE_GH_EMPTY_REPO"):
+        return {"id": 5005, "fork": False}
+    return None
+
+
+def default_branch_commits(endpoint):
+    pages = os.environ.get("FAKE_GH_DEFAULT_BRANCH_FLOOD")
+    if pages:
+        return [
+            gh_commit(
+                f"flood{page(endpoint):04d}{index:04d}",
+                "routine change",
+                "dev-maintainer@example.invalid",
+                "2026-02-09T10:00:00Z",
+                ["p0"],
+            )
+            for index in range(100)
+        ]
+    if page(endpoint) > 1:
+        return []
+    target = (
+        "other-org/other-repo" if os.environ.get("FAKE_GH_FOREIGN_REVERT") else REPO
+    )
+    commits = [
+        gh_commit(
+            "revert0001",
+            f'Revert "PROJ-101 PR"\n\nReverts {target}#1',
+            "dev-two@example.invalid",
+            "2026-02-10T15:00:00Z",
+            ["p1"],
+        )
+    ]
+    if os.environ.get("FAKE_GH_REVERT_BY_SHA"):
+        commits.append(
+            gh_commit(
+                "revert0002",
+                'Revert "PROJ-201 PR"\n\nThis reverts commit 102aaa0001.',
+                "dev-one@example.invalid",
+                "2026-02-10T16:00:00Z",
+                ["p1"],
+            )
+        )
+    return commits
+
+
+def handle_repo(endpoint, parts, full_name, meta):
+    rest = parts[3:]
+    if not rest:
+        emit(
+            {
+                "id": meta["id"],
+                "name": full_name.split("/")[1],
+                "full_name": full_name,
+                "default_branch": "main",
+                "fork": meta["fork"],
+            }
+        )
+        return 0
+    if full_name == EMPTY:
+        return fail_http(409, "Git Repository is empty.")
+    if rest[0] == "commits" and len(rest) == 2:
+        sha = rest[1]
+        files = FILES.get(sha, [])
+        emit(
+            {
+                "sha": sha,
+                "stats": {
+                    "additions": sum(f[1] for f in files),
+                    "deletions": sum(f[2] for f in files),
+                },
+                "files": [
+                    {"filename": name, "additions": add, "deletions": delete}
+                    for name, add, delete in files
+                ],
+            }
+        )
+        return 0
+    if rest == ["commits"]:
+        params = query(endpoint)
+        if "sha" in params:
+            emit(default_branch_commits(endpoint))
+            return 0
+        if page(endpoint) > 1:
+            emit([])
+            return 0
+        login = params.get("author", [""])[0]
+        since = params.get("since", [""])[0][:10]
+        until = params.get("until", ["9999-12-31"])[0][:10]
+        commits = user_commits(login, since, until)
+        if os.environ.get("FAKE_GH_BAD_COMMIT_ID") and commits:
+            commits[0]["sha"] = "../bad"
+        emit(commits)
+        return 0
+    if rest[0] == "pulls" and len(rest) == 2:
+        emit(pulls()[int(rest[1])])
+        return 0
+    if rest[0] == "pulls" and rest[2:] == ["reviews"]:
+        emit(rest_page(endpoint, reviews_of(int(rest[1]))))
+        return 0
+    if rest[0] == "issues" and rest[2:] == ["comments"]:
+        emit(rest_page(endpoint, comments_of(int(rest[1]))))
+        return 0
+    emit([])
+    return 0
+
+
+def handle_api(endpoint: str):
+    if endpoint.startswith("fail"):
+        print("synthetic failure", file=sys.stderr)
+        return 7
+    if endpoint.startswith("invalid-json"):
+        print("not json")
+        return 0
+    if endpoint.startswith("slow"):
+        time.sleep(2)
+        emit([])
+        return 0
+    if endpoint.startswith("multipage"):
+        emit(
+            [{"page": page(endpoint)}]
+            * (100 if page(endpoint) == 1 else 2 if page(endpoint) == 2 else 0)
+        )
+        return 0
+    if endpoint == "user":
+        # The signed-in user; FAKE_GH_USER picks which synthetic user.
+        user = dict(USERS[os.environ.get("FAKE_GH_USER", "dev-one")])
+        host = os.environ.get("FAKE_GH_HOST", "github.example.invalid")
+        user["html_url"] = f"https://{host}/{user['login']}"
+        emit(user)
+        return 0
+    if endpoint.startswith("search/"):
+        return handle_search(endpoint)
+    parts = path_parts(endpoint)
+    if parts[0] == "users" and len(parts) >= 3 and parts[2] == "events":
+        return handle_events(endpoint)
+    if parts[0] == "users" and len(parts) == 2:
+        user = USERS.get(parts[1])
+        if user is None:
+            print("gh: Not Found (HTTP 404)", file=sys.stderr)
+            return 1
+        user = dict(user)
+        if os.environ.get("FAKE_GH_BAD_USER_ID"):
+            user["id"] = "../bad"
+        emit(user)
+        return 0
+    if endpoint == "rate_limit":
+        reset = int(os.environ.get("FAKE_GH_RATE_LIMIT_RESET", int(time.time()) + 2))
+        graphql = int(os.environ.get("FAKE_GH_GRAPHQL_RESET", reset))
+        emit(
+            {
+                "resources": {
+                    "core": {"reset": reset},
+                    "search": {"reset": reset},
+                    "graphql": {"reset": graphql},
+                }
+            }
+        )
+        return 0
+    if parts[0] == "repos":
+        full_name = "/".join(parts[1:3])
+        status = os.environ.get("FAKE_GH_GONE_STATUS")
+        if full_name == GONE and status:
+            return fail_http(int(status), "synthetic repository failure")
+        meta = repo_meta(full_name)
+        if meta is not None:
+            return handle_repo(endpoint, parts, full_name, meta)
+    return fail_http(404, "Not Found")
+
+
+RATE_LIMIT_MESSAGES = {
+    "primary": (403, "API rate limit exceeded for user ID 1."),
+    "secondary": (403, "You have exceeded a secondary rate limit."),
+    "429": (429, "Too Many Requests"),
+}
+
+
+GRAPHQL_RATE_LIMITS = {
+    "graphql-primary": {
+        "type": "RATE_LIMITED",
+        "message": "API rate limit exceeded for user ID 1.",
+    },
+    "graphql-secondary": {"message": "You have exceeded a secondary rate limit."},
+}
+
+
+def rate_limited(endpoint):
+    """Fail with a rate-limit error once (state file) or always."""
+    kind = os.environ.get("FAKE_GH_RATE_LIMIT")
+    if not kind or endpoint == "rate_limit":
+        return None
+    if kind.startswith("graphql") and endpoint != "graphql":
+        return None
+    state = os.environ.get("FAKE_GH_RATE_LIMIT_STATE")
+    if state:
+        if os.path.exists(state):
+            return None
+        with open(state, "w", encoding="utf-8") as handle:
+            handle.write("limited\n")
+    if kind.startswith("graphql"):
+        # GraphQL answers HTTP 200 with the error in the body.
+        error = GRAPHQL_RATE_LIMITS[kind]
+        emit({"errors": [error]})
+        print(f"gh: {error['message']}", file=sys.stderr)
+        return 1
+    status, message = RATE_LIMIT_MESSAGES[kind]
+    return fail_http(status, message)
+
+
+def main():
+    log_path = os.environ.get("FAKE_GH_LOG")
+    if log_path:
+        with open(log_path, "a", encoding="utf-8") as handle:
+            handle.write(" ".join(sys.argv[1:]) + "\n")
+    if len(sys.argv) >= 3 and sys.argv[1] == "api":
+        if os.environ.get("FAKE_GH_UNAUTHENTICATED"):
+            print("gh: Bad credentials (HTTP 401)", file=sys.stderr)
+            return 1
+        if os.environ.get("FAKE_GH_FAIL_ALL"):
+            print("synthetic all-api failure", file=sys.stderr)
+            return 9
+        limited = rate_limited(sys.argv[2])
+        if limited is not None:
+            return limited
+        if sys.argv[2] == "graphql":
+            return handle_graphql(sys.argv[4])
+        return handle_api(sys.argv[2])
+    print("unsupported fake-gh invocation", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

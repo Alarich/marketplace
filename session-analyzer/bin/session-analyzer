@@ -1,0 +1,3836 @@
+#!/usr/bin/env python3
+"""Public-safe session-analyzer.
+
+Indexes mirrored AI session JSONL files and reports aggregate quality metrics.
+Raw prompts are not written to the public index; local profiles live in the
+plugin's config folder and the index in its data folder (see `paths`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import zlib
+from collections import Counter, defaultdict
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+TOOL_ROOT = SCRIPT_DIR.parent
+sys.path.insert(0, str(TOOL_ROOT / "lib"))
+sys.path.insert(0, str(TOOL_ROOT))
+import aidt_paths  # noqa: E402
+
+CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
+from session_archive_layout import (  # noqa: E402
+    ArchiveSafetyError,
+    iter_harness_jsonl_files,
+    iter_host_dirs as _shared_iter_host_dirs,
+    iter_legacy_claude_jsonl_files as iter_archive_files,
+    iter_opencode_snapshots,
+    open_jsonl_binary,
+    pi_parent_path,
+    require_safe_file as _shared_require_safe_file,
+    slug_to_cwd,
+)
+
+import profile_lib  # noqa: E402
+
+TOOL_NAME = "session-analyzer"
+DEFAULT_CONFIG_PATH = aidt_paths.default_config(TOOL_NAME)
+# Sibling plugins: session-archive owns the mirror, aiusage the cost database.
+DEFAULT_ARCHIVE_ROOT = aidt_paths.data_dir("session-archive")
+DEFAULT_DATA_DIR = aidt_paths.data_dir(TOOL_NAME)
+DEFAULT_LOG_DIR = DEFAULT_DATA_DIR / "logs"
+DEFAULT_PROJECTS_PATH = aidt_paths.config_dir(TOOL_NAME) / "projects.json"
+AIUSAGE_DB = aidt_paths.data_dir("aiusage") / "aiusage.db"
+
+DEFAULT_CONFIG = {
+    "harnesses": {
+        "claude-code": {"enabled": True},
+        "pi": {"enabled": True},
+        "codex": {"enabled": True},
+        "opencode": {"enabled": True},
+    },
+    "logging": {
+        "enabled": False,
+    },
+}
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS sessions (
+  session_id   TEXT NOT NULL,
+  host         TEXT NOT NULL,
+  harness      TEXT NOT NULL DEFAULT 'claude-code',
+  cwd          TEXT,
+  project      TEXT NOT NULL,
+  started_at   TEXT,
+  ended_at     TEXT,
+  event_count  INTEGER NOT NULL DEFAULT 0,
+  text_event_count INTEGER NOT NULL DEFAULT 0,
+  user_prompt_count INTEGER NOT NULL DEFAULT 0,
+  assistant_event_count INTEGER NOT NULL DEFAULT 0,
+  tool_call_count INTEGER NOT NULL DEFAULT 0,
+  tool_result_count INTEGER NOT NULL DEFAULT 0,
+  tool_error_count INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  models       TEXT NOT NULL DEFAULT '[]',
+  providers    TEXT NOT NULL DEFAULT '[]',
+  updated_at   TEXT NOT NULL,
+  PRIMARY KEY (host, harness, session_id)
+);
+CREATE TABLE IF NOT EXISTS source_files (
+  file_path TEXT PRIMARY KEY,
+  host      TEXT NOT NULL DEFAULT 'unknown',
+  harness   TEXT NOT NULL DEFAULT 'claude-code',
+  mtime     INTEGER NOT NULL,
+  size      INTEGER NOT NULL,
+  records   INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS daily_metrics (
+  date             TEXT NOT NULL,
+  project          TEXT NOT NULL,
+  host             TEXT NOT NULL,
+  harness          TEXT NOT NULL DEFAULT 'claude-code',
+  profile_hash     TEXT NOT NULL,
+  tool_calls       INTEGER NOT NULL DEFAULT 0,
+  reads            INTEGER NOT NULL DEFAULT 0,
+  edits            INTEGER NOT NULL DEFAULT 0,
+  writes           INTEGER NOT NULL DEFAULT 0,
+  bash_calls       INTEGER NOT NULL DEFAULT 0,
+  agents           INTEGER NOT NULL DEFAULT 0,
+  edits_blind      INTEGER NOT NULL DEFAULT 0,
+  user_prompts     INTEGER NOT NULL DEFAULT 0,
+  frustrated       INTEGER NOT NULL DEFAULT 0,
+  positive_words   INTEGER NOT NULL DEFAULT 0,
+  negative_words   INTEGER NOT NULL DEFAULT 0,
+  sig_len_p50      INTEGER NOT NULL DEFAULT 0,
+  thinking_blocks  INTEGER NOT NULL DEFAULT 0,
+  redacted_blocks  INTEGER NOT NULL DEFAULT 0,
+  tool_errors      INTEGER NOT NULL DEFAULT 0,
+  hook_blocks      INTEGER NOT NULL DEFAULT 0,
+  assistant_turns  INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, project, host, harness, profile_hash)
+);
+CREATE TABLE IF NOT EXISTS daily_skill_metrics (
+  date         TEXT NOT NULL,
+  project      TEXT NOT NULL,
+  host         TEXT NOT NULL,
+  harness      TEXT NOT NULL DEFAULT 'claude-code',
+  profile_hash TEXT NOT NULL,
+  skill        TEXT NOT NULL,
+  calls        INTEGER NOT NULL DEFAULT 0,
+  sessions     INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, project, host, harness, profile_hash, skill)
+);
+CREATE TABLE IF NOT EXISTS error_signatures (
+  date         TEXT NOT NULL,
+  host         TEXT NOT NULL,
+  harness      TEXT NOT NULL DEFAULT 'claude-code',
+  project      TEXT NOT NULL,
+  tool         TEXT NOT NULL,
+  error_kind   TEXT NOT NULL,
+  signature    TEXT NOT NULL,
+  count        INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, host, harness, project, tool, error_kind, signature)
+);
+CREATE TABLE IF NOT EXISTS supported_counters (
+  harness TEXT NOT NULL,
+  counter TEXT NOT NULL,
+  PRIMARY KEY (harness, counter)
+);
+CREATE TABLE IF NOT EXISTS harness_coverage (
+  host          TEXT NOT NULL,
+  harness       TEXT NOT NULL,
+  status        TEXT NOT NULL,
+  session_count INTEGER NOT NULL DEFAULT 0,
+  file_count    INTEGER NOT NULL DEFAULT 0,
+  warning_count INTEGER NOT NULL DEFAULT 0,
+  detail        TEXT,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (host, harness)
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS skill_sessions (
+  date TEXT NOT NULL, project TEXT NOT NULL, host TEXT NOT NULL,
+  harness TEXT NOT NULL, profile_hash TEXT NOT NULL, skill TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  PRIMARY KEY (date, project, host, harness, profile_hash, skill, session_id)
+);
+"""
+
+# Stored as SQLite's user_version once open_db has migrated and sanitized an
+# index. Raise it with any schema or sanitization change.
+INDEX_VERSION = 1
+
+HOOK_REJECT_PREFIXES = (
+    "PreToolUse:",
+    "PostToolUse:",
+    "Do not use",
+    "Permission for this action has been denied",
+)
+HOOK_REJECT_CONTAINS: tuple[str, ...] = ()
+DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+CLAUDE_HARNESS = "claude-code"
+PI_HARNESS = "pi"
+CODEX_HARNESS = "codex"
+OPENCODE_HARNESS = "opencode"
+SUPPORTED_HARNESSES = (CLAUDE_HARNESS, PI_HARNESS, CODEX_HARNESS, OPENCODE_HARNESS)
+JSONL_HARNESSES = (CLAUDE_HARNESS, PI_HARNESS, CODEX_HARNESS)
+
+DAILY_COUNTER_KEYS = (
+    "tool_calls",
+    "reads",
+    "edits",
+    "writes",
+    "bash_calls",
+    "agents",
+    "edits_blind",
+    "user_prompts",
+    "frustrated",
+    "positive_words",
+    "negative_words",
+    "thinking_blocks",
+    "redacted_blocks",
+    "tool_errors",
+    "hook_blocks",
+    "assistant_turns",
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_tokens",
+    "cache_read_tokens",
+)
+CLAUDE_SUPPORTED_COUNTERS = DAILY_COUNTER_KEYS
+PI_SUPPORTED_COUNTERS = (
+    "tool_calls",
+    "reads",
+    "edits",
+    "writes",
+    "bash_calls",
+    "agents",
+    "user_prompts",
+    "frustrated",
+    "positive_words",
+    "negative_words",
+    "tool_errors",
+    "assistant_turns",
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_tokens",
+    "cache_read_tokens",
+)
+CODEX_SUPPORTED_COUNTERS = (
+    "tool_calls",
+    "bash_calls",
+    "user_prompts",
+    "frustrated",
+    "positive_words",
+    "negative_words",
+    "tool_errors",
+    "assistant_turns",
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_tokens",
+    "cache_read_tokens",
+)
+OPENCODE_SUPPORTED_COUNTERS: tuple[str, ...] = ()
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass
+class SessionSummary:
+    harness: str
+    host: str
+    session_id: str
+    cwd: str | None
+    project: str
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    event_count: int = 0
+    text_event_count: int = 0
+    user_prompt_count: int = 0
+    assistant_event_count: int = 0
+    tool_call_count: int = 0
+    tool_result_count: int = 0
+    tool_error_count: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_creation_tokens: int = 0
+    cache_read_tokens: int = 0
+    models: set[str] = field(default_factory=set)
+    providers: set[str] = field(default_factory=set)
+    raw_cwd: str | None = None
+
+
+@dataclass
+class DailyMetricSummary:
+    date: str
+    project: str
+    host: str
+    harness: str
+    counters: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class SkillMetricSummary:
+    date: str
+    project: str
+    host: str
+    harness: str
+    skill: str
+    calls: int
+    session_ids: set[str]
+
+
+@dataclass
+class ErrorSignatureSummary:
+    date: str
+    host: str
+    harness: str
+    project: str
+    tool: str
+    error_kind: str
+    signature: str
+    count: int
+
+
+@dataclass
+class SourceFileSummary:
+    path: Path
+    file_key: str
+    host: str
+    harness: str
+    mtime: int
+    size: int
+
+
+@dataclass
+class AnalyzerWarning:
+    host: str
+    harness: str
+    code: str
+    message: str
+
+
+@dataclass
+class HarnessCoverage:
+    host: str
+    harness: str
+    status: str
+    session_count: int = 0
+    file_count: int = 0
+    warning_count: int = 0
+    detail: str | None = None
+
+
+@dataclass
+class ScanResult:
+    sessions: list[SessionSummary] = field(default_factory=list)
+    daily: list[DailyMetricSummary] = field(default_factory=list)
+    skills: list[SkillMetricSummary] = field(default_factory=list)
+    errors: list[ErrorSignatureSummary] = field(default_factory=list)
+    sources: list[SourceFileSummary] = field(default_factory=list)
+    coverage: list[HarnessCoverage] = field(default_factory=list)
+    warnings: list[AnalyzerWarning] = field(default_factory=list)
+    unreadable_files: set[Path] = field(default_factory=set)
+    malformed_files: set[Path] = field(default_factory=set)
+    record_counts: dict[Path, int] = field(default_factory=dict)
+    file_count: int = 0
+
+    def extend(self, other: "ScanResult") -> None:
+        self.sessions.extend(other.sessions)
+        self.daily.extend(other.daily)
+        self.skills.extend(other.skills)
+        self.errors.extend(other.errors)
+        self.sources.extend(other.sources)
+        self.coverage.extend(other.coverage)
+        self.warnings.extend(other.warnings)
+        self.unreadable_files.update(other.unreadable_files)
+        self.malformed_files.update(other.malformed_files)
+        self.record_counts.update(other.record_counts)
+        self.file_count += other.file_count
+
+
+@dataclass(frozen=True)
+class AdapterDefinition:
+    harness: str
+    supported_counters: tuple[str, ...]
+    scanner: Callable[[Path, dict[str, Any], Path], ScanResult]
+
+
+def _resolve_public_path(
+    config: dict, key: str, default: Path, base_dir: Path, *, prefix: str = ""
+) -> Path:
+    """Resolve a path relative to the config file, using the default when absent."""
+    if key not in config:
+        return default
+    raw = config[key]
+    if not isinstance(raw, str) or not raw.strip():
+        raise ConfigError(
+            f"config field '{prefix}{key}' must be a non-empty path string"
+        )
+    try:
+        return aidt_paths.resolve_in(base_dir, raw)
+    except RuntimeError as exc:
+        raise ConfigError(
+            f"config field '{prefix}{key}' cannot resolve its path"
+        ) from exc
+
+
+def _warn_unknown_keys(
+    data: dict[str, Any], allowed: set[str], prefix: str = ""
+) -> None:
+    for key in sorted(set(data.keys()) - allowed):
+        label = f"{prefix}.{key}" if prefix else key
+        print(f"warning: unknown config key '{label}' ignored", file=sys.stderr)
+
+
+def _config_path(override: str | None) -> Path:
+    if override is None:
+        return DEFAULT_CONFIG_PATH
+    try:
+        path = Path(override).expanduser()
+    except RuntimeError as exc:
+        raise ConfigError("cannot resolve --config path") from exc
+    if not path.is_file():
+        raise ConfigError(f"config not found or is not a file: {path}")
+    return path
+
+
+def _load_config(path: Path, *, warn: bool = True) -> dict[str, Any]:
+    # Reading a FIFO would block.
+    if path.exists() and not path.is_file():
+        raise ConfigError(f"config not found or is not a file: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        if path == DEFAULT_CONFIG_PATH and not path.is_symlink():
+            return {}
+        raise ConfigError(f"config not found: {path}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid config in {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"config root must be an object: {path}")
+    if warn:
+        _warn_unknown_keys(
+            data,
+            {"archive_root", "data_dir", "projects", "profile", "harnesses", "logging"},
+        )
+    return data
+
+
+def parse_harness_config(raw: object, *, warn: bool = True) -> set[str]:
+    """Return enabled analyzer harness ids from private config.
+
+    Missing config enables all built-in adapters. Unknown harness ids and
+    non-boolean enabled values are hard config errors so the analyzer fails
+    closed instead of silently skipping or inventing adapter behavior.
+    """
+    enabled = set(SUPPORTED_HARNESSES)
+    if raw in ({}, None):
+        return enabled
+    if not isinstance(raw, dict):
+        raise ConfigError("config field 'harnesses' must be an object")
+    for harness_id, entry in raw.items():
+        if harness_id not in SUPPORTED_HARNESSES:
+            allowed = ", ".join(SUPPORTED_HARNESSES)
+            raise ConfigError(
+                f"unsupported harness {harness_id!r}; expected one of: {allowed}"
+            )
+        if entry in ({}, None):
+            continue
+        if not isinstance(entry, dict):
+            raise ConfigError(f"harnesses.{harness_id} must be an object")
+        if warn:
+            _warn_unknown_keys(entry, {"enabled"}, f"harnesses.{harness_id}")
+        flag = entry.get("enabled", True)
+        if not isinstance(flag, bool):
+            raise ConfigError(f"harnesses.{harness_id}.enabled must be a boolean")
+        if not flag:
+            enabled.discard(harness_id)
+    return enabled
+
+
+def _enabled_harnesses(config_path: Path) -> set[str]:
+    return parse_harness_config(
+        _load_config(config_path, warn=False).get("harnesses"), warn=False
+    )
+
+
+def _paths(config_path: Path) -> tuple[Path, Path, bool, Path, Path, Path]:
+    data = _load_config(config_path)
+    parse_harness_config(data.get("harnesses"))
+    base_dir = config_path.parent
+    archive_root = _resolve_public_path(
+        data, "archive_root", DEFAULT_ARCHIVE_ROOT, base_dir
+    )
+    data_dir = _resolve_public_path(data, "data_dir", DEFAULT_DATA_DIR, base_dir)
+    projects_path = _resolve_public_path(
+        data, "projects", DEFAULT_PROJECTS_PATH, base_dir
+    )
+    profile_path = _resolve_public_path(
+        data, "profile", profile_lib.DEFAULT_PROFILE_PATH, base_dir
+    )
+    for key, path in (("projects", projects_path), ("profile", profile_path)):
+        if key in data and not path.is_file():
+            raise ConfigError(f"{key} not found or is not a file: {path}")
+    logging = data.get("logging", {})
+    if logging in ({}, None):
+        return (
+            archive_root,
+            data_dir,
+            False,
+            DEFAULT_LOG_DIR,
+            projects_path,
+            profile_path,
+        )
+    if not isinstance(logging, dict):
+        raise ConfigError("config field 'logging' must be an object")
+    _warn_unknown_keys(logging, {"enabled", "path"}, "logging")
+    enabled = logging.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("config field 'logging.enabled' must be a boolean")
+    log_dir = _resolve_public_path(
+        logging, "path", DEFAULT_LOG_DIR, base_dir, prefix="logging."
+    )
+    return archive_root, data_dir, enabled, log_dir, projects_path, profile_path
+
+
+def _config_overrides(
+    archive_root: Path,
+    data_dir: Path,
+    logging_enabled: bool,
+    log_dir: Path,
+    projects_path: Path,
+    profile_path: Path,
+    enabled_harnesses: set[str],
+) -> tuple[str, ...]:
+    overrides: list[str] = []
+    if archive_root != DEFAULT_ARCHIVE_ROOT:
+        overrides.append("archive_root")
+    if data_dir != DEFAULT_DATA_DIR:
+        overrides.append("data_dir")
+    if projects_path != DEFAULT_PROJECTS_PATH:
+        overrides.append("projects")
+    if profile_path != profile_lib.DEFAULT_PROFILE_PATH:
+        overrides.append("profile")
+    for harness_id in SUPPORTED_HARNESSES:
+        if harness_id not in enabled_harnesses:
+            overrides.append(f"harnesses.{harness_id}")
+    if logging_enabled:
+        overrides.append("logging.enabled")
+    if log_dir != DEFAULT_LOG_DIR:
+        overrides.append("logging.path")
+    return tuple(overrides)
+
+
+def _write_log(enabled: bool, log_dir: Path, message: str) -> None:
+    if not enabled:
+        return
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with (log_dir / "session-analyzer.log").open("a", encoding="utf-8") as handle:
+            handle.write(f"{datetime.now(timezone.utc).isoformat()} {message}\n")
+    except OSError as exc:
+        print(
+            f"session-analyzer: warning: cannot write optional log ({type(exc).__name__})",
+            file=sys.stderr,
+        )
+
+
+def _redacted_hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()[
+        :12
+    ]
+
+
+def _redacted_label(kind: str, value: str | None) -> str | None:
+    if not value:
+        return None
+    return f"{kind}:sha256:{_redacted_hash(value)}"
+
+
+def _public_cwd_label(value: str | None) -> str | None:
+    if not value:
+        return None
+    return _redacted_label("cwd", value)
+
+
+def _error_signature(err_text: str) -> str:
+    head = (err_text.splitlines()[0] if err_text else "(empty error text)").strip()
+    return _redacted_label("error", head) or "error:empty"
+
+
+def _parse_ts(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _fmt_ts(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return (
+        dt.astimezone(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+SQLITE_INT_MAX = (1 << 63) - 1
+
+
+def _token_count(result: ScanResult, host: str, harness: str, value: object) -> int:
+    if value is None:
+        return 0
+    try:
+        if isinstance(value, str):
+            try:
+                value = int(value)
+            except ValueError:
+                value = float(value)
+        if (
+            type(value) in (int, float)
+            and 0 <= value <= SQLITE_INT_MAX
+            and value == int(value)
+        ):
+            return int(value)
+    except (ValueError, OverflowError):
+        pass
+    _record_warning(result, host, harness, "malformed_usage", "invalid token count")
+    return 0
+
+
+def _index_identifier(value: str, kind: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return f"{kind}:sha256:{_redacted_hash(value)}"
+    return value
+
+
+def _json_list(values: set[str]) -> str:
+    return json.dumps(sorted(v for v in values if v), separators=(",", ":"))
+
+
+def _counter_bucket() -> dict[str, Any]:
+    bucket: dict[str, Any] = {key: 0 for key in DAILY_COUNTER_KEYS}
+    bucket["sig_lens"] = []
+    return bucket
+
+
+def _safe_detail(value: str | None) -> str | None:
+    if not value:
+        return None
+    return re.sub(r"[^A-Za-z0-9_.: -]+", "?", value)[:160]
+
+
+def _safe_exception_detail(exc: BaseException) -> str:
+    return exc.__class__.__name__
+
+
+def _archive_rel_for_error(path: Path, archive_root: Path) -> str:
+    _ = archive_root
+    # Do not echo raw archive/project paths. Session ids and path segments can
+    # carry private cwd or ticket data, so diagnostics use only the leaf name.
+    return path.name or "<archive-entry>"
+
+
+def _archive_file_key(archive_root: Path, path: Path) -> str:
+    try:
+        relative = path.resolve().relative_to(archive_root.resolve()).as_posix()
+    except (OSError, ValueError) as exc:
+        raise ArchiveSafetyError(
+            f"unsafe archive path outside root: {_archive_rel_for_error(path, archive_root)}"
+        ) from exc
+    return _redacted_label("archive-path", relative) or "archive-path:empty"
+
+
+def _iter_host_dirs(archive_root: Path) -> Iterator[Path]:
+    yield from _shared_iter_host_dirs(archive_root)
+
+
+def _require_safe_file(path: Path, archive_root: Path, label: str) -> bool:
+    return _shared_require_safe_file(path, archive_root, label)
+
+
+def load_project_rules(
+    projects_path: Path,
+) -> tuple[list[tuple[re.Pattern[str], str]], str]:
+    if projects_path.exists() and not projects_path.is_file():
+        raise ConfigError(f"project rules are not a file: {projects_path}")
+    try:
+        data = json.loads(projects_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if projects_path.is_symlink():
+            raise
+        return [], "other"
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"invalid project rules in {projects_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"project rules root must be an object: {projects_path}")
+    raw_rules = data.get("rules", [])
+    if not isinstance(raw_rules, list):
+        raise ConfigError(f"project rules must be a list: {projects_path}")
+    rules = []
+    for index, rule in enumerate(raw_rules):
+        if isinstance(rule, dict) and rule.get("pattern") and rule.get("label"):
+            try:
+                pattern = re.compile(str(rule["pattern"]))
+            except re.error as exc:
+                raise ConfigError(
+                    f"invalid regex in {projects_path}: rules[{index}].pattern: {exc}"
+                ) from exc
+            rules.append((pattern, str(rule["label"])))
+    return rules, str(data.get("default", "other"))
+
+
+def classify_project(
+    cwd: str | None,
+    fallback_slug: str,
+    rules: list[tuple[re.Pattern[str], str]],
+    default: str,
+) -> str:
+    text = cwd or slug_to_cwd(fallback_slug) or ""
+    for pattern, label in rules:
+        if pattern.search(text):
+            return label
+    return default or "other"
+
+
+def classify_error(err_text: str) -> str:
+    head = err_text.lstrip()
+    if any(head.startswith(prefix) for prefix in HOOK_REJECT_PREFIXES):
+        return "hook"
+    if any(fragment in err_text for fragment in HOOK_REJECT_CONTAINS):
+        return "hook"
+    return "tool"
+
+
+def open_db(
+    data_dir: Path, archive_root: Path = DEFAULT_ARCHIVE_ROOT
+) -> sqlite3.Connection:
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    conn = sqlite3.connect(data_dir / "sessions.db")
+    try:
+        # Keep schema creation, legacy copies, sanitization and indexes atomic.
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_SQL)
+        for table in (
+            "sessions",
+            "source_files",
+            "daily_metrics",
+            "daily_skill_metrics",
+            "error_signatures",
+        ):
+            old = f"{table}_old_migration"
+            if (
+                _table_exists(conn, old)
+                and not conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            ):
+                conn.execute(f"DROP TABLE {table}")
+                conn.execute(f"ALTER TABLE {old} RENAME TO {table}")
+        _migrate_sessions_table(conn)
+        _migrate_source_files_table(conn, archive_root)
+        _migrate_metric_tables(conn)
+        _migrate_error_signatures_table(conn)
+        _sanitize_existing_public_index(conn)
+        for statement in (
+            "CREATE INDEX IF NOT EXISTS idx_daily_date ON daily_metrics(date, profile_hash)",
+            "CREATE INDEX IF NOT EXISTS idx_daily_project ON daily_metrics(project, date, profile_hash)",
+            "CREATE INDEX IF NOT EXISTS idx_skill_date ON daily_skill_metrics(date, profile_hash)",
+            "CREATE INDEX IF NOT EXISTS idx_coverage_harness ON harness_coverage(harness, status)",
+        ):
+            conn.execute(statement)
+        conn.execute(f"PRAGMA user_version={INDEX_VERSION}")
+        conn.commit()
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def open_db_for_reading(data_dir: Path, archive_root: Path) -> sqlite3.Connection:
+    """Open a current index read-only; only an older one needs write access."""
+    uri = (data_dir / "sessions.db").resolve().as_uri()
+    conn = sqlite3.connect(f"{uri}?mode=ro", uri=True)
+    try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] == INDEX_VERSION:
+            return conn
+    except sqlite3.OperationalError:
+        # Rolling back an interrupted sync needs write access too.
+        pass
+    except BaseException:
+        conn.close()
+        raise
+    conn.close()
+    return open_db(data_dir, archive_root)
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+        is not None
+    )
+
+
+def _table_cols(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _pk_cols(conn: sqlite3.Connection, table: str) -> list[str]:
+    info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return [row[1] for row in sorted((r for r in info if r[5]), key=lambda r: r[5])]
+
+
+def _copy_table_rows(
+    conn: sqlite3.Connection,
+    source_table: str,
+    target_table: str,
+    columns: list[str],
+    defaults: dict[str, str],
+    transforms: dict[str, str] | None = None,
+) -> None:
+    source_cols = _table_cols(conn, source_table)
+    transforms = transforms or {}
+    select_exprs = [
+        transforms[name]
+        if name in transforms
+        else name
+        if name in source_cols
+        else defaults[name]
+        for name in columns
+    ]
+    conn.execute(
+        f"""
+        INSERT OR REPLACE INTO {target_table} ({", ".join(columns)})
+        SELECT {", ".join(select_exprs)} FROM {source_table}
+        """
+    )
+
+
+def _rebuild_table(
+    conn: sqlite3.Connection,
+    table: str,
+    ddl: str,
+    columns: list[str],
+    defaults: dict[str, str],
+    transforms: dict[str, str] | None = None,
+) -> None:
+    old = f"{table}_old_migration"
+    conn.execute(f"DROP TABLE IF EXISTS {old}")
+    conn.execute(f"ALTER TABLE {table} RENAME TO {old}")
+    conn.execute(ddl)
+    _copy_table_rows(conn, old, table, columns, defaults, transforms)
+    conn.execute(f"DROP TABLE {old}")
+
+
+def _migrate_sessions_table(conn: sqlite3.Connection) -> None:
+    if not _table_exists(conn, "sessions"):
+        conn.execute(_sessions_table_ddl())
+        return
+    cols = [
+        "session_id",
+        "host",
+        "harness",
+        "cwd",
+        "project",
+        "started_at",
+        "ended_at",
+        "event_count",
+        "text_event_count",
+        "user_prompt_count",
+        "assistant_event_count",
+        "tool_call_count",
+        "tool_result_count",
+        "tool_error_count",
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_tokens",
+        "cache_read_tokens",
+        "models",
+        "providers",
+        "updated_at",
+    ]
+    required = set(cols)
+    if required.issubset(_table_cols(conn, "sessions")) and _pk_cols(
+        conn, "sessions"
+    ) == ["host", "harness", "session_id"]:
+        return
+    defaults = {
+        "session_id": "''",
+        "host": "'unknown'",
+        "harness": f"'{CLAUDE_HARNESS}'",
+        "cwd": "NULL",
+        "project": "'unknown'",
+        "started_at": "NULL",
+        "ended_at": "NULL",
+        "event_count": "0",
+        "text_event_count": "0",
+        "user_prompt_count": "0",
+        "assistant_event_count": "0",
+        "tool_call_count": "0",
+        "tool_result_count": "0",
+        "tool_error_count": "0",
+        "input_tokens": "0",
+        "output_tokens": "0",
+        "cache_creation_tokens": "0",
+        "cache_read_tokens": "0",
+        "models": "'[]'",
+        "providers": "'[]'",
+        "updated_at": "datetime('now')",
+    }
+    _rebuild_table(
+        conn,
+        "sessions",
+        _sessions_table_ddl(),
+        cols,
+        defaults,
+        {
+            "cwd": "NULL",
+            "project": "'legacy:' || rowid",
+        },
+    )
+
+
+def _sanitize_existing_public_index(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "UPDATE sessions SET cwd=NULL WHERE cwd IS NOT NULL AND cwd NOT LIKE 'cwd:sha256:%'"
+    )
+    conn.execute(
+        "DELETE FROM source_files WHERE file_path NOT LIKE 'archive-path:sha256:%' AND file_path != 'archive-path:legacy'"
+    )
+    conn.execute(
+        "DELETE FROM daily_skill_metrics WHERE skill NOT LIKE 'Skill:target:sha256:%' AND skill NOT LIKE 'Agent:target:sha256:%' AND skill NOT LIKE 'Task:target:sha256:%' AND skill NOT LIKE 'Skill:legacy%'"
+    )
+    conn.execute(
+        "DELETE FROM error_signatures WHERE signature != 'error:empty' AND signature NOT LIKE 'error:sha256:%' AND signature NOT LIKE 'error:legacy%'"
+    )
+    public_tools = tuple(PUBLIC_TOOL_NAMES)
+    placeholders = ",".join("?" for _ in public_tools)
+    conn.execute(
+        f"DELETE FROM error_signatures WHERE tool NOT IN ({placeholders}) AND tool NOT LIKE 'tool:sha256:%' AND tool NOT LIKE 'tool:legacy%'",
+        public_tools,
+    )
+
+
+def _sessions_table_ddl() -> str:
+    return """
+    CREATE TABLE sessions (
+      session_id   TEXT NOT NULL,
+      host         TEXT NOT NULL,
+      harness      TEXT NOT NULL DEFAULT 'claude-code',
+      cwd          TEXT,
+      project      TEXT NOT NULL,
+      started_at   TEXT,
+      ended_at     TEXT,
+      event_count  INTEGER NOT NULL DEFAULT 0,
+      text_event_count INTEGER NOT NULL DEFAULT 0,
+      user_prompt_count INTEGER NOT NULL DEFAULT 0,
+      assistant_event_count INTEGER NOT NULL DEFAULT 0,
+      tool_call_count INTEGER NOT NULL DEFAULT 0,
+      tool_result_count INTEGER NOT NULL DEFAULT 0,
+      tool_error_count INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      models       TEXT NOT NULL DEFAULT '[]',
+      providers    TEXT NOT NULL DEFAULT '[]',
+      updated_at   TEXT NOT NULL,
+      PRIMARY KEY (host, harness, session_id)
+    );
+    """
+
+
+def _migrate_source_files_table(conn: sqlite3.Connection, archive_root: Path) -> None:
+    cols = ["file_path", "host", "harness", "mtime", "size", "records"]
+    if set(cols).issubset(_table_cols(conn, "source_files")):
+        return
+    defaults = {
+        "file_path": "''",
+        "host": "'unknown'",
+        "harness": f"'{CLAUDE_HARNESS}'",
+        "mtime": "0",
+        "size": "0",
+        "records": "0",
+    }
+
+    def legacy_source_key(raw_path: str) -> str:
+        if raw_path.startswith("archive-path:sha256:"):
+            return raw_path
+        path = Path(raw_path)
+        if path.is_absolute():
+            try:
+                path = path.relative_to(archive_root.resolve())
+            except ValueError:
+                return _redacted_label("archive-path", f"legacy:{raw_path}")
+        return _redacted_label("archive-path", path.as_posix())
+
+    conn.create_function("legacy_source_key", 1, legacy_source_key)
+    _rebuild_table(
+        conn,
+        "source_files",
+        """
+        CREATE TABLE source_files (
+          file_path TEXT PRIMARY KEY,
+          host      TEXT NOT NULL DEFAULT 'unknown',
+          harness   TEXT NOT NULL DEFAULT 'claude-code',
+          mtime     INTEGER NOT NULL,
+          size      INTEGER NOT NULL,
+          records   INTEGER NOT NULL DEFAULT 0
+        );
+        """,
+        cols,
+        defaults,
+        {"file_path": "legacy_source_key(file_path)"},
+    )
+
+
+def _migrate_metric_tables(conn: sqlite3.Connection) -> None:
+    daily_cols = [
+        "date",
+        "project",
+        "host",
+        "harness",
+        "profile_hash",
+        *DAILY_COUNTER_KEYS,
+        "sig_len_p50",
+    ]
+    daily_defaults = {
+        "date": "''",
+        "project": "'other'",
+        "host": "'unknown'",
+        "harness": f"'{CLAUDE_HARNESS}'",
+        "profile_hash": "'legacy'",
+        "sig_len_p50": "0",
+        **{name: "0" for name in DAILY_COUNTER_KEYS},
+    }
+    if not set(daily_cols).issubset(_table_cols(conn, "daily_metrics")) or _pk_cols(
+        conn, "daily_metrics"
+    ) != ["date", "project", "host", "harness", "profile_hash"]:
+        _rebuild_table(
+            conn,
+            "daily_metrics",
+            _daily_metrics_table_ddl(),
+            daily_cols,
+            daily_defaults,
+            {"project": "'legacy:' || rowid"},
+        )
+
+    skill_cols = [
+        "date",
+        "project",
+        "host",
+        "harness",
+        "profile_hash",
+        "skill",
+        "calls",
+        "sessions",
+    ]
+    skill_defaults = {
+        "date": "''",
+        "project": "'other'",
+        "host": "'unknown'",
+        "harness": f"'{CLAUDE_HARNESS}'",
+        "profile_hash": "'legacy'",
+        "skill": "'unknown'",
+        "calls": "0",
+        "sessions": "0",
+    }
+    if not set(skill_cols).issubset(
+        _table_cols(conn, "daily_skill_metrics")
+    ) or _pk_cols(conn, "daily_skill_metrics") != [
+        "date",
+        "project",
+        "host",
+        "harness",
+        "profile_hash",
+        "skill",
+    ]:
+        _rebuild_table(
+            conn,
+            "daily_skill_metrics",
+            _daily_skill_metrics_table_ddl(),
+            skill_cols,
+            skill_defaults,
+            {"project": "'legacy:' || rowid", "skill": "'Skill:legacy:' || rowid"},
+        )
+
+
+def _daily_metrics_table_ddl() -> str:
+    return """
+    CREATE TABLE daily_metrics (
+      date TEXT NOT NULL, project TEXT NOT NULL, host TEXT NOT NULL,
+      harness TEXT NOT NULL DEFAULT 'claude-code', profile_hash TEXT NOT NULL,
+      tool_calls INTEGER NOT NULL DEFAULT 0,
+      reads INTEGER NOT NULL DEFAULT 0,
+      edits INTEGER NOT NULL DEFAULT 0,
+      writes INTEGER NOT NULL DEFAULT 0,
+      bash_calls INTEGER NOT NULL DEFAULT 0,
+      agents INTEGER NOT NULL DEFAULT 0,
+      edits_blind INTEGER NOT NULL DEFAULT 0,
+      user_prompts INTEGER NOT NULL DEFAULT 0,
+      frustrated INTEGER NOT NULL DEFAULT 0,
+      positive_words INTEGER NOT NULL DEFAULT 0,
+      negative_words INTEGER NOT NULL DEFAULT 0,
+      thinking_blocks INTEGER NOT NULL DEFAULT 0,
+      redacted_blocks INTEGER NOT NULL DEFAULT 0,
+      tool_errors INTEGER NOT NULL DEFAULT 0,
+      hook_blocks INTEGER NOT NULL DEFAULT 0,
+      assistant_turns INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+      cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+      sig_len_p50 INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (date, project, host, harness, profile_hash)
+    );
+    """
+
+
+def _daily_skill_metrics_table_ddl() -> str:
+    return """
+    CREATE TABLE daily_skill_metrics (
+      date TEXT NOT NULL, project TEXT NOT NULL, host TEXT NOT NULL,
+      harness TEXT NOT NULL DEFAULT 'claude-code', profile_hash TEXT NOT NULL,
+      skill TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
+      sessions INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (date, project, host, harness, profile_hash, skill)
+    );
+    """
+
+
+def _migrate_error_signatures_table(conn: sqlite3.Connection) -> None:
+    cols = [
+        "date",
+        "host",
+        "harness",
+        "project",
+        "tool",
+        "error_kind",
+        "signature",
+        "count",
+    ]
+    defaults = {
+        "date": "''",
+        "host": "'unknown'",
+        "harness": f"'{CLAUDE_HARNESS}'",
+        "project": "'other'",
+        "tool": "'unknown'",
+        "error_kind": "'tool'",
+        "signature": "'error:empty'",
+        "count": "0",
+    }
+    if not set(cols).issubset(_table_cols(conn, "error_signatures")) or _pk_cols(
+        conn, "error_signatures"
+    ) != ["date", "host", "harness", "project", "tool", "error_kind", "signature"]:
+        _rebuild_table(
+            conn,
+            "error_signatures",
+            """
+            CREATE TABLE error_signatures (
+              date TEXT NOT NULL, host TEXT NOT NULL,
+              harness TEXT NOT NULL DEFAULT 'claude-code',
+              project TEXT NOT NULL, tool TEXT NOT NULL, error_kind TEXT NOT NULL,
+              signature TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY (date, host, harness, project, tool, error_kind, signature)
+            );
+            """,
+            cols,
+            defaults,
+            {
+                "project": "'legacy:' || rowid",
+                "tool": "'tool:legacy:' || rowid",
+                "signature": "'error:legacy:' || rowid",
+            },
+        )
+
+
+def _extract_text(record: dict[str, Any]) -> tuple[str | None, str | None]:
+    msg = record.get("message")
+    if not isinstance(msg, dict):
+        return None, None
+    content = msg.get("content")
+    if isinstance(content, str):
+        if record.get("type") == "user":
+            stripped = content.lstrip()
+            if stripped.startswith("<local-command-") or stripped.startswith(
+                "This session is being continued from a previous conversation"
+            ):
+                return None, None
+        return content, "prompt" if record.get("type") == "user" else "assistant"
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        if parts:
+            text = "\n".join(parts)
+            where = "prompt" if record.get("type") == "user" else "assistant"
+            if where == "prompt":
+                stripped = text.lstrip()
+                if stripped.startswith("<local-command-") or stripped.startswith(
+                    "This session is being continued from a previous conversation"
+                ):
+                    return None, None
+            return text, where
+    return None, None
+
+
+def _median_int(values: list[int]) -> int:
+    if not values:
+        return 0
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return int(ordered[mid])
+    return int(round((ordered[mid - 1] + ordered[mid]) / 2))
+
+
+def _record_warning(
+    result: ScanResult, host: str, harness: str, code: str, message: str
+) -> None:
+    result.warnings.append(
+        AnalyzerWarning(
+            host=host, harness=harness, code=code, message=_safe_detail(message) or code
+        )
+    )
+
+
+def _add_source(
+    result: ScanResult, archive_root: Path, host: str, harness: str, path: Path
+) -> None:
+    try:
+        st = path.stat()
+        key = _archive_file_key(archive_root, path)
+    except ArchiveSafetyError as exc:
+        _record_warning(result, host, harness, "source_stat_failed", str(exc))
+        return
+    except OSError as exc:
+        result.unreadable_files.add(path)
+        _record_warning(
+            result, host, harness, "source_stat_failed", _safe_exception_detail(exc)
+        )
+        return
+    result.sources.append(
+        SourceFileSummary(
+            path=path,
+            file_key=key,
+            host=host,
+            harness=harness,
+            mtime=int(st.st_mtime),
+            size=int(st.st_size),
+        )
+    )
+    result.file_count += 1
+
+
+def _iter_json_records(
+    result: ScanResult, host: str, harness: str, path: Path
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    count = 0
+    try:
+        with open_jsonl_binary(path) as handle:
+            for line_no, line in enumerate(handle, start=1):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    record = json.loads(stripped.decode("utf-8"))
+                except UnicodeDecodeError:
+                    result.malformed_files.add(path)
+                    _record_warning(
+                        result, host, harness, "malformed_json", "invalid UTF-8 line"
+                    )
+                    continue
+                except (ValueError, RecursionError):
+                    result.malformed_files.add(path)
+                    _record_warning(
+                        result, host, harness, "malformed_json", "line is not JSON"
+                    )
+                    continue
+                if not isinstance(record, dict):
+                    result.malformed_files.add(path)
+                    _record_warning(
+                        result,
+                        host,
+                        harness,
+                        "malformed_json",
+                        "record is not an object",
+                    )
+                    continue
+                count += 1
+                yield line_no, record
+        # Only a full read counts; a caller that stops early used none of it.
+        result.record_counts[path] = count
+    except (OSError, EOFError, UnicodeError, zlib.error) as exc:
+        result.unreadable_files.add(path)
+        _record_warning(
+            result, host, harness, "read_failed", _safe_exception_detail(exc)
+        )
+
+
+PUBLIC_TOOL_NAMES = {
+    "Agent",
+    "Skill",
+    "Bash",
+    "Edit",
+    "Glob",
+    "Grep",
+    "LS",
+    "MultiEdit",
+    "NotebookEdit",
+    "Read",
+    "Task",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+}
+
+
+PI_TOOL_NAMES = {"read": "Read", "edit": "Edit", "write": "Write", "bash": "Bash"}
+
+
+def _pi_tool_name(value: object) -> str:
+    if isinstance(value, str) and value in PI_TOOL_NAMES:
+        return PI_TOOL_NAMES[value]
+    return _tool_name(value)
+
+
+def _tool_name(value: object) -> str:
+    name = str(value or "unknown")
+    if name in PUBLIC_TOOL_NAMES:
+        return name
+    return _redacted_label("tool", name) or "tool:unknown"
+
+
+def _safe_target(prefix: str, value: object) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    return f"{prefix}:{_redacted_label('target', value)}"
+
+
+def _content_text(content: object) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+    return "\n".join(parts).strip()
+
+
+def _stringify_values(value: object) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (int, float, bool)):
+        return [str(value)]
+    if isinstance(value, dict):
+        out: list[str] = []
+        for item in value.values():
+            out.extend(_stringify_values(item))
+        return out
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            out.extend(_stringify_values(item))
+        return out
+    return []
+
+
+def _new_session(
+    harness: str,
+    host: str,
+    sid: str,
+    raw_cwd: str | None,
+    fallback_slug: str,
+    rules: list[tuple[re.Pattern[str], str]],
+    default_project: str,
+) -> SessionSummary:
+    return SessionSummary(
+        harness=harness,
+        host=host,
+        session_id=sid,
+        cwd=_public_cwd_label(raw_cwd),
+        project=classify_project(raw_cwd, fallback_slug, rules, default_project),
+        raw_cwd=raw_cwd,
+    )
+
+
+def _touch_session(meta: SessionSummary, ts: datetime | None) -> None:
+    meta.event_count += 1
+    if ts is None:
+        return
+    if meta.started_at is None or ts < meta.started_at:
+        meta.started_at = ts
+    if meta.ended_at is None or ts > meta.ended_at:
+        meta.ended_at = ts
+
+
+def _set_session_cwd(
+    meta: SessionSummary,
+    cwd: str | None,
+    fallback_slug: str,
+    rules: list[tuple[re.Pattern[str], str]],
+    default_project: str,
+) -> None:
+    if not cwd:
+        return
+    meta.raw_cwd = cwd
+    meta.cwd = _public_cwd_label(cwd)
+    meta.project = classify_project(cwd, fallback_slug, rules, default_project)
+
+
+def _add_tokens(
+    result: ScanResult,
+    meta: SessionSummary,
+    bucket: dict[str, Any],
+    *,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+    cache_read_tokens: int = 0,
+) -> None:
+    for key, value in (
+        ("input_tokens", input_tokens),
+        ("output_tokens", output_tokens),
+        ("cache_creation_tokens", cache_creation_tokens),
+        ("cache_read_tokens", cache_read_tokens),
+    ):
+        session_total = getattr(meta, key) + value
+        daily_total = bucket[key] + value
+        if session_total > SQLITE_INT_MAX or daily_total > SQLITE_INT_MAX:
+            _record_warning(
+                result,
+                meta.host,
+                meta.harness,
+                "malformed_usage",
+                "token total overflow",
+            )
+            continue
+        setattr(meta, key, session_total)
+        bucket[key] = daily_total
+
+
+def _add_model_provider(meta: SessionSummary, provider: object, model: object) -> None:
+    if isinstance(provider, str) and provider and provider != "<synthetic>":
+        meta.providers.add(provider)
+    if isinstance(model, str) and model and model != "<synthetic>":
+        meta.models.add(model)
+
+
+def _count_prompt_text(bucket: dict[str, Any], text: str, profile: dict) -> None:
+    bucket["user_prompts"] += 1
+    if profile_lib.is_frustrated(text, profile):
+        bucket["frustrated"] += 1
+    pos, neg = profile_lib.count_sentiment(text, profile)
+    bucket["positive_words"] += pos
+    bucket["negative_words"] += neg
+
+
+def _count_tool_call(
+    bucket: dict[str, Any],
+    name: str,
+    file_path: object,
+    read_files: set[str] | None,
+) -> None:
+    bucket["tool_calls"] += 1
+    if name == "Read":
+        bucket["reads"] += 1
+        if isinstance(file_path, str) and read_files is not None:
+            read_files.add(file_path)
+    elif name == "Edit":
+        bucket["edits"] += 1
+        if (
+            isinstance(file_path, str)
+            and read_files is not None
+            and file_path not in read_files
+        ):
+            bucket["edits_blind"] += 1
+    elif name == "Write":
+        bucket["writes"] += 1
+    elif name in {"Bash", "bash"}:
+        bucket["bash_calls"] += 1
+    elif name in {"Agent", "Task"}:
+        bucket["agents"] += 1
+
+
+def _session_rows(
+    sessions: dict[tuple[str, str, str], SessionSummary],
+) -> list[SessionSummary]:
+    return sorted(sessions.values(), key=lambda s: (s.host, s.harness, s.session_id))
+
+
+def _daily_rows(
+    daily: dict[tuple[str, str, str, str], dict[str, Any]],
+) -> list[DailyMetricSummary]:
+    rows: list[DailyMetricSummary] = []
+    for (day, project, host, harness), bucket in sorted(daily.items()):
+        counters = {key: int(bucket.get(key) or 0) for key in DAILY_COUNTER_KEYS}
+        counters["sig_len_p50"] = _median_int(bucket.get("sig_lens", []))
+        rows.append(DailyMetricSummary(day, project, host, harness, counters))
+    return rows
+
+
+def _skill_rows(
+    skills: dict[tuple[str, str, str, str, str], dict[str, Any]],
+) -> list[SkillMetricSummary]:
+    rows: list[SkillMetricSummary] = []
+    for (day, project, host, harness, skill), bucket in sorted(skills.items()):
+        rows.append(
+            SkillMetricSummary(
+                date=day,
+                project=project,
+                host=host,
+                harness=harness,
+                skill=skill,
+                calls=int(bucket["calls"]),
+                session_ids=bucket["sessions"],
+            )
+        )
+    return rows
+
+
+def _error_rows(
+    errors: dict[tuple[str, str, str, str, str, str, str], int],
+) -> list[ErrorSignatureSummary]:
+    return [
+        ErrorSignatureSummary(
+            date=day,
+            host=host,
+            harness=harness,
+            project=project,
+            tool=tool,
+            error_kind=kind,
+            signature=sig,
+            count=count,
+        )
+        for (day, host, harness, project, tool, kind, sig), count in sorted(
+            errors.items()
+        )
+    ]
+
+
+def scan_claude_archive(
+    archive_root: Path, profile: dict[str, Any], projects_path: Path
+) -> ScanResult:
+    rules, default_project = load_project_rules(projects_path)
+    result = ScanResult()
+    sessions: dict[tuple[str, str, str], SessionSummary] = {}
+    daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
+        _counter_bucket
+    )
+    skills: dict[tuple[str, str, str, str, str], dict[str, Any]] = defaultdict(
+        lambda: {"calls": 0, "sessions": set()}
+    )
+    errors: dict[tuple[str, str, str, str, str, str, str], int] = defaultdict(int)
+    read_files_by_session: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    tool_use_to_ctx: dict[
+        tuple[str, str, str, str], tuple[tuple[str, str, str, str], str, str, str]
+    ] = {}
+    pending_reads: dict[tuple[str, str, str, str], str] = {}
+    seen_usage: set[tuple[str, str, str, str]] = set()
+    hosts_seen: set[str] = set()
+
+    for raw_host, slug, sid_from_path, path in iter_archive_files(
+        archive_root, on_nonregular=result.unreadable_files.add
+    ):
+        host = _index_identifier(raw_host, "host")
+        hosts_seen.add(host)
+        _add_source(result, archive_root, host, CLAUDE_HARNESS, path)
+        fallback_cwd = slug_to_cwd(slug)
+        for _line_no, rec in _iter_json_records(result, host, CLAUDE_HARNESS, path):
+            if "/subagents/" in path.as_posix():
+                sid = sid_from_path
+            else:
+                sid = rec.get("sessionId") or sid_from_path
+                if not isinstance(sid, str) or not sid:
+                    sid = sid_from_path
+            sid = _index_identifier(sid, "session")
+            session_key = (host, CLAUDE_HARNESS, sid)
+            meta = sessions.setdefault(
+                session_key,
+                _new_session(
+                    CLAUDE_HARNESS,
+                    host,
+                    sid,
+                    fallback_cwd,
+                    slug,
+                    rules,
+                    default_project,
+                ),
+            )
+            ts = _parse_ts(rec.get("timestamp"))
+            if ts is None and rec.get("type") == "assistant":
+                _record_warning(
+                    result,
+                    host,
+                    CLAUDE_HARNESS,
+                    "invalid_timestamp",
+                    "assistant entry has no usable timestamp",
+                )
+            _touch_session(meta, ts)
+            cwd = rec.get("cwd")
+            if isinstance(cwd, str) and cwd:
+                _set_session_cwd(meta, cwd, slug, rules, default_project)
+            project = meta.project
+            day = ts.date().isoformat() if ts else None
+            bucket = daily[(day, project, host, CLAUDE_HARNESS)] if day else None
+            if rec.get("type") == "assistant":
+                meta.assistant_event_count += 1
+                if bucket is not None:
+                    bucket["assistant_turns"] += 1
+            text, where = _extract_text(rec)
+            if text:
+                meta.text_event_count += 1
+            if bucket is not None and where == "prompt" and text:
+                meta.user_prompt_count += 1
+                _count_prompt_text(bucket, text, profile)
+
+            msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(msg, dict):
+                _add_model_provider(meta, msg.get("provider"), msg.get("model"))
+                usage = msg.get("usage")
+                usage_key = None
+                if (
+                    rec.get("type") == "assistant"
+                    and isinstance(usage, dict)
+                    and bucket is not None
+                ):
+                    request_id, message_id = rec.get("requestId"), msg.get("id")
+                    if all(
+                        isinstance(value, str) and value
+                        for value in (request_id, message_id)
+                    ):
+                        usage_key = (host, sid, request_id, message_id)
+                        if usage_key in seen_usage:
+                            usage = None
+                if isinstance(usage, dict) and bucket is not None:
+                    tokens = {
+                        name: _token_count(
+                            result, host, CLAUDE_HARNESS, usage.get(source)
+                        )
+                        for name, source in (
+                            ("input_tokens", "input_tokens"),
+                            ("output_tokens", "output_tokens"),
+                            ("cache_creation_tokens", "cache_creation_input_tokens"),
+                            ("cache_read_tokens", "cache_read_input_tokens"),
+                        )
+                    }
+                    # A record without counts must not hide a later one with them.
+                    if usage_key is not None and any(tokens.values()):
+                        seen_usage.add(usage_key)
+                    _add_tokens(result, meta, bucket, **tokens)
+            if rec.get("type") == "user" and isinstance(content, list):
+                for block in content:
+                    if (
+                        not isinstance(block, dict)
+                        or block.get("type") != "tool_result"
+                    ):
+                        continue
+                    meta.tool_result_count += 1
+                    tuid = block.get("tool_use_id")
+                    result_key = (*session_key, str(tuid))
+                    read_path = pending_reads.pop(result_key, None)
+                    if read_path is not None and not block.get("is_error"):
+                        read_files_by_session[session_key].add(read_path)
+                    ctx = tool_use_to_ctx.get(result_key)
+                    if not ctx or not block.get("is_error"):
+                        continue
+                    daily_key, tool_name, project_for_error, day_for_error = ctx
+                    err_text = ""
+                    block_content = block.get("content")
+                    if isinstance(block_content, str):
+                        err_text = block_content
+                    elif isinstance(block_content, list):
+                        err_text = "\n".join(
+                            str(b.get("text", ""))
+                            for b in block_content
+                            if isinstance(b, dict)
+                        )
+                    kind = classify_error(err_text)
+                    if kind == "hook":
+                        daily[daily_key]["hook_blocks"] += 1
+                    else:
+                        daily[daily_key]["tool_errors"] += 1
+                        meta.tool_error_count += 1
+                    errors[
+                        (
+                            day_for_error,
+                            host,
+                            CLAUDE_HARNESS,
+                            project_for_error,
+                            tool_name,
+                            kind,
+                            _error_signature(err_text),
+                        )
+                    ] += 1
+                continue
+
+            if (
+                day is None
+                or rec.get("type") != "assistant"
+                or not isinstance(content, list)
+            ):
+                continue
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                btype = block.get("type")
+                if btype == "thinking":
+                    thinking = block.get("thinking")
+                    sig = block.get("signature")
+                    bucket["thinking_blocks"] += 1
+                    if not thinking:
+                        bucket["redacted_blocks"] += 1
+                    if isinstance(sig, str) and sig:
+                        bucket["sig_lens"].append(len(sig))
+                elif btype == "tool_use":
+                    name = _tool_name(block.get("name"))
+                    tin = (
+                        block.get("input")
+                        if isinstance(block.get("input"), dict)
+                        else {}
+                    )
+                    fp = tin.get("file_path") or tin.get("path") or tin.get("file")
+                    target = None
+                    if name == "Skill":
+                        target = _safe_target(
+                            "Skill", tin.get("skill") or tin.get("name")
+                        )
+                    elif name in {"Agent", "Task"}:
+                        target = _safe_target(name, tin.get("subagent_type"))
+                    meta.tool_call_count += 1
+                    _count_tool_call(
+                        bucket,
+                        name,
+                        fp,
+                        read_files_by_session[session_key] if name != "Read" else None,
+                    )
+                    if target:
+                        skey = (day, project, host, CLAUDE_HARNESS, target)
+                        skills[skey]["calls"] += 1
+                        skills[skey]["sessions"].add(sid)
+                    tuid = block.get("id")
+                    if tuid:
+                        call_key = (*session_key, str(tuid))
+                        if name == "Read" and isinstance(fp, str):
+                            pending_reads[call_key] = fp
+                        tool_use_to_ctx[call_key] = (
+                            (day, project, host, CLAUDE_HARNESS),
+                            name,
+                            project,
+                            day,
+                        )
+
+    result.sessions = _session_rows(sessions)
+    result.daily = _daily_rows(daily)
+    result.skills = _skill_rows(skills)
+    result.errors = _error_rows(errors)
+    result.coverage = [
+        HarnessCoverage(
+            host=host,
+            harness=CLAUDE_HARNESS,
+            status="ok" if any(s.host == host for s in result.sessions) else "absent",
+            session_count=sum(1 for s in result.sessions if s.host == host),
+            file_count=sum(
+                1
+                for src in result.sources
+                if src.host == host and src.harness == CLAUDE_HARNESS
+            ),
+            warning_count=sum(
+                1
+                for w in result.warnings
+                if w.host == host and w.harness == CLAUDE_HARNESS
+            ),
+        )
+        for host in sorted(hosts_seen)
+    ]
+    return result
+
+
+def _pi_entry_ts(record: dict[str, Any]) -> datetime | None:
+    ts = _parse_ts(record.get("timestamp"))
+    if ts is not None:
+        return ts
+    message = record.get("message")
+    if isinstance(message, dict):
+        raw = message.get("timestamp")
+        if type(raw) in (int, float) and raw > 0:
+            try:
+                return datetime.fromtimestamp(raw / 1000.0, tz=timezone.utc)
+            except (OSError, OverflowError, ValueError):
+                return None
+    return None
+
+
+def _pi_usage(
+    result: ScanResult,
+    host: str,
+    path_harness: str,
+    usage: object,
+) -> tuple[int, int, int, int]:
+    if usage is None:
+        return 0, 0, 0, 0
+    if not isinstance(usage, dict):
+        _record_warning(
+            result, host, path_harness, "malformed_usage", "usage is not an object"
+        )
+        return 0, 0, 0, 0
+    return (
+        _token_count(result, host, path_harness, usage.get("input")),
+        _token_count(result, host, path_harness, usage.get("output")),
+        _token_count(result, host, path_harness, usage.get("cacheWrite")),
+        _token_count(result, host, path_harness, usage.get("cacheRead")),
+    )
+
+
+def _pi_parent_ids(
+    result: ScanResult,
+    host: str,
+    path: Path,
+    parent: object,
+) -> set[str] | None:
+    candidate = pi_parent_path(path, parent)
+    if candidate is None:
+        return None
+    warning_count = len(result.warnings)
+    records = _iter_json_records(result, host, PI_HARNESS, candidate)
+    ids: set[str] = set()
+    with closing(records):
+        first = next(records, None)
+        if first is None or first[1].get("type") != "session":
+            return None
+        for _, record in records:
+            entry_id = record.get("id")
+            if isinstance(entry_id, str) and entry_id:
+                ids.add(entry_id)
+            elif record.get("type") == "message":
+                return None
+    return ids if len(result.warnings) == warning_count else None
+
+
+def scan_pi_archive(
+    archive_root: Path, profile: dict[str, Any], projects_path: Path
+) -> ScanResult:
+    rules, default_project = load_project_rules(projects_path)
+    result = ScanResult()
+    sessions: dict[tuple[str, str, str], SessionSummary] = {}
+    daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
+        _counter_bucket
+    )
+    errors: dict[tuple[str, str, str, str, str, str, str], int] = defaultdict(int)
+    hosts_seen: set[str] = set()
+
+    for raw_host, _, sid_from_path, path in iter_harness_jsonl_files(
+        archive_root,
+        PI_HARNESS,
+        recursive=True,
+        on_nonregular=result.unreadable_files.add,
+    ):
+        host = _index_identifier(raw_host, "host")
+        hosts_seen.add(host)
+        _add_source(result, archive_root, host, PI_HARNESS, path)
+        records = _iter_json_records(result, host, PI_HARNESS, path)
+        try:
+            _first_line, header = next(records)
+        except StopIteration:
+            _record_warning(
+                result,
+                host,
+                PI_HARNESS,
+                "invalid_session_header",
+                "missing Pi session header",
+            )
+            continue
+        if header.get("type") != "session":
+            _record_warning(
+                result,
+                host,
+                PI_HARNESS,
+                "invalid_session_header",
+                "missing Pi session header",
+            )
+            continue
+        sid = header.get("id")
+        if not isinstance(sid, str) or not sid.strip():
+            _record_warning(
+                result, host, PI_HARNESS, "invalid_session_header", "session id missing"
+            )
+            sid = sid_from_path
+        header_ts = _parse_ts(header.get("timestamp"))
+        if header.get("timestamp") is not None and header_ts is None:
+            _record_warning(
+                result,
+                host,
+                PI_HARNESS,
+                "invalid_session_header",
+                "session timestamp invalid",
+            )
+        raw_cwd = header.get("cwd") if isinstance(header.get("cwd"), str) else None
+        sid = _index_identifier(sid, "session")
+        key = (host, PI_HARNESS, sid)
+        meta = sessions.setdefault(
+            key,
+            _new_session(PI_HARNESS, host, sid, raw_cwd, "", rules, default_project),
+        )
+        _touch_session(meta, header_ts)
+        parent_raw = header.get("parentSession")
+        has_parent = parent_raw is not None
+        parent_ids = _pi_parent_ids(result, host, path, parent_raw)
+        if has_parent and header_ts is None and parent_ids is None:
+            _record_warning(
+                result,
+                host,
+                PI_HARNESS,
+                "skipped_fork_unknown_boundary",
+                "forked Pi session header timestamp is invalid",
+            )
+
+        # Day and project of each call; errors count where it started.
+        calls: dict[str, tuple[str, str]] = {}
+        for _line_no, rec in records:
+            event_ts = _pi_entry_ts(rec)
+            if has_parent:
+                entry_id = rec.get("id")
+                if parent_ids is not None and isinstance(entry_id, str) and entry_id:
+                    if entry_id in parent_ids:
+                        continue
+                elif header_ts is None:
+                    if parent_ids is not None:
+                        _record_warning(
+                            result,
+                            host,
+                            PI_HARNESS,
+                            "skipped_fork_unknown_boundary",
+                            "forked Pi entry has no identifier or usable cutoff",
+                        )
+                    continue
+                elif event_ts is None:
+                    _record_warning(
+                        result,
+                        host,
+                        PI_HARNESS,
+                        "skipped_undated_fork_entry",
+                        "forked Pi entry has no parseable timestamp",
+                    )
+                    continue
+                elif event_ts <= header_ts:
+                    continue
+            _touch_session(meta, event_ts)
+            day = event_ts.date().isoformat() if event_ts else None
+            bucket = daily[(day, meta.project, host, PI_HARNESS)] if day else None
+            rtype = rec.get("type")
+            if not isinstance(rtype, str):
+                _record_warning(
+                    result,
+                    host,
+                    PI_HARNESS,
+                    "unknown_entry",
+                    "entry type is not a string",
+                )
+                continue
+            if rtype == "session_info":
+                continue
+            if rtype in {
+                "branch_summary",
+                "compaction",
+                "model_change",
+                "thinking_level_change",
+                "custom",
+            }:
+                continue
+            if rtype != "message":
+                _record_warning(
+                    result,
+                    host,
+                    PI_HARNESS,
+                    "unknown_entry",
+                    f"unsupported Pi entry type {rtype!r}",
+                )
+                continue
+            message = rec.get("message")
+            if not isinstance(message, dict):
+                _record_warning(
+                    result,
+                    host,
+                    PI_HARNESS,
+                    "malformed_message",
+                    "message is not an object",
+                )
+                continue
+            role = message.get("role")
+            if role == "user":
+                text = _content_text(message.get("content"))
+                meta.user_prompt_count += 1
+                if text:
+                    meta.text_event_count += 1
+                    if bucket is not None:
+                        _count_prompt_text(bucket, text, profile)
+                continue
+            if role == "assistant":
+                meta.assistant_event_count += 1
+                if bucket is None:
+                    _record_warning(
+                        result,
+                        host,
+                        PI_HARNESS,
+                        "invalid_timestamp",
+                        "assistant entry has no usable timestamp",
+                    )
+                else:
+                    bucket["assistant_turns"] += 1
+                _add_model_provider(meta, message.get("provider"), message.get("model"))
+                if bucket is not None:
+                    tin, tout, tcc, tcr = _pi_usage(
+                        result, host, PI_HARNESS, message.get("usage")
+                    )
+                    _add_tokens(
+                        result,
+                        meta,
+                        bucket,
+                        input_tokens=tin,
+                        output_tokens=tout,
+                        cache_creation_tokens=tcc,
+                        cache_read_tokens=tcr,
+                    )
+                content = message.get("content")
+                if isinstance(content, str) and content:
+                    meta.text_event_count += 1
+                elif isinstance(content, list):
+                    text_seen = False
+                    for block in content:
+                        if not isinstance(block, dict):
+                            continue
+                        btype = block.get("type")
+                        if btype in ("text", "thinking") and isinstance(
+                            block.get("text" if btype == "text" else "thinking"), str
+                        ):
+                            text_seen = True
+                        if btype not in ("toolCall", "tool_use"):
+                            continue
+                        name = _pi_tool_name(block.get("name"))
+                        args = block.get("arguments", block.get("input"))
+                        fp = (
+                            args.get("file_path")
+                            or args.get("path")
+                            or args.get("file")
+                            if isinstance(args, dict)
+                            else None
+                        )
+                        meta.tool_call_count += 1
+                        if bucket is not None:
+                            _count_tool_call(bucket, name, fp, None)
+                        call_id = block.get("id")
+                        if isinstance(call_id, str) and day is not None:
+                            calls[call_id] = (day, meta.project)
+                    if text_seen:
+                        meta.text_event_count += 1
+                continue
+            if role == "toolResult":
+                meta.tool_result_count += 1
+                text = _content_text(message.get("content"))
+                if text:
+                    meta.text_event_count += 1
+                tool = _pi_tool_name(message.get("toolName"))
+                is_error = bool(message.get("isError") or message.get("is_error"))
+                call_id = message.get("toolCallId")
+                call = calls.get(call_id) if isinstance(call_id, str) else None
+                error_day, project = call or (day, meta.project)
+                if is_error and error_day is not None:
+                    meta.tool_error_count += 1
+                    daily[(error_day, project, host, PI_HARNESS)]["tool_errors"] += 1
+                    errors[
+                        (
+                            error_day,
+                            host,
+                            PI_HARNESS,
+                            project,
+                            tool,
+                            "tool",
+                            _error_signature(text),
+                        )
+                    ] += 1
+                continue
+            if role == "bashExecution":
+                meta.tool_call_count += 1
+                meta.tool_result_count += 1
+                if bucket is not None:
+                    bucket["bash_calls"] += 1
+                    bucket["tool_calls"] += 1
+                continue
+            _record_warning(
+                result,
+                host,
+                PI_HARNESS,
+                "unknown_role",
+                "unsupported Pi message role",
+            )
+
+    result.sessions = _session_rows(sessions)
+    result.daily = _daily_rows(daily)
+    result.errors = _error_rows(errors)
+    result.coverage = [
+        HarnessCoverage(
+            host=host,
+            harness=PI_HARNESS,
+            status="ok" if any(s.host == host for s in result.sessions) else "absent",
+            session_count=sum(1 for s in result.sessions if s.host == host),
+            file_count=sum(
+                1
+                for src in result.sources
+                if src.host == host and src.harness == PI_HARNESS
+            ),
+            warning_count=sum(
+                1 for w in result.warnings if w.host == host and w.harness == PI_HARNESS
+            ),
+        )
+        for host in sorted(hosts_seen)
+    ]
+    return result
+
+
+def _codex_content(payload: dict[str, Any]) -> str:
+    for key in ("content", "text", "message", "output"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+        if isinstance(value, list):
+            parts = [
+                block["text"]
+                for block in value
+                if isinstance(block, dict) and isinstance(block.get("text"), str)
+            ]
+            if parts:
+                return "\n".join(parts)
+    return ""
+
+
+def _codex_usage(
+    result: ScanResult, host: str, payload: dict[str, Any]
+) -> tuple[int, int, int, int]:
+    info = payload.get("info") if isinstance(payload.get("info"), dict) else payload
+    ltu = (
+        info.get("last_token_usage")
+        if isinstance(info.get("last_token_usage"), dict)
+        else info
+    )
+    cached_input = _token_count(
+        result, host, CODEX_HARNESS, ltu.get("cached_input_tokens")
+    )
+    raw_input = _token_count(result, host, CODEX_HARNESS, ltu.get("input_tokens"))
+    # output_tokens already include reasoning_output_tokens.
+    output = _token_count(result, host, CODEX_HARNESS, ltu.get("output_tokens"))
+    cache_creation = _token_count(
+        result, host, CODEX_HARNESS, ltu.get("cache_creation_input_tokens")
+    )
+    return max(0, raw_input - cached_input), output, cache_creation, cached_input
+
+
+def _codex_fork_boundary(
+    started_at: Any, marker_timestamp: Any, fork_ts: datetime | None
+) -> bool:
+    """Use the precise event timestamp to disambiguate a rounded start time."""
+    if fork_ts is None or isinstance(started_at, bool):
+        return False
+    if not isinstance(started_at, (int, float)):
+        return False
+    try:
+        seconds = started_at / 1000 if started_at > 1e11 else started_at
+        boundary = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    except (OSError, OverflowError, ValueError):
+        return False
+    if fork_ts.microsecond and boundary == fork_ts.replace(microsecond=0):
+        precise_marker = _parse_ts(marker_timestamp)
+        return precise_marker is not None and precise_marker >= fork_ts
+    return boundary >= fork_ts
+
+
+def scan_codex_archive(
+    archive_root: Path, profile: dict[str, Any], projects_path: Path
+) -> ScanResult:
+    rules, default_project = load_project_rules(projects_path)
+    result = ScanResult()
+    sessions: dict[tuple[str, str, str], SessionSummary] = {}
+    daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
+        _counter_bucket
+    )
+    errors: dict[tuple[str, str, str, str, str, str, str], int] = defaultdict(int)
+    hosts_seen: set[str] = set()
+
+    for raw_host, _session_dir, raw_sid, path in iter_harness_jsonl_files(
+        archive_root, CODEX_HARNESS, on_nonregular=result.unreadable_files.add
+    ):
+        host = _index_identifier(raw_host, "host")
+        sid = _index_identifier(raw_sid, "session")
+        hosts_seen.add(host)
+        _add_source(result, archive_root, host, CODEX_HARNESS, path)
+        key = (host, CODEX_HARNESS, sid)
+        meta: SessionSummary | None = None
+        session_model: str | None = None
+        current_model: str | None = None
+        current_provider = "openai"
+        # A forked thread first replays its parent's history, restamped at
+        # fork time, until the first task_started at or after the fork header;
+        # Codex also re-emits unchanged token_count records. Both are skipped,
+        # as in aiusage's Codex reader and topic-time's adapter.
+        first_record = True
+        in_replay = False
+        fork_ts: datetime | None = None
+        previous_info: str | None = None
+        # Tool name, day and project of each call; errors count where it started.
+        calls: dict[str, tuple[str, str | None, str]] = {}
+        for _line_no, rec in _iter_json_records(result, host, CODEX_HARNESS, path):
+            rec_payload = (
+                rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
+            )
+            if first_record:
+                first_record = False
+                if rec.get("type") == "session_meta" and rec_payload.get(
+                    "forked_from_id"
+                ):
+                    in_replay = True
+                    fork_ts = _parse_ts(rec_payload.get("timestamp")) or _parse_ts(
+                        rec.get("timestamp")
+                    )
+            elif in_replay:
+                if rec.get("type") == "turn_context" and isinstance(
+                    rec_payload.get("model"), str
+                ):
+                    current_model = rec_payload["model"]
+                if rec_payload.get("type") == "task_started" and _codex_fork_boundary(
+                    rec_payload.get("started_at"), rec.get("timestamp"), fork_ts
+                ):
+                    in_replay = False
+                else:
+                    continue
+            ts = _parse_ts(rec.get("timestamp"))
+            if rec_payload.get("type") == "token_count":
+                if ts is None:
+                    _record_warning(
+                        result,
+                        host,
+                        CODEX_HARNESS,
+                        "invalid_timestamp",
+                        "token entry has no usable timestamp",
+                    )
+                    continue
+                if isinstance(rec_payload.get("info"), dict):
+                    try:
+                        fingerprint = json.dumps(rec_payload["info"], sort_keys=True)
+                    except (ValueError, RecursionError):
+                        _record_warning(
+                            result,
+                            host,
+                            CODEX_HARNESS,
+                            "malformed_usage",
+                            "unusable token entry metadata",
+                        )
+                        continue
+                    if fingerprint == previous_info:
+                        continue
+                    previous_info = fingerprint
+            if meta is None:
+                meta = sessions.setdefault(
+                    key,
+                    _new_session(
+                        CODEX_HARNESS, host, sid, None, "", rules, default_project
+                    ),
+                )
+            _touch_session(meta, ts)
+            day = ts.date().isoformat() if ts else None
+            payload = (
+                rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
+            )
+            rtype = rec.get("type")
+            ptype = payload.get("type")
+            cwd = payload.get("cwd") or rec.get("cwd")
+            if isinstance(cwd, str) and cwd:
+                _set_session_cwd(meta, cwd, "", rules, default_project)
+            bucket = daily[(day, meta.project, host, CODEX_HARNESS)] if day else None
+            model_provider = payload.get("model_provider")
+            if (
+                rtype == "session_meta"
+                and isinstance(model_provider, str)
+                and model_provider
+            ):
+                current_provider = model_provider
+            provider = (
+                payload.get("provider") or rec.get("provider") or current_provider
+            )
+            info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+            model = (
+                info.get("model")
+                or info.get("model_name")
+                or payload.get("model")
+                or payload.get("model_name")
+                or rec.get("model")
+            )
+            if isinstance(model, str) and model:
+                current_model = model
+            if rtype == "session_meta" and isinstance(payload.get("model"), str):
+                session_model = payload["model"]
+            if rtype == "turn_context" and isinstance(payload.get("model"), str):
+                current_model = payload["model"]
+            _add_model_provider(meta, provider, current_model or session_model)
+
+            role = payload.get("role") or rec.get("role")
+            text = _codex_content(payload)
+            item = payload.get("item")
+            if (
+                rtype == "event_msg"
+                and ptype == "item_completed"
+                and isinstance(item, dict)
+            ):
+                if item.get("type") == "UserMessage":
+                    ptype = "user_message"
+                    text = _codex_content(item)
+            # User/developer response items include injected context and a
+            # second copy of typed prompts. Dedicated events identify prompts.
+            if rtype == "response_item" and role in ("user", "developer"):
+                continue
+            if role == "user" or ptype in ("user_message", "user"):
+                meta.user_prompt_count += 1
+                if text:
+                    meta.text_event_count += 1
+                    if bucket is not None:
+                        _count_prompt_text(bucket, text, profile)
+                continue
+            if (
+                role == "assistant"
+                or ptype in ("assistant_message", "assistant")
+                or (rtype == "response_item" and ptype == "agent_message")
+            ):
+                meta.assistant_event_count += 1
+                if text:
+                    meta.text_event_count += 1
+                if bucket is not None:
+                    bucket["assistant_turns"] += 1
+                continue
+            if ptype == "token_count":
+                if bucket is not None:
+                    tin, tout, tcc, tcr = _codex_usage(result, host, payload)
+                    _add_tokens(
+                        result,
+                        meta,
+                        bucket,
+                        input_tokens=tin,
+                        output_tokens=tout,
+                        cache_creation_tokens=tcc,
+                        cache_read_tokens=tcr,
+                    )
+                continue
+            tool_name = payload.get("tool_name") or payload.get("name")
+            if tool_name == "exec_command":
+                tool_name = "Bash"
+            call_id = payload.get("call_id")
+            web_search = rtype == "response_item" and ptype == "web_search_call"
+            tool_search = rtype == "response_item" and ptype == "tool_search_call"
+            search_output = rtype == "response_item" and ptype == "tool_search_output"
+            if tool_search or search_output:
+                if (
+                    not isinstance(call_id, str)
+                    or not call_id
+                    or (search_output and not isinstance(payload.get("tools"), list))
+                ):
+                    _record_warning(
+                        result,
+                        host,
+                        CODEX_HARNESS,
+                        "malformed_tool_search",
+                        "tool discovery record has no valid call id or result list",
+                    )
+                    continue
+                tool_name = "ToolSearch"
+            if (
+                ptype in ("tool_call", "function_call", "custom_tool_call")
+                or role == "tool_call"
+                or web_search
+                or tool_search
+            ):
+                name = "WebSearch" if web_search else _tool_name(tool_name)
+                if isinstance(call_id, str):
+                    calls[call_id] = (name, day, meta.project)
+                meta.tool_call_count += 1
+                if bucket is not None:
+                    _count_tool_call(bucket, name, None, None)
+                continue
+            if (
+                ptype
+                in (
+                    "tool_result",
+                    "function_result",
+                    "function_call_output",
+                    "custom_tool_call_output",
+                )
+                or search_output
+                or role
+                in (
+                    "tool",
+                    "tool_result",
+                )
+            ):
+                meta.tool_result_count += 1
+                if text:
+                    meta.text_event_count += 1
+                call = calls.get(call_id) if isinstance(call_id, str) else None
+                if payload.get("is_error") or payload.get("isError"):
+                    meta.tool_error_count += 1
+                    name, error_day, project = call or (None, None, meta.project)
+                    if error_day is None:
+                        error_day, project = day, meta.project
+                    if error_day is not None:
+                        daily[(error_day, project, host, CODEX_HARNESS)][
+                            "tool_errors"
+                        ] += 1
+                        errors[
+                            (
+                                error_day,
+                                host,
+                                CODEX_HARNESS,
+                                project,
+                                name or _tool_name(tool_name),
+                                "tool",
+                                _error_signature(text),
+                            )
+                        ] += 1
+                continue
+            if rtype in ("session_meta", "turn_context", "event_msg", "compacted"):
+                continue
+            if rtype == "response_item" and ptype in (
+                "reasoning",
+                "compaction",
+                "configuration_update",
+            ):
+                continue
+            # The rollout can include both per-response telemetry and token_count
+            # snapshots for the same usage. Token counts are sourced from the latter.
+            if rtype == "token_usage_record" and isinstance(payload.get("usage"), dict):
+                continue
+            if (
+                rtype == "world_state"
+                and isinstance(payload.get("full"), bool)
+                and isinstance(payload.get("state"), dict)
+            ) or (
+                rtype == "inter_agent_communication_metadata"
+                and isinstance(payload.get("trigger_turn"), bool)
+            ):
+                continue
+            _record_warning(
+                result,
+                host,
+                CODEX_HARNESS,
+                "unknown_entry",
+                "unsupported Codex entry type",
+            )
+
+        if in_replay:
+            _record_warning(
+                result,
+                host,
+                CODEX_HARNESS,
+                "skipped_fork_unknown_boundary",
+                "forked Codex session never reached a usable task boundary",
+            )
+
+    result.sessions = _session_rows(sessions)
+    result.daily = _daily_rows(daily)
+    result.errors = _error_rows(errors)
+    result.coverage = [
+        HarnessCoverage(
+            host=host,
+            harness=CODEX_HARNESS,
+            status="ok" if any(s.host == host for s in result.sessions) else "absent",
+            session_count=sum(1 for s in result.sessions if s.host == host),
+            file_count=sum(
+                1
+                for src in result.sources
+                if src.host == host and src.harness == CODEX_HARNESS
+            ),
+            warning_count=sum(
+                1
+                for w in result.warnings
+                if w.host == host and w.harness == CODEX_HARNESS
+            ),
+        )
+        for host in sorted(hosts_seen)
+    ]
+    return result
+
+
+def scan_opencode_coverage(
+    archive_root: Path, _profile: dict[str, Any], _projects_path: Path
+) -> ScanResult:
+    result = ScanResult()
+    hosts_seen: set[str] = set()
+    for raw_host, path in iter_opencode_snapshots(archive_root):
+        host = _index_identifier(raw_host, "host")
+        hosts_seen.add(host)
+        _add_source(result, archive_root, host, OPENCODE_HARNESS, path)
+        _record_warning(
+            result,
+            host,
+            OPENCODE_HARNESS,
+            "unsupported_harness",
+            "OpenCode snapshot present; detailed SQLite indexing is unsupported",
+        )
+        result.coverage.append(
+            HarnessCoverage(
+                host=host,
+                harness=OPENCODE_HARNESS,
+                status="unsupported",
+                session_count=0,
+                file_count=1,
+                warning_count=1,
+                detail="present; detailed indexing unsupported",
+            )
+        )
+    # If host dirs exist but no snapshot is present, absent coverage is added by scan_archive.
+    _ = hosts_seen
+    return result
+
+
+ADAPTER_REGISTRY: dict[str, AdapterDefinition] = {
+    CLAUDE_HARNESS: AdapterDefinition(
+        CLAUDE_HARNESS, CLAUDE_SUPPORTED_COUNTERS, scan_claude_archive
+    ),
+    PI_HARNESS: AdapterDefinition(PI_HARNESS, PI_SUPPORTED_COUNTERS, scan_pi_archive),
+    CODEX_HARNESS: AdapterDefinition(
+        CODEX_HARNESS, CODEX_SUPPORTED_COUNTERS, scan_codex_archive
+    ),
+    OPENCODE_HARNESS: AdapterDefinition(
+        OPENCODE_HARNESS, OPENCODE_SUPPORTED_COUNTERS, scan_opencode_coverage
+    ),
+}
+
+
+def _archive_hosts(archive_root: Path) -> set[str]:
+    return {
+        _index_identifier(host_dir.name, "host")
+        for host_dir in _iter_host_dirs(archive_root)
+    }
+
+
+def scan_archive(
+    archive_root: Path,
+    profile: dict[str, Any],
+    projects_path: Path,
+    enabled_harnesses: set[str] | None = None,
+) -> ScanResult:
+    enabled = set(
+        SUPPORTED_HARNESSES if enabled_harnesses is None else enabled_harnesses
+    )
+    result = ScanResult()
+    hosts = _archive_hosts(archive_root)
+    seen_coverage: set[tuple[str, str]] = set()
+    for harness in SUPPORTED_HARNESSES:
+        if harness not in enabled:
+            continue
+        partial = ADAPTER_REGISTRY[harness].scanner(
+            archive_root, profile, projects_path
+        )
+        result.extend(partial)
+        for cov in partial.coverage:
+            seen_coverage.add((cov.host, cov.harness))
+    for host in sorted(hosts):
+        for harness in sorted(enabled):
+            if (host, harness) in seen_coverage:
+                continue
+            result.coverage.append(
+                HarnessCoverage(host=host, harness=harness, status="absent")
+            )
+    return result
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    DEFAULT_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    DEFAULT_DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    DEFAULT_DATA_DIR.chmod(0o700)
+    if DEFAULT_CONFIG_PATH.exists() and not args.force:
+        print(f"config exists: {DEFAULT_CONFIG_PATH}")
+        print("use --force to overwrite it and reset profiles/default.json")
+    else:
+        DEFAULT_CONFIG_PATH.write_text(
+            json.dumps(DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"created config: {DEFAULT_CONFIG_PATH}")
+    profile_lib.DEFAULT_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if args.force or not profile_lib.DEFAULT_PROFILE_PATH.exists():
+        profile_lib.DEFAULT_PROFILE_PATH.write_text(
+            json.dumps(profile_lib.DEFAULT_PROFILE, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"created profile: {profile_lib.DEFAULT_PROFILE_PATH}")
+    else:
+        print(f"profile exists: {profile_lib.DEFAULT_PROFILE_PATH}")
+    print(f"created data dir: {DEFAULT_DATA_DIR}")
+    return 0
+
+
+def cmd_paths(args: argparse.Namespace) -> int:
+    try:
+        config_path = _config_path(args.config)
+        (
+            archive_root,
+            data_dir,
+            logging_enabled,
+            log_dir,
+            projects_path,
+            profile_path,
+        ) = _paths(config_path)
+    except (ConfigError, json.JSONDecodeError, OSError) as exc:
+        print(f"session-analyzer paths: {exc}", file=sys.stderr)
+        return 2
+    print(f"config: {config_path}")
+    print(f"archive-root: {archive_root}")
+    print(f"data:   {data_dir}")
+    print(f"db:     {data_dir / 'sessions.db'}")
+    print(f"projects: {projects_path}")
+    print(f"profile:  {profile_path}")
+    print(f"logs:   {log_dir} ({'enabled' if logging_enabled else 'off'})")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    ok = True
+    try:
+        config_path = _config_path(args.config)
+        (
+            archive_root,
+            data_dir,
+            logging_enabled,
+            log_dir,
+            projects_path,
+            profile_path,
+        ) = _paths(config_path)
+        enabled_harnesses = _enabled_harnesses(config_path)
+    except (ConfigError, json.JSONDecodeError, OSError) as exc:
+        print(f"session-analyzer doctor: config error: {exc}", file=sys.stderr)
+        return 2
+    if config_path.exists():
+        print(f"ok config: {config_path}")
+        overrides = _config_overrides(
+            archive_root,
+            data_dir,
+            logging_enabled,
+            log_dir,
+            projects_path,
+            profile_path,
+            enabled_harnesses,
+        )
+        changed = ", ".join(overrides) or "none (all defaults)"
+        print(f"ok keys changed from defaults: {changed}")
+    else:
+        print(f"ok config: built-in defaults ({config_path} optional)")
+    if archive_root.is_dir():
+        print(f"ok archive-root: {archive_root}")
+    else:
+        print(f"missing archive-root: {archive_root}")
+        print(_MISSING_ARCHIVE_HINT)
+        ok = False
+    try:
+        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=data_dir) as probe:
+            probe.write(b"ok\n")
+        print(f"ok writable data: {data_dir}")
+    except OSError as exc:
+        print(f"session-analyzer doctor: writable data error: {exc}", file=sys.stderr)
+        ok = False
+    try:
+        load_project_rules(projects_path)
+        print(
+            f"ok projects: {projects_path if projects_path.exists() else 'default rules'}"
+        )
+    except (ConfigError, ValueError, OSError) as exc:
+        print(f"session-analyzer doctor: project rules error: {exc}", file=sys.stderr)
+        ok = False
+    try:
+        _load_selected_profile(profile_path)
+        print(
+            f"ok profile: {profile_path if profile_path.exists() else 'built-in default'}"
+        )
+    except (ValueError, OSError) as exc:
+        print(f"session-analyzer doctor: profile error: {exc}", file=sys.stderr)
+        ok = False
+    print(
+        f"ok logs: {'enabled ' + str(log_dir) if logging_enabled else 'disabled (default ' + str(log_dir) + ')'}"
+    )
+    try:
+        for caveat in _archive_sync_caveats(archive_root):
+            print(f"info archive: {caveat}")
+    except ArchiveSafetyError as exc:
+        print(f"session-analyzer doctor: archive error: {exc}", file=sys.stderr)
+        ok = False
+    return 0 if ok else 1
+
+
+_MISSING_ARCHIVE_HINT = (
+    "Run `session-archive sync` to create the mirror or set `archive_root` "
+    "in the analyzer config to use an existing mirror."
+)
+
+
+def _load_selected_profile(profile_path: Path, override: str | None = None) -> dict:
+    if override is not None:
+        return profile_lib.load_profile(override)
+    if profile_path == profile_lib.DEFAULT_PROFILE_PATH:
+        return profile_lib.load_profile()
+    return profile_lib.load_profile(str(profile_path))
+
+
+def _index_key(archive_root: Path, path: Path) -> str | None:
+    return _redacted_label("archive-path", path.relative_to(archive_root).as_posix())
+
+
+def _lost_sources(
+    conn: sqlite3.Connection,
+    scan: ScanResult,
+    archive_root: Path,
+    enabled_harnesses: set[str],
+) -> tuple[int, int, int]:
+    """Count indexed session files now missing, damaged, or intact but shorter.
+
+    session-archive never deletes from the mirror, so a missing file means a
+    fault or a deliberate removal. It does copy a source that was rewritten.
+    """
+    present: dict[str | None, tuple[int, bool]] = {}
+    twins: dict[str | None, tuple[int, bool]] = {}
+    for src in scan.sources:
+        if src.path in scan.unreadable_files:
+            continue
+        count = scan.record_counts.get(src.path, 0)
+        state = (count, count == 0 or src.path in scan.malformed_files)
+        present[src.file_key] = state
+        # Compressing or expanding an archived file does not remove it.
+        name = src.path.name
+        twin = name[: -len(".gz")] if name.endswith(".gz") else f"{name}.gz"
+        twins[_index_key(archive_root, src.path.with_name(twin))] = state
+    current = {**twins, **present}
+    missing = damaged = shorter = 0
+    for key, harness, records in conn.execute(
+        "SELECT file_path, harness, records FROM source_files"
+    ):
+        if harness not in enabled_harnesses or harness not in JSONL_HARNESSES:
+            continue
+        if key not in current:
+            missing += 1
+            continue
+        count, suspect = current[key]
+        if count < records:
+            damaged += suspect
+            shorter += not suspect
+    return missing, damaged, shorter
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    try:
+        config_path = _config_path(args.config)
+        (
+            archive_root,
+            data_dir,
+            logging_enabled,
+            log_dir,
+            projects_path,
+            profile_path,
+        ) = _paths(config_path)
+        enabled_harnesses = _enabled_harnesses(config_path)
+        profile = _load_selected_profile(profile_path, args.profile)
+    except (ConfigError, json.JSONDecodeError, ValueError, OSError) as exc:
+        print(f"session-analyzer sync: {exc}", file=sys.stderr)
+        return 2
+    _write_log(logging_enabled, log_dir, "start command=sync")
+    if not archive_root.is_dir():
+        print(
+            f"session-analyzer sync: archive root not found: {archive_root}\n"
+            f"{_MISSING_ARCHIVE_HINT}",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        scan = scan_archive(archive_root, profile, projects_path, enabled_harnesses)
+        conn = open_db(data_dir, archive_root)
+    except ConfigError as exc:
+        print(f"session-analyzer sync: {exc}", file=sys.stderr)
+        return 2
+    except (ArchiveSafetyError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
+        print(f"session-analyzer sync: cannot prepare index: {exc}", file=sys.stderr)
+        return 1
+    now = datetime.now(timezone.utc).isoformat()
+    p_hash = profile_lib.profile_hash(profile)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        unreadable_keys = {
+            _index_key(archive_root, path) for path in scan.unreadable_files
+        }
+        if unreadable_keys and any(
+            key in unreadable_keys or key == "archive-path:legacy"
+            for (key,) in conn.execute("SELECT file_path FROM source_files")
+        ):
+            conn.rollback()
+            print(
+                "session-analyzer sync: previously indexed session files are unreadable, keeping the previous index",
+                file=sys.stderr,
+            )
+            return 1
+        if (
+            not scan.sessions
+            and not args.allow_empty
+            and any(
+                harness in enabled_harnesses
+                for (harness,) in conn.execute("SELECT DISTINCT harness FROM sessions")
+            )
+        ):
+            conn.rollback()
+            print(
+                "session-analyzer sync: archive yielded no sessions for enabled harnesses, "
+                "keeping the previous index. Check the archive or use --allow-empty.",
+                file=sys.stderr,
+            )
+            return 1
+        missing, damaged, shorter = _lost_sources(
+            conn, scan, archive_root, enabled_harnesses
+        )
+        if (missing or damaged) and not args.allow_empty:
+            conn.rollback()
+            for count, state in (
+                (missing, "missing from the archive"),
+                (damaged, "damaged and have lost records"),
+            ):
+                if count:
+                    print(
+                        f"session-analyzer sync: {count} previously indexed session file(s) are {state}",
+                        file=sys.stderr,
+                    )
+            print(
+                "session-analyzer sync: keeping the previous index. Restore the "
+                "files or use --allow-empty to accept the loss.",
+                file=sys.stderr,
+            )
+            return 1
+        conn.execute("DELETE FROM sessions")
+        conn.execute("DELETE FROM source_files")
+        conn.execute("DELETE FROM daily_metrics")
+        conn.execute("DELETE FROM daily_skill_metrics")
+        conn.execute("DELETE FROM skill_sessions")
+        conn.execute("DELETE FROM error_signatures")
+        conn.execute("DELETE FROM supported_counters")
+        conn.execute("DELETE FROM harness_coverage")
+        for harness in sorted(enabled_harnesses):
+            for counter in ADAPTER_REGISTRY[harness].supported_counters:
+                conn.execute(
+                    "INSERT OR REPLACE INTO supported_counters(harness, counter) VALUES (?, ?)",
+                    (harness, counter),
+                )
+        for row in scan.sessions:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sessions (
+                  session_id, host, harness, cwd, project, started_at, ended_at,
+                  event_count, text_event_count, user_prompt_count,
+                  assistant_event_count, tool_call_count, tool_result_count,
+                  tool_error_count, input_tokens, output_tokens,
+                  cache_creation_tokens, cache_read_tokens, models, providers,
+                  updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row.session_id,
+                    row.host,
+                    row.harness,
+                    row.cwd,
+                    row.project,
+                    _fmt_ts(row.started_at),
+                    _fmt_ts(row.ended_at),
+                    row.event_count,
+                    row.text_event_count,
+                    row.user_prompt_count,
+                    row.assistant_event_count,
+                    row.tool_call_count,
+                    row.tool_result_count,
+                    row.tool_error_count,
+                    row.input_tokens,
+                    row.output_tokens,
+                    row.cache_creation_tokens,
+                    row.cache_read_tokens,
+                    _json_list(row.models),
+                    _json_list(row.providers),
+                    now,
+                ),
+            )
+        for src in scan.sources:
+            if src.file_key in unreadable_keys:
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO source_files(file_path, host, harness, mtime, size, records) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    src.file_key,
+                    src.host,
+                    src.harness,
+                    src.mtime,
+                    src.size,
+                    scan.record_counts.get(src.path, 0),
+                ),
+            )
+        for row in scan.daily:
+            c = row.counters
+            conn.execute(
+                """
+                INSERT INTO daily_metrics (
+                  date, project, host, harness, profile_hash, tool_calls, reads,
+                  edits, writes, bash_calls, agents, edits_blind, user_prompts,
+                  frustrated, positive_words, negative_words, thinking_blocks,
+                  redacted_blocks, tool_errors, hook_blocks, assistant_turns,
+                  input_tokens, output_tokens, cache_creation_tokens,
+                  cache_read_tokens, sig_len_p50
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    row.date,
+                    row.project,
+                    row.host,
+                    row.harness,
+                    p_hash,
+                    c["tool_calls"],
+                    c["reads"],
+                    c["edits"],
+                    c["writes"],
+                    c["bash_calls"],
+                    c["agents"],
+                    c["edits_blind"],
+                    c["user_prompts"],
+                    c["frustrated"],
+                    c["positive_words"],
+                    c["negative_words"],
+                    c["thinking_blocks"],
+                    c["redacted_blocks"],
+                    c["tool_errors"],
+                    c["hook_blocks"],
+                    c["assistant_turns"],
+                    c["input_tokens"],
+                    c["output_tokens"],
+                    c["cache_creation_tokens"],
+                    c["cache_read_tokens"],
+                    c["sig_len_p50"],
+                ),
+            )
+        for row in scan.skills:
+            conn.execute(
+                "INSERT INTO daily_skill_metrics(date, project, host, harness, profile_hash, skill, calls, sessions) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row.date,
+                    row.project,
+                    row.host,
+                    row.harness,
+                    p_hash,
+                    row.skill,
+                    row.calls,
+                    len(row.session_ids),
+                ),
+            )
+        conn.executemany(
+            "INSERT INTO skill_sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                (row.date, row.project, row.host, row.harness, p_hash, row.skill, sid)
+                for row in scan.skills
+                for sid in row.session_ids
+            ),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('skill_sessions_indexed', '1')"
+        )
+        for row in scan.errors:
+            conn.execute(
+                "INSERT INTO error_signatures(date, host, harness, project, tool, error_kind, signature, count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row.date,
+                    row.host,
+                    row.harness,
+                    row.project,
+                    row.tool,
+                    row.error_kind,
+                    row.signature,
+                    row.count,
+                ),
+            )
+        for cov in scan.coverage:
+            conn.execute(
+                "INSERT OR REPLACE INTO harness_coverage(host, harness, status, session_count, file_count, warning_count, detail, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    cov.host,
+                    cov.harness,
+                    cov.status,
+                    cov.session_count,
+                    cov.file_count,
+                    cov.warning_count,
+                    cov.detail,
+                    now,
+                ),
+            )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('last_sync', ?)", (now,)
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('profile_hash_last_sync', ?)",
+            (p_hash,),
+        )
+        conn.commit()
+    except sqlite3.Error as exc:
+        conn.rollback()
+        print(f"session-analyzer sync: cannot write index: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    if shorter:
+        print(
+            f"session-analyzer sync warning: {shorter} session file(s) have fewer records than before",
+            file=sys.stderr,
+        )
+    # One line per distinct warning: an unsupported entry type repeats once per
+    # record, which would bury everything else (and grow cron logs) otherwise.
+    repeats = Counter(
+        (warning.harness, warning.code, warning.message) for warning in scan.warnings
+    )
+    for (harness, code, message), count in repeats.items():
+        times = f" (x{count})" if count > 1 else ""
+        print(
+            f"session-analyzer sync warning: <archive-host>/{harness}: {code}: {message}{times}",
+            file=sys.stderr,
+        )
+    try:
+        (data_dir / ".lastsync").write_text(now + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"session-analyzer sync: cannot write lastsync: {exc}", file=sys.stderr)
+        return 1
+    if not args.quiet:
+        print(
+            f"indexed {len(scan.sessions)} session(s), {len(scan.daily)} daily row(s), {len(scan.skills)} skill row(s) from {scan.file_count} file(s)"
+        )
+    return 0
+
+
+def window_dates(days: int, end_date: date | None = None) -> list[str]:
+    end_date = end_date or date.today()
+    if not 1 <= days <= end_date.toordinal():
+        raise ValueError("--days exceeds the supported date range")
+    start = end_date.toordinal() - days + 1
+    return [
+        date.fromordinal(day).isoformat()
+        for day in range(start, end_date.toordinal() + 1)
+    ]
+
+
+def _zero_bucket() -> dict[str, int]:
+    return {
+        k: 0
+        for k in (
+            "tool_calls",
+            "reads",
+            "edits",
+            "writes",
+            "bash_calls",
+            "agents",
+            "edits_blind",
+            "user_prompts",
+            "frustrated",
+            "positive_words",
+            "negative_words",
+            "thinking_blocks",
+            "redacted_blocks",
+            "tool_errors",
+            "hook_blocks",
+        )
+    }
+
+
+def _add(
+    bucket: dict[str, int], row: sqlite3.Row | tuple[Any, ...], cols: list[str]
+) -> None:
+    data = dict(zip(cols, row))
+    for key in bucket:
+        bucket[key] += int(data.get(key) or 0)
+
+
+def fmt_pct(num: int, den: int) -> str:
+    return "—" if den == 0 else f"{num / den * 100:.1f}%"
+
+
+def fmt_ratio(reads: int, edits: int) -> str:
+    if edits == 0:
+        return "∞" if reads else "—"
+    return f"{reads / edits:.1f}"
+
+
+def fmt_cost(value: float | None) -> str:
+    return "—" if value is None else f"${value:,.2f}"
+
+
+def _costs(start: str, end: str) -> dict[str, float]:
+    if not AIUSAGE_DB.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(f"{AIUSAGE_DB.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return {}
+    try:
+        return {
+            d: float(c or 0)
+            for d, c in conn.execute(
+                "SELECT date, SUM(cost_usd) FROM daily_usage WHERE date BETWEEN ? AND ? GROUP BY date",
+                (start, end),
+            )
+        }
+    except sqlite3.Error:
+        return {}
+    finally:
+        conn.close()
+
+
+def _archive_sync_caveats(archive_root: Path) -> list[str]:
+    incomplete = 0
+    unreadable = 0
+    for host_dir in _iter_host_dirs(archive_root):
+        meta_path = host_dir / ".meta" / "last-sync.json"
+        if not _require_safe_file(meta_path, archive_root, "sync metadata"):
+            continue
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            unreadable += 1
+            continue
+        if not isinstance(data, dict):
+            unreadable += 1
+            continue
+        if data.get("errors") or not isinstance(data.get("completed"), str):
+            incomplete += 1
+    caveats = []
+    if incomplete:
+        caveats.append(f"incomplete sync metadata for {incomplete} host(s)")
+    if unreadable:
+        caveats.append(f"unreadable sync metadata for {unreadable} host(s)")
+    return caveats
+
+
+def _fetch_daily(
+    conn: sqlite3.Connection,
+    start: str,
+    end: str,
+    profile_hash: str,
+    project: str | None,
+) -> list[tuple[Any, ...]]:
+    cols = [
+        "date",
+        "project",
+        "host",
+        "harness",
+        "tool_calls",
+        "reads",
+        "edits",
+        "writes",
+        "bash_calls",
+        "agents",
+        "edits_blind",
+        "user_prompts",
+        "frustrated",
+        "positive_words",
+        "negative_words",
+        "thinking_blocks",
+        "redacted_blocks",
+        "tool_errors",
+        "hook_blocks",
+        "sig_len_p50",
+    ]
+    sql = f"SELECT {', '.join(cols)} FROM daily_metrics WHERE date BETWEEN ? AND ? AND profile_hash=?"
+    params: list[Any] = [start, end, profile_hash]
+    if project:
+        sql += " AND project=?"
+        params.append(project)
+    return conn.execute(sql, params).fetchall()
+
+
+def _supported_counter_map(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    try:
+        rows = conn.execute(
+            "SELECT harness, counter FROM supported_counters"
+        ).fetchall()
+    except sqlite3.Error:
+        return {harness: set(DAILY_COUNTER_KEYS) for harness in SUPPORTED_HARNESSES}
+    out: dict[str, set[str]] = defaultdict(set)
+    for harness, counter in rows:
+        out[str(harness)].add(str(counter))
+    return dict(out)
+
+
+def _row_supports(support: dict[str, set[str]], harness: str, *counters: str) -> bool:
+    supported = support.get(harness)
+    if supported is None:
+        return harness == CLAUDE_HARNESS
+    return all(counter in supported for counter in counters)
+
+
+def _coverage_summary(conn: sqlite3.Connection) -> list[str]:
+    try:
+        rows = conn.execute(
+            """
+            SELECT harness, status, SUM(session_count), SUM(file_count), SUM(warning_count)
+            FROM harness_coverage
+            GROUP BY harness, status
+            ORDER BY harness, status
+            """
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    if not rows:
+        return []
+    visible_rows = [row for row in rows if row[1] != "absent" or int(row[4] or 0)]
+    only_claude_ok = (
+        len(visible_rows) == 1
+        and visible_rows[0][0] == CLAUDE_HARNESS
+        and visible_rows[0][1] == "ok"
+        and int(visible_rows[0][4] or 0) == 0
+    )
+    if not visible_rows or only_claude_ok:
+        return []
+    parts = []
+    for harness, status, sessions, files, warnings in visible_rows:
+        label = f"{harness}:{int(sessions or 0)}"
+        if status != "ok":
+            label += f"({status})"
+        if int(warnings or 0):
+            label += f"/{int(warnings or 0)}w"
+        if status == "unsupported" and int(files or 0):
+            label += f"/{int(files or 0)}file"
+        parts.append(label)
+    return ["Harness coverage: " + ", ".join(parts), ""]
+
+
+def _daily_ratio_cells(buckets, key, min_volume):
+    specs = (
+        ("re", "reads", "edits", fmt_ratio),
+        ("blind", "edits_blind", "edits", fmt_pct),
+        ("frust", "frustrated", "user_prompts", fmt_pct),
+        ("hook", "hook_blocks", "tool_calls", fmt_pct),
+        ("tool", "tool_errors", "tool_calls", fmt_pct),
+    )
+    cells = []
+    for metric, numerator, denominator, formatter in specs:
+        bucket = buckets[metric][key]
+        cells.append(
+            formatter(bucket[numerator], bucket[denominator])
+            if bucket["tool_calls"] >= min_volume
+            else "—"
+        )
+    return cells
+
+
+def render_report(
+    conn: sqlite3.Connection,
+    args: argparse.Namespace,
+    profile: dict,
+) -> str:
+    if args.days < 1:
+        raise ValueError("--days must be >= 1")
+    p_hash = profile_lib.profile_hash(profile)
+    indexed = conn.execute(
+        "SELECT value FROM meta WHERE key='profile_hash_last_sync'"
+    ).fetchone()
+    if indexed is not None and indexed[0] != p_hash:
+        raise ValueError(
+            "selected profile is not indexed, run sync with this profile first"
+        )
+    try:
+        end_date = date.fromisoformat(args.end_date) if args.end_date else None
+        if end_date is not None and end_date.isoformat() != args.end_date:
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError(
+            f"--end-date must be YYYY-MM-DD, got {args.end_date!r}"
+        ) from exc
+    dates = window_dates(args.days, end_date=end_date)
+    rows = _fetch_daily(conn, dates[0], dates[-1], p_hash, args.project)
+    cols = [
+        "date",
+        "project",
+        "host",
+        "harness",
+        "tool_calls",
+        "reads",
+        "edits",
+        "writes",
+        "bash_calls",
+        "agents",
+        "edits_blind",
+        "user_prompts",
+        "frustrated",
+        "positive_words",
+        "negative_words",
+        "thinking_blocks",
+        "redacted_blocks",
+        "tool_errors",
+        "hook_blocks",
+        "sig_len_p50",
+    ]
+    support = _supported_counter_map(conn)
+    by_date = defaultdict(_zero_bucket)
+    by_project = defaultdict(_zero_bucket)
+    ratio_by_date = {
+        "re": defaultdict(_zero_bucket),
+        "blind": defaultdict(_zero_bucket),
+        "frust": defaultdict(_zero_bucket),
+        "hook": defaultdict(_zero_bucket),
+        "tool": defaultdict(_zero_bucket),
+    }
+    ratio_by_project = {
+        "re": defaultdict(_zero_bucket),
+        "blind": defaultdict(_zero_bucket),
+    }
+    ratio_by_project_date = {
+        "re": defaultdict(_zero_bucket),
+        "blind": defaultdict(_zero_bucket),
+        "frust": defaultdict(_zero_bucket),
+        "hook": defaultdict(_zero_bucket),
+        "tool": defaultdict(_zero_bucket),
+    }
+    for row in rows:
+        rec = dict(zip(cols, row))
+        _add(by_date[rec["date"]], row, cols)
+        _add(by_project[rec["project"]], row, cols)
+        harness = str(rec["harness"])
+        project_date = (rec["project"], rec["date"])
+        if _row_supports(support, harness, "reads", "edits"):
+            _add(ratio_by_date["re"][rec["date"]], row, cols)
+            _add(ratio_by_project["re"][rec["project"]], row, cols)
+            _add(ratio_by_project_date["re"][project_date], row, cols)
+        if _row_supports(support, harness, "edits", "edits_blind"):
+            _add(ratio_by_date["blind"][rec["date"]], row, cols)
+            _add(ratio_by_project["blind"][rec["project"]], row, cols)
+            _add(ratio_by_project_date["blind"][project_date], row, cols)
+        if _row_supports(support, harness, "user_prompts", "frustrated"):
+            _add(ratio_by_date["frust"][rec["date"]], row, cols)
+            _add(ratio_by_project_date["frust"][project_date], row, cols)
+        if _row_supports(support, harness, "tool_calls", "hook_blocks"):
+            _add(ratio_by_date["hook"][rec["date"]], row, cols)
+            _add(ratio_by_project_date["hook"][project_date], row, cols)
+        if _row_supports(support, harness, "tool_calls", "tool_errors"):
+            _add(ratio_by_date["tool"][rec["date"]], row, cols)
+            _add(ratio_by_project_date["tool"][project_date], row, cols)
+    costs = {} if args.project else _costs(dates[0], dates[-1])
+    min_volume = args.min_volume if args.min_volume is not None else 0
+    lines = [
+        f"Session-analyzer report — {dates[0]} → {dates[-1]}",
+        f"profile: {profile.get('name', 'default')}  min-volume: {min_volume}",
+        "",
+    ]
+    lines.extend(_coverage_summary(conn))
+    header = f"{'Date':<7}  {'Day':<4}  {'Calls':>6}  {'Cost':>8}  {'R:E':>5}  {'Blind%':>7}  {'Frust%':>7}  {'Hook%':>6}  {'Tool%':>6}"
+    lines += [header, "─" * len(header)]
+    for d in dates:
+        b = by_date[d]
+        day = DAY_LABELS[date.fromisoformat(d).weekday()]
+        re_s, blind_s, frust_s, hook_s, tool_s = _daily_ratio_cells(
+            ratio_by_date, d, min_volume
+        )
+        lines.append(
+            f"{date.fromisoformat(d).strftime('%b %d'):<7}  {day:<4}  {b['tool_calls']:>6,}  {fmt_cost(costs.get(d)):>8}  {re_s:>5}  {blind_s:>7}  {frust_s:>7}  {hook_s:>6}  {tool_s:>6}"
+        )
+    if getattr(args, "by_project", False) and not args.project:
+        row_dicts = [dict(zip(cols, row)) for row in rows]
+        for project in sorted(
+            by_project, key=lambda key: -by_project[key]["tool_calls"]
+        ):
+            lines += ["", f"--- {project} ---", header, "─" * len(header)]
+            project_by_date = defaultdict(_zero_bucket)
+            for rec in row_dicts:
+                if rec["project"] == project:
+                    _add(
+                        project_by_date[rec["date"]], tuple(rec[c] for c in cols), cols
+                    )
+            for d in dates:
+                b = project_by_date[d]
+                day = DAY_LABELS[date.fromisoformat(d).weekday()]
+                project_date = (project, d)
+                re_s, blind_s, frust_s, hook_s, tool_s = _daily_ratio_cells(
+                    ratio_by_project_date, project_date, min_volume
+                )
+                lines.append(
+                    f"{date.fromisoformat(d).strftime('%b %d'):<7}  {day:<4}  {b['tool_calls']:>6,}  {'—':>8}  {re_s:>5}  {blind_s:>7}  {frust_s:>7}  {hook_s:>6}  {tool_s:>6}"
+                )
+    elif not args.project:
+        lines += [
+            "",
+            "By project (this window):",
+            f"  {'Project':<18} {'Calls':>7} {'R:E':>5} {'Blind%':>7}",
+        ]
+        for project, b in sorted(
+            by_project.items(), key=lambda kv: -kv[1]["tool_calls"]
+        ):
+            re_b = ratio_by_project["re"][project]
+            blind_b = ratio_by_project["blind"][project]
+            lines.append(
+                f"  {project:<18} {b['tool_calls']:>7,} {fmt_ratio(re_b['reads'], re_b['edits']):>5} {fmt_pct(blind_b['edits_blind'], blind_b['edits']):>7}"
+            )
+    skill_sql = "SELECT skill, SUM(calls), SUM(sessions) FROM daily_skill_metrics WHERE date BETWEEN ? AND ? AND profile_hash=?"
+    skill_params: list[Any] = [dates[0], dates[-1], p_hash]
+    if args.project:
+        skill_sql += " AND project=?"
+        skill_params.append(args.project)
+    skill_sql += " GROUP BY skill ORDER BY SUM(calls) DESC LIMIT 20"
+    skill_rows = conn.execute(skill_sql, skill_params).fetchall()
+    if skill_rows:
+        exact_sessions = (
+            conn.execute(
+                "SELECT 1 FROM meta WHERE key='skill_sessions_indexed'"
+            ).fetchone()
+            is not None
+        )
+        session_counts = {}
+        if exact_sessions:
+            scope = "date BETWEEN ? AND ? AND profile_hash=?"
+            if args.project:
+                scope += " AND project=?"
+            session_counts = dict(
+                conn.execute(
+                    f"""SELECT skill, COUNT(*) FROM (
+                    SELECT DISTINCT skill, host, harness, session_id
+                    FROM skill_sessions WHERE {scope}
+                ) GROUP BY skill""",
+                    skill_params,
+                )
+            )
+        count_label = "Sessions" if exact_sessions else "Session-days"
+        lines += [
+            "",
+            "By skill / subagent (this window):",
+            f"  {'Skill / Agent':<40} {'Calls':>6} {count_label:>12}",
+        ]
+        for skill, calls, sessions in skill_rows:
+            count = (
+                session_counts.get(skill, 0) if exact_sessions else int(sessions or 0)
+            )
+            lines.append(f"  {skill:<40} {int(calls or 0):>6,} {count:>12,}")
+    if args.show_errors:
+        err_sql = "SELECT SUM(count), error_kind, tool, signature FROM error_signatures WHERE date BETWEEN ? AND ?"
+        err_params: list[Any] = [dates[0], dates[-1]]
+        if args.project:
+            err_sql += " AND project=?"
+            err_params.append(args.project)
+        err_sql += (
+            " GROUP BY error_kind, tool, signature ORDER BY SUM(count) DESC LIMIT 12"
+        )
+        err_rows = conn.execute(err_sql, err_params).fetchall()
+        lines += ["", "Top errors (this window):"]
+        if not err_rows:
+            lines.append("  none recorded")
+        for count, kind, tool, sig in err_rows:
+            lines.append(f"  {int(count or 0):>5}  {kind:<5}  {tool:<10}  {sig}")
+    if not args.no_legend:
+        lines += [
+            "",
+            "Legend:",
+            "  R:E Read:Edit ratio. Blind% edits without earlier Read in same session.",
+            "  Hook% blocked by hooks/permission; Tool% genuine tool errors.",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _auto_save_report(
+    data_dir: Path, profile: dict, args: argparse.Namespace, text: str
+) -> None:
+    report_dir = data_dir / "report"
+    raw_name = str(profile.get("name", "default"))
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", raw_name).strip(".-")[:48] or "default"
+    prefix = f"{date.today().isoformat()}_{safe_name}_{args.days}d_"
+    try:
+        _ensure_report_overlay_safe(report_dir)
+        _refuse_checkout_path(report_dir.resolve(), report_dir)
+        report_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            prefix=prefix,
+            suffix=".txt",
+            dir=report_dir,
+            delete=False,
+        ) as out:
+            out.write(text)
+    except (OSError, ValueError) as exc:
+        print(
+            f"session-analyzer report: warning: cannot auto-save report: {exc}",
+            file=sys.stderr,
+        )
+
+
+def _path_is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _ensure_report_overlay_safe(report_dir: Path) -> None:
+    for path in (report_dir.parent, report_dir):
+        if path.exists() and path.is_symlink():
+            raise ValueError(f"{report_dir} must not traverse symlinks")
+
+
+def _refuse_checkout_path(resolved: Path, report_dir: Path) -> None:
+    if CHECKOUT_ROOT is not None and _path_is_relative_to(resolved, CHECKOUT_ROOT):
+        raise ValueError(
+            "--output inside this repo is refused; use a path outside it, "
+            f"such as under {report_dir}"
+        )
+
+
+def _resolve_output_path(output_arg, data_dir: Path) -> Path | None:
+    if not output_arg:
+        return None
+    report_dir = data_dir / "report"
+    _ensure_report_overlay_safe(report_dir)
+    if output_arg is True:
+        path = report_dir / f"{date.today().isoformat()}_report.txt"
+    else:
+        path = Path(output_arg).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    resolved = path.resolve()
+    _refuse_checkout_path(resolved, report_dir)
+    for name in (
+        "sessions.db",
+        "sessions.db-wal",
+        "sessions.db-shm",
+        "sessions.db-journal",
+    ):
+        protected = data_dir / name
+        if resolved == protected.resolve() or (
+            resolved.exists() and protected.exists() and resolved.samefile(protected)
+        ):
+            raise ValueError("--output would overwrite the session index")
+    return resolved
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    command_name = getattr(args, "command_name", "report")
+    try:
+        config_path = _config_path(args.config)
+        (
+            archive_root,
+            data_dir,
+            logging_enabled,
+            log_dir,
+            _projects_path,
+            profile_path,
+        ) = _paths(config_path)
+        profile = _load_selected_profile(profile_path, args.profile)
+    except (ConfigError, json.JSONDecodeError, ValueError, OSError) as exc:
+        print(f"session-analyzer {command_name}: {exc}", file=sys.stderr)
+        return 2
+    _write_log(logging_enabled, log_dir, "start command=report")
+    db_path = data_dir / "sessions.db"
+    if not db_path.exists():
+        print(
+            f"session-analyzer {command_name}: missing index at {db_path}; run `session-analyzer sync` first",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        conn = open_db_for_reading(data_dir, archive_root)
+        try:
+            text = render_report(conn, args, profile)
+            caveats = _archive_sync_caveats(archive_root)
+            if caveats:
+                text += (
+                    "\n"
+                    + "\n".join(f"Archive caveat: {item}" for item in caveats)
+                    + "\n"
+                )
+        finally:
+            conn.close()
+    except ValueError as exc:
+        print(f"session-analyzer {command_name}: {exc}", file=sys.stderr)
+        return 2
+    except (ArchiveSafetyError, sqlite3.Error, OSError) as exc:
+        print(
+            f"session-analyzer {command_name}: cannot render report: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+    print(text, end="")
+    if args.output is None:
+        _auto_save_report(data_dir, profile, args, text)
+    elif args.output:
+        try:
+            out = _resolve_output_path(args.output, data_dir)
+            if out is not None:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(text, encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            command_name = getattr(args, "command_name", "report")
+            print(
+                f"session-analyzer {command_name}: cannot write output: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+    return 0
+
+
+def cmd_forensics(args: argparse.Namespace) -> int:
+    args.show_errors = True
+    args.no_legend = True
+    return cmd_report(args)
+
+
+def _percentile(values: list[float], p: float) -> float:
+    if not values:
+        return 0.0
+    vals = sorted(values)
+    if len(vals) == 1:
+        return float(vals[0])
+    k = (len(vals) - 1) * p
+    lo = int(k)
+    hi = min(lo + 1, len(vals) - 1)
+    return float(vals[lo] + (vals[hi] - vals[lo]) * (k - lo))
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    if args.days < 1:
+        print("session-analyzer calibrate: --days must be >= 1", file=sys.stderr)
+        return 2
+    try:
+        config_path = _config_path(args.config)
+        profile = profile_lib.load_profile(args.profile)
+        profile_path = Path(args.profile).expanduser()
+        p_hash = profile_lib.profile_hash(profile)
+        archive_root, data_dir, *_ = _paths(config_path)
+    except (ConfigError, json.JSONDecodeError, OSError, ValueError) as exc:
+        print(f"session-analyzer calibrate: {exc}", file=sys.stderr)
+        return 2
+    db_path = data_dir / "sessions.db"
+    if not db_path.exists():
+        print(
+            f"session-analyzer calibrate: missing index at {db_path}", file=sys.stderr
+        )
+        return 1
+    end = date.today() - timedelta(days=1)
+    if args.days > end.toordinal():
+        print(
+            "session-analyzer calibrate: --days exceeds the supported date range",
+            file=sys.stderr,
+        )
+        return 2
+    start = end - timedelta(days=args.days - 1)
+    try:
+        conn = open_db_for_reading(data_dir, archive_root)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"session-analyzer calibrate: {exc}", file=sys.stderr)
+        return 1
+    try:
+        support = _supported_counter_map(conn)
+        rows = conn.execute(
+            "SELECT date, harness, tool_calls, reads, edits, edits_blind, user_prompts, frustrated FROM daily_metrics WHERE date BETWEEN ? AND ? AND profile_hash=?",
+            (start.isoformat(), end.isoformat(), p_hash),
+        ).fetchall()
+    finally:
+        conn.close()
+    metrics = {
+        "read_edit": ("reads", "edits", "higher_better", 1),
+        "edits_blind_pct": ("edits_blind", "edits", "lower_better", 100),
+        "frustrated_pct": ("frustrated", "user_prompts", "lower_better", 100),
+    }
+
+    def band(values: list[float], direction: str) -> dict[str, float | str]:
+        p25 = _percentile(values, 0.25)
+        p50 = _percentile(values, 0.50)
+        p75 = _percentile(values, 0.75)
+        if direction == "higher_better":
+            good, mid = p75, p25
+        else:
+            good, mid = p25, p75
+        return {
+            "direction": direction,
+            "good": round(good, 2),
+            "mid": round(mid, 2),
+            "p25": round(p25, 2),
+            "p50": round(p50, 2),
+            "p75": round(p75, 2),
+        }
+
+    bands = dict(profile["bands"])
+    updated = []
+    for key, (numerator, denominator, direction, multiplier) in metrics.items():
+        daily = defaultdict(lambda: [0, 0, 0])
+        for day, harness, calls, reads, edits, blind, prompts, frustrated in rows:
+            if _row_supports(support, harness, numerator, denominator):
+                counters = {
+                    "reads": reads,
+                    "edits": edits,
+                    "edits_blind": blind,
+                    "user_prompts": prompts,
+                    "frustrated": frustrated,
+                }
+                counts = daily[day]
+                counts[0] += calls
+                counts[1] += counters[numerator]
+                counts[2] += counters[denominator]
+        volumes = [calls for calls, _, _ in daily.values() if calls > 0]
+        min_volume = args.min_volume
+        if min_volume is None:
+            min_volume = max(1, int(_percentile(volumes, 0.25)))
+        values = [
+            num / denom * multiplier
+            for calls, num, denom in daily.values()
+            if calls >= min_volume and denom
+        ]
+        if values:
+            bands[key] = band(values, direction)
+            updated.append(f"{key}={min_volume}")
+    if not updated:
+        print(
+            "session-analyzer calibrate: no qualifying observations for this profile and date window",
+            file=sys.stderr,
+        )
+        return 1
+    bands["calibrated"] = True
+    bands["source"] = (
+        f"local {start.isoformat()}..{end.isoformat()} (min_volume: {', '.join(updated)})"
+    )
+    if args.dry_run:
+        print(json.dumps(bands, indent=2))
+        return 0
+    raw = json.loads(profile_path.read_text(encoding="utf-8"))
+    raw["bands"] = bands
+    backup = profile_path.with_suffix(profile_path.suffix + ".bak")
+    try:
+        shutil.copyfile(profile_path, backup)
+        profile_path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(
+            f"session-analyzer calibrate: cannot write profile: {exc}", file=sys.stderr
+        )
+        return 1
+    print(f"updated {profile_path} (backup {backup})")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="session-analyzer")
+    sub = parser.add_subparsers(dest="cmd")
+    p_init = sub.add_parser("init", help="Create the config file and data directory")
+    p_init.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite an existing config and reset profiles/default.json",
+    )
+    p_init.set_defaults(func=cmd_init)
+    p_paths = sub.add_parser("paths", help="Print config and data paths")
+    p_paths.set_defaults(func=cmd_paths)
+    p_doctor = sub.add_parser("doctor", help="Check config, archive, and data paths")
+    p_doctor.set_defaults(func=cmd_doctor)
+    p_sync = sub.add_parser(
+        "sync", help="Build public-safe aggregate index from archive"
+    )
+    p_sync.add_argument("--quiet", action="store_true")
+    p_sync.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="replace the index even if the archive is empty or has lost indexed session files or records",
+    )
+    p_sync.add_argument("--profile")
+    p_sync.set_defaults(func=cmd_sync)
+    p_report = sub.add_parser("report", help="Print quality report")
+    p_report.add_argument("--days", type=int, default=7)
+    p_report.add_argument(
+        "--end-date", help="anchor report window on YYYY-MM-DD (default: today)"
+    )
+    p_report.add_argument("--profile")
+    p_report.add_argument("--by-project", action="store_true")
+    p_report.add_argument("--project")
+    p_report.add_argument("--min-volume", type=int, default=None)
+    p_report.add_argument("--no-legend", action="store_true")
+    p_report.add_argument("--show-errors", action="store_true")
+    p_report.add_argument(
+        "--output",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="PATH",
+        help="also save output to PATH, or data_dir/report/<date>_report.txt when PATH is omitted",
+    )
+    p_report.set_defaults(func=cmd_report, command_name="report")
+    p_forensics = sub.add_parser(
+        "forensics", help="Show report with top error signatures"
+    )
+    p_forensics.add_argument("--days", type=int, default=30)
+    p_forensics.add_argument(
+        "--end-date", help="anchor report window on YYYY-MM-DD (default: today)"
+    )
+    p_forensics.add_argument("--profile")
+    p_forensics.add_argument("--project")
+    p_forensics.add_argument("--min-volume", type=int, default=None)
+    p_forensics.add_argument(
+        "--output",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="PATH",
+        help="also save output to PATH, or data_dir/report/<date>_report.txt when PATH is omitted",
+    )
+    p_forensics.set_defaults(func=cmd_forensics, command_name="forensics")
+    p_cal = sub.add_parser(
+        "calibrate", help="Compute local band thresholds into a local profile"
+    )
+    p_cal.add_argument("--profile", required=True)
+    p_cal.add_argument("--days", type=int, default=90)
+    p_cal.add_argument("--min-volume", type=int, default=None)
+    p_cal.add_argument("--dry-run", action="store_true")
+    p_cal.set_defaults(func=cmd_calibrate)
+    for p in (p_paths, p_doctor, p_sync, p_report, p_forensics, p_cal):
+        p.add_argument("--config", help="override the optional default config path")
+    args = parser.parse_args(argv)
+    if args.cmd is None:
+        args = parser.parse_args(["report"])
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

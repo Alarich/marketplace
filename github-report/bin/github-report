@@ -1,0 +1,3503 @@
+#!/usr/bin/env python3
+"""github-report — public-safe GitHub productivity reports."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import fnmatch
+import hashlib
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import quote, urlparse
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+TOOL_ROOT = SCRIPT_DIR.parent
+TOOL_NAME = "github-report"
+sys.path.insert(0, str(TOOL_ROOT / "lib"))
+import aidt_paths  # noqa: E402
+
+CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
+
+DEFAULT_CONFIG_PATH = aidt_paths.default_config(TOOL_NAME)
+DEFAULT_DATA_DIR = aidt_paths.data_dir(TOOL_NAME)
+DEFAULT_CACHE_DIR = DEFAULT_DATA_DIR / "cache"
+DEFAULT_REPORTS_DIR = DEFAULT_DATA_DIR / "reports"
+DEFAULT_LOG_DIR = DEFAULT_DATA_DIR / "logs"
+LASTSYNC_TTL_SECONDS = 24 * 3600
+DEFAULT_TIMEOUT_SECS = 30
+REFRESH_DAYS = 3
+MAX_DAYS = 183
+MAX_PROVIDER_PAGES = 1000
+MAX_PROVIDER_CONCURRENCY = 8
+# GitHub allows 30 search calls a minute; run them one at a time.
+MAX_SEARCH_CONCURRENCY = 1
+# Default-branch revert scan: past this many pages the repository is skipped.
+QUALITY_SCAN_MAX_PAGES = 20
+COMMIT_FILES_PER_PAGE = 100
+COMMIT_FILE_MAX_PAGES = 30
+REPO_CACHE_TTL_SECONDS = 7 * 24 * 3600
+RATE_LIMIT_MAX_RETRIES = 4
+RATE_LIMIT_BASE_WAIT_SECS = 60
+RATE_LIMIT_MAX_TOTAL_WAIT_SECS = 600
+GRAPHQL_BATCH = 20
+GRAPHQL_RATE_LIMIT_TYPES = {"RATE_LIMIT", "RATE_LIMITED"}
+UNAVAILABLE_STATUSES = {403, 404, 409, 451}
+HTTP_STATUS_RE = re.compile(r"\(HTTP (\d{3})\)")
+RATE_LIMIT_RE = re.compile(r"rate limit", re.IGNORECASE)
+PRIMARY_RATE_LIMIT_RE = re.compile(r"API rate limit exceeded", re.IGNORECASE)
+# The events feed only serves a few hundred recent events.
+MAX_EVENT_PAGES = 3
+# GitHub search returns at most this many results per query.
+SEARCH_RESULT_CAP = 1000
+ACTIVITY_EVENT_TYPES = {
+    "PushEvent",
+    "PullRequestEvent",
+    "PullRequestReviewEvent",
+    "PullRequestReviewCommentEvent",
+}
+FULL_NAME_RE = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9._-]+")
+DEFAULT_EXCLUDE_GLOBS = (
+    "*.md,*.txt,*.log,*.json,*.jsonl,*.csv,*.po,*.pot,*.svg,*.lock,*.min.*,dist/*"
+)
+DEFAULT_TICKET_RE = r"\b[A-Z]{2,}-\d+\b"
+DEFAULT_RELEASE_PATTERNS: list[str] = []
+DEFAULT_RELEASE_BRANCH_PREFIXES: list[str] = []
+# Built-in defaults for every config key; config.json only needs the keys it changes.
+# paths.* default to folders under the data home and are left out here.
+DEFAULT_CONFIG: dict[str, dict[str, Any]] = {
+    "provider": {"command": "gh", "timeout_sec": DEFAULT_TIMEOUT_SECS},
+    "quality": {
+        "review_bot_usernames": [],
+        "excluded_commits": {},
+        "ticket_regex": DEFAULT_TICKET_RE,
+        "release_title_patterns": DEFAULT_RELEASE_PATTERNS,
+        "release_branch_prefixes": DEFAULT_RELEASE_BRANCH_PREFIXES,
+    },
+    "logging": {"enabled": False},
+}
+PATH_KEYS = ("data_dir", "cache_dir", "reports_dir", "log_dir", "lastsync_path")
+CONFIG_SECTIONS = {
+    **{k: set(v) for k, v in DEFAULT_CONFIG.items()},
+    "paths": set(PATH_KEYS),
+}
+REVERT_PR_RE = re.compile(
+    r"\breverts\s+(?P<repo>[A-Za-z0-9_-]+/[A-Za-z0-9._-]+)?#(?P<number>\d+)",
+    re.IGNORECASE,
+)
+REVERT_BRANCH_RE = re.compile(
+    r"\bMerge pull request #\d+ from [A-Za-z0-9_-]+/revert-(?P<number>\d+)-",
+    re.IGNORECASE,
+)
+REVERT_COMMIT_RE = re.compile(r"reverts commit ([0-9a-f]{7,40})", re.IGNORECASE)
+REVERT_TITLE_RE = re.compile(r'^Revert "', re.IGNORECASE)
+_OUTPUT_NONE = object()
+_OUTPUT_DEFAULT = object()
+
+
+class ConfigError(Exception):
+    """Invalid local configuration."""
+
+
+class ProviderError(Exception):
+    """GitHub provider command failed."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
+class ProviderSafetyError(ProviderError):
+    """Provider response exceeded a configured safety cap."""
+
+
+class ProviderSearchCapError(ProviderSafetyError):
+    """A single day exceeds the GitHub Search API result cap."""
+
+
+class ProviderRateLimitError(ProviderError):
+    """GitHub refused the call under a primary or secondary rate limit."""
+
+    def __init__(self, message: str, status: int | None, primary: bool):
+        super().__init__(message, status)
+        self.primary = primary
+
+
+class ProviderUnavailableError(ProviderError):
+    """The repository cannot be read: gone, private, empty or blocked."""
+
+
+@dataclass
+class Paths:
+    config: Path
+    data_dir: Path
+    cache_dir: Path
+    reports_dir: Path
+    log_dir: Path
+    lastsync: Path
+
+
+@dataclass
+class QualityConfig:
+    review_bot_usernames: set[str]
+    excluded_commits: dict[str, str]
+    ticket_re: re.Pattern[str]
+    release_patterns: list[re.Pattern[str]]
+    release_branch_prefixes: tuple[str, ...]
+
+
+@dataclass
+class Config:
+    source: Path
+    paths: Paths
+    provider_command: str
+    provider_timeout: int
+    quality: QualityConfig
+    logging_enabled: bool
+    overrides: list[str]
+    host: str | None = None
+
+
+@contextlib.contextmanager
+def _capture_stdout():
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        yield buf
+
+
+def _today() -> str:
+    """Today's UTC date, matching GitHub's day bounds; GITHUB_REPORT_TODAY pins it for tests only."""
+    raw = os.environ.get("GITHUB_REPORT_TODAY")
+    if not raw:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        if datetime.strptime(raw, "%Y-%m-%d").date().isoformat() != raw:
+            raise ValueError(raw)
+    except ValueError as exc:
+        raise ConfigError("GITHUB_REPORT_TODAY must use YYYY-MM-DD format") from exc
+    return raw
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _resolve_path(value: str | None, default: Path, field: str, base_dir: Path) -> Path:
+    """Resolve a config path value; relative values are relative to the config."""
+    if value is None or value == "":
+        return default
+    if not isinstance(value, str):
+        raise ConfigError(f"config field {field} must be a string path")
+    return aidt_paths.resolve_in(base_dir, value)
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConfigError(f"config not found: {path}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise ConfigError(f"config is invalid JSON: {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError("config root must be an object")
+    return data
+
+
+def _unknown_fields(raw: dict) -> list[str]:
+    unknown = [key for key in raw if key not in CONFIG_SECTIONS]
+    for section, allowed in CONFIG_SECTIONS.items():
+        value = raw.get(section)
+        if isinstance(value, dict):
+            unknown += [f"{section}.{key}" for key in value if key not in allowed]
+    return unknown
+
+
+def _overrides(raw: dict) -> list[str]:
+    """Config keys whose value differs from the built-in default."""
+    changed = []
+    for section, allowed in CONFIG_SECTIONS.items():
+        value = raw.get(section)
+        if not isinstance(value, dict):
+            continue
+        defaults = DEFAULT_CONFIG.get(section, {})
+        for key in sorted(allowed):
+            if (
+                key in value
+                and value[key] not in ("", None)
+                and value[key] != defaults.get(key)
+            ):
+                changed.append(f"{section}.{key}")
+    return changed
+
+
+def _as_object(value: Any, field: str) -> dict:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"config field {field} must be an object")
+    return value
+
+
+def _as_bool(value: Any, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"config field {field} must be a boolean")
+    return value
+
+
+def _as_str(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ConfigError(f"config field {field} must be a non-empty string")
+    return value
+
+
+def _as_str_list(value: Any, field: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(f"config field {field} must be a string array")
+    return value
+
+
+def _compile_regex(pattern: str, field: str) -> re.Pattern[str]:
+    try:
+        return re.compile(pattern)
+    except (re.error, RecursionError, OverflowError) as exc:
+        raise ConfigError(f"config field {field} is not a valid regex: {exc}") from exc
+
+
+def load_config(config_path: str | None = None, *, require_file: bool = True) -> Config:
+    source = Path(config_path).expanduser() if config_path else DEFAULT_CONFIG_PATH
+    _ensure_config_source_safe(source)
+    if source.exists():
+        raw = _read_json(source)
+    elif require_file:
+        hint = f"{TOOL_NAME} init"
+        if config_path:
+            hint += f" --config {source}"
+        raise ConfigError(f"config not found: {source}; run `{hint}`")
+    else:
+        raw = {}
+
+    unknown = _unknown_fields(raw)
+    if unknown:
+        print(
+            f"{TOOL_NAME}: ignoring unknown config fields: {', '.join(unknown)}",
+            file=sys.stderr,
+        )
+    provider = _as_object(raw.get("provider"), "provider")
+    provider_command = _as_str(provider.get("command", "gh"), "provider.command")
+    timeout_value = provider.get("timeout_sec", DEFAULT_TIMEOUT_SECS)
+    if type(timeout_value) is not int or timeout_value <= 0:
+        raise ConfigError(
+            "config field provider.timeout_sec must be a positive integer"
+        )
+
+    paths_cfg = _as_object(raw.get("paths"), "paths")
+    base_dir = source.parent
+    data_dir = _resolve_path(
+        paths_cfg.get("data_dir"), DEFAULT_DATA_DIR, "paths.data_dir", base_dir
+    )
+    cache_dir = _resolve_path(
+        paths_cfg.get("cache_dir"), data_dir / "cache", "paths.cache_dir", base_dir
+    )
+    reports_dir = _resolve_path(
+        paths_cfg.get("reports_dir"),
+        data_dir / "reports",
+        "paths.reports_dir",
+        base_dir,
+    )
+    log_dir = _resolve_path(
+        paths_cfg.get("log_dir"), data_dir / "logs", "paths.log_dir", base_dir
+    )
+    lastsync = _resolve_path(
+        paths_cfg.get("lastsync_path"),
+        data_dir / ".lastsync",
+        "paths.lastsync_path",
+        base_dir,
+    )
+    _ensure_outside_repo(data_dir, DEFAULT_DATA_DIR, "paths.data_dir")
+    _ensure_outside_repo(cache_dir, DEFAULT_CACHE_DIR, "paths.cache_dir")
+    _ensure_outside_repo(reports_dir, DEFAULT_REPORTS_DIR, "paths.reports_dir")
+    _ensure_outside_repo(log_dir, DEFAULT_LOG_DIR, "paths.log_dir")
+    _ensure_outside_repo(lastsync, DEFAULT_DATA_DIR, "paths.lastsync_path")
+
+    quality = _as_object(raw.get("quality"), "quality")
+    excluded = _as_object(quality.get("excluded_commits"), "quality.excluded_commits")
+    for prefix, reason in excluded.items():
+        if not isinstance(prefix, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{7,40}", prefix
+        ):
+            raise ConfigError(
+                "config field quality.excluded_commits keys must be commit SHA prefixes"
+            )
+        if not isinstance(reason, str):
+            raise ConfigError(
+                "config field quality.excluded_commits values must be strings"
+            )
+    ticket_pattern = quality.get("ticket_regex", DEFAULT_TICKET_RE)
+    if not isinstance(ticket_pattern, str):
+        raise ConfigError("config field quality.ticket_regex must be a string")
+    release_patterns = quality.get("release_title_patterns", DEFAULT_RELEASE_PATTERNS)
+    release_pattern_list = _as_str_list(
+        release_patterns, "quality.release_title_patterns"
+    )
+    release_branch_prefixes = _as_str_list(
+        quality.get("release_branch_prefixes", DEFAULT_RELEASE_BRANCH_PREFIXES),
+        "quality.release_branch_prefixes",
+    )
+
+    logging_cfg = _as_object(raw.get("logging"), "logging")
+    logging_enabled = _as_bool(logging_cfg.get("enabled", False), "logging.enabled")
+
+    if "" in release_branch_prefixes:
+        raise ConfigError(
+            "config field quality.release_branch_prefixes cannot contain an empty string"
+        )
+    return Config(
+        source=source,
+        paths=Paths(
+            config=source,
+            data_dir=data_dir,
+            cache_dir=cache_dir,
+            reports_dir=reports_dir,
+            log_dir=log_dir,
+            lastsync=lastsync,
+        ),
+        provider_command=provider_command,
+        provider_timeout=timeout_value,
+        quality=QualityConfig(
+            review_bot_usernames=set(
+                _as_str_list(
+                    quality.get("review_bot_usernames"),
+                    "quality.review_bot_usernames",
+                )
+            ),
+            excluded_commits={k.lower(): v for k, v in excluded.items()},
+            ticket_re=_compile_regex(ticket_pattern, "quality.ticket_regex"),
+            release_patterns=[
+                _compile_regex(pattern, "quality.release_title_patterns")
+                for pattern in release_pattern_list
+            ],
+            release_branch_prefixes=tuple(release_branch_prefixes),
+        ),
+        logging_enabled=logging_enabled,
+        overrides=_overrides(raw),
+    )
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except AttributeError:  # py3.8 compat
+        resolved = path.resolve()
+        base = root.resolve()
+        return resolved == base or str(resolved).startswith(str(base) + os.sep)
+
+
+def _inside_checkout(path: Path) -> bool:
+    return CHECKOUT_ROOT is not None and _is_relative_to(path, CHECKOUT_ROOT)
+
+
+def _ensure_outside_repo(path: Path, suggestion: Path, field: str) -> None:
+    if _inside_checkout(path):
+        raise ConfigError(
+            f"config field {field} must not resolve inside this repo; "
+            f"use a path outside it, such as {suggestion}"
+        )
+
+
+def _ensure_config_source_safe(path: Path) -> None:
+    if not _inside_checkout(path):
+        return
+    raise ConfigError(
+        "--config inside this repo is refused; "
+        f"keep real config outside it, such as {DEFAULT_CONFIG_PATH}"
+    )
+
+
+def _safe_component(value: str, field: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", value) or value in {".", ".."}:
+        raise ConfigError(
+            f"config field {field} must be a safe path component (letters, digits, dot, underscore, hyphen)"
+        )
+    return value
+
+
+def _safe_id(value: Any, field: str) -> str:
+    text = str(value)
+    if not re.fullmatch(r"[0-9]+", text):
+        raise ProviderError(f"provider field {field} must be a numeric id")
+    return text
+
+
+def _safe_provider_component(value: Any, field: str) -> str:
+    try:
+        return _safe_component(str(value), field)
+    except ConfigError as exc:
+        raise ProviderError(
+            f"provider field {field} must be a safe path component"
+        ) from exc
+
+
+def _safe_full_name(value: Any, field: str) -> str:
+    text = str(value or "")
+    if not FULL_NAME_RE.fullmatch(text) or text.split("/", 1)[1] in {".", ".."}:
+        raise ProviderError(
+            f"provider field {field} must be an owner/name repository name"
+        )
+    return text
+
+
+def _full_name_key(full_name: str) -> str:
+    owner, name = full_name.split("/", 1)
+    return f"{owner}~{name}"
+
+
+def _repo_from_url(value: Any, field: str) -> str:
+    match = re.search(r"/repos/([^/]+/[^/]+)$", str(value or ""))
+    if not match:
+        raise ProviderError(f"provider field {field} must be a repository API URL")
+    return _safe_full_name(match.group(1), field)
+
+
+def _validate_event_page(events: Any) -> None:
+    if not isinstance(events, list):
+        raise ProviderError("provider events response must be an array")
+    for event in events:
+        if not isinstance(event, dict):
+            raise ProviderError("provider events[] entries must be objects")
+        repo = event.get("repo")
+        if repo is None:
+            continue
+        if not isinstance(repo, dict):
+            raise ProviderError("provider events[].repo must be an object")
+        if repo.get("id") is not None:
+            _safe_id(repo["id"], "events[].repo.id")
+        if repo.get("name"):
+            _safe_full_name(repo["name"], "events[].repo.name")
+
+
+def _validate_commit_page(commits: Any) -> None:
+    if not isinstance(commits, list):
+        raise ProviderError("provider commits response must be an array")
+    for commit in commits:
+        if not isinstance(commit, dict):
+            raise ProviderError("provider commits[] entries must be objects")
+        if commit.get("id"):
+            _safe_provider_component(commit["id"], "commit.id")
+
+
+def _validate_user_object(data: Any) -> None:
+    if not isinstance(data, dict) or data.get("id") is None:
+        raise ProviderError("provider user lookup must return an object with an id")
+    _safe_id(data["id"], "user.id")
+
+
+def _validate_repo_object(data: Any) -> None:
+    if not isinstance(data, dict) or data.get("id") is None:
+        raise ProviderError("provider repository response must include an id")
+    _safe_id(data["id"], "repos[].id")
+    _safe_full_name(data.get("full_name"), "repos[].full_name")
+
+
+def _validate_commit_detail(data: Any) -> None:
+    if not isinstance(data, dict) or not isinstance(data.get("stats"), dict):
+        raise ProviderError("provider commit response must include stats")
+    if not isinstance(data.get("files"), dict):
+        raise ProviderError("provider commit response must include files")
+    _safe_provider_component(data.get("id"), "commit.id")
+
+
+def _validate_search_page(data: Any) -> None:
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ProviderError("provider search response must include an items array")
+    if type(data.get("total_count")) is not int or data["total_count"] < 0:
+        raise ProviderError("provider search response must include total_count")
+    for item in data["items"]:
+        if not isinstance(item, dict):
+            raise ProviderError("provider search items[] entries must be objects")
+        _timestamp_day(item.get("created_at"))
+
+
+def _as_dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _normalize_commit(raw: Any) -> dict:
+    """Map a GitHub commit list entry onto the fields the report reads."""
+    if not isinstance(raw, dict) or not raw.get("sha"):
+        raise ProviderError("provider commits[] entries must be objects with a sha")
+    sha = _safe_provider_component(raw["sha"], "commit.id")
+    detail = _as_dict(raw.get("commit"))
+    author = _as_dict(detail.get("author"))
+    committer = _as_dict(detail.get("committer"))
+    message = str(detail.get("message") or "")
+    parents = raw.get("parents") if isinstance(raw.get("parents"), list) else []
+    return {
+        "id": sha,
+        "title": message.split("\n", 1)[0],
+        "message": message,
+        "author_email": str(author.get("email") or ""),
+        "committed_date": str(committer.get("date") or author.get("date") or ""),
+        "parent_ids": [
+            str(parent["sha"])
+            for parent in parents
+            if isinstance(parent, dict) and parent.get("sha")
+        ],
+    }
+
+
+def _normalize_commit_detail(raw: Any) -> dict:
+    if not isinstance(raw, dict) or not raw.get("sha"):
+        raise ProviderError("provider commit response must be an object with a sha")
+    sha = _safe_provider_component(raw["sha"], "commit.id")
+    stats = _as_dict(raw.get("stats"))
+    files: dict[str, list[int]] = {}
+    for entry in raw.get("files") or []:
+        if not isinstance(entry, dict) or not entry.get("filename"):
+            continue
+        files[str(entry["filename"])] = [
+            int(entry.get("additions") or 0),
+            int(entry.get("deletions") or 0),
+        ]
+    return {
+        "id": sha,
+        "stats": {
+            "additions": int(stats.get("additions") or 0),
+            "deletions": int(stats.get("deletions") or 0),
+        },
+        "files": files,
+    }
+
+
+def _compact_user(value: Any) -> dict | None:
+    user = _as_dict(value)
+    if not user:
+        return None
+    return {"id": user.get("id"), "login": str(user.get("login") or "")}
+
+
+def _compact_pull(raw: Any) -> dict:
+    if not isinstance(raw, dict):
+        raise ProviderError("provider pull request response must be an object")
+    number = int(_safe_id(raw.get("number"), "pull.number"))
+    _timestamp_day(raw.get("created_at"))
+    return {
+        "number": number,
+        "title": str(raw.get("title") or ""),
+        "state": str(raw.get("state") or ""),
+        "created_at": raw.get("created_at"),
+        "updated_at": raw.get("updated_at"),
+        "merged_at": raw.get("merged_at"),
+        "merge_commit_sha": raw.get("merge_commit_sha"),
+        "head_ref": str(_as_dict(raw.get("head")).get("ref") or ""),
+        "author": _compact_user(raw.get("user")) or {"id": None, "login": ""},
+        "merged_by": _compact_user(raw.get("merged_by")),
+    }
+
+
+def _compact_review(raw: dict) -> dict:
+    """The fields the report reads from a review or an issue comment."""
+    user = _as_dict(raw.get("user"))
+    return {
+        "login": str(user.get("login") or ""),
+        "type": str(user.get("type") or ""),
+        "state": str(raw.get("state") or "").upper(),
+        "submitted_at": str(raw.get("submitted_at") or ""),
+    }
+
+
+def _compact_connection(connection: Any, *, reviews: bool) -> list[dict] | None:
+    """Map a GraphQL connection onto the REST fields; None when REST must answer.
+
+    REST can name an account GraphQL leaves null, such as a deleted one, so
+    anything without a certain REST equivalent is not guessed.
+    """
+    connection = _as_dict(connection)
+    nodes = connection.get("nodes")
+    if (
+        not isinstance(nodes, list)
+        or _as_dict(connection.get("pageInfo")).get("hasNextPage") is not False
+    ):
+        return None
+    out = []
+    for node in nodes:
+        node = _as_dict(node)
+        author = _as_dict(node.get("author"))
+        login, kind = author.get("login"), author.get("__typename")
+        if not isinstance(login, str) or kind not in {"User", "Bot"}:
+            return None
+        if kind == "Bot" and not login.endswith("[bot]"):
+            login += "[bot]"
+        entry = {"user": {"login": login, "type": kind}}
+        if reviews:
+            state, submitted = node.get("state"), node.get("submittedAt")
+            if not state or (not submitted and state != "PENDING"):
+                return None
+            _timestamp_day(submitted)
+            entry.update(state=state, submitted_at=submitted)
+        out.append(_compact_review(entry))
+    return out
+
+
+def _split_command(command: str) -> list[str]:
+    try:
+        parts = shlex.split(command)
+    except ValueError as exc:
+        raise ConfigError(f"config field provider.command is invalid: {exc}") from exc
+    if not parts:
+        raise ConfigError("config field provider.command must not be empty")
+    parts[0] = os.path.expanduser(parts[0])
+    return parts
+
+
+def _provider_command_path(command: str) -> str | None:
+    """The provider executable's path, or None when it is missing."""
+    first = _split_command(command)[0]
+    if "/" in first:
+        path = Path(first).expanduser()
+        return str(path) if path.is_file() and os.access(path, os.X_OK) else None
+    resolved = shutil.which(first)
+    return resolved if resolved is not None and os.access(resolved, os.X_OK) else None
+
+
+def _provider_command_exists(command: str) -> bool:
+    return _provider_command_path(command) is not None
+
+
+def _graphql_errors(reply: Any) -> list[dict]:
+    errors = _as_dict(reply).get("errors")
+    if not errors:
+        return []
+    return [_as_dict(e) for e in errors] if isinstance(errors, list) else [{}]
+
+
+def _graphql_rate_limit(reply: Any) -> ProviderRateLimitError | None:
+    """GraphQL reports a spent limit in the body, usually with HTTP 200."""
+    for error in _graphql_errors(reply):
+        message = str(error.get("message") or "")
+        limited = error.get("type") in GRAPHQL_RATE_LIMIT_TYPES
+        if limited or RATE_LIMIT_RE.search(message):
+            secondary = "secondary" in message.lower()
+            primary = limited or bool(PRIMARY_RATE_LIMIT_RE.search(message))
+            return ProviderRateLimitError(
+                f"provider failed for graphql: {message or 'rate limited'}",
+                None,
+                primary and not secondary,
+            )
+    return None
+
+
+def _shift_day(day: str, delta: int) -> str:
+    return (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=delta)).strftime(
+        "%Y-%m-%d"
+    )
+
+
+class GhProvider:
+    def __init__(
+        self,
+        command: str,
+        timeout: int,
+        debug: bool = False,
+        max_concurrency: int = MAX_PROVIDER_CONCURRENCY,
+    ):
+        self.argv = _split_command(command)
+        self.timeout = timeout
+        self.debug = debug
+        self.quiet = False
+        self._semaphore = threading.BoundedSemaphore(max(1, max_concurrency))
+        self._search_semaphore = threading.BoundedSemaphore(MAX_SEARCH_CONCURRENCY)
+        self.sleep: Callable[[float], None] = time.sleep
+        self.clock: Callable[[], float] = time.time
+        self._pause_lock = threading.Lock()
+        self._paused_until = 0.0
+        self._waited = 0.0
+        # Results shared by every builder in one run, keyed by the caller.
+        self.run_memo: dict[Any, Any] = {}
+        self._memo_lock = threading.Lock()
+        self._memo_key_locks: dict[Any, threading.Lock] = {}
+
+    def memoized(self, key: Any, compute: Callable[[], Any]) -> Any:
+        """Compute a value once per run, even when threads ask at the same time."""
+        with self._memo_lock:
+            if key in self.run_memo:
+                return self.run_memo[key]
+            lock = self._memo_key_locks.setdefault(key, threading.Lock())
+        with lock:
+            with self._memo_lock:
+                if key in self.run_memo:
+                    return self.run_memo[key]
+            value = compute()
+            with self._memo_lock:
+                self.run_memo[key] = value
+            return value
+
+    def _run_once(self, args: list[str], *, endpoint: str) -> Any:
+        cmd = [*self.argv, *args]
+        if self.debug:
+            print(f"github-report debug: provider {' '.join(cmd)}", file=sys.stderr)
+        gate = (
+            self._search_semaphore
+            if endpoint.startswith("search/")
+            else contextlib.nullcontext()
+        )
+        try:
+            with gate, self._semaphore:
+                # Checked after queuing, so a pause set meanwhile still holds.
+                while True:
+                    with self._pause_lock:
+                        pause = self._paused_until - self.clock()
+                    if pause <= 0:
+                        break
+                    self.sleep(pause)
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    encoding="utf-8",
+                    timeout=self.timeout,
+                    check=False,
+                )
+        except subprocess.TimeoutExpired as exc:
+            raise ProviderError(f"provider timed out for {endpoint}") from exc
+        except UnicodeDecodeError as exc:
+            raise ProviderError(
+                f"provider returned invalid UTF-8 for {endpoint}"
+            ) from exc
+        except OSError as exc:
+            raise ProviderError(
+                f"provider command failed for {endpoint}: {exc}"
+            ) from exc
+        reply = None
+        if endpoint == "graphql":
+            with contextlib.suppress(ValueError, RecursionError):
+                reply = json.loads(result.stdout or "null")
+            limited = _graphql_rate_limit(reply)
+            if limited is not None:
+                raise limited
+        if result.returncode != 0:
+            stderr = (result.stderr or result.stdout or "").strip()
+            detail = f": {stderr}" if stderr else ""
+            message = f"provider failed for {endpoint}{detail}"
+            text = f"{result.stderr or ''}\n{result.stdout or ''}"
+            match = HTTP_STATUS_RE.search(text)
+            status = int(match.group(1)) if match else None
+            if (
+                status == 429
+                or (status == 403 and RATE_LIMIT_RE.search(text))
+                or (endpoint == "graphql" and RATE_LIMIT_RE.search(result.stderr or ""))
+            ):
+                raise ProviderRateLimitError(
+                    message, status, bool(PRIMARY_RATE_LIMIT_RE.search(text))
+                )
+            if status is None and isinstance(_as_dict(reply).get("data"), dict):
+                # gh exits 1 when only part of a query failed.
+                return reply
+            if status in UNAVAILABLE_STATUSES:
+                raise ProviderUnavailableError(message, status)
+            raise ProviderError(message, status)
+        try:
+            return json.loads(result.stdout or "null")
+        except (ValueError, RecursionError) as exc:
+            raise ProviderError(
+                f"provider returned invalid JSON for {endpoint}"
+            ) from exc
+
+    def _rate_limit_reset_wait(self, endpoint: str) -> float | None:
+        """Seconds until the relevant primary limit resets, from `api rate_limit`."""
+        resource = "search" if endpoint.startswith("search/") else "core"
+        if endpoint == "graphql":
+            resource = "graphql"
+        try:
+            data = self._run_once(["api", "rate_limit"], endpoint="rate_limit")
+            reset = data["resources"][resource]["reset"]
+            return max(1.0, float(reset) - self.clock() + 1)
+        except (ProviderError, KeyError, TypeError, ValueError):
+            return None
+
+    def _rate_limit_pause(
+        self, endpoint: str, error: ProviderRateLimitError, attempt: int
+    ) -> float | None:
+        """Extend the shared pause; None once retries or the wait budget run out."""
+        if attempt >= RATE_LIMIT_MAX_RETRIES:
+            return None
+        wait = None
+        if error.primary:
+            wait = self._rate_limit_reset_wait(endpoint)
+        if wait is None:
+            wait = float(RATE_LIMIT_BASE_WAIT_SECS * (2**attempt))
+        with self._pause_lock:
+            now = self.clock()
+            until = now + wait
+            added = max(0.0, until - max(self._paused_until, now))
+            if self._waited + added > RATE_LIMIT_MAX_TOTAL_WAIT_SECS:
+                return None
+            self._waited += added
+            self._paused_until = max(self._paused_until, until)
+            return max(0.0, self._paused_until - now)
+
+    def _run(self, args: list[str], *, endpoint: str) -> Any:
+        attempt = 0
+        while True:
+            try:
+                return self._run_once(args, endpoint=endpoint)
+            except ProviderRateLimitError as exc:
+                wait = self._rate_limit_pause(endpoint, exc, attempt)
+                if wait is None:
+                    raise
+                attempt += 1
+                if not self.quiet:
+                    print(
+                        f"github-report: rate limited on {endpoint}; "
+                        f"retrying in {int(wait)}s",
+                        file=sys.stderr,
+                    )
+                # _run_once sleeps out the shared pause before the retry.
+
+    def current_user(self) -> dict:
+        """The user the CLI is signed in as, on its default host."""
+
+        def fetch() -> dict:
+            data = self.api("user")
+            if not isinstance(data, dict) or not data.get("login"):
+                raise ProviderError("could not determine GitHub login from `api user`")
+            return data
+
+        return self.memoized("current_user", fetch)
+
+    def current_login(self) -> str:
+        return str(self.current_user()["login"])
+
+    def api(self, endpoint: str) -> Any:
+        return self._run(["api", endpoint], endpoint=endpoint)
+
+    def graphql(self, query: str) -> dict:
+        """Run a read-only query; returns the fields that no error touched."""
+        reply = self._run(
+            ["api", "graphql", "-f", f"query={query}"], endpoint="graphql"
+        )
+        data = _as_dict(reply).get("data")
+        if not isinstance(data, dict):
+            raise ProviderError("provider returned no GraphQL data")
+        failed = set()
+        for error in _graphql_errors(reply):
+            path = error.get("path")
+            if not isinstance(path, list) or not path:
+                raise ProviderError("provider returned a GraphQL error")
+            failed.add(str(path[0]))
+        return {name: value for name, value in data.items() if name not in failed}
+
+    def api_paginated(
+        self,
+        endpoint: str,
+        per_page: int = 100,
+        *,
+        max_pages: int = MAX_PROVIDER_PAGES,
+        strict: bool = True,
+        probe_limit: bool = False,
+    ) -> list:
+        sep = "&" if "?" in endpoint else "?"
+        out: list = []
+        page = 1
+        while True:
+            page_endpoint = f"{endpoint}{sep}per_page={per_page}&page={page}"
+            data = self.api(page_endpoint)
+            if not isinstance(data, list):
+                raise ProviderError(f"provider returned non-list page for {endpoint}")
+            if any(not isinstance(item, dict) for item in data):
+                raise ProviderError(
+                    f"provider returned non-object records for {endpoint}"
+                )
+            for item in data:
+                for field in ("created_at", "committed_date", "submitted_at"):
+                    _timestamp_day(item.get(field))
+            if page > max_pages and data:
+                raise ProviderSafetyError(
+                    f"provider pagination exceeded {max_pages} pages for {endpoint}"
+                )
+            out.extend(data)
+            if len(data) < per_page:
+                break
+            page += 1
+            if page > max_pages:
+                if not strict:
+                    break
+                if not probe_limit:
+                    raise ProviderSafetyError(
+                        f"provider pagination exceeded {max_pages} pages for {endpoint}"
+                    )
+        return out
+
+    def search(
+        self, kind: str, query: str, date_field: str, since: str, until: str
+    ) -> tuple[list, bool]:
+        """Run a search over since..until, splitting ranges past the result cap.
+
+        Returns the items and whether GitHub flagged any page as incomplete.
+        """
+        qualifier = f"{query} {date_field}:{since}..{until}"
+        endpoint = f"search/{kind}?q={_urlencode(qualifier)}"
+        first = self.api(f"{endpoint}&per_page=100&page=1")
+        _validate_search_page(first)
+        total = first["total_count"]
+        if total > SEARCH_RESULT_CAP:
+            if since >= until:
+                raise ProviderSearchCapError(
+                    f"provider search for {kind} exceeded {SEARCH_RESULT_CAP} "
+                    f"results on {since}"
+                )
+            span = (
+                datetime.strptime(until, "%Y-%m-%d")
+                - datetime.strptime(since, "%Y-%m-%d")
+            ).days
+            mid = _shift_day(since, span // 2)
+            low, low_incomplete = self.search(kind, query, date_field, since, mid)
+            high, high_incomplete = self.search(
+                kind, query, date_field, _shift_day(mid, 1), until
+            )
+            return low + high, low_incomplete or high_incomplete
+        items = list(first["items"])
+        incomplete = bool(first.get("incomplete_results"))
+        page = 1
+        while len(items) < total and page < SEARCH_RESULT_CAP // 100:
+            page += 1
+            data = self.api(f"{endpoint}&per_page=100&page={page}")
+            _validate_search_page(data)
+            incomplete = incomplete or bool(data.get("incomplete_results"))
+            if not data["items"]:
+                break
+            items.extend(data["items"])
+        return items, incomplete or len(items) < total
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, prefix=".write-", delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.close()
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _dump_json(path: Path, data: Any) -> None:
+    _write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def _load_json_file(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_cached(path: Path, validator: Callable[[Any], None] | None = None) -> Any:
+    """Return a cached JSON value, or None when it is missing or invalid."""
+    if not path.exists() or path.stat().st_size == 0:
+        return None
+    try:
+        data = _load_json_file(path)
+        if validator is not None:
+            validator(data)
+    except (ValueError, RecursionError, FileNotFoundError, ProviderError):
+        return None
+    return data
+
+
+def _static_fetch(
+    provider: GhProvider,
+    cache_path: Path,
+    endpoint: str,
+    validator: Callable[[Any], None] | None = None,
+    *,
+    max_age: float | None = None,
+    refresh: bool = False,
+) -> Any:
+    fresh = not refresh and (
+        max_age is None
+        or (cache_path.exists() and time.time() - cache_path.stat().st_mtime < max_age)
+    )
+    cached = _load_cached(cache_path, validator) if fresh else None
+    if cached is not None:
+        return cached
+
+    def fetch() -> Any:
+        data = provider.api(endpoint)
+        if validator is not None:
+            validator(data)
+        _dump_json(cache_path, data)
+        return data
+
+    # One lookup serves both windows of a run, --no-cache included.
+    return provider.memoized(("static", str(cache_path)), fetch)
+
+
+def _urlencode(value: str) -> str:
+    return quote(value, safe="")
+
+
+def _generate_dates(since: str, until: str) -> list[str]:
+    current = datetime.strptime(since, "%Y-%m-%d")
+    end = datetime.strptime(until, "%Y-%m-%d")
+    out = []
+    while current <= end:
+        out.append(current.date().isoformat())
+        if current == end:
+            break
+        current += timedelta(days=1)
+    return out
+
+
+def _is_release_pr(config: Config, title: str, branch: str) -> bool:
+    if branch.startswith(config.quality.release_branch_prefixes):
+        return True
+    return any(pattern.search(title) for pattern in config.quality.release_patterns)
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    items = sorted(values)
+    if len(items) == 1:
+        return items[0]
+    pos = (len(items) - 1) * (pct / 100.0)
+    lo = int(pos)
+    hi = min(lo + 1, len(items) - 1)
+    return items[lo] + (items[hi] - items[lo]) * (pos - lo)
+
+
+def _timestamp_day(value: Any) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, str):
+        day = value[:10]
+        try:
+            if datetime.strptime(day, "%Y-%m-%d").date().isoformat() == day:
+                return day
+        except ValueError:
+            pass
+    raise ProviderError("provider timestamp must start with a valid YYYY-MM-DD date")
+
+
+def _cycle_hours(created_at: str | None, merged_at: str | None) -> float | None:
+    if not isinstance(created_at, str) or not isinstance(merged_at, str):
+        return None
+    try:
+        created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        merged = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
+        hours = (merged - created).total_seconds() / 3600.0
+    except (ValueError, TypeError):
+        return None
+    return hours if hours >= 0 else None
+
+
+def _is_bot(config: Config, login: str, user_type: str) -> bool:
+    return (
+        user_type == "Bot"
+        or login.endswith("[bot]")
+        or login in config.quality.review_bot_usernames
+    )
+
+
+class UserReportBuilder:
+    def __init__(self, config: Config, provider: GhProvider, quiet: bool = False):
+        self.config = config
+        self.provider = provider
+        self.quiet = quiet
+        # Set when any search came back incomplete; the run is then not marked fresh.
+        self.incomplete = False
+        self.filtered_lines_incomplete = False
+
+    def _log(self, message: str) -> None:
+        if not self.quiet:
+            print(message, file=sys.stderr)
+
+    def _resolve_user(self, username: str, cache_dir: Path) -> dict:
+        username = _safe_component(username, "username")
+        cache_base = cache_dir / username
+        (cache_base / "events").mkdir(parents=True, exist_ok=True)
+        (cache_base / "static").mkdir(exist_ok=True)
+        user = _static_fetch(
+            self.provider,
+            cache_base / "static" / "user.json",
+            f"users/{_urlencode(username)}",
+            _validate_user_object,
+        )
+        return {
+            "username": username,
+            "type": user.get("type"),
+            "user_id": _safe_id(user["id"], "user.id"),
+            "display_name": user.get("name") or username,
+            "cache_base": cache_base,
+        }
+
+    def _fetch_events(
+        self,
+        dates: list[str],
+        refresh_floor: str,
+        username: str,
+        cache_base: Path,
+    ) -> tuple[int, int]:
+        """Bucket the user's recent event feed by day.
+
+        GitHub's feed has no date filter and reaches back only a short way, so
+        it is read once per sync and split into the day buckets still pending.
+        """
+        cached = 0
+        pending = []
+        events_dir = cache_base / "events"
+        for day in dates:
+            day_file = events_dir / f"{day}.json"
+            if (
+                day < refresh_floor
+                and _load_cached(day_file, _validate_event_page) is not None
+            ):
+                cached += 1
+                continue
+            pending.append(day)
+        if not pending:
+            return 0, cached
+        feed = self.provider.memoized(
+            ("events", username),
+            lambda: self.provider.api_paginated(
+                f"users/{_urlencode(username)}/events",
+                max_pages=MAX_EVENT_PAGES,
+                strict=False,
+            ),
+        )
+        _validate_event_page(feed)
+        by_day: dict[str, list] = {}
+        for event in feed:
+            by_day.setdefault(_timestamp_day(event.get("created_at")), []).append(event)
+        for day in pending:
+            path = events_dir / f"{day}.json"
+            existing = _load_cached(path, _validate_event_page) or []
+            merged = {}
+            for event in existing + by_day.get(day, []):
+                key = str(event.get("id") or json.dumps(event, sort_keys=True))
+                merged[key] = event
+            _dump_json(path, list(merged.values()))
+        return len(pending), cached
+
+    def _search_activity(
+        self,
+        cache_base: Path,
+        name: str,
+        kind: str,
+        query: str,
+        date_field: str,
+        since_date: str,
+        today: str,
+        days: int,
+    ) -> list[dict]:
+        """Get fresh activity search results for a report rebuild."""
+        path = cache_base / "static" / f"search_{name}_{today}_{days}d.json"
+        items, incomplete = self.provider.search(
+            kind, query, date_field, since_date, today
+        )
+        out: list[dict] = []
+        if kind == "commits":
+            repos = sorted(
+                {
+                    _safe_full_name(
+                        _as_dict(item.get("repository")).get("full_name"),
+                        "search.items[].repository.full_name",
+                    )
+                    for item in items
+                }
+            )
+            out = [{"repo": repo} for repo in repos]
+        else:
+            for item in items:
+                out.append(
+                    {
+                        "number": int(
+                            _safe_id(item.get("number"), "search.items[].number")
+                        ),
+                        "repo": _repo_from_url(
+                            item.get("repository_url"),
+                            "search.items[].repository_url",
+                        ),
+                        "title": str(item.get("title") or ""),
+                        "state": str(item.get("state") or ""),
+                        "created_at": item.get("created_at"),
+                        "updated_at": item.get("updated_at"),
+                        "merged_at": _as_dict(item.get("pull_request")).get(
+                            "merged_at"
+                        ),
+                        "author": str(_as_dict(item.get("user")).get("login") or ""),
+                    }
+                )
+        if incomplete:
+            self.incomplete = True
+            self._log(
+                f"github-report: {name} search returned incomplete results "
+                "from GitHub; the next run searches again"
+            )
+        else:
+            _dump_json(path, out)
+        return out
+
+    def _aggregate_events(
+        self,
+        dates: list[str],
+        cache_base: Path,
+        extra_repos: set[str],
+        refresh: bool = False,
+    ) -> list:
+        all_events = []
+        for day in dates:
+            path = cache_base / "events" / f"{day}.json"
+            if not path.exists() or path.stat().st_size == 0:
+                continue
+            try:
+                all_events.extend(_load_json_file(path))
+            except (ValueError, RecursionError, FileNotFoundError):
+                continue
+        names = set(extra_repos)
+        for event in all_events:
+            if event.get("type") not in ACTIVITY_EVENT_TYPES:
+                continue
+            repo = _as_dict(event.get("repo"))
+            if repo.get("name"):
+                names.add(_safe_full_name(repo["name"], "events[].repo.name"))
+        projects: dict[str, dict] = {}
+        for full_name in sorted(names):
+            try:
+                pdata = _static_fetch(
+                    self.provider,
+                    cache_base / "static" / f"repo_{_full_name_key(full_name)}.json",
+                    f"repos/{full_name}",
+                    _validate_repo_object,
+                    max_age=REPO_CACHE_TTL_SECONDS,
+                    refresh=refresh,
+                )
+            except ProviderUnavailableError as exc:
+                self.incomplete = True
+                self._skip_repo(full_name, exc)
+                continue
+            repo_id = _safe_id(pdata["id"], "repos[].id")
+            canonical = _safe_full_name(pdata["full_name"], "repos[].full_name")
+            project = projects.setdefault(
+                repo_id,
+                {
+                    "id": repo_id,
+                    "name": canonical,
+                    "full_name": canonical,
+                    "default_branch": pdata.get("default_branch") or "main",
+                    "fork": bool(pdata.get("fork")),
+                    "aliases": {canonical.lower()},
+                },
+            )
+            project["aliases"].add(full_name.lower())
+        return list(projects.values())
+
+    def _skip_repo(self, full_name: str, exc: ProviderError) -> None:
+        self._log(
+            f"github-report: skipping unavailable repository {full_name} "
+            f"(HTTP {exc.status})"
+        )
+
+    def _fetch_commits_for_project(
+        self,
+        project: dict,
+        dates: list[str],
+        username: str,
+        cache_base: Path,
+    ) -> bool:
+        """Fetch the user's commits over the whole window in one ranged call.
+
+        Every day bucket in the window is rewritten on each sync, so a commit
+        that reaches the default branch days after its commit date still lands
+        in its day. Returns False when the repository cannot be read.
+        """
+        repo_id = _safe_id(project["id"], "repo.id")
+        full_name = _safe_full_name(project["full_name"], "repo.full_name")
+        commit_dir = cache_base / "commits" / repo_id
+        memo_key = ("commits", str(commit_dir))
+        covered = self.provider.run_memo.get(memo_key)
+        if covered is not None and covered[0] <= dates[0] and covered[1] >= dates[-1]:
+            return True
+        try:
+            raw = self.provider.api_paginated(
+                f"repos/{full_name}/commits?author={_urlencode(username)}"
+                f"&since={dates[0]}T00:00:00Z&until={dates[-1]}T23:59:59Z"
+            )
+        except ProviderUnavailableError as exc:
+            # GitHub uses 409 for repositories with no commits to list.
+            if exc.status != 409:
+                self.incomplete = True
+            self._skip_repo(full_name, exc)
+            return False
+        by_day: dict[str, list] = {}
+        for commit in (_normalize_commit(item) for item in raw):
+            by_day.setdefault(_timestamp_day(commit["committed_date"]), []).append(
+                commit
+            )
+        for day in dates:
+            _dump_json(commit_dir / f"{day}.json", by_day.get(day, []))
+        self.provider.run_memo[memo_key] = (dates[0], dates[-1])
+        return True
+
+    def _fetch_commits(
+        self,
+        projects: list,
+        dates: list[str],
+        username: str,
+        cache_base: Path,
+    ) -> list:
+        """Fetch commits per project; return the projects that could be read."""
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(projects)))) as pool:
+            available = list(
+                pool.map(
+                    lambda project: self._fetch_commits_for_project(
+                        project, dates, username, cache_base
+                    ),
+                    projects,
+                )
+            )
+        return [project for project, ok in zip(projects, available) if ok]
+
+    def _window_commits(
+        self, projects: list, dates: list[str], cache_base: Path
+    ) -> list[tuple[dict, list, list]]:
+        """Per project: (project, raw commits, commits not seen in another repo).
+
+        A SHA counts once across repositories, so a fork and its upstream do
+        not both count the same commit; non-forks claim commits first.
+        """
+        seen: set[str] = set()
+        out = []
+        for project in sorted(
+            projects, key=lambda p: (bool(p.get("fork")), p["full_name"].lower())
+        ):
+            commit_dir = cache_base / "commits" / _safe_id(project["id"], "repo.id")
+            raw = []
+            for day in dates:
+                commits = _load_cached(
+                    commit_dir / f"{day}.json", _validate_commit_page
+                )
+                if isinstance(commits, list):
+                    raw.extend(commits)
+            unique = []
+            for commit in raw:
+                sha = commit.get("id")
+                if not sha or sha in seen:
+                    continue
+                seen.add(sha)
+                unique.append(commit)
+            out.append((project, raw, unique))
+        return out
+
+    def _fetch_pull(
+        self,
+        project: dict,
+        number: int,
+        updated_at: str | None,
+        cache_base: Path,
+        *,
+        refresh: bool = False,
+    ) -> dict:
+        repo_id = _safe_id(project["id"], "repo.id")
+        number_text = _safe_id(number, "pull.number")
+        path = cache_base / "static" / f"pull_{repo_id}_{number_text}.json"
+        if not refresh:
+            cached = _load_cached(path)
+            if isinstance(cached, dict) and cached.get("updated_at") == updated_at:
+                return cached
+        pull = _compact_pull(
+            self.provider.api(f"repos/{project['full_name']}/pulls/{number_text}")
+        )
+        _dump_json(path, pull)
+        return pull
+
+    def _pr_stats(
+        self,
+        projects: list,
+        authored: list[dict],
+        since_date: str,
+        today: str,
+        days: int,
+        cache_base: Path,
+        refresh: bool = False,
+    ) -> dict:
+        totals = {"merged": 0, "open": 0}
+        rows = []
+        static_dir = cache_base / "static"
+        for project in projects:
+            repo_id = _safe_id(project["id"], "repo.id")
+            paths = {
+                label: static_dir / f"prs_{label}_{repo_id}_{today}_{days}d.json"
+                for label in ("merged", "open")
+            }
+            lists = {"merged": [], "open": []}
+            seen_numbers = set()
+            for item in authored:
+                if item["repo"].lower() not in project.get(
+                    "aliases", {project["full_name"].lower()}
+                ):
+                    continue
+                if item.get("state") != "open" and not item.get("merged_at"):
+                    continue
+                if item["number"] in seen_numbers:
+                    continue
+                seen_numbers.add(item["number"])
+                try:
+                    pull = self._fetch_pull(
+                        project,
+                        item["number"],
+                        item.get("updated_at"),
+                        cache_base,
+                        refresh=refresh,
+                    )
+                except ProviderUnavailableError as exc:
+                    self.incomplete = True
+                    self._log(
+                        f"github-report: pull details skipped for {item['repo']}#{item['number']} (HTTP {exc.status})"
+                    )
+                    continue
+                if pull.get("merged_at"):
+                    lists["merged"].append(pull)
+                elif pull.get("state") == "open":
+                    lists["open"].append(pull)
+            for label, path in paths.items():
+                _dump_json(path, lists[label])
+            items = []
+            for state, prs in lists.items():
+                for pr in prs:
+                    created = _timestamp_day(pr.get("created_at"))
+                    title = pr.get("title") or ""
+                    branch = pr.get("head_ref") or ""
+                    if _is_release_pr(self.config, title, branch):
+                        continue
+                    if created < since_date or created > today:
+                        continue
+                    items.append(
+                        {
+                            "state": state,
+                            "number": pr.get("number"),
+                            "title": title,
+                            "date": created,
+                            "head_ref": branch,
+                        }
+                    )
+            merged_count = sum(1 for item in items if item["state"] == "merged")
+            open_count = sum(1 for item in items if item["state"] == "open")
+            totals["merged"] += merged_count
+            totals["open"] += open_count
+            if items:
+                rows.append(
+                    {
+                        "repo_id": repo_id,
+                        "repo_name": project["name"],
+                        "merged_count": merged_count,
+                        "open_count": open_count,
+                        "items": items,
+                    }
+                )
+        return {"totals": totals, "data": rows}
+
+    def _commit_detail(
+        self, project: dict, sha: str, cache_base: Path, *, include_files: bool = True
+    ) -> dict:
+        repo_id = _safe_id(project["id"], "repo.id")
+        sha = _safe_provider_component(sha, "commit.id")
+        path = cache_base / "static" / f"commit_{repo_id}_{sha}.json"
+        cached = _load_cached(path, _validate_commit_detail)
+        if cached is not None and (
+            not include_files or cached.get("file_pages_fetched")
+        ):
+            return cached
+        aggregate_path = path.with_name(f"commit_stats_{repo_id}_{sha}.json")
+        if not include_files:
+            aggregate = _load_cached(aggregate_path, _validate_commit_detail)
+            if aggregate is not None:
+                return aggregate
+        endpoint = f"repos/{project['full_name']}/commits/{sha}"
+        paged = f"{endpoint}?per_page={COMMIT_FILES_PER_PAGE}"
+        first = self.provider.api(f"{paged}&page=1")
+        detail = _normalize_commit_detail(first)
+        files = first.get("files") or []
+        if not include_files and len(files) >= COMMIT_FILES_PER_PAGE:
+            _dump_json(aggregate_path, detail)
+            return detail
+        for page in range(2, COMMIT_FILE_MAX_PAGES + 1):
+            if len(files) < COMMIT_FILES_PER_PAGE:
+                break
+            raw = self.provider.api(f"{paged}&page={page}")
+            page_detail = _normalize_commit_detail(raw)
+            files = raw.get("files") or []
+            detail["files"].update(page_detail["files"])
+        detail["file_pages_fetched"] = True
+        _dump_json(path, detail)
+        return detail
+
+    def _excluded_reason(self, sha: str) -> str | None:
+        for prefix, reason in self.config.quality.excluded_commits.items():
+            if sha.lower().startswith(prefix.lower()):
+                return reason
+        return None
+
+    def _fetch_commit_stats(
+        self, project: dict, sha: str, cache_base: Path
+    ) -> tuple[int, int, str | None]:
+        sha = _safe_provider_component(sha, "commit.id")
+        reason = self._excluded_reason(sha)
+        if reason is not None:
+            return 0, 0, reason
+        stats = self._commit_detail(project, sha, cache_base, include_files=False)[
+            "stats"
+        ]
+        return int(stats.get("additions") or 0), int(stats.get("deletions") or 0), None
+
+    @staticmethod
+    def _path_excluded(path: str, exclude_globs: list[str]) -> bool:
+        return any(fnmatch.fnmatch(path, glob) for glob in exclude_globs)
+
+    def _commit_lines_filtered(
+        self,
+        project: dict,
+        commit: dict,
+        cache_base: Path,
+        exclude_globs: list[str],
+        threshold: int,
+    ) -> tuple[int, int, int, int, str | None]:
+        sha = _safe_provider_component(commit["id"], "commit.id")
+        reason = self._excluded_reason(sha)
+        if reason is not None:
+            return 0, 0, 0, 0, reason
+        detail = self._commit_detail(project, sha, cache_base)
+        add = int(detail["stats"].get("additions") or 0)
+        delete = int(detail["stats"].get("deletions") or 0)
+        if add + delete <= threshold:
+            return add, delete, add, delete, None
+        excluded_add = excluded_delete = known_add = known_delete = 0
+        for path_name, counts in detail["files"].items():
+            values = counts if isinstance(counts, list) else []
+            file_add = int((values[0] if len(values) > 0 else 0) or 0)
+            file_delete = int((values[1] if len(values) > 1 else 0) or 0)
+            known_add += file_add
+            known_delete += file_delete
+            if self._path_excluded(path_name, exclude_globs):
+                excluded_add += file_add
+                excluded_delete += file_delete
+        if known_add < add or known_delete < delete:
+            self.filtered_lines_incomplete = True
+        return (
+            add,
+            delete,
+            max(0, add - excluded_add),
+            max(0, delete - excluded_delete),
+            None,
+        )
+
+    def _unique_commits(
+        self,
+        projects: list,
+        dates: list[str],
+        cache_base: Path,
+        exclude_globs: list[str] | None = None,
+        exclude_threshold: int = 0,
+    ) -> dict:
+        filtering = exclude_globs is not None
+        daily = {
+            day: (
+                {"add": 0, "del": 0, "commits": 0, "flt_add": 0, "flt_del": 0}
+                if filtering
+                else {"add": 0, "del": 0, "commits": 0}
+            )
+            for day in dates
+        }
+        totals = {
+            "unique": 0,
+            "merge_excluded": 0,
+            "duplicates": 0,
+            "lines_added": 0,
+            "lines_deleted": 0,
+            "lines_added_filtered": 0,
+            "lines_deleted_filtered": 0,
+        }
+        repo_rows = []
+        for project, all_commits, unique in self._window_commits(
+            projects, dates, cache_base
+        ):
+            repo_id = _safe_id(project["id"], "repo.id")
+            merges = sum(
+                1 for commit in unique if len(commit.get("parent_ids") or []) > 1
+            )
+            non_merge = [
+                commit for commit in unique if len(commit.get("parent_ids") or []) <= 1
+            ]
+            repo_add = repo_del = repo_filtered_add = repo_filtered_del = 0
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(non_merge)))) as pool:
+                if filtering:
+                    futures = {
+                        pool.submit(
+                            self._commit_lines_filtered,
+                            project,
+                            commit,
+                            cache_base,
+                            exclude_globs,
+                            exclude_threshold,
+                        ): commit
+                        for commit in non_merge
+                    }
+                else:
+                    futures = {
+                        pool.submit(
+                            self._fetch_commit_stats,
+                            project,
+                            commit["id"],
+                            cache_base,
+                        ): commit
+                        for commit in non_merge
+                    }
+                for future in as_completed(futures):
+                    if filtering:
+                        add, deletions, filtered_add, filtered_del, _reason = (
+                            future.result()
+                        )
+                    else:
+                        add, deletions, _reason = future.result()
+                        filtered_add = filtered_del = 0
+                    commit = futures[future]
+                    repo_add += add
+                    repo_del += deletions
+                    repo_filtered_add += filtered_add
+                    repo_filtered_del += filtered_del
+                    cdate = _timestamp_day(commit.get("committed_date"))
+                    if cdate in daily:
+                        daily[cdate]["add"] += add
+                        daily[cdate]["del"] += deletions
+                        daily[cdate]["commits"] += 1
+                        if filtering:
+                            daily[cdate]["flt_add"] += filtered_add
+                            daily[cdate]["flt_del"] += filtered_del
+            totals["unique"] += len(non_merge)
+            totals["merge_excluded"] += merges
+            totals["duplicates"] += len(all_commits) - len(unique)
+            totals["lines_added"] += repo_add
+            totals["lines_deleted"] += repo_del
+            totals["lines_added_filtered"] += repo_filtered_add
+            totals["lines_deleted_filtered"] += repo_filtered_del
+            row = {
+                "repo_id": repo_id,
+                "repo_name": project["name"],
+                "raw_commits": len(all_commits),
+                "unique_total": len(unique),
+                "merge_commits": merges,
+                "non_merge_commits": len(non_merge),
+                "lines_added": repo_add,
+                "lines_deleted": repo_del,
+            }
+            if filtering:
+                row["lines_added_filtered"] = repo_filtered_add
+                row["lines_deleted_filtered"] = repo_filtered_del
+            repo_rows.append(row)
+        result = {
+            "total_unique": totals["unique"],
+            "total_merge_excluded": totals["merge_excluded"],
+            "total_duplicates_excluded": totals["duplicates"],
+            "total_lines_added": totals["lines_added"],
+            "total_lines_deleted": totals["lines_deleted"],
+            "data": repo_rows,
+            "daily_lines": daily,
+        }
+        if filtering:
+            result["total_lines_added_filtered"] = totals["lines_added_filtered"]
+            result["total_lines_deleted_filtered"] = totals["lines_deleted_filtered"]
+            result["filter_globs"] = ",".join(exclude_globs or [])
+            result["filter_threshold"] = exclude_threshold
+        return result
+
+    def _prefetch_discussion(
+        self, wanted: list[tuple[dict, int, str | None]], *, comments: bool
+    ) -> None:
+        """Read reviews, and optionally comments, of many PRs in few queries.
+
+        Results go into the run memo. Whatever a query cannot answer exactly
+        stays out of it and is read by REST.
+        """
+        memo = self.provider.run_memo
+        fields = "pageInfo { hasNextPage } nodes { author { __typename login }"
+        selection = f"reviews(first: 100) {{ {fields} state submittedAt }} }}"
+        if comments:
+            selection += f" comments(first: 100) {{ {fields} }} }}"
+        for start in range(0, len(wanted), GRAPHQL_BATCH):
+            batch = wanted[start : start + GRAPHQL_BATCH]
+            if len(batch) == 1 and not comments:
+                return  # REST needs one call too.
+            parts = []
+            for i, (project, number, _) in enumerate(batch):
+                owner, name = _safe_full_name(
+                    project["full_name"], "repo.full_name"
+                ).split("/")
+                parts.append(
+                    f'p{i}: repository(owner: "{owner}", name: "{name}") '
+                    f"{{ pullRequest(number: {_safe_id(number, 'pull.number')}) "
+                    f"{{ number {selection} }} }}"
+                )
+            try:
+                data = self.provider.graphql(f"query {{ {' '.join(parts)} }}")
+            except ProviderRateLimitError:
+                raise
+            except ProviderError as exc:
+                self._log(f"github-report: reading {len(batch)} PRs by REST: {exc}")
+                continue
+            for i, (project, number, updated_at) in enumerate(batch):
+                pull = _as_dict(_as_dict(data.get(f"p{i}")).get("pullRequest"))
+                if pull.get("number") != number:
+                    continue
+                key = (_safe_id(project["id"], "repo.id"), number, updated_at)
+                for kind in ("reviews", "comments"):
+                    try:
+                        entries = _compact_connection(
+                            pull.get(kind), reviews=kind == "reviews"
+                        )
+                    except ProviderError:
+                        continue
+                    if entries is not None:
+                        memo[(kind, *key)] = entries
+
+    def _read_reviews(
+        self, project: dict, number: int, updated_at: str | None
+    ) -> list[dict]:
+        """A PR's reviews, read once per run for each state of the PR."""
+        repo_id = _safe_id(project["id"], "repo.id")
+        number_text = _safe_id(number, "pull.number")
+        return self.provider.memoized(
+            ("reviews", repo_id, number, updated_at),
+            lambda: [
+                _compact_review(entry)
+                for entry in self.provider.api_paginated(
+                    f"repos/{project['full_name']}/pulls/{number_text}/reviews"
+                )
+            ],
+        )
+
+    @staticmethod
+    def _reviews_path(project: dict, number: int, cache_base: Path) -> Path:
+        repo_id = _safe_id(project["id"], "repo.id")
+        number_text = _safe_id(number, "pull.number")
+        return cache_base / "static" / f"reviews_{repo_id}_{number_text}.json"
+
+    @staticmethod
+    def _cached_reviews(path: Path, updated_at: str | None) -> list[dict] | None:
+        cached = _load_cached(path)
+        if (
+            isinstance(cached, dict)
+            and cached.get("updated_at") == updated_at
+            and isinstance(cached.get("reviews"), list)
+        ):
+            return cached["reviews"]
+        return None
+
+    def _fetch_pr_reviews(
+        self,
+        project: dict,
+        number: int,
+        updated_at: str | None,
+        cache_base: Path,
+        *,
+        refresh: bool = False,
+    ) -> list[dict]:
+        path = self._reviews_path(project, number, cache_base)
+        if not refresh:
+            cached = self._cached_reviews(path, updated_at)
+            if cached is not None:
+                return cached
+        reviews = self._read_reviews(project, number, updated_at)
+        _dump_json(path, {"updated_at": updated_at, "reviews": reviews})
+        return reviews
+
+    def _reviews(
+        self,
+        username: str,
+        reviewed: list[dict],
+        projects: list,
+        since_date: str,
+        today: str,
+        cache_base: Path,
+        refresh: bool = False,
+        batch: bool = False,
+    ) -> tuple[list, list]:
+        by_name = {
+            alias: project
+            for project in projects
+            for alias in project.get("aliases", {project["full_name"].lower()})
+        }
+        if batch:
+            wanted = {}
+            for item in reviewed:
+                project = by_name.get(item["repo"].lower())
+                if project is None:
+                    continue
+                number, updated_at = item["number"], item.get("updated_at")
+                key = (_safe_id(project["id"], "repo.id"), number, updated_at)
+                path = self._reviews_path(project, number, cache_base)
+                if ("reviews", *key) in self.provider.run_memo or (
+                    not refresh and self._cached_reviews(path, updated_at) is not None
+                ):
+                    continue
+                wanted[key] = (project, number, updated_at)
+            self._prefetch_discussion(list(wanted.values()), comments=False)
+        reviews: list[dict] = []
+        approvals: list[dict] = []
+        for item in reviewed:
+            project = by_name.get(item["repo"].lower())
+            if project is None:
+                continue
+            try:
+                entries = self._fetch_pr_reviews(
+                    project,
+                    item["number"],
+                    item.get("updated_at"),
+                    cache_base,
+                    refresh=refresh,
+                )
+            except ProviderUnavailableError as exc:
+                self.incomplete = True
+                self._log(
+                    f"github-report: reviews skipped for {item['repo']}#{item['number']}: {exc}"
+                )
+                continue
+            for entry in entries:
+                if entry["login"].lower() != username.lower():
+                    continue
+                if entry["state"] == "PENDING":
+                    continue
+                day = _timestamp_day(entry["submitted_at"])
+                if day < since_date or day > today:
+                    continue
+                record = {
+                    "created_at": entry["submitted_at"],
+                    "repo": item["repo"],
+                    "number": item["number"],
+                    "state": entry["state"],
+                }
+                if entry["state"] == "APPROVED":
+                    approvals.append(record)
+                else:
+                    reviews.append(record)
+        reviews.sort(key=lambda r: (r["created_at"], r["repo"], r["number"]))
+        approvals.sort(key=lambda r: (r["created_at"], r["repo"], r["number"]))
+        return reviews, approvals
+
+    def _scan_default_branch(self, project: dict, since_date: str) -> dict | None:
+        """Find reverts among every author's default-branch commits since a date.
+
+        One scan per repository per run serves both windows. A repository past
+        QUALITY_SCAN_MAX_PAGES, or unreadable, returns None instead of failing.
+        """
+        full_name = project["full_name"]
+
+        def scan() -> dict | None:
+            try:
+                raw = self.provider.api_paginated(
+                    f"repos/{full_name}/commits"
+                    f"?sha={_urlencode(project.get('default_branch') or 'main')}"
+                    f"&since={since_date}T00:00:00Z",
+                    max_pages=QUALITY_SCAN_MAX_PAGES,
+                    probe_limit=True,
+                )
+            except (ProviderSafetyError, ProviderUnavailableError) as exc:
+                self._log(f"github-report: revert scan skipped for {full_name}: {exc}")
+                return None
+            numbers: set[int] = set()
+            shas: set[str] = set()
+            found = 0
+            for commit in (_normalize_commit(item) for item in raw):
+                msg = commit.get("message") or ""
+                pr_hits = [
+                    match
+                    for match in REVERT_PR_RE.finditer(msg)
+                    if not match.group("repo")
+                    or match.group("repo").lower() == full_name.lower()
+                ] + list(REVERT_BRANCH_RE.finditer(msg))
+                sha_hits = list(REVERT_COMMIT_RE.finditer(msg))
+                numbers.update(int(match.group("number")) for match in pr_hits)
+                shas.update(match.group(1).lower() for match in sha_hits)
+                if (
+                    pr_hits
+                    or sha_hits
+                    or REVERT_TITLE_RE.match(commit.get("title") or "")
+                ):
+                    found += 1
+            return {"numbers": numbers, "shas": shas, "found": found}
+
+        return self.provider.memoized(("revert_scan", full_name, since_date), scan)
+
+    def _fetch_pr_notes(
+        self,
+        project: dict,
+        number: int,
+        cache_base: Path,
+        updated_at: str | None = None,
+    ) -> list:
+        repo_id = _safe_id(project["id"], "repo.id")
+        number_text = _safe_id(number, "pull.number")
+        path = cache_base / "static" / f"notes_{repo_id}_{number_text}.json"
+        notes = []
+        complete = True
+
+        def comments() -> list[dict]:
+            key = ("comments", repo_id, number, updated_at)
+            batched = self.provider.run_memo.get(key)
+            if batched is not None:
+                return batched
+            endpoint = f"repos/{project['full_name']}/issues/{number_text}/comments"
+            return [_compact_review(e) for e in self.provider.api_paginated(endpoint)]
+
+        for kind, read in (
+            ("review", lambda: self._read_reviews(project, number, updated_at)),
+            ("comment", comments),
+        ):
+            try:
+                entries = read()
+            except (ProviderSafetyError, ProviderRateLimitError):
+                raise
+            except ProviderError as exc:
+                self.incomplete = True
+                complete = False
+                self._log(
+                    f"github-report: {kind} lookup incomplete for {project['full_name']}#{number_text}"
+                    + (f" (HTTP {exc.status})" if exc.status else "")
+                )
+                continue
+            for entry in entries:
+                if kind == "review" and entry["state"] == "PENDING":
+                    continue
+                notes.append(
+                    {"login": entry["login"], "type": entry["type"], "kind": kind}
+                )
+        if complete:
+            _dump_json(path, notes)
+        return notes
+
+    def _quality(
+        self,
+        projects: list,
+        dates: list[str],
+        since_date: str,
+        today: str,
+        days: int,
+        cache_base: Path,
+    ) -> dict:
+        reverted_numbers: dict[str, set[int]] = {}
+        reverted_shas: dict[str, set[str]] = {}
+        revert_commits_found = 0
+        scan_skipped = []
+        for project in projects:
+            repo_id = _safe_id(project["id"], "repo.id")
+            scan = self._scan_default_branch(project, since_date)
+            if scan is None:
+                scan_skipped.append(project["name"])
+                continue
+            reverted_numbers[repo_id] = scan["numbers"]
+            reverted_shas[repo_id] = scan["shas"]
+            revert_commits_found += scan["found"]
+
+        static_dir = cache_base / "static"
+        cohort = scanned_cohort = reverted = self_merged = self_merge_denom = 0
+        reverted_detail = []
+        cycle_hours: list[float] = []
+        cohort_prs = []
+        for project in projects:
+            repo_id = _safe_id(project["id"], "repo.id")
+            prs = _load_cached(
+                static_dir / f"prs_merged_{repo_id}_{today}_{days}d.json"
+            )
+            if not isinstance(prs, list):
+                continue
+            for pr in prs:
+                title = pr.get("title") or ""
+                created = _timestamp_day(pr.get("created_at"))
+                if _is_release_pr(self.config, title, pr.get("head_ref") or ""):
+                    continue
+                if created < since_date or created > today:
+                    continue
+                cohort += 1
+                if repo_id in reverted_numbers:
+                    scanned_cohort += 1
+                number = pr.get("number")
+                merge_sha = (pr.get("merge_commit_sha") or "").lower()
+                hit_number = number in reverted_numbers.get(repo_id, set())
+                hit_sha = bool(merge_sha) and any(
+                    merge_sha.startswith(prefix)
+                    for prefix in reverted_shas.get(repo_id, set())
+                )
+                if hit_number or hit_sha:
+                    reverted += 1
+                    reverted_detail.append(
+                        {"repo": project["name"], "number": number, "title": title}
+                    )
+                merged_by = pr.get("merged_by")
+                if merged_by:
+                    self_merge_denom += 1
+                    if merged_by.get("id") == (pr.get("author") or {}).get("id"):
+                        self_merged += 1
+                ch = _cycle_hours(pr.get("created_at"), pr.get("merged_at"))
+                if ch is not None:
+                    cycle_hours.append(ch)
+                cohort_prs.append(
+                    {
+                        "project": project,
+                        "number": number,
+                        "updated_at": pr.get("updated_at"),
+                        "author": (pr.get("author") or {}).get("login", ""),
+                    }
+                )
+
+        human_discussed = independent_reviewed = 0
+
+        def classify(ref: dict) -> tuple[bool, bool]:
+            notes = self._fetch_pr_notes(
+                ref["project"], ref["number"], cache_base, ref["updated_at"]
+            )
+            human = independent = False
+            for note in notes:
+                author = note.get("login") or ""
+                if not author or _is_bot(self.config, author, note.get("type") or ""):
+                    continue
+                human = True
+                if note["kind"] == "review" and author.lower() != ref["author"].lower():
+                    independent = True
+            return human, independent
+
+        if cohort_prs:
+            self._prefetch_discussion(
+                [
+                    (ref["project"], ref["number"], ref["updated_at"])
+                    for ref in cohort_prs
+                ],
+                comments=True,
+            )
+            with ThreadPoolExecutor(max_workers=min(8, len(cohort_prs))) as pool:
+                for human, independent in pool.map(classify, cohort_prs):
+                    human_discussed += int(human)
+                    independent_reviewed += int(independent)
+
+        self_reverts = revert_line_volume = ticket_total = ticket_matched = 0
+        for project, _raw, unique in self._window_commits(projects, dates, cache_base):
+            for commit in unique:
+                if len(commit.get("parent_ids") or []) > 1:
+                    continue
+                title = commit.get("title") or ""
+                ticket_total += 1
+                if self.config.quality.ticket_re.search(title):
+                    ticket_matched += 1
+                message = commit.get("message") or ""
+                if (
+                    REVERT_TITLE_RE.match(title)
+                    or REVERT_PR_RE.search(message)
+                    or REVERT_COMMIT_RE.search(message)
+                ):
+                    self_reverts += 1
+                    _add, deletions, _reason = self._fetch_commit_stats(
+                        project, commit["id"], cache_base
+                    )
+                    revert_line_volume += deletions
+
+        cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=14)).strftime(
+            "%Y-%m-%d"
+        )
+        stale_open: int | None = 0
+        total_open = 0
+        for project in projects:
+            repo_id = _safe_id(project["id"], "repo.id")
+            prs = _load_cached(static_dir / f"prs_open_{repo_id}_{today}_{days}d.json")
+            if not isinstance(prs, list):
+                continue
+            for pr in prs:
+                created = _timestamp_day(pr.get("created_at"))
+                if _is_release_pr(
+                    self.config, pr.get("title") or "", pr.get("head_ref") or ""
+                ):
+                    continue
+                if created < since_date or created > today:
+                    continue
+                total_open += 1
+                if created < cutoff:
+                    stale_open += 1
+        if days < 14:
+            stale_open = None
+
+        return {
+            "merged_pr_cohort": cohort,
+            "reverted_prs": reverted,
+            "revert_scanned_prs": scanned_cohort,
+            "revert_rate_pct": round(100.0 * reverted / scanned_cohort, 1)
+            if scanned_cohort
+            else None,
+            "reverted_detail": reverted_detail,
+            "self_authored_reverts": self_reverts,
+            "revert_commits_on_default": revert_commits_found,
+            "revert_line_volume": revert_line_volume,
+            "revert_scan_skipped": scan_skipped,
+            "ticket_linkage_pct": round(100.0 * ticket_matched / ticket_total, 1)
+            if ticket_total
+            else None,
+            "ticket_linkage_matched": ticket_matched,
+            "ticket_linkage_total": ticket_total,
+            "stale_open_prs": stale_open,
+            "total_open_prs": total_open,
+            "self_merge_rate_pct": round(100.0 * self_merged / self_merge_denom, 1)
+            if self_merge_denom
+            else None,
+            "cycle_time_p50_h": round(_percentile(cycle_hours, 50), 1)
+            if cycle_hours
+            else None,
+            "cycle_time_p90_h": round(_percentile(cycle_hours, 90), 1)
+            if cycle_hours
+            else None,
+            "human_discussion_rate_pct": round(100.0 * human_discussed / cohort, 1)
+            if cohort
+            else None,
+            "independent_review_rate_pct": round(
+                100.0 * independent_reviewed / cohort, 1
+            )
+            if cohort
+            else None,
+        }
+
+    def build(
+        self,
+        username: str,
+        days: int,
+        *,
+        previous: bool = False,
+        quality: bool = False,
+        refresh: bool = False,
+        exclude_globs: list[str] | None = None,
+        exclude_threshold: int = 0,
+        run_date: str | None = None,
+    ) -> Path:
+        run_date = run_date or _today()
+        today = (
+            (datetime.strptime(run_date, "%Y-%m-%d") - timedelta(days=days)).strftime(
+                "%Y-%m-%d"
+            )
+            if previous
+            else run_date
+        )
+        since_date = (
+            datetime.strptime(today, "%Y-%m-%d") - timedelta(days=days - 1)
+        ).strftime("%Y-%m-%d")
+        refresh_floor = (
+            datetime.strptime(run_date, "%Y-%m-%d") - timedelta(days=REFRESH_DAYS - 1)
+        ).strftime("%Y-%m-%d")
+        dates = _generate_dates(since_date, today)
+        start = time.time()
+        timings: dict[str, int] = {}
+        cache_dir = self.config.paths.cache_dir / _state_namespace(self.config)
+        reports_dir = self.config.paths.reports_dir / _state_namespace(self.config)
+        cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        reports_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        phase_start = time.monotonic()
+        user = self._resolve_user(username, cache_dir)
+        login = user["username"]
+        cache_base = user["cache_base"]
+        timings["resolve_user"] = int((time.monotonic() - phase_start) * 1000)
+        phase_start = time.monotonic()
+        self._fetch_events(dates, refresh_floor, login, cache_base)
+        timings["fetch_events"] = int((time.monotonic() - phase_start) * 1000)
+
+        phase_start = time.monotonic()
+        searches = {
+            name: self._search_activity(
+                cache_base,
+                name,
+                kind,
+                query,
+                date_field,
+                since_date,
+                run_date if name == "reviewed" else today,
+                days,
+            )
+            for name, kind, query, date_field in (
+                ("commits", "commits", f"author:{login}", "committer-date"),
+                ("authored", "issues", f"type:pr author:{login}", "created"),
+                (
+                    "reviewed",
+                    "issues",
+                    f"type:pr reviewed-by:{login} -author:{login}",
+                    "updated",
+                ),
+            )
+        }
+        timings["search"] = int((time.monotonic() - phase_start) * 1000)
+
+        phase_start = time.monotonic()
+        extra_repos = {item["repo"] for items in searches.values() for item in items}
+        projects = self._aggregate_events(
+            dates, cache_base, extra_repos, refresh=refresh
+        )
+        timings["aggregate_events"] = int((time.monotonic() - phase_start) * 1000)
+
+        phase_start = time.monotonic()
+        commit_dates = _generate_dates(since_date, run_date) if previous else dates
+        commit_projects = self._fetch_commits(projects, commit_dates, login, cache_base)
+        timings["fetch_commits"] = int((time.monotonic() - phase_start) * 1000)
+
+        phase_start = time.monotonic()
+        prs = self._pr_stats(
+            projects,
+            searches["authored"],
+            since_date,
+            today,
+            days,
+            cache_base,
+            refresh=refresh,
+        )
+        timings["pr_stats"] = int((time.monotonic() - phase_start) * 1000)
+
+        phase_start = time.monotonic()
+        commits = self._unique_commits(
+            commit_projects,
+            dates,
+            cache_base,
+            exclude_globs=exclude_globs,
+            exclude_threshold=exclude_threshold,
+        )
+        timings["unique_commits"] = int((time.monotonic() - phase_start) * 1000)
+
+        phase_start = time.monotonic()
+        reviews, approvals = self._reviews(
+            login,
+            searches["reviewed"],
+            projects,
+            since_date,
+            today,
+            cache_base,
+            refresh=refresh,
+            # A bot's GraphQL login can differ from the REST one being matched.
+            batch=user["type"] == "User",
+        )
+        timings["reviews"] = int((time.monotonic() - phase_start) * 1000)
+        quality_block = None
+        if quality:
+            phase_start = time.monotonic()
+            quality_block = self._quality(
+                projects,
+                dates,
+                since_date,
+                today,
+                days,
+                cache_base,
+            )
+            timings["quality"] = int((time.monotonic() - phase_start) * 1000)
+
+        pr_repos = {row["repo_id"] for row in prs["data"]}
+        reviewed_aliases = {item["repo"].lower() for item in reviews + approvals}
+        active_repos = {
+            row["repo_id"] for row in commits["data"] if row["raw_commits"]
+        } | pr_repos
+        active_repos.update(
+            project["id"]
+            for project in projects
+            if project["aliases"] & reviewed_aliases
+        )
+        report = {
+            "metadata": {
+                "username": login,
+                "display_name": user["display_name"],
+                "until": today,
+                "since": since_date,
+                "days": days,
+                "generated_at": _now_iso(),
+                "incomplete": self.incomplete,
+                "filtered_lines_incomplete": self.filtered_lines_incomplete,
+            },
+            "totals": {
+                "active_repos": len(active_repos),
+                "merged_prs": prs["totals"]["merged"],
+                "open_prs": prs["totals"]["open"],
+                "unique_commits": commits["total_unique"],
+                "reviews_given": len(reviews),
+                "approvals_given": len(approvals),
+                "commit_lines_added": commits["total_lines_added"],
+                "commit_lines_deleted": commits["total_lines_deleted"],
+                "commit_net_lines": commits["total_lines_added"]
+                - commits["total_lines_deleted"],
+                "merge_commits_excluded": commits["total_merge_excluded"],
+                "duplicate_commits_excluded": commits["total_duplicates_excluded"],
+            },
+            "prs": prs["data"],
+            "commits": commits["data"],
+            "daily_lines": commits["daily_lines"],
+            "reviews": reviews,
+            "approvals": approvals,
+            "timings_ms": timings,
+            "elapsed_sec": int(time.time() - start),
+        }
+        if quality_block is not None:
+            report["quality"] = quality_block
+        if exclude_globs is not None:
+            filtered_add = commits.get("total_lines_added_filtered", 0)
+            filtered_del = commits.get("total_lines_deleted_filtered", 0)
+            report["totals"]["commit_lines_added_filtered"] = filtered_add
+            report["totals"]["commit_lines_deleted_filtered"] = filtered_del
+            report["totals"]["commit_net_lines_filtered"] = filtered_add - filtered_del
+            report["totals"]["commit_filter_globs"] = commits.get("filter_globs", "")
+            report["totals"]["commit_filter_threshold"] = commits.get(
+                "filter_threshold", exclude_threshold
+            )
+        base = _report_path(
+            self.config, login, days, previous=previous, run_date=run_date
+        ).with_suffix("")
+        json_path = Path(str(base) + ".json")
+        text_path = Path(str(base) + ".txt")
+        _dump_json(json_path, report)
+        _write_text(text_path, render_user_text(report))
+        return json_path
+
+
+def _fmt_num(value: int, prefix: str = "") -> str:
+    sign = ""
+    if value < 0:
+        sign = "-"
+        value = -value
+    elif prefix == "+" and value > 0:
+        sign = "+"
+    elif prefix and value != 0:
+        sign = prefix
+    return f"{sign}{value:,}"
+
+
+def _get_total(report: dict | None, field: str) -> int:
+    if not report:
+        return 0
+    return int((report.get("totals") or {}).get(field, 0) or 0)
+
+
+def _md_cell(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ")
+
+
+def _row(metric: str, values: list[str]) -> str:
+    return "| " + " | ".join(_md_cell(value) for value in [metric, *values]) + " |"
+
+
+def _sep(count: int) -> str:
+    return "| " + " | ".join(["---", *(["---:"] * count)]) + " |"
+
+
+def _report_path(
+    config: Config,
+    username: str,
+    days: int,
+    *,
+    previous: bool = False,
+    run_date: str | None = None,
+) -> Path:
+    suffix = "_previous" if previous else ""
+    return (
+        config.paths.reports_dir
+        / _state_namespace(config)
+        / f"{run_date or _today()}_{username}_{days}d{suffix}.json"
+    )
+
+
+def _load_report(
+    config: Config,
+    username: str,
+    days: int,
+    *,
+    previous: bool = False,
+    run_date: str | None = None,
+) -> dict | None:
+    run_date = run_date or _today()
+    path = _report_path(config, username, days, previous=previous, run_date=run_date)
+    if not path.is_file():
+        return None
+    try:
+        report = _load_json_file(path)
+    except (ValueError, RecursionError, OSError):
+        return None
+    if not isinstance(report, dict) or not all(
+        isinstance(report.get(key), dict) for key in ("metadata", "totals")
+    ):
+        return None
+    # Older reports could be saved under the next day's filename after a
+    # midnight rollover. Only reuse a cache for the actual window it contains.
+    if "until" in report["metadata"]:
+        expected_until = run_date
+        if previous:
+            expected_until = (
+                date.fromisoformat(run_date) - timedelta(days=days)
+            ).isoformat()
+        if report["metadata"]["until"] != expected_until:
+            return None
+    return report
+
+
+def render_project_table(report: dict) -> list[str]:
+    meta = report.get("metadata") or {}
+    display = meta.get("display_name") or meta.get("username") or "unknown"
+    since = meta.get("since") or ""
+    until = meta.get("until") or ""
+    rows = report.get("commits") or []
+    lines = ["", f"## Per-Repository Breakdown — {display} ({since} → {until})", ""]
+    if not rows:
+        return [*lines, "(no commit activity in window)"]
+    filtered = any("lines_added_filtered" in row for row in rows)
+    if filtered:
+        lines.append(
+            "| # | Repository | Commits | +Adds | -Dels | Net | Net (filtered) |"
+        )
+        lines.append("| ---: | --- | ---: | ---: | ---: | ---: | ---: |")
+    else:
+        lines.append("| # | Repository | Commits | +Adds | -Dels | Net |")
+        lines.append("| ---: | --- | ---: | ---: | ---: | ---: |")
+    totals = {"commits": 0, "add": 0, "del": 0, "filtered_add": 0, "filtered_del": 0}
+    for index, row in enumerate(
+        sorted(
+            rows,
+            key=lambda r: (-(r.get("lines_added") or 0), r.get("repo_name") or ""),
+        ),
+        start=1,
+    ):
+        commits = int(row.get("non_merge_commits") or 0)
+        add = int(row.get("lines_added") or 0)
+        delete = int(row.get("lines_deleted") or 0)
+        totals["commits"] += commits
+        totals["add"] += add
+        totals["del"] += delete
+        name = str(row.get("repo_name") or "?").replace("|", "\\|")
+        if filtered:
+            filtered_add = int(row.get("lines_added_filtered") or 0)
+            filtered_del = int(row.get("lines_deleted_filtered") or 0)
+            totals["filtered_add"] += filtered_add
+            totals["filtered_del"] += filtered_del
+            lines.append(
+                f"| {index} | {name} | {commits:,} | {_fmt_num(add, '+')} "
+                f"| {_fmt_num(delete, '-')} | {_fmt_num(add - delete, '+')} "
+                f"| {_fmt_num(filtered_add - filtered_del, '+')} |"
+            )
+        else:
+            lines.append(
+                f"| {index} | {name} | {commits:,} | {_fmt_num(add, '+')} "
+                f"| {_fmt_num(delete, '-')} | {_fmt_num(add - delete, '+')} |"
+            )
+    total_line = (
+        f"| — | **TOTAL** | **{totals['commits']:,}** | "
+        f"**{_fmt_num(totals['add'], '+')}** | **{_fmt_num(totals['del'], '-')}** "
+        f"| **{_fmt_num(totals['add'] - totals['del'], '+')}**"
+    )
+    if filtered:
+        total_line += (
+            f" | **{_fmt_num(totals['filtered_add'] - totals['filtered_del'], '+')}**"
+        )
+    lines.append(total_line + " |")
+    return lines
+
+
+def render_loc_chart(report: dict, width: int = 40) -> list[str]:
+    meta = report.get("metadata") or {}
+    display = meta.get("display_name") or meta.get("username") or "unknown"
+    since = meta.get("since") or ""
+    until = meta.get("until") or ""
+    daily = report.get("daily_lines") or {}
+    lines = ["", f"## Daily Lines of Code — {display} ({since} → {until})", "", "```"]
+    if not daily:
+        return [*lines, "(no commit activity in window)", "```"]
+    filtered = any("flt_add" in bucket for bucket in daily.values())
+    max_total = max((b.get("add", 0) + b.get("del", 0)) for b in daily.values()) or 1
+    if filtered:
+        header = (
+            f"{'Date':<12} {'Commits':>7} {'+Adds':>9} {'-Dels':>9} "
+            f"{'Net':>10} {'Net(flt)':>10}  Trend"
+        )
+    else:
+        header = (
+            f"{'Date':<12} {'Commits':>7} {'+Adds':>9} {'-Dels':>9} {'Net':>10}  Trend"
+        )
+    lines.extend([header, "─" * len(header)])
+    for day in sorted(daily):
+        bucket = daily[day]
+        add = int(bucket.get("add") or 0)
+        delete = int(bucket.get("del") or 0)
+        commits = int(bucket.get("commits") or 0)
+        total = add + delete
+        bar = "·" if total == 0 else "█" * max(1, round(total / max_total * width))
+        if filtered:
+            filtered_net = int(bucket.get("flt_add") or 0) - int(
+                bucket.get("flt_del") or 0
+            )
+            lines.append(
+                f"{day:<12} {commits:>7,} {_fmt_num(add, '+'):>9} "
+                f"{_fmt_num(delete, '-'):>9} {_fmt_num(add - delete, '+'):>10} "
+                f"{_fmt_num(filtered_net, '+'):>10}  {bar}"
+            )
+        else:
+            lines.append(
+                f"{day:<12} {commits:>7,} {_fmt_num(add, '+'):>9} "
+                f"{_fmt_num(delete, '-'):>9} {_fmt_num(add - delete, '+'):>10}  {bar}"
+            )
+    lines.append("```")
+    return lines
+
+
+def render_user_text(report: dict) -> str:
+    meta = report.get("metadata") or {}
+    totals = report.get("totals") or {}
+    lines = [
+        f"GitHub Productivity Report — {meta.get('display_name') or meta.get('username')}",
+        f"Period: {meta.get('since')} → {meta.get('until')} ({meta.get('days')} days)",
+        f"Repositories: {totals.get('active_repos', 0)}",
+        f"Merged PRs: {totals.get('merged_prs', 0)}",
+        f"Open PRs: {totals.get('open_prs', 0)}",
+        f"Unique commits: {totals.get('unique_commits', 0)}",
+        f"Reviews: {totals.get('reviews_given', 0)}",
+        f"Approvals: {totals.get('approvals_given', 0)}",
+        f"Lines: +{totals.get('commit_lines_added', 0)}/-{totals.get('commit_lines_deleted', 0)}",
+    ]
+    if report.get("quality"):
+        q = report["quality"]
+        lines.append(
+            f"Quality: {q.get('reverted_prs', 0)}/{q.get('revert_scanned_prs', q.get('merged_pr_cohort', 0))} reverted"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _churn_cell(cur: dict | None, prior: dict | None, kind: str) -> str:
+    if not cur:
+        return "—"
+    c_add = _get_total(cur, "commit_lines_added")
+    if c_add <= 0:
+        return "—"
+    c_del = _get_total(cur, "commit_lines_deleted")
+    c_net = _get_total(cur, "commit_net_lines")
+    cur_val = c_del / c_add if kind == "ratio" else c_net / c_add
+    prev = ""
+    if prior:
+        p_add = _get_total(prior, "commit_lines_added")
+        if p_add > 0:
+            p_del = _get_total(prior, "commit_lines_deleted")
+            p_net = _get_total(prior, "commit_net_lines")
+            prev_val = p_del / p_add if kind == "ratio" else p_net / p_add
+            delta = cur_val - prev_val
+            prev = (
+                f" (prev {prev_val:.2f}, {delta:+.2f})"
+                if kind == "ratio"
+                else f" (prev {prev_val * 100:.0f}%, {delta * 100:+.0f}pp)"
+            )
+    return (f"{cur_val:.2f}" if kind == "ratio" else f"{cur_val * 100:.0f}%") + prev
+
+
+def _render_quality(
+    config: Config, login: str, days: int, *, run_date: str | None = None
+) -> list[str]:
+    current = _load_report(config, login, days, run_date=run_date)
+    prior = _load_report(config, login, days, previous=True, run_date=run_date)
+    q = (current or {}).get("quality") or {}
+
+    def cell(key: str, suffix: str = "") -> str:
+        value = q.get(key)
+        return "—" if value is None else f"{value}{suffix}"
+
+    revert = (
+        "—"
+        if q.get("revert_rate_pct") is None
+        else f"{q.get('reverted_prs', 0)}/{q.get('revert_scanned_prs', q.get('merged_pr_cohort', 0))} "
+        f"({q.get('revert_rate_pct')}%)"
+    )
+    p50 = q.get("cycle_time_p50_h")
+    p90 = q.get("cycle_time_p90_h")
+    p90_display = "—" if p90 is None else f"{p90}h"
+    cycle = "—" if p50 is None else f"p50 {p50}h / p90 {p90_display}"
+    stale = (
+        "—"
+        if q.get("stale_open_prs") is None
+        else f"{q['stale_open_prs']} of {q.get('total_open_prs', 0)}"
+    )
+    pct = q.get("ticket_linkage_pct")
+    linkage = (
+        "—"
+        if pct is None
+        else f"{pct}% ({q.get('ticket_linkage_matched', 0)}/{q.get('ticket_linkage_total', 0)})"
+    )
+    rows = [
+        ("**Revert rate**", revert),
+        ("Reverts self-authored", cell("self_authored_reverts")),
+        ("Self-merge rate", cell("self_merge_rate_pct", "%")),
+        ("PR cycle time", cycle),
+        ("**Independent-review rate**", cell("independent_review_rate_pct", "%")),
+        ("Human discussion rate", cell("human_discussion_rate_pct", "%")),
+        ("Churn ratio (gross)", _churn_cell(current, prior, "ratio")),
+        ("Survival rate", _churn_cell(current, prior, "survival")),
+        ("Stale open PRs (>14d)", stale),
+        ("Commit→ticket linkage", linkage),
+    ]
+    lines = ["", "## Quality", "", _row("Metric", [login]), _sep(1)]
+    lines.extend(_row(label, [value]) for label, value in rows)
+    detail = [
+        f"- #{item['number']} in {item['repo']} — {item['title']}"
+        for item in q.get("reverted_detail", [])
+    ]
+    if detail:
+        lines.extend(["", "**Reverted PRs:**", *detail])
+    skipped = sorted(q.get("revert_scan_skipped") or [])
+    if skipped:
+        lines.extend(
+            [
+                "",
+                "> Revert scan skipped (too many default-branch commits or "
+                f"unreadable). Their PRs are excluded from the rate: {', '.join(skipped)}",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            "> Cohort = PRs *created in the window* and merged; reverts are "
+            "counted as of now on the default branch. Recently merged PRs can "
+            "read clean because they have not had time to fail. Churn ratio is gross.",
+        ]
+    )
+    return lines
+
+
+def render_report(
+    config: Config, login: str, days: int, quality: bool, *, run_date: str | None = None
+) -> str:
+    today = run_date or _today()
+    today_dt = datetime.strptime(today, "%Y-%m-%d")
+    since = (today_dt - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    double = days * 2
+    since_prev = (today_dt - timedelta(days=double - 1)).strftime("%Y-%m-%d")
+    since_cur = (today_dt - timedelta(days=days)).strftime("%Y-%m-%d")
+    fields = [
+        "active_repos",
+        "merged_prs",
+        "open_prs",
+        "unique_commits",
+        "reviews_given",
+        "approvals_given",
+        "commit_lines_added",
+        "commit_lines_deleted",
+        "commit_net_lines",
+    ]
+    labels = [
+        "Repositories",
+        "Merged PRs",
+        "Open PRs",
+        "Unique commits",
+        "Reviews",
+        "Approvals",
+        "Lines added",
+        "Lines deleted",
+        "**Net lines**",
+    ]
+    prefixes = ["", "", "", "", "", "", "+", "-", ""]
+    current = _load_report(config, login, days, run_date=today)
+    prior = _load_report(config, login, days, previous=True, run_date=today)
+    lines = [
+        f"# {login} — Productivity Report",
+        f"*Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}*",
+    ]
+    if any(
+        (report or {}).get("metadata", {}).get("incomplete")
+        for report in (current, prior)
+    ):
+        lines.append(
+            "*GitHub activity results are incomplete. A later sync will retry.*"
+        )
+    if (current or {}).get("metadata", {}).get("filtered_lines_incomplete"):
+        lines.append(
+            "*GitHub omitted some file stats. Filtered totals may include unmatched lines.*"
+        )
+    filter_globs = (current or {}).get("totals", {}).get("commit_filter_globs")
+    if filter_globs:
+        lines.append(f"*Filtered LOC excludes:* `{filter_globs}`")
+    header = [_row("Metric", [login]), _sep(1)]
+    lines.extend(["", f"**Current {days} Days ({since} → {today})**", "", *header])
+    for field, label, prefix in zip(fields, labels, prefixes):
+        value = "—" if current is None else _fmt_num(_get_total(current, field), prefix)
+        lines.append(_row(label, [value]))
+    if current and "commit_lines_added_filtered" in (current.get("totals") or {}):
+        for field, label, prefix in [
+            ("commit_lines_added_filtered", "Lines added (filtered)", "+"),
+            ("commit_lines_deleted_filtered", "Lines deleted (filtered)", "-"),
+            ("commit_net_lines_filtered", "**Net lines (filtered)**", ""),
+        ]:
+            lines.append(_row(label, [_fmt_num(_get_total(current, field), prefix)]))
+
+    prev_fields = fields[1:]
+    prev_labels = labels[1:]
+    prev_prefixes = prefixes[1:]
+    lines.extend(
+        ["", f"**Previous {days} Days ({since_prev} → {since_cur})**", "", *header]
+    )
+    for field, label, prefix in zip(prev_fields, prev_labels, prev_prefixes):
+        value = "—" if prior is None else _fmt_num(_get_total(prior, field), prefix)
+        lines.append(_row(label, [value]))
+
+    lines.extend(["", f"**Change (current {days}d vs previous {days}d)**", "", *header])
+    for field, label in zip(prev_fields, prev_labels):
+        if current is None or prior is None:
+            lines.append(_row(label, ["—"]))
+            continue
+        cur_v = _get_total(current, field)
+        prev_v = _get_total(prior, field)
+        lines.append(_row(label, [_fmt_num(cur_v - prev_v, "+")]))
+
+    if quality:
+        lines.extend(_render_quality(config, login, days, run_date=today))
+    if current:
+        lines.extend(render_project_table(current))
+        lines.extend(render_loc_chart(current))
+    return "\n".join(lines) + "\n"
+
+
+def _config_identity(config: Config) -> str:
+    try:
+        content = config.source.read_bytes()
+        raw = f"{config.source.resolve()}\0".encode("utf-8") + content
+    except OSError:
+        raw = str(config.source).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _host_path(config: Config) -> Path:
+    # gh can infer the host from the Git checkout in the invocation directory.
+    context = f"{_config_identity(config)}\0{Path.cwd().resolve()}".encode("utf-8")
+    key = hashlib.sha256(context).hexdigest()[:16]
+    return config.paths.cache_dir / f"default-host-{key}.json"
+
+
+def _state_host(config: Config) -> str:
+    explicit = os.environ.get("GH_HOST")
+    if explicit:
+        return explicit.lower()
+    if config.host is not None:
+        return config.host
+    saved = _load_cached(_host_path(config))
+    return saved if isinstance(saved, str) else ""
+
+
+def _resolve_host(config: Config, provider: GhProvider) -> None:
+    if os.environ.get("GH_HOST"):
+        return
+    try:
+        user = provider.current_user()
+    except ProviderError:
+        config.host = _state_host(config)
+        return
+    try:
+        host = urlparse(str(user.get("html_url") or "")).netloc.lower()
+    except ValueError as exc:
+        raise ProviderError("invalid GitHub provider host") from exc
+    if host and host != _state_host(config):
+        _dump_json(_host_path(config), host)
+    config.host = host
+
+
+def _with_gh_host(config: Config, payload: dict) -> dict:
+    host = _state_host(config)
+    if host:
+        payload["gh_host"] = host
+    return payload
+
+
+def _state_namespace(config: Config) -> str:
+    payload = _with_gh_host(
+        config,
+        {
+            "config": _config_identity(config),
+            "provider_command": config.provider_command,
+        },
+    )
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+def _sync_key(
+    config: Config,
+    login: str,
+    days: int,
+    quality: bool,
+    *,
+    previous: bool = False,
+    run_date: str | None = None,
+) -> str:
+    payload = {
+        "config": _config_identity(config),
+        "provider": config.provider_command,
+        "user": login,
+        "today": run_date or _today(),
+        "days": days,
+        "quality": quality,
+    }
+    if previous:
+        payload["previous"] = True
+    return json.dumps(_with_gh_host(config, payload), sort_keys=True)
+
+
+def _load_lastsync(config: Config) -> dict:
+    path = config.paths.lastsync
+    if not path.exists():
+        return {"entries": {}}
+    try:
+        data = _load_json_file(path)
+    except (ValueError, RecursionError, OSError):
+        return {"entries": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
+        return {"entries": {}}
+    return data
+
+
+def _mark_fresh(
+    config: Config,
+    login: str,
+    days: int,
+    quality: bool,
+    *,
+    previous: bool = False,
+    run_date: str | None = None,
+) -> None:
+    path = config.paths.lastsync
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = _load_lastsync(config)
+        data["entries"][
+            _sync_key(
+                config, login, days, quality, previous=previous, run_date=run_date
+            )
+        ] = _now_iso()
+        _dump_json(path, data)
+
+
+def _is_fresh(
+    config: Config,
+    login: str,
+    days: int,
+    quality: bool,
+    *,
+    previous: bool = False,
+    run_date: str | None = None,
+) -> bool:
+    data = _load_lastsync(config)
+    raw = (data.get("entries") or {}).get(
+        _sync_key(config, login, days, quality, previous=previous, run_date=run_date)
+    )
+    if not raw:
+        return False
+    try:
+        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - ts).total_seconds()
+    return 0 <= age < LASTSYNC_TTL_SECONDS
+
+
+def _resolve_login(
+    config: Config,
+    provider: GhProvider,
+    override: str | None,
+    *,
+    allow_saved: bool = False,
+) -> str:
+    """The --user override, or the user the CLI is signed in as."""
+    if override:
+        return _safe_component(override, "--user")
+    path = config.paths.cache_dir / _state_namespace(config) / "default-login.json"
+    try:
+        login = _safe_provider_component(provider.current_login(), "user.login")
+    except ProviderError:
+        if not allow_saved:
+            raise
+        try:
+            login = _safe_component(_load_json_file(path), "saved default login")
+        except (ConfigError, ValueError, TypeError, RecursionError, OSError):
+            login = None
+        if not login:
+            raise
+        print(
+            f"github-report: provider login unavailable; using saved login {login}",
+            file=sys.stderr,
+        )
+        return login
+    _dump_json(path, login)
+    return login
+
+
+def _split_exclude_globs(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    globs = [part.strip() for part in raw.split(",") if part.strip()]
+    return globs or None
+
+
+def _norm_globs(globs: str | list[str] | None) -> str | None:
+    if isinstance(globs, str):
+        parts = [part.strip() for part in globs.split(",") if part.strip()]
+    else:
+        parts = [part.strip() for part in (globs or []) if part.strip()]
+    return ",".join(sorted(parts)) if parts else None
+
+
+def _effective_exclude_globs(args: argparse.Namespace) -> list[str] | None:
+    if bool(getattr(args, "no_filter", False)):
+        return None
+    raw = getattr(args, "exclude_paths", None)
+    return _split_exclude_globs(raw if raw is not None else DEFAULT_EXCLUDE_GLOBS)
+
+
+def _effective_exclude_threshold(args: argparse.Namespace) -> int:
+    threshold = int(getattr(args, "exclude_threshold", 0) or 0)
+    if threshold < 0:
+        raise ConfigError("--exclude-threshold must be >= 0")
+    return threshold
+
+
+def _populate(
+    config: Config,
+    provider: GhProvider,
+    login: str,
+    days: int,
+    *,
+    quality: bool,
+    previous: bool = False,
+    no_cache: bool,
+    quiet: bool,
+    exclude_globs: list[str] | None = None,
+    exclude_threshold: int = 0,
+    run_date: str | None = None,
+) -> int:
+    run_date = run_date or _today()
+    if (
+        not no_cache
+        and _is_fresh(
+            config, login, days, quality, previous=previous, run_date=run_date
+        )
+        and _report_ready(
+            config,
+            login,
+            days,
+            quality=quality,
+            previous=previous,
+            exclude_globs=exclude_globs,
+            exclude_threshold=exclude_threshold,
+            run_date=run_date,
+        )
+    ):
+        if not quiet:
+            print("github-report: local sync state is fresh", file=sys.stderr)
+        return 0
+    builder = UserReportBuilder(config, provider, quiet=quiet)
+    try:
+        builder.build(
+            login,
+            days,
+            quality=quality,
+            previous=previous,
+            refresh=no_cache,
+            exclude_globs=exclude_globs,
+            exclude_threshold=exclude_threshold,
+            run_date=run_date,
+        )
+    except (ConfigError, OSError, ProviderSafetyError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - a provider failure falls back to local reports
+        print(f"github-report: sync failed for {login}: {exc}", file=sys.stderr)
+        return 1
+    if not builder.incomplete:
+        _mark_fresh(config, login, days, quality, previous=previous, run_date=run_date)
+    return 0
+
+
+def _report_ready(
+    config: Config,
+    login: str,
+    days: int,
+    *,
+    quality: bool,
+    previous: bool = False,
+    exclude_globs: list[str] | None = None,
+    exclude_threshold: int = 0,
+    run_date: str | None = None,
+    allow_incomplete: bool = False,
+) -> bool:
+    report = _load_report(config, login, days, previous=previous, run_date=run_date)
+    if report is None or (
+        not allow_incomplete and report["metadata"].get("incomplete")
+    ):
+        return False
+    if quality and (
+        not isinstance(report.get("quality"), dict)
+        or "revert_scanned_prs" not in report["quality"]
+    ):
+        return False
+    totals = report.get("totals") or {}
+    saved_globs = totals.get("commit_filter_globs")
+    if saved_globs is not None and not isinstance(saved_globs, str):
+        return False
+    if _norm_globs(saved_globs) != _norm_globs(exclude_globs):
+        return False
+    if exclude_globs is not None:
+        raw_threshold = totals.get("commit_filter_threshold")
+        if raw_threshold is None:
+            raw_threshold = 0
+        if type(raw_threshold) is int:
+            have_threshold = raw_threshold
+        elif (
+            isinstance(raw_threshold, str)
+            and raw_threshold.isascii()
+            and raw_threshold.isdecimal()
+        ):
+            try:
+                have_threshold = int(raw_threshold)
+            except ValueError:
+                return False
+        else:
+            return False
+        if have_threshold != exclude_threshold:
+            return False
+    return True
+
+
+def _reports_ready(
+    config: Config,
+    login: str,
+    days: int,
+    *,
+    quality: bool,
+    exclude_globs: list[str] | None = None,
+    exclude_threshold: int = 0,
+    run_date: str | None = None,
+    allow_incomplete: bool = False,
+) -> bool:
+    """The current window and the previous window the comparison needs."""
+    return _report_ready(
+        config,
+        login,
+        days,
+        quality=quality,
+        exclude_globs=exclude_globs,
+        exclude_threshold=exclude_threshold,
+        run_date=run_date,
+        allow_incomplete=allow_incomplete,
+    ) and _report_ready(
+        config,
+        login,
+        days,
+        quality=False,
+        previous=True,
+        run_date=run_date,
+        allow_incomplete=allow_incomplete,
+    )
+
+
+def _check_days(days: int) -> None:
+    if days < 1:
+        raise ConfigError(f"--days must be a positive integer, got {days}")
+    if days > MAX_DAYS:
+        raise ConfigError(f"--days must be <= {MAX_DAYS}, got {days}")
+    today = datetime.strptime(_today(), "%Y-%m-%d")
+    try:
+        today - timedelta(days=max(days * 2, REFRESH_DAYS))
+        today + timedelta(days=1)
+    except OverflowError as exc:
+        raise ConfigError("report window exceeds the supported date range") from exc
+
+
+def _run_sync(
+    args: argparse.Namespace,
+    config: Config,
+    provider: GhProvider,
+    login: str | None = None,
+    *,
+    run_date: str | None = None,
+) -> int:
+    run_date = run_date or _today()
+    _check_days(args.days)
+    login = login or _resolve_login(config, provider, args.user)
+    exclude_globs = _effective_exclude_globs(args)
+    exclude_threshold = _effective_exclude_threshold(args)
+    failed = _populate(
+        config,
+        provider,
+        login,
+        args.days,
+        quality=False,
+        previous=True,
+        no_cache=args.no_cache,
+        quiet=args.quiet,
+        run_date=run_date,
+    )
+    failed += _populate(
+        config,
+        provider,
+        login,
+        args.days,
+        quality=bool(getattr(args, "quality", False)),
+        no_cache=args.no_cache,
+        quiet=args.quiet,
+        run_date=run_date,
+        exclude_globs=exclude_globs,
+        exclude_threshold=exclude_threshold,
+    )
+    return 1 if failed else 0
+
+
+def _safe_output_path(
+    config: Config, output_arg, login: str, days: int, *, run_date: str | None = None
+) -> Path | None:
+    if output_arg is _OUTPUT_NONE:
+        return None
+    today = run_date or _today()
+    if output_arg is _OUTPUT_DEFAULT:
+        return (
+            config.paths.reports_dir
+            / _state_namespace(config)
+            / f"{today}_{login}_{days}d.md"
+        )
+    path = Path(output_arg).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    resolved = path.resolve()
+    if _inside_checkout(resolved):
+        raise ConfigError(
+            "--output inside this repo is refused; use a path outside it, "
+            f"such as under {DEFAULT_REPORTS_DIR}"
+        )
+    if resolved == config.source.resolve():
+        raise ConfigError("--output is the active config file; choose a different path")
+    return resolved
+
+
+def _check_args(config: Config, args: argparse.Namespace) -> None:
+    """Reject invalid arguments before any provider call."""
+    _check_days(args.days)
+    _effective_exclude_threshold(args)
+    if args.user:
+        _safe_component(args.user, "--user")
+    _safe_output_path(
+        config, getattr(args, "output", _OUTPUT_NONE), args.user or "", args.days
+    )
+
+
+def _run_report(args: argparse.Namespace, config: Config, provider: GhProvider) -> int:
+    run_date = _today()
+    _check_days(args.days)
+    login = _resolve_login(config, provider, args.user, allow_saved=True)
+    exclude_globs = _effective_exclude_globs(args)
+    exclude_threshold = _effective_exclude_threshold(args)
+    output_path = _safe_output_path(
+        config, args.output, login, args.days, run_date=run_date
+    )
+    ready = {
+        "quality": bool(args.quality),
+        "exclude_globs": exclude_globs,
+        "exclude_threshold": exclude_threshold,
+        "run_date": run_date,
+    }
+    needs_sync = (
+        args.no_cache
+        or not _is_fresh(
+            config, login, args.days, bool(args.quality), run_date=run_date
+        )
+        or not _reports_ready(config, login, args.days, **ready)
+    )
+    if needs_sync:
+        try:
+            rc = _run_sync(args, config, provider, login, run_date=run_date)
+        except ProviderSearchCapError as exc:
+            if not _reports_ready(
+                config, login, args.days, allow_incomplete=True, **ready
+            ):
+                raise
+            print(f"github-report: sync failed for {login}: {exc}", file=sys.stderr)
+            rc = 1
+        if rc != 0:
+            if _reports_ready(config, login, args.days, allow_incomplete=True, **ready):
+                print(
+                    "github-report: sync failed; rendering existing local reports",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    "github-report: sync failed and required local reports are absent",
+                    file=sys.stderr,
+                )
+                return rc
+    rendered = render_report(
+        config, login, args.days, bool(args.quality), run_date=run_date
+    )
+    sys.stdout.write(rendered)
+    if output_path is not None:
+        try:
+            _write_text(output_path, rendered)
+        except OSError as exc:
+            raise ConfigError(f"could not write output {output_path}: {exc}") from exc
+    return 0
+
+
+def _make_private(path: Path) -> None:
+    """Drop group and other access; warn instead of failing when that is refused."""
+    try:
+        mode = path.stat().st_mode
+        if mode & 0o077:
+            path.chmod(mode & 0o700)
+    except OSError as exc:
+        print(f"github-report: could not make {path} private: {exc}", file=sys.stderr)
+
+
+def _ensure_dirs(config: Config) -> None:
+    for path in (
+        config.paths.data_dir,
+        config.paths.cache_dir,
+        config.paths.reports_dir,
+        config.paths.log_dir,
+        config.paths.config.parent,
+    ):
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Cache filenames contain repository names, so also tighten folders made by
+    # older runs. Configured folders may be shared, so only the state namespaces
+    # this tool creates inside them are changed.
+    if config.paths.data_dir.resolve() == DEFAULT_DATA_DIR.resolve():
+        _make_private(config.paths.data_dir)
+    for root in (config.paths.cache_dir, config.paths.reports_dir):
+        for path in root.glob("[0-9a-f]" * 16):
+            if path.is_dir() and not path.is_symlink():
+                _make_private(path)
+
+
+def _write_log(config: Config, message: str) -> None:
+    if not config.logging_enabled:
+        return
+    config.paths.log_dir.mkdir(parents=True, exist_ok=True)
+    with (config.paths.log_dir / "github-report.log").open(
+        "a", encoding="utf-8"
+    ) as handle:
+        handle.write(f"{_now_iso()} {message}\n")
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    config_path = Path(args.config).expanduser() if args.config else DEFAULT_CONFIG_PATH
+    if _inside_checkout(config_path):
+        raise ConfigError(
+            "init --config inside this repo is refused; "
+            f"use a path outside it, such as {DEFAULT_CONFIG_PATH}"
+        )
+    DEFAULT_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    DEFAULT_DATA_DIR.chmod(0o700)
+    for path in (DEFAULT_CACHE_DIR, DEFAULT_REPORTS_DIR, DEFAULT_LOG_DIR):
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    if config_path.exists() and not args.force:
+        print(f"config exists: {config_path} (use --force to overwrite)")
+        return 0
+    config_path.write_text(
+        json.dumps(DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"created config: {config_path}")
+    print(f"created data dir: {DEFAULT_DATA_DIR}")
+    return 0
+
+
+def cmd_paths(args: argparse.Namespace) -> int:
+    config = load_config(args.config, require_file=False)
+    print(f"config: {config.paths.config}")
+    print(f"data: {config.paths.data_dir}")
+    print(f"cache: {config.paths.cache_dir}")
+    print(f"reports: {config.paths.reports_dir}")
+    print(f"logs: {config.paths.log_dir}")
+    print(f"lastsync: {config.paths.lastsync}")
+    print(f"provider-command: {config.provider_command}")
+    print(f"state-namespace: {_state_namespace(config)}")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    config = load_config(args.config, require_file=args.config is not None)
+    _ensure_dirs(config)
+    executable = _provider_command_path(config.provider_command)
+    if executable is None:
+        raise ConfigError(
+            f"provider command not found or not executable: {config.provider_command!r} "
+            "(config field provider.command); install gh or fix provider.command"
+        )
+    for path in (
+        config.paths.data_dir,
+        config.paths.cache_dir,
+        config.paths.reports_dir,
+    ):
+        with tempfile.TemporaryFile(dir=path):
+            pass
+    config.paths.lastsync.parent.mkdir(parents=True, exist_ok=True)
+    if config.paths.lastsync.exists():
+        if not config.paths.lastsync.is_file():
+            raise ConfigError(
+                f"paths.lastsync_path must be a writable file: {config.paths.lastsync}"
+            )
+        if not os.access(config.paths.lastsync, os.W_OK):
+            raise ConfigError(
+                f"paths.lastsync_path must be writable: {config.paths.lastsync}"
+            )
+    with tempfile.TemporaryFile(dir=config.paths.lastsync.parent):
+        pass
+    cli = Path(_split_command(config.provider_command)[0]).name
+    provider = GhProvider(config.provider_command, config.provider_timeout)
+    try:
+        user = provider.current_user()
+    except ProviderError as exc:
+        raise ConfigError(
+            f"{cli} is not signed in or cannot reach GitHub ({exc}); "
+            f"run `{cli} auth login`, then `github-report doctor` again"
+        ) from exc
+    host = urlparse(str(user.get("html_url") or "")).hostname or "an unknown host"
+    print(f"github-report doctor: config {config.source}")
+    changed = ", ".join(config.overrides) or "none (all defaults)"
+    print(f"github-report doctor: keys changed from defaults: {changed}")
+    print(f"github-report doctor: {cli} found at {executable}")
+    print(f"github-report doctor: signed in as {user['login']} on {host}")
+    print("github-report doctor: ok")
+    return 0
+
+
+def _add_common_flags(parser: argparse.ArgumentParser, *, output: bool = False) -> None:
+    parser.add_argument(
+        "--user",
+        metavar="LOGIN",
+        help="GitHub login to report on (default: the login gh is signed in as)",
+    )
+    parser.add_argument("--config", help="override config path")
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=30,
+        help=f"window in days, 1-{MAX_DAYS} (default: 30)",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="bypass the 24h sync TTL gate (does not delete cached data)",
+    )
+    parser.add_argument(
+        "--debug", action="store_true", help="verbose provider diagnostics"
+    )
+    parser.add_argument(
+        "--quiet", action="store_true", help="suppress non-error stderr"
+    )
+    parser.add_argument(
+        "--quality", action="store_true", help="include quality metrics"
+    )
+    parser.add_argument(
+        "--exclude-paths",
+        nargs="?",
+        const=DEFAULT_EXCLUDE_GLOBS,
+        default=None,
+        metavar="GLOBS",
+        help=(
+            "override the comma-separated exclude globs used for filtered LOC "
+            f"(single-user default: {DEFAULT_EXCLUDE_GLOBS})"
+        ),
+    )
+    parser.add_argument(
+        "--no-filter",
+        action="store_true",
+        help="disable default single-user path filtering and use raw stats only",
+    )
+    parser.add_argument(
+        "--exclude-threshold",
+        type=int,
+        default=0,
+        metavar="N",
+        help="commits with <= N total lines count unfiltered when filtering",
+    )
+    if output:
+        parser.add_argument(
+            "--output",
+            nargs="?",
+            const=_OUTPUT_DEFAULT,
+            default=_OUTPUT_NONE,
+            metavar="PATH",
+            help="also save to configured reports dir under <state-namespace>/<date>_<user>_<days>d.md or PATH",
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="github-report",
+        description="GitHub productivity report for one user.",
+    )
+    sub = parser.add_subparsers(dest="cmd")
+    p_init = sub.add_parser("init", help="Create the config file and data directories")
+    p_init.add_argument("--config", help="override config path")
+    p_init.add_argument(
+        "--force", action="store_true", help="overwrite an existing config"
+    )
+    sub.add_parser("paths", help="Print config and data paths").add_argument(
+        "--config", help="override config path"
+    )
+    sub.add_parser(
+        "doctor", help="Check local config, the gh CLI and its sign-in"
+    ).add_argument("--config", help="override config path")
+    p_sync = sub.add_parser("sync", help="Warm local GitHub report caches")
+    _add_common_flags(p_sync)
+    p_report = sub.add_parser("report", help="Print the productivity report")
+    _add_common_flags(p_report, output=True)
+
+    if argv is None:
+        argv = sys.argv[1:]
+    if not argv:
+        argv = ["report"]
+    elif argv[0] not in {"init", "paths", "doctor", "sync", "report", "-h", "--help"}:
+        argv = ["report", *argv]
+    args = parser.parse_args(argv)
+
+    try:
+        if args.cmd == "init":
+            return cmd_init(args)
+        if args.cmd == "paths":
+            return cmd_paths(args)
+        if args.cmd == "doctor":
+            return cmd_doctor(args)
+        config = load_config(args.config, require_file=args.config is not None)
+        _check_args(config, args)
+        _ensure_dirs(config)
+        _write_log(config, f"cmd={args.cmd or 'report'}")
+        provider_available = _provider_command_exists(config.provider_command)
+        if args.cmd == "sync" and not provider_available:
+            raise ConfigError(
+                f"provider command not found or not executable: {config.provider_command!r} "
+                "(config field provider.command)"
+            )
+        provider = GhProvider(
+            config.provider_command, config.provider_timeout, debug=bool(args.debug)
+        )
+        provider.quiet = bool(args.quiet)
+        _resolve_host(config, provider)
+        if args.cmd == "sync":
+            return _run_sync(args, config, provider)
+        return _run_report(args, config, provider)
+    except (ConfigError, ProviderError) as exc:
+        print(f"github-report: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"github-report: filesystem error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

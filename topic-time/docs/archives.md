@@ -1,0 +1,65 @@
+# How topic-time reads each archive
+
+Topic-time reads supported harness data that is already present in the archive. It does not read live `~/.pi`, `~/.copilot`, `~/.codex`, or OpenCode directories, and it does not mirror harness data itself. Session-archive produces the archive.
+
+Claude Code, Pi, Copilot, Codex, and OpenCode archives are supported by default. Mixed reports show harness and source only when more than one harness contributes.
+
+## Claude Code
+
+Claude Code sessions are read from the legacy `hosts/<host>/projects/` layout. Each request is priced using the model that produced it. Claude Code repeats a request's usage on every record it writes for that request, so topic-time counts it once per session.
+
+Text that Claude Code adds to a session is not searchable: hook feedback, system reminders, task notifications, skill bodies, `!` command output and messages from other sessions. Prompts given to subagents and SDK sessions are searchable.
+
+## Pi
+
+Pi sessions are read from `hosts/<host>/harnesses/pi/sessions/<pi-session-dir>/`. Session-archive multi-harness sync owns producing that namespace. When the parent archive is readable, topic-time skips entries whose IDs are in that parent. An unmatched entry at or before the fork time could be copied history missing from a stale parent or genuine work recorded with a skewed clock. Topic-time retains the entry and warns once per affected fork. Refresh the parent archive and rerun before relying on those totals. When parent IDs are unavailable, topic-time uses the fork timestamp as a cutoff. Pi session names are searchable metadata. They do not attribute the whole session to a topic.
+
+## GitHub Copilot CLI
+
+Copilot sessions are read from `hosts/<host>/harnesses/copilot/sessions/<session>/events.jsonl[.gz]`. Session id, start time, and cwd come from the log's `session.start` record.
+
+- Only user prompts, assistant replies, tool calls, and tool results are searchable. Hook, system, instruction, and compaction-summary records are ignored, so injected text does not inflate keyword density.
+- Token usage is attached to the assistant reply it produced and priced per request, so mixed-model Copilot sessions are priced per model. Models without a rate in the usual cache entries can use LiteLLM’s `github_copilot/` rate. Compaction usage contributes whenever Copilot reports it, including on failed compactions.
+- A reply waiting on Copilot's `ask_user` tool counts as user think time, not agent time.
+
+## Codex
+
+Codex sessions are read from `hosts/<host>/harnesses/codex/sessions/YYYY/MM/DD/rollout-*.jsonl[.gz]`, one file per thread. Id, start time, and cwd come from the opening `session_meta` record.
+
+- A subagent thread is one whose `session_meta` names another archived thread as its root `session_id` or, failing that, its `parent_thread_id`. It is folded into the outermost archived thread like a Claude Code subagent file, so it adds time and tokens but not keyword density. A thread whose linked threads are not archived is reported as its own session.
+- A forked thread first replays its parent's history. Topic-time skips that replay up to the first `task_started` at or after the fork.
+- Searchable text is typed prompts, assistant replies (including `response_item/agent_message`), tool calls, and tool output. Injected user-role and developer-role context is ignored.
+- Usage comes from `token_count` records, with `token_usage_record` used for threads without usable legacy usage. Codex often writes both formats for the same request. A `token_count` record that is empty or identical to the previous one is skipped. Codex `output_tokens` already include reasoning tokens.
+- A `request_user_input` wait counts as user think time.
+
+## OpenCode
+
+OpenCode sessions are read from the `hosts/<host>/harnesses/opencode/latest/opencode.db.gz` snapshot.
+
+- Topic-time decompresses the snapshot into a private directory under the system temporary directory (`TMPDIR`), opens it read-only, and deletes the file as soon as the connection is open.
+- It queries only the `session`, `message`, and `part` tables. It never reads the snapshot's account and credential tables.
+- A copy is left behind only if the process is killed between decompressing and opening. A later run with the same temporary directory removes copies at least an hour old once no process holds their lock. Repeated discovery reopens a snapshot if a sync replaced it.
+- Child sessions are folded into their root session.
+- Usage comes from each assistant message's tokens, with reasoning added to output, and is priced per message. When OpenCode's own cost is non-zero, topic-time uses that cost.
+- A `question` tool wait counts as user think time.
+
+## Session discovery
+
+Discovery reads metadata first. The JSONL adapters classify entries with `scandir` relative to a validated directory and reject symlinks before opening candidate logs. Headers and OpenCode snapshot metadata are read live. Commands scoped to a session id parse only matching session files. Reports and candidates stream sessions one at a time and apply safe descriptor filters before full parsing. The `--since` and `--before` dates filter by session start, with an inclusive lower bound and exclusive upper bound. Pass `--debug` to print stderr counters such as `descriptors_discovered`, `sessions_parsed`, `sessions_skipped_descriptor`, and `files_opened`. Stdout stays valid for the selected output mode.
+
+## Search prefilter
+
+`topic-time report` incrementally fills a SQLite prefilter at `search-index/prefilter.sqlite3` in topic-time's own data directory. Run `topic-time index` to fill it ahead of a search and get progress and the database size on stderr. `topic-time report --no-index` bypasses reads and writes. Archive discovery and parent/subagent resolution still run every time.
+
+A row is keyed by a hash of the primary archive file and session identity. It covers the full set of files parsed for that session, including subagents. OpenCode has a row per root session in the snapshot. Changes to group membership, file identity, size, permissions, timestamps, searchable extraction code, or the Python Unicode version invalidate a row. Topic-time checks the session-analyzer cwd live because it can change independently of the files. A separate digest of the harness, provider, and billed-model set lets reports preserve the existing named pricing notice by reopening skipped groups only for sets they have yet to check.
+
+The prefilter hashes overlapping slices of the lowercased UTF-8 text used by the matcher. Longer keywords use sampled five-byte grams, all of which must occur in one chunk. Short keywords and keywords with no sampled gram use the session's trigram bitset. Up to 12 chunks cover each group, with 511 bytes of overlap within a split text surface. Any keyword longer than 512 UTF-8 bytes or shorter than three characters forces a scan. The index stores no readable text.
+
+Deterministically malformed records can be indexed. Transient reads, files that change during parsing, and Pi forks with external parents still require parsing. An index skip also skips debug-only parser warnings for that group. Discovery warnings and ordinary parser warnings retain their behavior. The debug counters describe actual file opens and parses, with indexed negatives counted separately.
+
+`report` and `index` use up to four parsing processes, limited by CPU count and a 48 MiB compressed-input budget per batch. Groups of at least 24 MiB, OpenCode snapshots, and Pi sessions run one at a time. Use `--workers 1` for serial parsing. If process startup fails, the commands continue serially.
+
+The index directory uses mode 0700, and its SQLite files use mode 0600. Transactions publish batches atomically. An invalid row is treated as a cache miss. An unreadable, locked, or unsafe cache falls back to scanning. The first broad report still parses uncached groups, and warm report time depends on how many groups the keywords rule out.
+
+A whole-archive benchmark on an 8 GB compressed mirror indexed all 7,801 groups in about 34 minutes across a capped run and a resume. The database used 117 MiB. A no-hit phrase took about 10 seconds warm and seven minutes with a full scan. A rare phrase took about 5½ minutes warm and eight minutes with a full scan. Two groups matched that phrase, and the warm report parsed 463 possible matches. A common term took about 8½ minutes warm and 9½ minutes with a full scan. All three report pairs produced identical JSON. Sampled process-tree memory peaked below 1.5 GiB across the benchmark.
+

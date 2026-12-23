@@ -1,0 +1,12 @@
+{
+  "name": "session-analyzer",
+  "version": "0.1.0",
+  "description": "Builds a public-safe metadata index over the session-archive mirror and reports session quality, harness coverage and error forensics. Needs the session-archive plugin's mirror; joins costs from aiusage when present.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/session-analyzer",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}
