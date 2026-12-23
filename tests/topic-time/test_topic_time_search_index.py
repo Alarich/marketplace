@@ -391,18 +391,64 @@ def test_fast_discovery_keeps_archive_layout_and_rejects_symlinked_leaves(
     host = "example-host"
     write_claude_session(archive, host, "-synthetic-repo", "root", "needle")
     claude = archive / "hosts" / host / "projects" / "-synthetic-repo"
-    write_jsonl(claude / "root" / "subagents" / "agent-one.jsonl", [{}])
+    subagents = claude / "root" / "subagents"
+    workflows = subagents / "workflows"
+    for folder in (subagents, workflows / "run-2", workflows / "run-1"):
+        write_jsonl(folder / "agent-one.jsonl", [{}])
+    write_jsonl(workflows / "run-1" / "journal.jsonl", [{}])
+    write_jsonl(workflows / "agent-stray.jsonl", [{}])
     write_pi_session(archive, host, "nested/project", "pi-log", pi_rows("pi-log"))
     write_codex_archive(archive)
     write_copilot_archive(archive)
-    assert list(discovery.iter_legacy_claude_jsonl_files(archive)) == list(
-        iter_legacy_claude_jsonl_files(archive)
-    )
+    found = list(discovery.iter_legacy_claude_jsonl_files(archive))
+    assert found == list(iter_legacy_claude_jsonl_files(archive))
+    assert [path.parent.name for *_, path in found[1:]] == [
+        "subagents",
+        "run-1",
+        "run-2",
+    ]
     for harness in ("codex", "pi", "copilot"):
         kwargs = {"recursive": harness != "copilot"}
         assert list(
             discovery.iter_harness_jsonl_files(archive, harness, **kwargs)
         ) == list(iter_harness_jsonl_files(archive, harness, **kwargs))
-    (claude / "outside.jsonl").symlink_to(archive.parent / "missing.jsonl")
+    outside = archive.parent / "missing.jsonl"
+    for link in (
+        workflows / "run-1" / "agent-link.jsonl",
+        workflows / "run-link",
+        claude / "outside.jsonl",
+    ):
+        link.symlink_to(outside)
+        with pytest.raises(ArchiveSafetyError):
+            list(discovery.iter_legacy_claude_jsonl_files(archive))
+        link.unlink()
+    workflows.rename(archive.parent / "workflows")
+    workflows.symlink_to(archive.parent / "workflows", target_is_directory=True)
     with pytest.raises(ArchiveSafetyError):
         list(discovery.iter_legacy_claude_jsonl_files(archive))
+
+
+def test_a_new_workflow_log_is_found_in_an_indexed_session(indexed_archive):
+    archive, config, _index = indexed_archive
+    host, slug = "example-host", "-synthetic-repo"
+    write_claude_session(archive, host, slug, "root", "ordinary")
+    run_topic_time(config, "index")
+    before = report(config, "needle")
+    assert json.loads(before.stdout)["per_session"] == []
+    assert debug_counts(before.stderr)["sessions_skipped_index"] == 1
+
+    run = archive / "hosts" / host / "projects" / slug / "root/subagents/workflows/run"
+    write_jsonl(
+        run / "agent-one.jsonl",
+        [
+            {
+                "type": "user",
+                "timestamp": f"2026-02-03T10:0{minute}:00Z",
+                "isSidechain": True,
+                "message": {"role": "user", "content": "needle"},
+            }
+            for minute in range(2)
+        ],
+    )
+    after = json.loads(report(config, "needle").stdout)
+    assert [row["sid"] for row in after["per_session"]] == ["root"]

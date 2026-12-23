@@ -756,3 +756,29 @@ def test_copilot_reads_and_detects_a_relocated_home(tmp_path):
         env=env,
     )
     assert json.loads(result.stdout)["daily"][0]["input_tokens"] == 7
+
+
+@pytest.mark.parametrize(
+    "folder, prompts",
+    [
+        ("s/subagents", 0),
+        ("s/subagents/workflows/wf_1", 0),
+        ("workflows/subagents", 0),
+        ("workflows/wf_1", 1),
+        ("workflows", 1),
+    ],
+)
+def test_claude_skips_prompts_written_for_subagents(tmp_path, folder, prompts):
+    prompt = {
+        "type": "user",
+        "uuid": "brief",
+        "timestamp": "2026-04-20T10:00:00Z",
+        "message": {"content": "check one file"},
+    }
+    write_records(
+        tmp_path / "project" / folder / "agent-a.jsonl",
+        [prompt, claude_turn("a", "2026-04-20T10:01:00Z", {"input_tokens": 4})],
+    )
+    out = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+    assert out["daily"][0]["input_tokens"] == 4
+    assert out["shape"][0]["user_prompts"] == prompts

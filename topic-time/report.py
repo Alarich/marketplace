@@ -37,6 +37,7 @@ from topic_time.adapters import (
 from topic_time.adapters.claude import (
     _classify_record,
     _event_self_duration,
+    is_subagent_log,
     logged_cwd,
 )
 from topic_time.adapters.model import (  # noqa: E402
@@ -378,7 +379,7 @@ def iter_session_events(jsonl_paths: Iterable[Path]) -> list[Event]:
                     _event_self_duration(rec, path),
                     _extract_tool_name(rec),
                     False,
-                    path.parent.name == "subagents",
+                    is_subagent_log(path),
                 )
             )
         emit_warnings(warnings, debug=True)

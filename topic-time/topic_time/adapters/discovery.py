@@ -41,6 +41,30 @@ def _reject_link(link: bool, label: str) -> None:
         raise ArchiveSafetyError(f"unsafe symlinked {label}: <archive-entry>")
 
 
+def _claude_subagent_files(session: Path, root: Path):
+    """The shared `iter_claude_subagent_files`, with one listing per folder."""
+    label = "subagents directory"
+    subagents = session / "subagents"
+    if not require_safe_dir(subagents, root, label):
+        return
+    entries = _entries(subagents, label)
+    folders = [(subagents, entries)]
+    if any(name == "workflows" for name, *_ in entries):
+        workflows = subagents / "workflows"
+        if require_safe_dir(workflows, root, label):
+            for name, link, directory, _ in _entries(workflows, label):
+                _reject_link(link, label)
+                run = workflows / name
+                if directory and require_safe_dir(run, root, label):
+                    folders.append((run, _entries(run, label)))
+    for folder, entries in folders:
+        for name, link, _, regular in entries:
+            if name.startswith("agent-") and is_jsonl_file_name(name):
+                _reject_link(link, "subagent file")
+                if regular:
+                    yield folder / name
+
+
 def iter_legacy_claude_jsonl_files(archive_root: Path):
     for host in iter_host_dirs(archive_root):
         projects = host / "projects"
@@ -66,16 +90,8 @@ def iter_legacy_claude_jsonl_files(archive_root: Path):
             for sid, _, directory, _ in entries:
                 if not directory:
                     continue
-                subagents = project_path / sid / "subagents"
-                if not require_safe_dir(subagents, archive_root, "subagents directory"):
-                    continue
-                for name, link, _, regular in _entries(
-                    subagents, "subagents directory"
-                ):
-                    if name.startswith("agent-") and is_jsonl_file_name(name):
-                        _reject_link(link, "subagent file")
-                        if regular:
-                            yield host.name, project, sid, subagents / name
+                for path in _claude_subagent_files(project_path / sid, archive_root):
+                    yield host.name, project, sid, path
 
 
 def _recursive_logs(

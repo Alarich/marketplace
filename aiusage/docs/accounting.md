@@ -35,7 +35,7 @@ The Claude reader deduplicates streamed lines on `(requestId, message.id)`. Olde
 - Emits `cache_creation_1h_tokens`, the 1-hour-TTL share of `cache_creation_tokens`, summed from the `message` iterations, or from `usage.cache_creation` when there are none. It is stored as `daily_usage.cache_create_1h_tokens`, a subset of `cache_create_tokens`. It is priced with LiteLLM's `cache_creation_input_token_cost_above_1hr`, or 2x the input rate when that field is missing. The rest is priced at the 5-minute rate.
 - Counts each `tool_use` block once by its id, including blocks on repeated lines. `Agent`, `Task` and `subagent` count as `agent_calls`.
 - Counts each tool result once by its tool-use id, including results in copied transcripts.
-- Counts as `user_prompts` only typed prompts, once each when a transcript is copied. It skips tool results, meta records, compaction summaries, `<...>`-tagged records such as task notifications, and anything in a subagent transcript, whose user records are the parent's brief.
+- Counts as `user_prompts` only typed prompts, once each when a transcript is copied. It skips tool results, meta records, compaction summaries, `<...>`-tagged records such as task notifications, and anything in a subagent transcript, including those a workflow started, whose user records are the parent's brief.
 
 ## Reader warnings
 

@@ -25,6 +25,7 @@ from .model import (
     stringify_values,
 )
 from .discovery import iter_legacy_claude_jsonl_files
+from session_archive_layout import is_claude_subagent_path  # noqa: E402
 
 HARNESS = "claude-code"
 _CMD_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
@@ -148,6 +149,25 @@ def iter_archive_files(archive_root: Path) -> Iterator[tuple[str, str, str, Path
     yield from iter_legacy_claude_jsonl_files(archive_root)
 
 
+def is_subagent_log(path: Path) -> bool:
+    # A project slug may itself be "subagents", so rule out parent logs by
+    # their place in the archive.
+    is_archive_parent = (
+        len(path.parts) >= 5
+        and path.parts[-5] == "hosts"
+        and path.parts[-3] == "projects"
+    )
+    return is_claude_subagent_path(path) and not is_archive_parent
+
+
+def _session_dir(subagent_log: Path) -> str:
+    folder = subagent_log.parent
+    # A session or a run can itself be named like one of these folders.
+    if folder.parts[-3:-1] == ("subagents", "workflows"):
+        folder = folder.parent.parent
+    return folder.parent.name
+
+
 def _parse_path(
     session: NormalizedSession,
     path: Path,
@@ -156,16 +176,8 @@ def _parse_path(
     decision_results: dict[tuple[Path, int], dict],
     billed: _Billed,
 ) -> None:
-    # A project slug may itself be "subagents". Identify parent files by
-    # their archive suffix, and support standalone descriptors for workers.
-    is_archive_parent = (
-        len(path.parts) >= 5
-        and path.parts[-5] == "hosts"
-        and path.parts[-3] == "projects"
-    )
-    parent_scope = is_archive_parent or not (
-        path.parent.name == "subagents" and path.parent.parent.name == session.sid
-    )
+    # A descriptor can also name a worker's log as a session of its own.
+    parent_scope = not (is_subagent_log(path) and _session_dir(path) == session.sid)
     for line_no, record in read_jsonl(path, session.warnings, counters=counters):
         if session.cwd is None:
             session.cwd = _cwd(record)
@@ -442,11 +454,7 @@ def _record_self_duration(rec: dict) -> int:
 
 
 def _event_self_duration(rec: dict, path: Path) -> int:
-    if path.parent.name == "subagents" and not (
-        len(path.parts) >= 5
-        and path.parts[-5] == "hosts"
-        and path.parts[-3] == "projects"
-    ):
+    if is_subagent_log(path):
         return 0
     return _record_self_duration(rec)
 

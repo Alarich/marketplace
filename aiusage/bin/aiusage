@@ -2701,7 +2701,11 @@ def _ledger_regular(path: Path, issues: Counter) -> bool:
 
 
 def _session_agent_files(root: Path, session_id: str, reader, issues: Counter):
-    """Yield (agent_id, transcript path, meta) for a session's main and subagents."""
+    """Yield (agent_id, transcript path, meta, workflow run) for a session's agents.
+
+    Workflow runs keep their agents in `subagents/workflows/<run>/`. The
+    `journal.jsonl` beside them lists steps and holds no usage.
+    """
     for project in _ledger_files(root, "*", issues):
         try:
             if not project.is_dir():
@@ -2711,18 +2715,26 @@ def _session_agent_files(root: Path, session_id: str, reader, issues: Counter):
             continue
         main = project / f"{session_id}.jsonl"
         if _ledger_regular(main, issues):
-            yield "main", main, {}
+            yield "main", main, {}, None
         subagents = project / session_id / "subagents"
-        for path in _ledger_files(subagents, "agent-*.jsonl", issues):
-            if not _ledger_regular(path, issues):
-                continue
-            meta_path = path.with_name(f"{path.stem}.meta.json")
-            meta = {}
-            if _ledger_regular(meta_path, issues):
-                meta = _ledger_object(
-                    b"".join(reader._session_lines(meta_path, issues)), issues
-                )
-            yield path.stem[len("agent-") :], path, meta
+        folders = [(subagents, None)]
+        for run in _ledger_files(subagents / "workflows", "*", issues):
+            try:
+                if stat.S_ISDIR(run.lstat().st_mode):
+                    folders.append((run, run.name))
+            except OSError:
+                issues["file stat failures"] += 1
+        for folder, run_id in folders:
+            for path in _ledger_files(folder, "agent-*.jsonl", issues):
+                if not _ledger_regular(path, issues):
+                    continue
+                meta_path = path.with_name(f"{path.stem}.meta.json")
+                meta = {}
+                if _ledger_regular(meta_path, issues):
+                    meta = _ledger_object(
+                        b"".join(reader._session_lines(meta_path, issues)), issues
+                    )
+                yield path.stem[len("agent-") :], path, meta, run_id
 
 
 def _ledger_object(raw: bytes, issues: Counter) -> dict:
@@ -2770,14 +2782,20 @@ def _has_request_usage(usage: object) -> bool:
 
 def _parse_agent_requests(
     path: Path, reader, issues: Counter
-) -> tuple[list[dict], set[str]]:
-    """Collect one transcript's API requests and the Agent tool calls it made."""
+) -> tuple[list[dict], set[str], dict[str, str | None]]:
+    """Collect one transcript's API requests, Agent calls and workflow runs."""
     request_start: dict[str, str] = {}
     requests: dict[tuple, dict] = {}
     spawned: set[str] = set()
+    workflows: dict[str, str | None] = {}
     for line in reader._session_lines(path, issues):
         record = _ledger_object(line, issues)
         record_type = record.get("type")
+        result = record.get("toolUseResult")
+        if record_type == "user" and isinstance(result, dict):
+            name = result.get("workflowName")
+            if name is not None and isinstance(result.get("runId"), str):
+                workflows[result["runId"]] = _ledger_string(name, issues)
         if record_type not in ("api-request", "assistant") or record.get(
             "isApiErrorMessage"
         ):
@@ -2847,7 +2865,7 @@ def _parse_agent_requests(
                 req["ended_at"] = when
     for req in requests.values():
         req["started_at"] = request_start.get(req.pop("ref")) or req["first_at"]
-    return list(requests.values()), spawned
+    return list(requests.values()), spawned, workflows
 
 
 def _priced(pricing: dict, model: str, tokens: dict) -> float:
@@ -2932,14 +2950,16 @@ def _request_row(reader, pricing: dict, req: dict, issues: Counter) -> dict:
     return row
 
 
-def _merge_copied_requests(agents: list[tuple[str, dict, list[dict]]], reader) -> None:
+def _merge_copied_requests(
+    agents: list[tuple[str, dict, str | None, list[dict]]], reader
+) -> None:
     """Keep each request once, under the first transcript that holds it.
 
     A forked agent's transcript starts with a copy of its parent's records. As
     in the daily reader, the copy with the most tokens has the usage to bill.
     """
     kept: dict[tuple[str, str], dict] = {}
-    for _, _, requests in agents:
+    for *_, requests in agents:
         own = []
         for req in requests:
             key = (req["request_id"], req["message_id"])
@@ -2969,20 +2989,25 @@ def ingest_claude_session(
     issues: Counter = Counter()
     agents = []
     spawned_by: dict[str, list[str]] = {}
-    for agent_id, path, meta in _session_agent_files(root, session_id, reader, issues):
-        requests, spawned = _parse_agent_requests(path, reader, issues)
-        agents.append((agent_id, meta, requests))
+    workflow_calls: dict[str, tuple[str, str | None]] = {}
+    for agent_id, path, meta, run_id in _session_agent_files(
+        root, session_id, reader, issues
+    ):
+        requests, spawned, workflows = _parse_agent_requests(path, reader, issues)
+        agents.append((agent_id, meta, run_id, requests))
+        for run, name in workflows.items():
+            workflow_calls.setdefault(run, (agent_id, name))
         for tool_use_id in spawned:
             spawned_by.setdefault(tool_use_id, []).append(agent_id)
     agents.sort(key=lambda agent: agent[0] != "main")
     if callable(pricing):
-        pricing = pricing() if any(requests for _, _, requests in agents) else {}
+        pricing = pricing() if any(requests for *_, requests in agents) else {}
     rows = []
     repairable = []
     # Keys the same requests get when a damaged record lacks an id.
     damaged_keys = {
         (session_id, agent_id, *ids)
-        for agent_id, _, requests in agents
+        for agent_id, _, _, requests in agents
         for req in requests
         for ids in (
             (req["request_id"], ""),
@@ -2991,19 +3016,20 @@ def ingest_claude_session(
         )
     }
     _merge_copied_requests(agents, reader)
-    for agent_id, meta, requests in agents:
+    for agent_id, meta, run_id, requests in agents:
+        caller, workflow = workflow_calls.get(run_id, (None, None))
         # A forked transcript also copies the call that started it.
         parents = spawned_by.get(_ledger_string(meta.get("toolUseId"), issues) or "")
         agent = {
             "session_id": session_id,
             "agent_id": agent_id,
             "parent_agent_id": next(
-                (parent for parent in parents or () if parent != agent_id), None
+                (parent for parent in parents or () if parent != agent_id), caller
             ),
             "description": _ledger_string(meta.get("description"), issues)
-            or ("main session" if agent_id == "main" else None),
+            or ("main session" if agent_id == "main" else workflow),
             "agent_type": _ledger_string(meta.get("agentType"), issues)
-            or ("main" if agent_id == "main" else None),
+            or ("main" if agent_id == "main" else "workflow" if run_id else None),
             "requested_model": _ledger_string(meta.get("model"), issues),
         }
         for req in requests:

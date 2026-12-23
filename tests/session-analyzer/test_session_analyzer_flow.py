@@ -738,6 +738,44 @@ def test_claude_subagent_files_inherit_parent_session_identity(tmp_path):
     assert sessions == [("parent-sid", "claude-code", 1)]
 
 
+def test_claude_agent_prompts_are_not_user_prompts(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    project = archive / "hosts/example/projects/-example"
+
+    def rows(prompt):
+        return [
+            {
+                "type": "user",
+                "sessionId": "other",
+                "timestamp": "2026-02-03T12:00:00Z",
+                "message": {"content": prompt},
+            },
+            {**claude_reply(), "sessionId": "other"},
+        ]
+
+    write_jsonl(
+        project / "parent.jsonl",
+        [{**row, "sessionId": "parent"} for row in rows("example")],
+    )
+    agents = project / "parent/subagents"
+    write_jsonl(agents / "agent-a.jsonl", rows("this is wrong"))
+    write_jsonl(agents / "workflows/run/agent-b.jsonl", rows("this is wrong"))
+    write_jsonl(agents / "workflows/run/journal.jsonl", [{"type": "started"}])
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        assert conn.execute(
+            "SELECT session_id, user_prompt_count, input_tokens FROM sessions"
+        ).fetchall() == [("parent", 1, 3)]
+        assert conn.execute(
+            "SELECT SUM(user_prompts), SUM(frustrated) FROM daily_metrics"
+        ).fetchall() == [(1, 0)]
+        assert conn.execute(
+            "SELECT session_count, file_count FROM harness_coverage "
+            "WHERE harness='claude-code'"
+        ).fetchall() == [(1, 3)]
+
+
 def test_pi_overflow_message_timestamp_does_not_crash_sync(tmp_path):
     archive = tmp_path / "archive"
     data_dir = tmp_path / "data"

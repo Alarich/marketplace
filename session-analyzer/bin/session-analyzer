@@ -40,6 +40,7 @@ from session_archive_layout import (  # noqa: E402
     open_jsonl_binary,
     pi_parent_path,
     require_safe_file as _shared_require_safe_file,
+    session_id_from_jsonl_path,
     slug_to_cwd,
 )
 
@@ -1609,8 +1610,10 @@ def scan_claude_archive(
             counted_usage.clear()
         _add_source(result, archive_root, host, CLAUDE_HARNESS, path)
         fallback_cwd = slug_to_cwd(slug)
+        # Subagent logs take the id of their session folder.
+        is_subagent = sid_from_path != session_id_from_jsonl_path(path)
         for _line_no, rec in _iter_json_records(result, host, CLAUDE_HARNESS, path):
-            if "/subagents/" in path.as_posix():
+            if is_subagent:
                 sid = sid_from_path
             else:
                 sid = rec.get("sessionId") or sid_from_path
@@ -1719,7 +1722,8 @@ def scan_claude_archive(
             text, where = _extract_text(rec)
             if text:
                 meta.text_event_count += 1
-            if bucket is not None and where == "prompt" and text:
+            # The parent agent, not the user, writes a subagent's prompts.
+            if bucket is not None and where == "prompt" and text and not is_subagent:
                 meta.user_prompt_count += 1
                 _count_prompt_text(bucket, text, profile)
 

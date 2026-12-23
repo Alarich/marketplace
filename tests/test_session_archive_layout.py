@@ -97,6 +97,61 @@ def test_archive_layout_discovers_synthetic_supported_path_shapes(tmp_path):
         assert handle.readline().strip() == '{"synthetic": true}'
 
 
+def test_claude_workflow_agents_belong_to_the_parent_session(tmp_path):
+    project = tmp_path / "hosts/example-host/projects/-synthetic-project"
+    for name in (
+        "workflows/run-a/agent-b.jsonl.gz",
+        "workflows/run-a/journal.jsonl.gz",
+        "workflows/run-a/agent-b.jsonl.gz.size",
+        "workflows/agent-loose.jsonl.gz",
+        "agent-a.jsonl.gz",
+    ):
+        write_gzip_jsonl(project / "session-001/subagents" / name)
+    write_gzip_jsonl(project / "session-001.jsonl.gz")
+
+    found = [
+        (sid, path.name, layout.is_claude_subagent_path(path))
+        for _, _, sid, path in iter_legacy_claude_jsonl_files(tmp_path)
+    ]
+    assert found == [
+        ("session-001", "session-001.jsonl.gz", False),
+        ("session-001", "agent-a.jsonl.gz", True),
+        ("session-001", "agent-b.jsonl.gz", True),
+    ]
+
+
+@pytest.mark.parametrize("linked", ["workflows", "workflows/run", "workflows/run/file"])
+def test_claude_workflow_symlinks_fail_closed(tmp_path, linked):
+    outside = tmp_path / "outside"
+    write_gzip_jsonl(outside / "run/agent-a.jsonl.gz")
+    source = {
+        "workflows": outside,
+        "workflows/run": outside / "run",
+        "workflows/run/file": outside / "run/agent-a.jsonl.gz",
+    }[linked]
+    archive = tmp_path / "archive"
+    subagents = archive / "hosts/example-host/projects/-example/session/subagents"
+    link = subagents / linked.replace("file", "agent-a.jsonl.gz")
+    link.parent.mkdir(parents=True)
+    link.symlink_to(source)
+
+    with pytest.raises(ArchiveSafetyError, match="unsafe symlinked subagent"):
+        list(iter_legacy_claude_jsonl_files(archive))
+
+
+def test_claude_workflow_fifo_is_reported_and_not_yielded(tmp_path):
+    run = (
+        tmp_path / "hosts/example-host/projects/-example/session/subagents/workflows/r"
+    )
+    run.mkdir(parents=True)
+    os.mkfifo(run / "agent-a.jsonl")
+    reported = []
+    assert not list(
+        iter_legacy_claude_jsonl_files(tmp_path, on_nonregular=reported.append)
+    )
+    assert reported == [run / "agent-a.jsonl"]
+
+
 def test_archive_layout_missing_roots_and_symlinks_are_safe(tmp_path):
     archive = tmp_path / "archive"
     assert list(iter_host_dirs(archive)) == []

@@ -4,6 +4,8 @@ import gzip
 import json
 import sys
 
+import pytest
+
 from test_topic_time_flow import (
     codex_root_rows,
     epoch,
@@ -491,6 +493,70 @@ def test_claude_bills_the_largest_usage_of_a_request(tmp_path):
     assert [(e.model, e.usage.output) for e in session.events if e.usage] == [
         ("advisor", 5),
         ("claude-main", 90),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sid", "folder"),
+    [("workflows", "subagents"), ("s", "subagents/workflows/subagents")],
+)
+def test_claude_subagent_scope_survives_confusing_folder_names(tmp_path, sid, folder):
+    archive = tmp_path / "archive"
+    path = archive / "hosts/example-host/projects/-synthetic" / sid / folder
+    path.mkdir(parents=True)
+    row = {
+        "type": "user",
+        "timestamp": "2026-02-03T10:00:00Z",
+        "message": {"role": "user", "content": "delegated"},
+    }
+    (path / "agent-one.jsonl").write_bytes(jsonl_bytes([row]))
+
+    descriptor, session = parse_only_session(archive, "claude-code")
+    assert descriptor.sid == sid
+    assert [(e.parent_scope, e.human_input) for e in session.events] == [(False, False)]
+
+
+def test_claude_workflow_agents_are_subagents(tmp_path):
+    def row(kind, content, minute, **message):
+        return {
+            "type": kind,
+            "timestamp": f"2026-02-03T10:{minute:02d}:00Z",
+            "requestId": message.get("id"),
+            "message": {"role": kind, "content": content, **message},
+        }
+
+    def reply(request, minute):
+        usage = {"output_tokens": 10}
+        return row("assistant", "text", minute, id=request, model="m", usage=usage)
+
+    question = {"type": "tool_use", "id": "q", "name": "AskUserQuestion", "input": {}}
+    answer = {"type": "tool_result", "tool_use_id": "q", "content": "yes"}
+    archive = tmp_path / "archive"
+    write_claude_session(archive, [row("user", "go", 0), reply("a", 1)])
+    project = archive / "hosts/example-host/projects/-synthetic-my-app"
+    run = project / "s-synthetic-my-app/subagents/workflows/run"
+    run.mkdir(parents=True)
+    (run / "agent-one.jsonl").write_bytes(
+        jsonl_bytes(
+            [
+                row("user", "delegated", 2),
+                # A request also logged by the main session is billed once.
+                reply("a", 3),
+                reply("b", 4),
+                row("assistant", [question], 5),
+                row("user", [answer], 6),
+            ]
+        )
+    )
+
+    _, session = parse_only_session(archive, "claude-code")
+    assert sum(event.usage.output for event in session.events if event.usage) == 20
+    assert [(event.parent_scope, event.human_input) for event in session.events] == [
+        (True, True),
+        (True, False),
+        *[(False, False)] * 4,
+        # Only the person's answer to a question counts from a subagent.
+        (False, True),
     ]
 
 

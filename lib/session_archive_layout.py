@@ -256,6 +256,48 @@ def slug_to_cwd(slug: str) -> str | None:
     return slug.replace("-", "/")
 
 
+def is_claude_subagent_path(path: Path) -> bool:
+    """Whether a Claude log is a subagent's, including those a workflow started."""
+    return path.parent.name == "subagents" or (
+        path.parts[-4:-2] == ("subagents", "workflows")
+    )
+
+
+def iter_claude_subagent_files(
+    session_dir: Path,
+    archive_root: Path,
+    *,
+    on_nonregular: Callable[[Path], None] | None = None,
+) -> Iterator[Path]:
+    """Yield a session's subagent logs, then those of its workflow runs.
+
+    They live in `<sid>/subagents/` and `<sid>/subagents/workflows/<run>/`. The
+    `journal.jsonl` beside the latter lists the run's steps and holds no messages.
+    """
+    label = "subagents directory"
+    subagents = session_dir / "subagents"
+    if not require_safe_dir(subagents, archive_root, label):
+        return
+    folders = [subagents]
+    workflows = subagents / "workflows"
+    if require_safe_dir(workflows, archive_root, label):
+        folders += [
+            run
+            for run in _safe_iterdir(workflows, archive_root, label)
+            if require_safe_dir(run, archive_root, label)
+        ]
+    for folder in folders:
+        for path in _safe_iterdir(folder, archive_root, label):
+            if (
+                path.name.startswith("agent-")
+                and is_jsonl_file_name(path.name)
+                and require_safe_file(
+                    path, archive_root, "subagent file", on_nonregular=on_nonregular
+                )
+            ):
+                yield path
+
+
 def iter_legacy_claude_jsonl_files(
     archive_root: Path,
     *,
@@ -266,8 +308,8 @@ def iter_legacy_claude_jsonl_files(
     Parent session files live under
     `hosts/<host>/projects/<cwd-slug>/<sid>.jsonl[.gz]`.
     Subagent files live under
-    `hosts/<host>/projects/<cwd-slug>/<sid>/subagents/agent-*.jsonl[.gz]`
-    and inherit the parent directory's session id.
+    `hosts/<host>/projects/<cwd-slug>/<sid>/subagents/`, see
+    `iter_claude_subagent_files`, and inherit the session directory's id.
     """
     for host_dir in iter_host_dirs(archive_root):
         projects_dir = host_dir / "projects"
@@ -296,26 +338,10 @@ def iter_legacy_claude_jsonl_files(
                     )
                 if not entry.is_dir():
                     continue
-                subagents_dir = entry / "subagents"
-                if not require_safe_dir(
-                    subagents_dir, archive_root, "subagents directory"
+                for path in iter_claude_subagent_files(
+                    entry, archive_root, on_nonregular=on_nonregular
                 ):
-                    continue
-                sid = entry.name
-                for subagent_path in _safe_iterdir(
-                    subagents_dir, archive_root, "subagents directory"
-                ):
-                    if not subagent_path.name.startswith("agent-"):
-                        continue
-                    if not is_jsonl_file_name(subagent_path.name):
-                        continue
-                    if require_safe_file(
-                        subagent_path,
-                        archive_root,
-                        "subagent file",
-                        on_nonregular=on_nonregular,
-                    ):
-                        yield host_dir.name, slug, sid, subagent_path
+                    yield host_dir.name, slug, entry.name, path
 
 
 def _raise_walk_error(exc: OSError) -> None:

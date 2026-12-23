@@ -288,3 +288,44 @@ def test_partial_refresh_does_not_store_a_copy_again(tmp_path, capsys):
     aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
     assert "partial session ledger" in capsys.readouterr().err
     assert ledger(conn) == clean
+
+
+@pytest.mark.parametrize("known", ["metadata", "call", "neither"])
+def test_ledger_includes_workflow_agents(tmp_path, capsys, known):
+    aiusage = load_aiusage()
+    root = tmp_path / "projects"
+    session = root / "example" / "synthetic-session"
+    run = session / "subagents" / "workflows" / "wf_1"
+    run.mkdir(parents=True)
+    result = {"runId": "wf_1", "workflowName": "sweep"}
+    records = [request("1", 1, 7)]
+    if known != "neither":
+        records.append({"type": "user", "message": {}, "toolUseResult": result})
+    session.with_suffix(".jsonl").write_text(
+        "".join(json.dumps(record) + "\n" for record in records)
+    )
+    # The first request is a copy of the main session's.
+    (run / "agent-w.jsonl").write_text(
+        "".join(json.dumps(request(*r)) + "\n" for r in (("1", 1, 7), ("2", 2, 3)))
+    )
+    (run / "journal.jsonl").write_text(json.dumps({"type": "started"}) + "\n")
+    if known == "metadata":
+        meta = {"description": "Check one file", "agentType": "reviewer"}
+        (run / "agent-w.meta.json").write_text(json.dumps(meta))
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    for _ in range(2):
+        aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    assert not capsys.readouterr().err
+    rows = conn.execute(
+        "SELECT agent_id, parent_agent_id, description, agent_type, input_tokens "
+        "FROM request_usage ORDER BY input_tokens DESC"
+    ).fetchall()
+    expected = {
+        "metadata": ("main", "Check one file", "reviewer"),
+        "call": ("main", "sweep", "workflow"),
+        "neither": (None, None, "workflow"),
+    }
+    assert rows == [
+        ("main", None, "main session", "main", 7),
+        ("w", *expected[known], 3),
+    ]

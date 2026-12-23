@@ -284,6 +284,12 @@ def source_anchors(root: str, relative_paths: list[str]) -> list[str]:
     ]
 
 
+def _is_subagent_path(path: str) -> bool:
+    """Whether a log is a subagent's, including those a workflow started."""
+    folders = os.path.dirname(path).split(os.sep)
+    return folders[-1] == "subagents" or folders[-3:-1] == ["subagents", "workflows"]
+
+
 def _walk_jsonl(root: str, issues: Counter):
     def onerror(_error):
         issues["directory scan failures"] += 1
@@ -404,7 +410,7 @@ def main(argv: list | None = None) -> int:
 
     for path in _walk_jsonl(root, issues):
         relative_paths.append(os.path.relpath(path, root))
-        is_subagent_file = os.path.basename(os.path.dirname(path)) == "subagents"
+        is_subagent_file = _is_subagent_path(path)
         pending_user_shape: dict[str, dict] = defaultdict(_shape_bucket)
         pending_prompts: dict[str, list] = defaultdict(list)
         undated: Counter = Counter()
