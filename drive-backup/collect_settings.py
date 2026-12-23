@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-NAME = r"[\w-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|authorization)[\w-]*"
+NAME = r"[\w-]*(?:token|secret|password|passwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|authorization)[\w-]*"
 KEY = re.compile(NAME + r"$|_auth$", re.I)
 # A credential inside any text: a header, a command line option, or a URL with a login.
 INLINE = re.compile(
@@ -29,12 +29,19 @@ INLINE = re.compile(
 )
 # NAME = value. Numbers, booleans and values computed by a script are not credentials.
 ASSIGNMENT = re.compile(
-    rf"(?:{NAME}|_auth)[\"']?\s*[=:]\s*[\"']?"
-    # The whole value must be a number or a constant: 2024!summer is a password.
-    r"(?!(?:\d+(?:\.\d+)?|true|false|null|none)[\"']?[)}\]]*[,;]?(?:\s|$))"
-    r"[^\s\"'$({\[,;]",
+    rf"(?:{NAME}|_auth)[\"']?\s*[=:]\s*"
+    # The whole value must be a number or a constant: "2024 summer" is a password.
+    r"(?!([\"']?)(?:\d+(?:\.\d+)?|true|false|null|none)\1\s*[)}\]]*"
+    r"(?:[,;](?:\s|$)|\s*(?:#|$)))"
+    r"[\"']?[^\s\"'$({\[,;]",
     re.I,
 )
+# A secret name whose value is a list, a table or a text on the lines below it.
+OPENING = re.compile(
+    rf"(?:{NAME}|_auth)[\"']?\s*(?:[=:]\s*([\[{{(]|\"\"\"|\'\'\')|:\s*([|>&!].*)?$)",
+    re.I,
+)
+SECTION = re.compile(r"\s*\[+([^\[\]$]+)\]+\s*(?:[#;].*)?$")
 # In code only a quoted text, or a shell-style NAME=value, is a fixed value.
 FIXED_IN_CODE = re.compile(
     rf"{NAME}[\"']?\s*[=:]\s*(?:\"[^\"$]+\"|'[^']+')|^\s*(?:export\s+)?{NAME}=[^\s\"'$(]",
@@ -47,13 +54,17 @@ def say(text: str) -> None:
     print(text, file=sys.stderr)
 
 
+def is_secret(text: str) -> bool:
+    return bool(INLINE.search(text) or ASSIGNMENT.search(text))
+
+
 def clean_json(value, removed: list[str], secret: bool = False):
     """Drop texts that look like credentials, and every text below a key named like one."""
     if isinstance(value, dict):
         kept = {}
         for key, item in value.items():
             named = secret or bool(KEY.search(key))
-            if isinstance(item, str) and item and (named or INLINE.search(item)):
+            if isinstance(item, str) and item and (named or is_secret(item)):
                 removed.append(key)
             else:
                 kept[key] = clean_json(item, removed, named)
@@ -63,12 +74,7 @@ def clean_json(value, removed: list[str], secret: bool = False):
         hide_next = False
         for item in value:
             text = item if isinstance(item, str) else ""
-            if (
-                hide_next
-                or (secret and text)
-                or INLINE.search(text)
-                or ASSIGNMENT.search(text)
-            ):
+            if hide_next or (secret and text) or is_secret(text):
                 removed.append("list item")
                 hide_next = False
                 continue
@@ -77,6 +83,50 @@ def clean_json(value, removed: list[str], secret: bool = False):
             kept_items.append(clean_json(item, removed, secret))
         return kept_items
     return value
+
+
+def clean_lines(lines: list[str]) -> list[str]:
+    """Drop lines that set a credential, and whole blocks below a name like one."""
+    kept = []
+    section = False  # inside [secrets]
+    depth = 0  # open brackets of a list or table
+    quote = ""  # the closing quotes of a text over several lines
+    indent = -1  # of the YAML key that the block belongs to
+    for line in lines:
+        text = line.strip()
+        bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", text)
+        balance = sum(bare.count(c) for c in "[{(") - sum(bare.count(c) for c in ")}]")
+        if quote:
+            quote = "" if quote in text else quote
+            continue
+        if depth > 0:
+            depth += balance
+            continue
+        if indent >= 0 and text:
+            start = len(line) - len(line.lstrip())
+            if start > indent or (start == indent and text.startswith("- ")):
+                continue
+            indent = -1
+        header = SECTION.match(line)
+        if header:
+            section = any(
+                KEY.search(part.strip(" \"'")) for part in re.split(r"[.\s]", header[1])
+            )
+        if section and text:
+            continue
+        opening = None if text.startswith(("#", ";")) else OPENING.search(line.rstrip())
+        if opening:
+            if opening[1] in ('"""', "'''"):
+                quote = "" if text.count(opening[1]) > 1 else opening[1]
+            elif opening[1]:
+                depth = max(0, balance)
+            else:
+                prefix = re.match(r"\s*(?:-\s+)*", line)
+                indent = prefix.end() if prefix else 0
+            continue
+        if not is_secret(line):
+            kept.append(line)
+    return kept
 
 
 def clean(path: Path, name: str) -> None:
@@ -108,9 +158,7 @@ def clean(path: Path, name: str) -> None:
             say(f"Left out, may hold a key: {name}")
         return
     lines = text.splitlines(keepends=True)
-    kept = [
-        line for line in lines if not (INLINE.search(line) or ASSIGNMENT.search(line))
-    ]
+    kept = clean_lines(lines)
     if len(kept) != len(lines):
         path.write_text("".join(kept), encoding="utf-8")
         say(f"Removed {len(lines) - len(kept)} lines that may hold a key from {name}")

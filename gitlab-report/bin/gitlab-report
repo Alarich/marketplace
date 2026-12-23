@@ -912,8 +912,9 @@ def _is_own_commit(commit: dict, authors: dict) -> bool:
     """Whether a commit is more than a partial match for the user's author query.
 
     GitLab finds the query anywhere in `Name <email>`, so `ann@example.com` also
-    returns the commits of `joann@example.com`. An email has to match in full. A
-    name may have words around it, as people add a surname or a title in Git.
+    returns the commits of `joann@example.com`. An email has to match in full,
+    unless the query is itself only its start (`ann@`) or its domain. A name may
+    have words around it, as people add a surname or a title in Git.
     """
     name, email = (
         str(commit.get(key) or "").strip().casefold()
@@ -927,8 +928,15 @@ def _is_own_commit(commit: dict, authors: dict) -> bool:
         if query not in author:
             continue
         partial = True
-        whole = rf"(?<!\w){re.escape(query)}(?!\w)"
-        if "@" not in query and re.search(whole, author):
+        if query.endswith("@"):
+            whole = rf"(?<![\w.+-]){re.escape(query)}"
+        elif query.startswith("@"):
+            whole = rf"{re.escape(query)}(?![\w.-])"
+        elif "@" in query:
+            continue
+        else:
+            whole = rf"(?<!\w){re.escape(query)}(?!\w)"
+        if re.search(whole, author):
             return True
     return not partial
 

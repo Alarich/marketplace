@@ -355,6 +355,11 @@ def test_stale_count_needs_a_window_that_can_hold_stale_requests(tmp_path, days,
         ("ann@example.com", "Ann Lee", "old-ann@example.com", True),
         ("ann@example.com", "x", "7-ann@example.com", True),
         ("ann@example.com", "x", "alias-ann@example.com", True),
+        # Partial emails that the user listed in commit_authors.
+        ("ann@example.com", "x", "work.ann@corp.example.com", True),
+        ("ann@example.com", "x", "any@ann.example.net", True),
+        ("ann@example.com", "x", "rework.ann@corp.example.com", False),
+        ("ann@example.com", "x", "any@ann.example.net.invalid", False),
         # Without a public email GitLab is asked for the display name.
         (None, "Joann Lee", "joann@example.com", False),
         (None, "Ann Lee", "any@example.net", True),
@@ -370,7 +375,7 @@ def test_partial_author_matches_are_not_counted(
         def api(self, endpoint):
             return [{"id": 1, "name": "Ann Lee", "public_email": email}]
 
-    aliases = {"ann.lee": ["alias-ann@example.com"]}
+    aliases = {"ann.lee": ["alias-ann@example.com", "work.ann@", "@ann.example.net"]}
     config = replace(config, commit_authors=aliases)
     provider = Profile(str(FAKE_GLAB), 5)
     provider._current_user = {

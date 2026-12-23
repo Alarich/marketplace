@@ -1,5 +1,6 @@
 """End-to-end tests: a temporary folder plays Google Drive; no real location is touched."""
 
+import importlib.util
 import json
 import os
 import shutil
@@ -318,6 +319,7 @@ class DriveBackupTests(unittest.TestCase):
                 {
                     "tokens": ["hunter2abc", 7],
                     "passwords": {"db": {"main": "hunter2abc"}, "port": 5432},
+                    "command": "DB_PASSWORD=hunter2abc run",
                 }
             ),
             "tool/c.conf": "password=2024!summer\npassword=2024,x\nmax_tokens=8192\n"
@@ -398,6 +400,37 @@ class DriveBackupTests(unittest.TestCase):
         self.env["PATH"] = f"{commands}{os.pathsep}{os.environ['PATH']}"
         self.run_cmd(TOOL, "backup")
         self.assertEqual((self.drive / "snapshots-repo.txt").read_text(), listed)
+
+    def test_settings_lines_below_a_secret_name_are_dropped(self):
+        spec = importlib.util.spec_from_file_location(
+            "collect_settings", TOOL.parent.parent / "collect_settings.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cases = {
+            "a: 1\npasswords:\n  db: LEAK\n\n  x:\n    - LEAK\nb: 2\n": "a: 1\n\nb: 2\n",
+            "tokens:\n- LEAK\nb: 2\n": "b: 2\n",
+            "- secret: |\n    LEAK\n  user: ann\n": "  user: ann\n",
+            '[ui]\nx = 1\n[app.secrets]\ndb = "LEAK"\n[end]\ny = 2\n': (
+                "[ui]\nx = 1\n[end]\ny = 2\n"
+            ),
+            'tokens = [\n  "LEAK",\n]\nx = 1\n': "x = 1\n",
+            'passwords = { db = "LEAK" }\nx = 1\n': "x = 1\n",
+            'secret = """\nLEAK\n"""\nx = 1\n': "x = 1\n",
+            'password = "2024 LEAK"\npassword = 2024 LEAK\nx = 1\n': "x = 1\n",
+            "passphrase: LEAK\n": "",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text):
+                kept = "".join(module.clean_lines(text.splitlines(keepends=True)))
+                self.assertEqual(kept, expected)
+        plain = (
+            "# token: (see the docs\nmax_tokens = 5  # few\ntoken=$(pass show x)\n"
+            "limits: { max_tokens: 5 }\n[[ -n $API_TOKEN ]]\nexport X=1\nTOKEN=\nY=2\n"
+        )
+        self.assertEqual(
+            "".join(module.clean_lines(plain.splitlines(keepends=True))), plain
+        )
 
     def test_doctor_needs_gitleaks_for_the_crontab_too(self):
         self.configure(recovery={"crontab": True})

@@ -1132,6 +1132,31 @@ def codex_analyzer_tokens(tmp_path: Path, rows: list[dict[str, Any]]) -> int:
         conn.close()
 
 
+def test_codex_fork_skips_a_repeat_of_the_last_replayed_usage(tmp_path):
+    fork = "2026-02-03T11:00:00.500Z"
+
+    def usage(last, total):
+        return {
+            "type": "token_count",
+            "info": {
+                "last_token_usage": {"input_tokens": last, "output_tokens": 1},
+                "total_token_usage": {"input_tokens": total, "output_tokens": 1},
+            },
+        }
+
+    started = {"type": "task_started", "started_at": 1770116400}
+    rows = [
+        (fork, "session_meta", {"id": "fork", "forked_from_id": "parent"}),
+        (fork, "event_msg", usage(1000, 5000)),
+        ("2026-02-03T11:00:01Z", "event_msg", started),
+        ("2026-02-03T11:00:02Z", "event_msg", usage(1000, 5000)),
+        ("2026-02-03T11:00:03Z", "event_msg", usage(7, 5007)),
+    ]
+    rows = [{"timestamp": t, "type": k, "payload": p} for t, k, p in rows]
+
+    assert codex_analyzer_tokens(tmp_path, rows) == 7
+
+
 def test_codex_repeat_behind_an_info_less_record_is_still_skipped(tmp_path):
     usage = {
         "type": "token_count",

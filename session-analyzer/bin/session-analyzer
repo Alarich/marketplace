@@ -9,6 +9,7 @@ plugin's config folder and the index in its data folder (see `paths`).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
@@ -2386,6 +2387,15 @@ def scan_codex_archive(
                 ):
                     in_replay = False
                 else:
+                    # The fork's first live record can repeat the last replayed one.
+                    info = rec_payload.get("info")
+                    if (
+                        rec_payload.get("type") == "token_count"
+                        and isinstance(info, dict)
+                        and isinstance(info.get("total_token_usage"), dict)
+                    ):
+                        with contextlib.suppress(ValueError, RecursionError):
+                            previous_info = json.dumps(info, sort_keys=True)
                     continue
             ts = _parse_ts(rec.get("timestamp"))
             if rec_payload.get("type") == "token_count":
