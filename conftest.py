@@ -27,6 +27,18 @@ for _name in _UNSET:
     os.environ.pop(_name, None)
 
 
+@pytest.fixture
+def raw_name(tmp_path):
+    """Turn bytes into a file name; None where names must be UTF-8, as on macOS."""
+    probe = os.path.join(os.fsencode(str(tmp_path)), b"probe-\xff")
+    try:
+        os.mkdir(probe)
+    except OSError:
+        return lambda name: None
+    os.rmdir(probe)
+    return os.fsdecode
+
+
 @pytest.fixture(autouse=True)
 def isolated_storage_homes(tmp_path_factory, monkeypatch):
     base = tmp_path_factory.mktemp("aidt-homes")

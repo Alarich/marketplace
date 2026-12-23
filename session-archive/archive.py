@@ -1081,13 +1081,14 @@ def parse_manifest(stdout: str) -> list[SourceFile]:
     return files
 
 
+# Used inside $(...), where Bash 3.2 (the macOS sh) needs the opening parentheses.
 REMOTE_EXPAND_SH = r"""
 case "$1" in
-  "~") printf '%s\n' "$HOME" ;;
-  "~/"*) printf '%s\n' "$HOME/${1#\~/}" ;;
-  '$HOME') printf '%s\n' "$HOME" ;;
-  '$HOME/'*) printf '%s\n' "$HOME/${1#\$HOME/}" ;;
-  *) printf '%s\n' "$1" ;;
+  ("~") printf '%s\n' "$HOME" ;;
+  ("~/"*) printf '%s\n' "$HOME/${1#\~/}" ;;
+  ('$HOME') printf '%s\n' "$HOME" ;;
+  ('$HOME/'*) printf '%s\n' "$HOME/${1#\$HOME/}" ;;
+  (*) printf '%s\n' "$1" ;;
 esac
 """.strip()
 

@@ -10,7 +10,11 @@ allows() {
   output="$("$hook" <<<'{"tool_input":{"command":"ls"},"permission_mode":"default"}')" || return
   [[ -z "$output" ]]
 }
-denies() { "$hook" <<<'{"tool_input":{"command":"ls | cat"},"permission_mode":"default"}' | grep -q '"deny"'; }
+denies() {
+  local output
+  output="$("$hook" <<<'{"tool_input":{"command":"ls | cat"},"permission_mode":"default"}')" || return
+  [[ "$output" == *'"deny"'* ]]
+}
 
 step "allows ls" allows
 step "denies ls | cat" denies

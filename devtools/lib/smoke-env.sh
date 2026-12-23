@@ -15,7 +15,9 @@ smoke_cleanup() {
   rm -rf "$homes"
 }
 trap smoke_cleanup EXIT
-workdir="$(mktemp -d)"
+workdir="$(mktemp -d)" || exit 1
+# Tools print resolved paths, and the macOS temp folder is behind a symlink.
+workdir="$(cd "$workdir" && pwd -P)" || exit 1
 export AI_DEV_TOOLS_CONFIG_HOME="$homes/config"
 export AI_DEV_TOOLS_DATA_HOME="$homes/share"
 unset XDG_CONFIG_HOME XDG_DATA_HOME MISSION_KEEPER_CONFIG CLAUDE_PLUGIN_DATA

@@ -36,8 +36,8 @@ def test_readers_reject_short_dates_and_report_argument_errors(name):
 
 
 @pytest.mark.parametrize("name", ["claude", "copilot"])
-def test_jsonl_readers_keep_healthy_records_around_corruption(tmp_path, name):
-    root = tmp_path / os.fsdecode(b"store-\xff")
+def test_jsonl_readers_keep_healthy_records_around_corruption(tmp_path, name, raw_name):
+    root = tmp_path / (raw_name(b"store-\xff") or "store")
     (root / "session").mkdir(parents=True)
     (root / "fifo").mkdir()
     timestamp = "2026-04-20T12:00:00Z"
@@ -86,8 +86,10 @@ def test_jsonl_readers_keep_healthy_records_around_corruption(tmp_path, name):
     assert "incomplete scan: non-regular session files=1" in report["warnings"]
 
 
-def test_opencode_skips_bad_row_bytes_and_preserves_bounds_and_anchors(tmp_path):
-    path = tmp_path / os.fsdecode(b"store-\xff?#.db")
+def test_opencode_skips_bad_row_bytes_and_preserves_bounds_and_anchors(
+    tmp_path, raw_name
+):
+    path = tmp_path / (raw_name(b"store-\xff?#.db") or "store?#.db")
     ts = 1776686400000
     record = {"role": "assistant", "modelID": "test", "tokens": {"input": 7}}
     bad_counts = {**record, "tokens": {"input": -7}}

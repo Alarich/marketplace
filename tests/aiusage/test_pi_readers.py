@@ -199,11 +199,11 @@ def test_pi_invalid_timestamps_cannot_abort_or_add_usage(reader, tmp_path):
     assert out["stats"]["skipped_no_timestamp"] == 4
 
 
-def test_pi_ignores_nonregular_paths_in_totals_and_anchors(reader, tmp_path):
+def test_pi_ignores_nonregular_paths_in_totals_and_anchors(reader, tmp_path, raw_name):
     _, provider = reader
-    root = os.fsdecode(os.fsencode(tmp_path) + b"/store-\xff")
+    root = str(tmp_path / (raw_name(b"store-\xff") or "store"))
     os.mkdir(root)
-    path = Path(os.fsdecode(os.fsencode(root) + b"/source-\xfe.jsonl"))
+    path = Path(root) / (raw_name(b"source-\xfe.jsonl") or "source.jsonl")
     session(path, message(provider))
     first = scan(reader, root)
     for index in range(5):

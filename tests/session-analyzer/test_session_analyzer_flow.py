@@ -1362,7 +1362,9 @@ def test_sync_preserves_healthy_records_after_bad_utf8_and_bad_gzip(tmp_path):
         assert conn.execute("SELECT input_tokens FROM sessions").fetchone() == (15,)
 
 
-def test_unencodable_archive_ids_do_not_drop_healthy_totals(tmp_path):
+def test_unencodable_archive_ids_do_not_drop_healthy_totals(tmp_path, raw_name):
+    if raw_name(b"") is None:
+        pytest.skip("this filesystem only allows UTF-8 names")
     archive = tmp_path / "archive"
     project = archive / "hosts" / os.fsdecode(b"example-\xff") / "projects" / "-example"
     data_dir = tmp_path / "data"

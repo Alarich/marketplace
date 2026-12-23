@@ -97,7 +97,7 @@ import re, sys; t = sys.stdin.read()
 rects = re.findall(r"<rect x=\"([\d.]+)\" y=\"[\d.]+\" width=\"([\d.]+)\"", t)
 over = [r for r in rects if float(r[0]) + float(r[1]) > 120.05]
 print("" if len(rects) == 200 and not over else "%d rects, %d past x=120" % (len(rects), len(over)))' \
-    spark --json "{\"values\":[$(seq -s, 1 200)]}"
+    spark --json "{\"values\":[$(python3 -c 'print(*range(1, 201), sep=",")')]}"
   expect "spark zero values draw zero height" 0 '
 import re, sys; t = sys.stdin.read()
 hs = re.findall(r"height=\"([^\"]+)\"", t)

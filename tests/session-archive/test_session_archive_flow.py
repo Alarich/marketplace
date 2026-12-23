@@ -2584,6 +2584,12 @@ def test_truncated_remote_manifest_is_rejected():
         archive.parse_manifest("3\t\tone.jsonl\0003\t\ttwo.js")
 
 
+def test_remote_expand_script_parses_in_old_command_substitutions():
+    # Bash 3.2, the macOS sh, ends $(...) at the first unbalanced parenthesis.
+    script = load_archive().REMOTE_EXPAND_SH
+    assert script.count("(") == script.count(")") > 0
+
+
 def test_shell_only_sync_skips_unchanged_sessions(tmp_path, monkeypatch):
     archive = load_archive()
     archive.set_archive_root(str(tmp_path / "mirror"))

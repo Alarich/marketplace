@@ -57,7 +57,7 @@ for skill in "${expected[@]}"; do
   fi
 done
 
-if git ls-files '.agents/skills/openspec-*' | grep -q .; then
+if [[ -n "$(git ls-files '.agents/skills/openspec-*')" ]]; then
   echo "    openspec skills are development-only; do not track under .agents/skills" >&2
   exit 1
 fi

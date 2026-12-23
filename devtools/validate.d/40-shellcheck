@@ -32,7 +32,8 @@ while IFS= read -r -d '' file; do
       ;;
     *.sh) ;;
     *)
-      firstline="$(head -c 128 "$file" | LC_ALL=C tr -d '\000' | head -n 1)"
+      firstline=""
+      LC_ALL=C IFS= read -r -n 128 firstline < "$file" || true
       case "$firstline" in
         '#!'*/bash|'#!'*/bash\ *|'#!'*'env bash'*|'#!/bin/sh'|'#!/bin/sh '*) ;;
         *) continue ;;
@@ -57,6 +58,7 @@ if [[ -n "${plugin_files[0]:-}" ]]; then
   shellcheck -x --severity=warning "${plugin_files[@]}" || status=1
 fi
 if [[ -n "${bats_files[0]:-}" ]]; then
-  shellcheck -x --severity=warning --shell=bats "${bats_files[@]}" || status=1
+  # The #! line names the dialect; shellcheck 0.12 dropped --shell=bats.
+  shellcheck -x --severity=warning "${bats_files[@]}" || status=1
 fi
 exit "$status"

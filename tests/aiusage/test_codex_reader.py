@@ -118,8 +118,11 @@ def test_bad_utf8_fifo_and_counts_leave_healthy_usage_available(tmp_path):
     assert "incomplete scan: non-regular session files=1" in report["warnings"]
 
 
-def test_anchor_with_undecodable_path_still_emits_json(tmp_path):
-    session(tmp_path, token(), name=os.fsdecode(b"session-\xff.jsonl"))
+def test_anchor_with_undecodable_path_still_emits_json(tmp_path, raw_name):
+    name = raw_name(b"session-\xff.jsonl")
+    if name is None:
+        pytest.skip("this filesystem only allows UTF-8 names")
+    session(tmp_path, token(), name=name)
     report = json.loads(run(tmp_path).stdout)
     assert len(report["source_anchors"]) == 1
     assert report["daily"][0]["messages"] == 1
