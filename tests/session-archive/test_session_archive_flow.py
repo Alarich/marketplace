@@ -43,8 +43,12 @@ def write_jsonl(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
 
-def make_sqlite(path: Path, value: str = "aaaa") -> None:
+def make_sqlite(path: Path, value: str = "aaaa", sessions=("s1",)) -> None:
     conn = sqlite3.connect(path)
+    for table in ("session", "message"):
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY)")
+        conn.execute(f"DELETE FROM {table}")
+        conn.executemany(f"INSERT INTO {table} VALUES (?)", [(s,) for s in sessions])
     conn.execute("CREATE TABLE IF NOT EXISTS samples (value TEXT)")
     conn.execute("DELETE FROM samples")
     conn.execute("INSERT INTO samples(value) VALUES (?)", (value,))
@@ -1052,6 +1056,8 @@ def test_session_archive_cli_reports_harness_counts(tmp_path):
             "--archive-root",
             str(archive_root),
             "--quiet",
+            "--days",
+            "36500",
         ],
         cwd=ROOT,
         text=True,
@@ -1095,7 +1101,7 @@ def test_remote_shell_enumeration_propagates_find_failure(tmp_path):
         check=False,
     )
     assert result.stdout == "3\t1000000000\tsession.jsonl\0"
-    assert result.returncode == 1
+    assert result.returncode == archive.ENUM_PARTIAL
 
 
 def test_remote_manifest_preserves_unicode_filename_separators():
@@ -2850,3 +2856,220 @@ def test_opencode_snapshot_from_before_s3_was_enabled_is_kept(tmp_path, monkeypa
     backup.store("elsewhere")
     assert backup.sync() == ["s3_conflict"]
     assert backup.values() == ("mirror only", "elsewhere")
+
+
+def snapshot_sessions(path: Path) -> set[str]:
+    copy = path.with_name("read.db")
+    copy.write_bytes(gzip.decompress(path.read_bytes()))
+    try:
+        with contextlib.closing(sqlite3.connect(copy)) as conn:
+            return {row[0] for row in conn.execute("SELECT id FROM session")}
+    finally:
+        copy.unlink()
+
+
+def fake_remote(tmp_path: Path) -> str:
+    ssh = tmp_path / "ssh"
+    ssh.write_text('#!/bin/sh\nshift\nexec sh -c "$1"\n')
+    ssh.chmod(0o755)
+    return f"{ssh} example-host"
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_deleted_opencode_sessions_stay_archived(tmp_path, monkeypatch, remote):
+    archive = load_archive()
+    archive.set_archive_root(str(tmp_path / "mirror"))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    source = tmp_path / "opencode.db"
+    target = archive.opencode_mirror_path("example-host")
+
+    def sync(value, sessions):
+        make_sqlite(source, value, sessions)
+        if remote:
+            archive.mirror_opencode_remote(fake_remote(tmp_path), str(source), target)
+        else:
+            archive.mirror_opencode_local(source, target)
+        return sorted(target.parent.glob("opencode-kept-*.gz"))
+
+    assert sync("one", ["s1"]) == []
+    # Growth replaces the snapshot without leaving a copy.
+    assert sync("two", ["s1", "s2"]) == []
+    (kept,) = sync("three", ["s2"])
+    assert snapshot_sessions(kept) == {"s1", "s2"}
+    # Snapshots can hold OpenCode's login tokens.
+    assert {p.stat().st_mode & 0o777 for p in target.parent.iterdir()} == {0o600}
+    assert snapshot_sessions(target) == {"s2"}
+    assert sync("four", ["s2", "s3"]) == [kept]
+    assert not list(target.parent.glob(".opencode-snapshot.*"))
+    # Reports count the OpenCode archive once.
+    assert archive._walk_mirror_artifacts("example-host") == [target]
+
+
+def test_opencode_snapshots_that_cannot_be_compared_are_kept(tmp_path):
+    archive = load_archive()
+    archive.set_archive_root(str(tmp_path / "mirror"))
+    source = tmp_path / "opencode.db"
+    target = archive.opencode_mirror_path("example-host")
+    make_sqlite(source)
+    archive.atomic_gzip_from_stream(io.BytesIO(b"not a database"), target)
+    archive.mirror_opencode_local(source, target)
+    (kept,) = target.parent.glob("opencode-kept-*.db.gz")
+    assert gzip.decompress(kept.read_bytes()) == b"not a database"
+    damaged = target.read_bytes()[:-9]
+    target.write_bytes(damaged)
+    make_sqlite(source, "bbbb")
+    archive.mirror_opencode_local(source, target)
+    (kept,) = target.parent.glob("opencode-kept-*.damaged")
+    assert kept.read_bytes() == damaged
+
+
+def test_opencode_db_follows_xdg_data_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    standard = home / ".local/share/opencode/opencode.db"
+    moved = tmp_path / "data/opencode/opencode.db"
+    for path in (standard, moved):
+        path.parent.mkdir(parents=True)
+        make_sqlite(path, path.parts[-3])  # share or data
+    ssh = fake_remote(tmp_path)
+    for value, expected in (
+        (str(tmp_path / "data"), moved),
+        ("relative", standard),
+        (None, standard),
+    ):
+        if value is None:
+            monkeypatch.delenv("XDG_DATA_HOME")
+        else:
+            monkeypatch.setenv("XDG_DATA_HOME", value)
+        archive = load_archive()
+        archive.set_archive_root(str(tmp_path / f"mirror-{value is None}"))
+        harness = default_harnesses(archive)["opencode"]
+        local = archive.Host("example-host", "example-host", None, True)
+        assert archive._harness_local_path(local, harness) == expected
+        remote = archive._harness_remote_path(harness)
+        assert archive.remote_path_exists(ssh, remote, "file")
+        target = archive.opencode_mirror_path("example-host")
+        archive.mirror_opencode_remote(ssh, remote, target)
+        wanted = expected.parts[-3].encode()
+        assert wanted in gzip.decompress(target.read_bytes())
+
+
+@pytest.mark.parametrize("side", ["local", "python", "shell"])
+def test_unreadable_folder_does_not_stop_other_sessions(tmp_path, monkeypatch, side):
+    if os.geteuid() == 0:
+        pytest.skip("root reads every folder")
+    archive = load_archive()
+    archive.set_archive_root(str(tmp_path / "mirror"))
+    source = tmp_path / "source"
+    write_jsonl(source / "good" / "a.jsonl", {})
+    write_jsonl(source / "locked" / "b.jsonl", {})
+    ssh = shell_only_ssh(tmp_path) if side == "shell" else fake_remote(tmp_path)
+    host = archive.Host("example-host", "example-host", ssh, side == "local")
+    monkeypatch.setattr(archive, "_harness_remote_path", lambda _: str(source))
+    monkeypatch.setattr(archive, "_harness_local_path", lambda *_: source)
+    stats = archive.HostStats(started=archive.utc_now())
+    (source / "locked").chmod(0)
+    try:
+        archive._mirror_jsonl_harness(
+            host, default_harnesses(archive)["claude-code"], stats, None, False
+        )
+    finally:
+        (source / "locked").chmod(0o700)
+    assert archive.mirror_path("example-host", "good/a.jsonl").is_file()
+    assert [error["phase"] for error in stats.errors] == ["enumerate"]
+    assert stats.harness("claude-code").status == "error"
+
+
+def test_folder_deleted_during_the_scan_is_skipped(tmp_path, monkeypatch):
+    archive = load_archive()
+    write_jsonl(tmp_path / "kept" / "a.jsonl", {})
+    (tmp_path / "gone").mkdir()
+    scandir = os.scandir
+
+    def racing(path):
+        if Path(path).name == "gone":
+            raise FileNotFoundError(path)
+        return scandir(path)
+
+    monkeypatch.setattr(archive.os, "scandir", racing)
+    assert [f.rel_path for f in archive.enumerate_local(tmp_path)] == ["kept/a.jsonl"]
+
+
+def test_ssh_probes_leave_the_callers_stdin_alone(tmp_path):
+    ssh = tmp_path / "ssh"
+    ssh.write_text("#!/bin/sh\ncat >/dev/null\nexit 1\n")
+    ssh.chmod(0o755)
+    code = (
+        f"import sys; sys.path.insert(0, {str(ARCHIVE_PY.parent)!r}); import archive\n"
+        f"ssh = {str(ssh)!r} + ' example-host'\n"
+        "archive.remote_path_exists(ssh, '/synthetic', 'dir')\n"
+        "archive.best_effort_remote_opencode_cleanup(ssh, 'run')\n"
+        "try: archive.enumerate_remote(ssh, '/synthetic')\n"
+        "except archive.HostError: pass\n"
+        "print(sys.stdin.read())"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        input="still here",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "still here"
+
+
+def test_report_window_uses_the_session_time(tmp_path, capsys):
+    archive = load_archive()
+    archive.set_archive_root(str(tmp_path / "mirror"))
+    for name, seconds in (("old", 1_700_000_000), ("new", int(time.time()) - 60)):
+        path = archive.mirror_path("example-host", f"{name}.jsonl")
+        archive.atomic_gzip_from_stream(io.BytesIO(b"{}\n"), path)
+        archive.source_mtime_sidecar(path).write_text(f"{seconds * 10**9}\n")
+    assert archive.cmd_report(argparse.Namespace(days=7)) == 0
+    assert "claude-code:1" in capsys.readouterr().out
+
+
+def test_init_keeps_a_dangling_config_link(monkeypatch, capsys):
+    archive = load_archive()
+    archive.CONFIG_PATH.parent.mkdir(parents=True)
+    archive.CONFIG_PATH.symlink_to("missing-target")
+    assert archive.main(["init"]) == 0
+    assert archive.CONFIG_PATH.is_symlink()
+    assert "config exists" in capsys.readouterr().out
+
+
+def test_empty_s3_region_uses_the_default(monkeypatch):
+    s3 = load_archive().s3
+    for name in s3.DEFAULT_ENV_NAMES.values():
+        monkeypatch.setenv(name, "https://example.com")
+    monkeypatch.setenv(s3.DEFAULT_ENV_NAMES["region"], "")
+    assert s3.client_from_env().region == "us-east-1"
+
+
+def test_remote_listing_keeps_names_that_are_not_utf8(tmp_path, monkeypatch, raw_name):
+    name = raw_name(b"bad-\xff.jsonl")
+    if name is None:
+        pytest.skip("this filesystem only stores UTF-8 names")
+    archive = load_archive()
+    source = tmp_path / "source"
+    write_jsonl(source / "good.jsonl", {})
+    write_jsonl(source / name, {})
+    # -I ignores PYTHON* variables; a UTF-8 locale makes text output strict.
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    ssh = tmp_path / "ssh"
+    ssh.write_text('#!/bin/sh\nshift\nLC_ALL=en_US.UTF-8 exec sh -c "$1"\n')
+    ssh.chmod(0o755)
+    files = archive.enumerate_remote(f"{ssh} example-host", str(source))
+    assert {f.rel_path for f in files} == {"good.jsonl", name}
+
+
+def test_ssh_defaults_yield_to_options_in_the_command():
+    augment = load_archive().augment_ssh_command
+    assert augment("ssh example-host") == (
+        "ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 example-host"
+    )
+    own = "ssh -o StrictHostKeyChecking=yes -oconnecttimeout=20 example-host"
+    assert augment(own) == own
+    assert augment("ssh -o 'StrictHostKeyChecking yes' example-host") == (
+        "ssh -o ConnectTimeout=5 -o 'StrictHostKeyChecking yes' example-host"
+    )

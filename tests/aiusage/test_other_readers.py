@@ -615,3 +615,144 @@ def test_copilot_warns_about_malformed_compaction_usage(tmp_path, data):
     report = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
     assert report["warnings"] == ["incomplete scan: invalid usage payloads=1"]
     assert report["daily"] == []
+
+
+def claude_turn(message_id, timestamp, usage, **message):
+    return {
+        "type": "assistant",
+        "timestamp": timestamp,
+        "requestId": f"request-{message_id}",
+        "message": {"id": message_id, "model": "m", "usage": usage, **message},
+    }
+
+
+@pytest.mark.parametrize("final", [0, 1, 2])
+def test_claude_bills_the_most_complete_copy_of_a_response(tmp_path, final):
+    times = ["2026-04-20T23:59:58Z", "2026-04-20T23:59:59Z", "2026-04-21T00:00:00Z"]
+    usages = [{"input_tokens": 5, "output_tokens": 1}] * 3
+    usages[final] = {"input_tokens": 5, "output_tokens": 90, "speed": "standard"}
+    records = [claude_turn("a", *pair) for pair in zip(times, usages)]
+    write_records(tmp_path / "session.jsonl", records)
+
+    out = json.loads(
+        run_reader("claude", "--root", str(tmp_path), until="20260421").stdout
+    )
+    (row,) = out["daily"]
+    assert (row["date"], row["input_tokens"], row["output_tokens"]) == (
+        "2026-04-20",
+        5,
+        90,
+    )
+    assert row["messages"] == out["shape"][0]["assistant_turns"] == 1
+
+
+HOLE = b"\0" * 9
+TORN_RESPONSE = b'{"message":{"role":"assistant","content":[{"type":"te'
+TORN_ATTACHMENT = b'{"type":"attachment","attachment":{"type":"te'
+UNDATED = json.dumps(claude_turn("x", "bad", {"input_tokens": 9})).encode()
+
+
+@pytest.mark.parametrize(
+    "damage, days, warned, noticed",
+    [
+        (TORN_RESPONSE, (20, 20), True, False),
+        (TORN_RESPONSE, (19, 21), True, False),
+        (TORN_RESPONSE, (18, 19), False, False),
+        (TORN_RESPONSE, (21, 22), False, False),
+        (UNDATED, (20, 20), True, False),
+        (UNDATED, (18, 19), False, False),
+        (HOLE, (20, 20), False, True),
+        (HOLE, (18, 19), False, False),
+        (TORN_ATTACHMENT, (20, 20), False, False),
+    ],
+)
+def test_claude_reports_lost_usage_only_near_the_window(
+    tmp_path, damage, days, warned, noticed
+):
+    before, after = (
+        json.dumps(
+            claude_turn(str(i), f"2026-04-{day}T12:00:00Z", {"input_tokens": 1})
+        ).encode()
+        for i, day in enumerate(days)
+    )
+    # Enough healthy lines to stay below the share that always warns.
+    lines = [before, damage, after, *[b"{}"] * 40]
+    (tmp_path / "session.jsonl").write_bytes(b"\n".join(lines) + b"\n")
+    out = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+    assert bool(out["warnings"]) == warned
+    assert bool(out["notices"]) == noticed
+
+
+def test_claude_dates_trailing_damage_by_file_time(tmp_path):
+    path = tmp_path / "session.jsonl"
+    healthy = json.dumps(
+        claude_turn("a", "2026-04-18T12:00:00Z", {"input_tokens": 1})
+    ).encode()
+    path.write_bytes(b"\n".join([healthy, *[b"{}"] * 40, TORN_RESPONSE, b""]))
+    for day, warned in ((19, False), (20, True)):
+        modified = 1776600000 + (day - 19) * 86400  # noon UTC on that day
+        os.utime(path, (modified, modified))
+        out = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+        assert bool(out["warnings"]) == warned
+
+
+def test_claude_only_notes_a_line_still_being_written(tmp_path):
+    healthy = json.dumps(
+        claude_turn("a", "2026-04-20T12:00:00Z", {"input_tokens": 1})
+    ).encode()
+    lines = [healthy, *[b"{}"] * 40, TORN_RESPONSE + b"\xc3"]
+    (tmp_path / "session.jsonl").write_bytes(b"\n".join(lines))
+    out = json.loads(
+        run_reader("claude", "--root", str(tmp_path), until="99991231").stdout
+    )
+    assert out["warnings"] == []
+    assert "unfinished last lines=1" in out["notices"][0]
+
+
+def test_claude_counts_copied_prompts_once(tmp_path):
+    prompt = {
+        "type": "user",
+        "uuid": "prompt",
+        "timestamp": "2026-04-20T10:00:00Z",
+        "message": {"content": "please fix it"},
+    }
+    # The unanswered copy must not hide the prompt from the answered ones.
+    write_records(tmp_path / "unanswered.jsonl", [prompt])
+    for name in ("original", "fork"):
+        write_records(
+            tmp_path / f"{name}.jsonl",
+            [prompt, claude_turn(name, "2026-04-20T10:01:00Z", {"input_tokens": 1})],
+        )
+    out = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
+    assert out["shape"][0]["user_prompts"] == 1
+    assert out["shape"][0]["assistant_turns"] == 2
+
+
+def test_copilot_reads_and_detects_a_relocated_home(tmp_path):
+    from test_aiusage_accounting import load_aiusage
+
+    detect = {tool["name"]: tool["detect"] for tool in load_aiusage().DEFAULT_TOOLS}
+    env = {**os.environ, "HOME": str(tmp_path), "TZ": "UTC"}
+    env["COPILOT_HOME"] = str(tmp_path / "moved home")
+    probe = ["sh", "-c", detect["copilot"]]
+    assert subprocess.run(probe, env=env).returncode == 1
+    write_records(
+        tmp_path / "moved home" / "session-state" / "s" / "events.jsonl",
+        [
+            {
+                "type": "session.usage_record",
+                "timestamp": "2026-04-20T12:00:00Z",
+                "data": {"usage": {"model": "gpt-5", "inputTokens": 7}},
+            }
+        ],
+    )
+    assert subprocess.run(probe, env=env).returncode == 0
+    result = subprocess.run(
+        [sys.executable, "-", "--since", "20260420", "--until", "20260420"],
+        input=(READERS / "copilot-reader.py").read_text(),
+        text=True,
+        capture_output=True,
+        check=True,
+        env=env,
+    )
+    assert json.loads(result.stdout)["daily"][0]["input_tokens"] == 7

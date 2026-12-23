@@ -17,7 +17,7 @@ At every turn end, the hook checks each requirement against the machine. Claude 
 - `~/.claude/skills`
 - a plugin install listed in `~/.claude/plugins/installed_plugins.json`, scoped to you or to this project, and enabled in `enabledPlugins`. The resolver checks the default skills directory and additional directories declared in the plugin manifest. The hook reads project local settings, then project settings, then user settings, and the first file with the key wins. [Claude Code plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference).
 
-A Bash requirement's first word must be executable in the project or on `PATH`. Quote or escape spaces in the executable path. Relative `PATH` entries resolve from the project root. Skill resolution uses the configured `CLAUDE_CONFIG_DIR` profile when set. When a recorded skill and its requirement both identify a plugin, their qualifiers must match. `skill-guard doctor` and `/guard-status` list unavailable requirements. If a requirement becomes unavailable during an open phase, the other tracked requirements keep their progress. A newly added skill or script counts from the next trigger.
+A Bash requirement's first word must be executable in the project or on `PATH`. Leading `NAME=value` assignments are skipped, and `~/` or `$HOME/` is expanded. Quote or escape spaces in the executable path. Relative `PATH` entries resolve from the project root. Skill resolution uses the configured `CLAUDE_CONFIG_DIR` profile when set. When a recorded skill and its requirement both identify a plugin, their qualifiers must match. `skill-guard doctor` and `/guard-status` list unavailable requirements. If a requirement becomes unavailable during an open phase, the other tracked requirements keep their progress. A newly added skill or script counts from the next trigger.
 
 ## How it tracks work
 
@@ -36,13 +36,13 @@ The appender extracts Bash requirement words only for Bash events. At Stop, Clau
 
 - `UserPromptSubmit` hands over the typed text. A user-typed skill arrives as `prompt: "/my-skill foo"`, not the expanded body. The appender still understands the expanded shape.
 - `stop_hook_active` is `true` at the Stop that follows a reminder. The hook ignores it and returns the same reminder while something is missing.
-- A `--plugin-dir` session keeps its state under `~/.claude/plugins/data/skill-guard-inline/sessions/`. An installed plugin uses `${CLAUDE_PLUGIN_DATA}` only when its folder basename starts with `skill-guard-`; otherwise it uses the ai-dev-tools data home.
+- A `--plugin-dir` session keeps its state under `~/.claude/plugins/data/skill-guard-inline/sessions/`. An installed plugin uses `${CLAUDE_PLUGIN_DATA}` only when its folder is named `skill-guard` or `skill-guard-*`; otherwise it uses the ai-dev-tools data home.
 - Skills from a plugin loaded with `claude --plugin-dir` are not found, because resolution reads only `installed_plugins.json` and `enabledPlugins`. A requirement served only by such a plugin is dropped as "not available here", so the guard never asks for it. The session transcript's `skill_listing` entry, or the `--plugin-dir` arguments on the `CLAUDE_PID` process, would reveal those skills, but both are undocumented and not used.
 
 ## GitHub Copilot CLI
 
 Copilot CLI uses the same user configuration and `<project>/.claude/skill-guards.json` overrides. It takes the project root from `COPILOT_PROJECT_DIR` when available. Write qualified skill names with a colon in guard config, such as `example-workflow:prepare`.
 
-The resolver checks project skills under `.github/skills`, `.agents/skills` and `.claude/skills`, plus `$COPILOT_HOME/skills` (default `~/.copilot/skills`) and `~/.agents/skills`. It also checks enabled skills from `copilot skill list --json` and verifies the plugin name when a requirement is qualified.
+The resolver checks project skills under `.github/skills`, `.agents/skills` and `.claude/skills`, plus `$COPILOT_HOME/skills` (default `~/.copilot/skills`) and `~/.agents/skills`. It also checks enabled skills from `copilot skill list --json` and verifies the plugin name when a requirement is qualified. If that listing fails or takes longer than 1.5 seconds, the requirement is kept.
 
 The turn-end hook queues advisory reminders for the next ordinary prompt in the same session. A slash command, changed rules or log, or a gap of more than 24 hours discards the queued reminder. Status still shows the open phases. User rules with `enforce: true` can request one continuation when a step is missing. The hook skips repeated blocking while Copilot reports that a continuation is active. [GitHub Copilot hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference#agentstop--subagentstop-decision-control).

@@ -313,8 +313,15 @@ def test_answers_alone_do_not_make_a_session_human_driven():
     )
 
     assert flags(answer, sub_answer) == [False, False]
+    # A subagent's plan goes to the main agent, its question to the person.
+    sub_plan = norm("tool_result", 7, "ExitPlanMode", parent_scope=False)
     assert flags(undated, answer) == [False]
-    assert flags(norm("user_prompt", 1), answer, sub_answer) == [True, True, False]
+    assert flags(norm("user_prompt", 1), answer, sub_answer, sub_plan) == [
+        True,
+        True,
+        True,
+        False,
+    ]
 
 
 def test_events_sharing_a_line_are_judged_one_by_one():
@@ -546,16 +553,19 @@ def test_claude_harness_errors_on_a_decision_are_not_answers(tmp_path):
     ]
 
 
-def test_claude_answers_in_subagent_files_are_not_tagged(tmp_path):
+def test_claude_subagent_questions_are_tagged_but_not_its_plans(tmp_path):
     rows = [
         turn("assistant", 0, use("p", "ExitPlanMode")),
         turn("user", 30, result("p")),
+        turn("assistant", 40, use("q", "AskUserQuestion")),
+        turn("user", 50, result("q")),
     ]
 
     sub = parse_claude(tmp_path, rows, "s/subagents/agent-1.jsonl")
 
     assert [(e.tool_name, e.human_input) for e in sub if e.kind == "tool_result"] == [
-        ("", False)
+        ("", False),
+        ("AskUserQuestion", True),
     ]
 
 
@@ -670,7 +680,7 @@ def test_codex_prompts_count_as_human_only_in_threads_a_person_drives(tmp_path):
 def test_codex_answers_count_only_in_threads_a_person_drives(tmp_path):
     path = tmp_path / "ask.jsonl"
 
-    def answers(meta, parent_scope=True):
+    def answers(meta, **scope):
         rows = [
             {
                 "timestamp": "2026-02-03T10:00:00Z",
@@ -698,12 +708,14 @@ def test_codex_answers_count_only_in_threads_a_person_drives(tmp_path):
             },
         ]
         path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
-        events = codex.parse_thread_file(path, [], parent_scope=parent_scope)
+        events = codex.parse_thread_file(path, [], **scope)
         return [(e.kind, e.tool_name, topic_report._is_human_input(e)) for e in events]
 
     tui = {"source": "cli", "originator": "codex-tui"}
     call = ("assistant_tool", "AskUserQuestion", False)
-    assert answers(tui) == [call, ("tool_result", "AskUserQuestion", True)]
+    answered = [call, ("tool_result", "AskUserQuestion", True)]
+    assert answers(tui) == answered
+    assert answers(tui, parent_scope=False, asks_person=True) == answered
     for machine in (
         answers(tui, parent_scope=False),
         answers({"originator": "codex_exec"}),
@@ -717,7 +729,8 @@ def test_adapters_without_a_flag_count_parent_scope_prompts_and_answers():
     assert is_human(norm("user_prompt", 1))
     assert is_human(norm("tool_result", 1, "ExitPlanMode"))
     assert not is_human(norm("user_prompt", 1, parent_scope=False))
-    assert not is_human(norm("tool_result", 1, "AskUserQuestion", parent_scope=False))
+    assert is_human(norm("tool_result", 1, "AskUserQuestion", parent_scope=False))
+    assert not is_human(norm("tool_result", 1, "ExitPlanMode", parent_scope=False))
     assert not is_human(norm("tool_result", 1))
     assert not is_human(norm("assistant_text", 1))
     assert not is_human(norm("user_prompt", 1, human_input=False))

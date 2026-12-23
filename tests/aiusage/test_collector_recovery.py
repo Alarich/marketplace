@@ -1,11 +1,13 @@
 import argparse
 import json
 import sqlite3
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from test_aiusage_accounting import (
+    AIUSAGE_BIN,
     PRICES,
     fixture_config,
     fixture_payload,
@@ -400,3 +402,96 @@ def test_ssh_probes_and_readers_share_one_connection(tmp_path, monkeypatch):
 
     own = aiusage.HostCfg(name="host-b", ssh="ssh -o ControlPath=none host-b.invalid")
     assert aiusage._ssh_command(own) == own.ssh
+
+
+def test_ssh_defaults_yield_to_options_in_the_command():
+    augment = load_aiusage()._augment_ssh_command
+    assert augment("ssh host-a.invalid") == (
+        "ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 host-a.invalid"
+    )
+    own = "ssh -o StrictHostKeyChecking=yes -oconnecttimeout=20 host-a.invalid"
+    assert augment(own) == own
+    assert "ConnectTimeout=5" in augment("ssh -o 'StrictHostKeyChecking yes' a.invalid")
+
+
+def test_non_utf8_ssh_banner_does_not_stop_the_sync(tmp_path, monkeypatch):
+    aiusage = load_aiusage()
+    ssh = tmp_path / "ssh"
+    ssh.write_bytes(b"#!/bin/sh\nprintf 'Gr\\374\\337e' >&2\ncat\nexit 1\n")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    host = aiusage.HostCfg(name="host-a", ssh="ssh -S none host-a.invalid")
+    reachable, error = aiusage.ping_host(host)
+    assert not reachable and error.startswith("Gr")
+    reader = tmp_path / "reader.py"
+    reader.write_text("print('ok')")
+    result = aiusage.run_local_reader(host, reader, "20260101", "20260102")
+    assert result["exit_code"] == 1 and result["stderr"].startswith("Gr")
+
+
+def test_no_write_lock_during_price_fetch_and_rescans(tmp_path, monkeypatch):
+    aiusage = load_aiusage()
+    today = aiusage._today_utc().date().isoformat()
+    first = fixture_payload(today, source_anchors=["store"])
+    grown = json.loads(json.dumps(first))
+    grown["daily"][0]["input_tokens"] += 1
+    results = [first, grown, grown]
+    locked = []
+
+    def read(*_args):
+        locked.append(conn.in_transaction)
+        return {"exit_code": 0, "stdout": json.dumps(results.pop(0)), "stderr": ""}
+
+    def price(**_kwargs):
+        locked.append(conn.in_transaction)
+        return PRICES
+
+    monkeypatch.setattr(aiusage, "run_local_reader", read)
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", price)
+    cfg = fixture_config(aiusage, "host-a", "host-b")
+    with aiusage.open_db(tmp_path / "usage.db") as conn:
+        assert quiet_sync(aiusage, cfg, conn, today) == 0
+        rows = conn.execute("SELECT host, input_tokens FROM daily_usage").fetchall()
+        owners = conn.execute("SELECT canonical_host FROM source_hosts").fetchall()
+    assert not results and not any(locked)
+    assert rows == [("host-a", 1001)]
+    assert owners == [("host-a",), ("host-a",)]
+
+
+def test_reader_notice_does_not_make_the_sync_partial(tmp_path, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    today = aiusage._today_utc().date().isoformat()
+    payload = fixture_payload(today, notices=["other usage is not counted"])
+    monkeypatch.setattr(
+        aiusage,
+        "run_local_reader",
+        lambda *_: {"exit_code": 0, "stdout": json.dumps(payload), "stderr": ""},
+    )
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", lambda **_: PRICES)
+    with aiusage.open_db(tmp_path / "usage.db") as conn:
+        assert quiet_sync(aiusage, fixture_config(aiusage, "host-a"), conn, today) == 0
+        assert conn.execute("SELECT partial FROM daily_usage").fetchall() == [(0,)]
+    assert "note: fixture: other usage is not counted" in capsys.readouterr().err
+
+
+def test_readers_and_launcher_ignore_modules_in_the_working_folder(
+    tmp_path, monkeypatch
+):
+    aiusage = load_aiusage()
+    login = tmp_path / "login"
+    login.mkdir()
+    for name in ("argparse", "json", "sqlite3"):
+        (login / f"{name}.py").write_text("raise SystemExit('planted module')")
+    ssh = tmp_path / "ssh"
+    ssh.write_text('#!/bin/sh\nfor last do :; done\nexec sh -c "$last"\n')
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.chdir(login)
+    reader = aiusage.READERS["fixture"]
+    for command in ("", "ssh -S none host-a.invalid"):
+        host = aiusage.HostCfg(name="host-a", ssh=command)
+        result = aiusage.run_local_reader(host, reader, "20260101", "20260102")
+        assert result["exit_code"] == 0, result["stderr"]
+        assert json.loads(result["stdout"])["daily"]
+    launched = subprocess.run([str(AIUSAGE_BIN), "--help"], capture_output=True)
+    assert launched.returncode == 0, launched.stderr

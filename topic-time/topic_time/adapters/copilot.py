@@ -57,6 +57,7 @@ _IGNORED_TYPES = frozenset(
         "assistant.turn_start",
         "assistant.turn_end",
         "tool.execution_start",
+        "tool.user_requested",
         "hook.start",
         "hook.end",
         "system.message",
@@ -513,7 +514,7 @@ def _tool_result_event(
         ts=ts,
         source_path=path,
         line=line_no,
-        kind="tool_result",
+        kind="user_command" if data.get("isUserRequested") is True else "tool_result",
         text_surfaces=tuple(surfaces),
         # The wait before the user's answer is user think time.
         tool_name="AskUserQuestion" if answers_user_question else "",

@@ -15,7 +15,7 @@ Reviews and conversation comments are read with read-only GraphQL queries coveri
 - more than 100 reviews or comments on one pull request
 - an author GraphQL does not name, such as a deleted account, or one that is neither a user nor a bot
 - a pull request GraphQL cannot return, or a failed query (rate limits are waited out instead)
-- reviews given when the report is about a bot account
+- reviews given when the reported account is not a regular user
 
 Pull request details stay on REST, one call per changed pull request. GraphQL's `mergeCommit` has not been verified to equal REST's `merge_commit_sha` in every case (open and rebase-merged pull requests in particular), and revert detection relies on that SHA.
 
@@ -43,6 +43,7 @@ With path filtering on, `--exclude-threshold N` counts commits at or below `N` c
 - Review counts come from pull-request reviews, not every comment. Plain conversation comments contribute to human discussion on authored PRs. Only submitted reviews from someone other than the PR author count toward independent review.
 - GitHub has no system notes. Bots are filtered by account type and login instead.
 - GitHub has no separate squash-commit SHA. `merge_commit_sha` covers merge, squash and rebase merges.
-- The user event feed only reaches back a short way. Previously observed events remain in the local day buckets as the feed rolls forward. Older repositories can also be found through search.
+- The user event feed only reaches back a short way. Previously observed events remain in the local day buckets as the feed rolls forward, and a day read less than 6 hours after it ended is read again. Older repositories can also be found through search.
+- `--user` does not accept app logins ending in `[bot]`.
 - Search has a tighter rate limit than the rest of the API, 30 calls a minute. Busy accounts sync slower and may hit the wait cap.
-- The API host selected by gh is part of the cache namespace. Set `GH_HOST` to select a host explicitly.
+- The API host selected by gh is part of the cache namespace. Editing settings keeps the cache, and caches that earlier versions started on each edit are merged into it on the first sync. Set `GH_HOST` to select a host explicitly.

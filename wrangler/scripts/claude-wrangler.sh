@@ -33,10 +33,9 @@
 # commands, and `$(eval …)` in an argument is seen only when the line
 # already takes the slow path; `bash -c 'eval x'` passes in auto mode (3a
 # is mode-gated and the quoted string is data); a heredoc fed to an
-# interpreter (`bash <<EOF`) runs its body unchecked; arithmetic `<<`
-# (`$((1<<2))`, `(( y = 1 << 2 ))`) opens a heredoc that hides later lines;
-# anything resolved at run time (`$X`, `$'\x65…'` escapes, aliases,
-# functions) is not seen.
+# interpreter (`bash <<EOF`) runs its body unchecked; anything
+# resolved at run time (`$X`, `$'\x65…'` escapes, aliases, functions) is
+# not seen.
 #
 # Without jq the hook fails open and logs why to stderr.
 set -euo pipefail
@@ -84,8 +83,13 @@ unset joined
 # lines after the terminator stay too. Unterminated → body runs to the end.
 # A `#` starting an unquoted word ends the scan of its line, `$'…'` honours
 # `\'`, and a trailing `\` continues the line (the body starts after the
-# continued logical line). With -v bodies=1, output records pairing each
-# body with its opening line, marking the redirection with byte 0x1D.
+# continued logical line). `"$(` starts fresh shell text up to its `)`, so
+# `"$(cat <<EOF` opens a heredoc, and so does `$(` inside `((` arithmetic
+# (par counts parentheses, ar is the count where arithmetic opened, and the
+# up arrays hold the enclosing state). `EOF)` also ends a body there. With
+# -v bodies=1, output records pairing each body with its opening line,
+# marking the redirection with byte 0x1D (0x1C first when it is inside a
+# quoted `$(…)`).
 # shellcheck disable=SC2016
 HEREDOC_AWK='
 function delim_word(   d, j, seg, c) {
@@ -113,29 +117,34 @@ function delim_word(   d, j, seg, c) {
   }
   return d
 }
+function enter() { up[++lv] = par; upar[lv] = ar; upq[lv] = q; par = ar = st = 0; q = "" }
 {
   line = $0
   if (body) {
     if (tabs[k]) sub(/^\t+/, "", line)
     if (bodies && !begun) {
-      printf "%s\035%s\036", substr(ol, 1, at[k] - 1), substr(ol, at[k])
+      printf "%s%s\035%s\036", substr(ol, 1, at[k] - 1), (inq[k] ? "\034" : ""), substr(ol, at[k])
       begun = 1
     }
-    if (line == term[k]) {
+    closed = (par && term[k] != "" && index(line, term[k] ")") == 1)
+    if (closed) { line = substr(line, length(term[k]) + 1); k = nt }
+    if (closed || line == term[k]) {
       if (bodies) printf "\036"
       if (++k > nt) { body = 0; nt = 0 }
       begun = 0
     } else if (bodies) print $0
-    next
+    if (!closed) next
+    $0 = line
   }
   n = length(line); i = 1
-  if (!cont && q == "") { st = 0; ol = "" }
+  if (!cont && q == "") { st = 0; if (!lv) ol = "" }
   ol = ol line "\n"
   cont = 0
   while (i <= n) {
     c = substr(line, i, 1)
     if (q != "") {
       if (c == "\\" && q != sq) i++
+      else if (q == "\"" && substr(line, i, 2) == "$(") enter()
       else if (c == q || (q == "ansi" && c == sq)) q = ""
       i++; continue
     }
@@ -144,14 +153,22 @@ function delim_word(   d, j, seg, c) {
     if (c == "$" && substr(line, i + 1, 1) == sq) { q = "ansi"; st = 1; i += 2; continue }
     if (c == sq || c == "\"") { q = c; st = 1; i++; continue }
     if (substr(line, i, 3) == "<<<") { i += 3; st = 0; continue }
-    if (substr(line, i, 2) == "<<") {
+    if (ar && substr(line, i, 2) == "$(" && substr(line, i + 2, 1) != "(") { enter(); i++; continue }
+    if (c == "(") {
+      par++
+      if (!ar && substr(line, i + 1, 1) == "(") ar = par
+    } else if (c == ")" && par) {
+      if (par == ar) ar = 0
+      if (--par == 0 && lv) { par = up[lv]; ar = upar[lv]; q = upq[lv--]; st = 1; i++; continue }
+    }
+    if (!ar && substr(line, i, 2) == "<<") {
       opening = length(ol) - n - 1 + i
       i += 2; t = 0; st = 0
       if (substr(line, i, 1) == "-") { t = 1; i++ }
       while (i <= n && index(" \t", substr(line, i, 1))) i++
       word_start = i
       d = delim_word()
-      if (i > word_start) { term[++nt] = d; tabs[nt] = t; at[nt] = opening }
+      if (i > word_start) { term[++nt] = d; tabs[nt] = t; at[nt] = opening; inq[nt] = lv }
       continue
     }
     st = !index(" \t;|&(<>", c)
@@ -217,12 +234,12 @@ END { printf "%s", out }'
 # leading quote dropped). Operand-taking wrapper options (clusters too,
 # e.g. `exec -ca NAME`): `exec -a`, `nice -n`/`--adjustment`, `time -f/-o`/
 # `--format`/`--output`, `timeout -s/-k`/`--signal`/`--kill-after` (then
-# its DURATION operand), `sudo -u/-g/-C/-D/-h/-p/-r/-t/-U` and their long
+# its DURATION operand), `sudo -u/-g/-C/-D/-h/-p/-r/-t/-U/-R/-T` and their long
 # forms. `command -v/-V` is a lookup, not a run, so
 # it resolves to `command`. `--` ends wrapper options. Each word is
 # classified de-quoted (`"eval"`, `\eval`, `e''val` → eval). Regexes in
 # variables for bash 3.2 literal-regex quirks.
-assign_re='^[A-Za-z_][A-Za-z0-9_]*=("([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"'|\\.|[^[:space:]"'"'"'\\]+)*([[:space:]]+|$)'
+assign_re='^[A-Za-z_][A-Za-z0-9_]*\+?=("([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"'|\\.|[^[:space:]"'"'"'\\]+)*([[:space:]]+|$)'
 operand_re='^("([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"'|\\.|[^[:space:]"'"'"'\\]+)+'
 redir_re='^[0-9]*(&?>>?|<|<>|>&|<&|>\|)'
 resolve_cmd() {
@@ -257,7 +274,8 @@ resolve_cmd() {
         env:--unset|env:--chdir|nice:--adjustment|time:--format|time:--output|\
         timeout:--signal|timeout:--kill-after|sudo:--user|sudo:--group|\
         sudo:--close-from|sudo:--chdir|sudo:--host|sudo:--prompt|sudo:--role|\
-        sudo:--type|sudo:--other-user) skip_operand=1 ;;
+        sudo:--type|sudo:--other-user|sudo:--chroot|\
+        sudo:--command-timeout) skip_operand=1 ;;
         env:--split-string) split_at=${#FIRST_WORD} ;;
         env:--split-string=*)
           tail="${FIRST_WORD#*=}"; split_at=$(( ${#FIRST_WORD} - ${#tail} )) ;;
@@ -268,7 +286,7 @@ resolve_cmd() {
           case "$wrapper" in
             env) op_letters='uCPLU' ;; exec) op_letters='a' ;;
             nice) op_letters='n' ;; time) op_letters='fo' ;;
-            timeout) op_letters='sk' ;; sudo) op_letters='ugCDhprtU' ;;
+            timeout) op_letters='sk' ;; sudo) op_letters='ugCDhprtURT' ;;
             *) op_letters='' ;;
           esac
           i=1
@@ -312,7 +330,7 @@ resolve_cmd() {
 }
 
 shell_uses_inline_command() {
-  local options="$1" raw option redirection skip=0
+  local options="$1" raw option letters redirection skip=0
   while :; do
     options="${options#"${options%%[![:space:]]*}"}"
     if [[ "$options" =~ $redir_re ]]; then
@@ -326,17 +344,22 @@ shell_uses_inline_command() {
     [[ "$options" =~ $operand_re ]] || return 1
     raw="${BASH_REMATCH[0]}"
     options="${options#"$raw"}"
-    if (( skip )); then skip=0; continue; fi
+    if (( skip )); then skip=$((skip - 1)); continue; fi
     option="${raw//\$[\"\']/}"
     option="${option//$QUOTE_CHARS/}"
     case "$option" in
       --|-|+) return 1 ;;
-      --rcfile|--init-file|-o|+o|-O|+O) skip=1 ;;
+      --rcfile|--init-file) skip=1 ;;
       -c) return 0 ;;
       --*|-*|+*)
         case "$raw" in -c\'*|-c\"*) return 0 ;; esac
-        [[ "$option" =~ ^-[aBefhiklmnprtuvxD]*c$ ]] && return 0
-        ;;
+        [[ "$option" != --* ]] || continue
+        # `c` may stand anywhere in a cluster. With `n` the shell only parses.
+        [[ "$option" =~ ^-[aBefhiklmnprtuvxDoO]*c$ ||
+           "$option" =~ ^-[aBefhiklmprstuvxDoO]*c[aBefhiklmprstuvxDoO]*$ ]] && return 0
+        # Each o or O takes one of the following words.
+        letters="${option//[!oO]/}"
+        skip=${#letters} ;;
       *) return 1 ;;
     esac
   done
@@ -526,7 +549,8 @@ if [[ "$SEG_WORDS" == *" git "* ]]; then
   next_git_arg() {
     git_args="${git_args#"${git_args%%[![:space:]]*}"}"
     [[ "$git_args" =~ $git_token_re ]] || return 1
-    local raw="${BASH_REMATCH[0]}" part
+    local raw="${BASH_REMATCH[0]}" part tilde=0
+    [[ "$raw" != \~/* || -z "${HOME:-}" ]] || tilde=1
     git_args="${git_args#"$raw"}"
     git_arg=""
     while [[ "$raw" =~ $git_part_re ]]; do
@@ -538,6 +562,46 @@ if [[ "$SEG_WORDS" == *" git "* ]]; then
       esac
       git_arg="$git_arg$part"
     done
+    (( ! tilde )) || git_arg="$HOME${git_arg#\~}"
+  }
+
+  # tidy_path <var> <path> — make the path absolute from the event's directory
+  # and drop `.` and empty parts. `..` stays, since a symlink can precede it.
+  tidy_path() {
+    local tidy="$2" slash=/
+    [[ "$tidy" == /* ]] || tidy="$EVENT_CWD/$tidy"
+    while [[ "$tidy" == */./* ]]; do tidy="${tidy//\/.\//$slash}"; done
+    while [[ "$tidy" == *//* ]]; do tidy="${tidy//\/\//$slash}"; done
+    printf -v "$1" '%s' "$tidy"
+  }
+
+  # rewritten_before <path> — succeed when an earlier segment of this command
+  # truncates the file with `>`, so its contents now are not the message.
+  # After a directory change a relative path is uncertain and never matches.
+  rewritten_before() {
+    local target="$1" earlier index=0 git_args git_arg redirection moved=0
+    case "$SEG_WORDS" in *' cd '*|*' pushd '*|*' popd '*) moved=1 ;; esac
+    [[ "$target" == /* ]] || (( ! moved )) || return 1
+    tidy_path target "$target"
+    while (( index < seg_index )) && IFS= read -r -d $'\036' earlier; do
+      index=$((index + 1))
+      git_args="$earlier"
+      while :; do
+        git_args="${git_args#"${git_args%%[![:space:]]*}"}"
+        if [[ "$git_args" =~ $git_redirect_re ]]; then
+          redirection="${BASH_REMATCH[0]}"
+          git_args="${git_args#"$redirection"}"
+          next_git_arg || break
+          case "$redirection" in *'>>'|*'<'*|*'&') continue ;; esac
+          [[ "$git_arg" == /* ]] || (( ! moved )) || continue
+          tidy_path git_arg "$git_arg"
+          [[ "$git_arg" != "$target" ]] || return 0
+        else
+          next_git_arg || break
+        fi
+      done
+    done <<< "$segs"$'\036'
+    return 1
   }
 
   # stdin_replaced <segment> — succeed when the heredoc marked with byte 0x1D
@@ -587,7 +651,7 @@ if [[ "$SEG_WORDS" == *" git "* ]]; then
   }
 
   inspect_commit() {
-    local git_args="$1" body="${2:-}" git_arg="" type value read_stdin=0
+    local git_args="$1" body="${2:-}" git_arg="" type value read_stdin="${3:-0}"
     local git_dir="" project="${CLAUDE_PROJECT_DIR:-$PWD}"
     while next_git_arg; do
       case "$git_arg" in
@@ -644,12 +708,12 @@ if [[ "$SEG_WORDS" == *" git "* ]]; then
       esac
       case "$type" in
         -F|--file)
-          if [[ "$value" == "-" ]]; then
-            read_stdin=1
-            continue
-          fi
+          case "$value" in
+            -|/dev/stdin|/dev/fd/0|/proc/self/fd/0) read_stdin=1; continue ;;
+          esac
           [[ -z "$body" && -n "$value" ]] || continue
           [[ "$value" == /* ]] || value="$git_dir$value"
+          ! rewritten_before "$value" || continue
           if [[ "$value" != /* ]]; then
             # A `cd` in the same command is not followed, so a file missing
             # from the event's directory is looked up in the project.
@@ -672,7 +736,9 @@ if [[ "$SEG_WORDS" == *" git "* ]]; then
   }
 
   matched_phrase=""
+  seg_index=-1
   while IFS= read -r -d $'\036' seg; do
+    seg_index=$((seg_index + 1))
     resolve_cmd "$seg"
     [[ "$CMD_WORD" == git ]] || continue
     inspect_commit "$CMD_REST"
@@ -684,8 +750,13 @@ if [[ "$SEG_WORDS" == *" git "* ]]; then
       segments=$(LC_ALL=C exec awk -v sq="'" "$SEG_AWK" <<< "$header")
       while IFS= read -r -d $'\036' seg; do
         [[ "$seg" == *$'\035'* ]] || continue
+        # In a quoted `$(…)` the body is part of an argument, not git's stdin.
+        in_argument=0
+        [[ "$seg" != *$'\034\035'* ]] || in_argument=1
+        seg="${seg/$'\034'/}"
         resolve_cmd "${seg/$'\035'/}"
-        [[ "$CMD_WORD" != git ]] || stdin_replaced "$seg" || inspect_commit "$CMD_REST" "$body"
+        [[ "$CMD_WORD" != git ]] || { (( ! in_argument )) && stdin_replaced "$seg"; } ||
+          inspect_commit "$CMD_REST" "$body" "$in_argument"
         break
       done <<< "$segments"$'\036'
       [[ -z "$matched_phrase" ]] || break

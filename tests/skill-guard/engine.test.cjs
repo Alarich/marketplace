@@ -69,6 +69,28 @@ run('bash matching: a redirection, pipe or & may follow the command without a sp
   assert.deepEqual(bashMissing('check 2', 'check 2>test.log'), ['check 2']);
 });
 
+run('bash matching: subshells, assignments, quoted heredocs and arithmetic do not hide a command', () => {
+  for (const command of [
+    '(cd pkg && devtools/validate)', '(devtools/validate)', 'FLAGS="-a -b" devtools/validate', "CI= X='a b' devtools/validate",
+    'P+=x devtools/validate', 'echo $((1 << 2))\ndevtools/validate', 'echo "$((1 << 2))"\ndevtools/validate',
+    'git commit -m "$(cat <<\'EOF\'\nFix "can\'t open" error\nEOF\n)" && devtools/validate',
+    '(cat <<EOF)\nx\nEOF\ndevtools/validate',
+    'echo "$(printf "Fixes "#12)" && devtools/validate', 'git commit -m "$(cat <<EOF\nmsg\nEOF)" && devtools/validate',
+    '(( y = "$(echo 1)" << 2 ))\ndevtools/validate',
+  ]) {
+    assert.deepEqual(bashMissing('devtools/validate', command), [], command);
+  }
+  for (const command of [
+    '(devtools/validate) || true', 'case $x in\ndevtools/validate) echo no;;\nesac', 'X="a devtools/validate"', 'git commit -m "$(cat <<EOF\ndevtools/validate\nEOF\n)"',
+    'echo "$(true && devtools/validate-all; echo "a && devtools/validate")"',
+  ]) {
+    assert.deepEqual(bashMissing('devtools/validate', command), ['devtools/validate'], command);
+  }
+  const started = Date.now();
+  bashMissing('devtools/validate', `${'A="'.repeat(20000)} ${'B=x '.repeat(20000)}devtools`);
+  assert.ok(Date.now() - started < 2000, 'matching stays linear');
+});
+
 run('skill names: plugin:name matches /plugin:name and /name; starts match whole words', () => {
   assert.deepEqual(skillCandidates('example-workflow:prepare'), ['/example-workflow:prepare', '/prepare']);
   assert.deepEqual(skillCandidates('check-output'), ['/check-output']);

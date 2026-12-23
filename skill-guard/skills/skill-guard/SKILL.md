@@ -13,7 +13,7 @@ Stop checks resolve Bash requirements locally and consult Claude's installed-plu
 
 ## Setup and configuration
 
-Config lives at `<config home>/skill-guard/config.json` (default `~/.config/ai-dev-tools/skill-guard/config.json`; `skill-guard paths` prints it). See [references/configuration.md](references/configuration.md) for every key, guard fields, defaults, what to ask at setup, and a worked example. The agent reads and edits `config.json` itself: run `${CLAUDE_PLUGIN_ROOT}/bin/skill-guard init`, edit `config.json` with the user's choices, then run `${CLAUDE_PLUGIN_ROOT}/bin/skill-guard doctor`.
+Config lives at `<config home>/skill-guard/config.json` (default `~/.config/ai-dev-tools/skill-guard/config.json`; `skill-guard paths` prints it). See [references/configuration.md](references/configuration.md) for every key, guard fields, defaults, what to ask at setup, and a worked example. The agent reads and edits `config.json` itself: run `node "${CLAUDE_PLUGIN_ROOT}/bin/skill-guard" init`, edit `config.json` with the user's choices, then run `node "${CLAUDE_PLUGIN_ROOT}/bin/skill-guard" doctor`.
 
 If `CLAUDE_PLUGIN_ROOT` is unavailable, the plugin root is two levels above this skill's real directory.
 
@@ -23,6 +23,6 @@ If `init` reports an active legacy `guards.json`, migrate its existing guards in
 
 1. Agree with the user on the guard name, `start` slash commands/skills, `require_after_change` steps, `block_until_required` transitions, and whether `enforce` should block turn end instead of reminding.
 2. Read `<config home>/skill-guard/config.json` (or `<project>/.claude/skill-guards.json` for project-tier overrides) and edit the `"guards"` object directly.
-3. Run `${CLAUDE_PLUGIN_ROOT}/bin/skill-guard doctor` from the project root or use `/guard-status` to check configuration and requirement availability. The reports flag unavailable steps, which the guard leaves out.
+3. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/skill-guard" doctor` from the project root or use `/guard-status` to check configuration and requirement availability. The reports flag unavailable steps, which the guard leaves out.
 
 Details on matching rules, requirement resolution and phase tracking: `docs/guards.md` in the plugin.

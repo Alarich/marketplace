@@ -105,7 +105,8 @@ export NODE_OPTIONS="--max-old-space-size=4096${NODE_OPTIONS:+ $NODE_OPTIONS}"
 # only holds interactive sessions (not `copilot -p` runs). Ranked by the last user message:
 # file mtime moves on a bare resume and workspace.yaml updated_at goes stale.
 copilot_last() {
-  python3 - "$PWD" "$(pwd -P)" <<'EOF'
+  # -I keeps the project directory off sys.path, so its modules never run.
+  python3 -I - "$PWD" "$(pwd -P)" <<'EOF'
 import hashlib, json, os, stat, sys
 from datetime import datetime
 
@@ -163,7 +164,7 @@ EOF
 # also moves on a bare resume), not archived and with its rollout file still present.
 # TUI threads are stored with source 'vscode' (app-server) or 'cli'.
 codex_last() {
-  python3 - "$PWD" "$(pwd -P)" "$codex_cwd" <<'EOF'
+  python3 -I - "$PWD" "$(pwd -P)" "$codex_cwd" <<'EOF'
 import os, sqlite3, sys
 from pathlib import Path
 codex_home = os.environ.get("CODEX_HOME")

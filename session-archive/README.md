@@ -18,9 +18,9 @@ Default roots per tool:
 | `pi` | `~/.pi/agent/sessions` | `hosts/<host>/harnesses/pi/sessions/` |
 | `codex` | `~/.codex/sessions` | `hosts/<host>/harnesses/codex/sessions/` |
 | `copilot` | `~/.copilot/session-state` | `hosts/<host>/harnesses/copilot/sessions/<session>/events.jsonl.gz` |
-| `opencode` | `~/.local/share/opencode/opencode.db` | `hosts/<host>/harnesses/opencode/latest/opencode.db.gz` |
+| `opencode` | `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` | `hosts/<host>/harnesses/opencode/latest/opencode.db.gz` |
 
-Raw stores are scoped by host and harness. OpenCode is archived as one latest SQLite snapshot per host, not merged across hosts.
+Raw stores are scoped by host and harness. OpenCode is archived as one latest SQLite snapshot per host. If a new snapshot lacks sessions or messages that the old one had, the old one stays beside it ([details](docs/remote-requests.md#opencode-snapshots)).
 
 If the archive volume treats different names as identical (for example, `Work` and `work`), sync skips the conflicting paths, continues with other sessions and exits with an error. Use a volume that distinguishes those names to preserve both.
 
@@ -40,7 +40,7 @@ copilot plugin marketplace add /absolute/path/to/clone
 copilot plugin install session-archive@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
 
 ## Usage
 
@@ -53,9 +53,9 @@ session-archive sync
 session-archive report
 ```
 
-Without a config file, `doctor` and `sync` use local-only defaults and leave the config path untouched. Run `session-archive init` to create a config for custom paths, SSH hosts, or S3.
+Without a config file, `doctor` and `sync` use local-only defaults. Run `session-archive init` to create a config for custom paths, SSH hosts, or S3.
 
-`sync --limit N` is a smoke-test pull. It limits local mirror downloads and skips S3 push/backstop even when an S3 sink is configured. Limited runs leave the completion timestamp unset.
+`sync --limit N` is a smoke-test pull. It limits local mirror downloads, skips S3 and leaves the completion timestamp unset.
 
 The plugin ships no scheduler. To sync on a schedule, have cron call the clone's executable directly, for example `<clone>/session-archive/bin/session-archive sync --quiet`.
 
@@ -94,10 +94,10 @@ Keep real hosts, bucket names, credentials, and archive contents out of git.
 
 ## Limits
 
-Missing roots are recorded as absent/skipped and do not fail other harnesses. An optional host that is offline, unresolvable, or temporarily unreachable is informational too. The mirror keeps usable data from prior successful syncs and other hosts. Treat those warnings as possible undercount only for brand-new work that exists solely on the unreachable host.
+Missing roots are recorded as absent/skipped and do not fail other harnesses. Unreadable folders are reported while other sessions are archived. `report` places sessions by their last change at the source, or by archive time when that is unknown. An optional host that is offline, unresolvable, or temporarily unreachable is informational too. The mirror keeps usable data from prior successful syncs and other hosts. Only new work on the unreachable host may be missing.
 
-Sync compares source size and modification time to detect same-size edits, checks existing gzip files before skipping them, and keeps the previous archive through incomplete transfers. If a session becomes shorter at its source, sync keeps the longer archive, since a rewrite looks the same as lost data. It prints how many it kept and records `files_kept_longer` in `last-sync.json`. It preserves nested Pi paths. The S3 backstop verifies the gzip and checks its size and digest when supplied. If size metadata is missing, it can restore a missing archive and record the measured size. S3 push compares content digests for equal-size sessions, and the backstop can replace a corrupt gzip even when its sidecars remain intact. A source-verified OpenCode snapshot stays in the mirror after an upload error. When its source is unavailable, S3 can replace a stale local snapshot, but not one that S3 never received. Sync uploads that one later, or reports `s3_conflict` and keeps both copies if S3 changed too.
+Sync compares source size and modification time to detect same-size edits, checks existing gzip files before skipping them, and keeps the previous archive through incomplete transfers. If a session becomes shorter at its source, sync keeps the longer archive, since a rewrite looks the same as lost data. It prints how many it kept and records `files_kept_longer` in `last-sync.json`. It preserves nested Pi paths. The S3 backstop verifies the gzip and checks its size and digest when supplied. If size metadata is missing, it can restore a missing archive, and the push downloads the object to measure it before replacing it. S3 push compares content digests for equal-size sessions, and the backstop can replace a corrupt gzip even when its sidecars remain intact. A source-verified OpenCode snapshot stays in the mirror after an upload error. When its source is unavailable, S3 can replace a stale local snapshot, but not one that S3 never received. Sync uploads that one later, or reports `s3_conflict` and keeps both copies if S3 changed too.
 
 ## Development
 
-Run `devtools/validate --plugin session-archive` from the marketplace root. Use the archive flow tests and synthetic archive fixture to check mirroring and reconciliation. The tests exercise an isolated archive layout.
+Run `devtools/validate --plugin session-archive` from the marketplace root. The tests check mirroring and reconciliation in an isolated synthetic archive.

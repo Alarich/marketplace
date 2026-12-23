@@ -14,7 +14,7 @@ source "$TESTS_DIR/lib/harness.sh"
 setup_test "tty_production_default_no_discovery"
 use_fixture single-repo
 out="$(feed_event_production tab-thinking.sh '{}')"
-[[ -f "$TEST_CAPTURE" ]]
+assert_file_exists "$TEST_CAPTURE" "capture file exists"
 size="$(wc -c < "$TEST_CAPTURE")"
 assert_eq "$((size))" "0" "production default with discovery off: capture stays empty (writes go to /dev/null)"
 teardown_test

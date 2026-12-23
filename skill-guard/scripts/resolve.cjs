@@ -4,6 +4,10 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { isCopilot } = require('./paths.cjs');
+const { ASSIGNMENTS } = require('./engine.cjs');
+
+const LEADING_ASSIGNMENTS = new RegExp(`^\\s*${ASSIGNMENTS}`, 's');
+const HOME_PREFIX = /^(?:~|("?)(?:\$HOME|\$\{HOME\}))(?=[/"])/;
 
 function readJson(file) {
   let fd;
@@ -100,11 +104,14 @@ function resolveSkill(name, cwd, claudeDir, pluginDirs) {
   return undefined;
 }
 
-function bashResolves(command, cwd, env) {
-  const word = command.trimStart().match(/^(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\])+/s)?.[0];
-  const first = word?.replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/gs,
+function bashResolves(command, cwd, home, env) {
+  const run = command.replace(LEADING_ASSIGNMENTS, '');
+  const inHome = HOME_PREFIX.test(run);
+  const word = run.replace(HOME_PREFIX, '$1').match(/^(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\])+/s)?.[0];
+  const text = word?.replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/gs,
     (_, double, single, escaped) => double === undefined ? single ?? escaped : double.replace(/\\(["\\`$\n])/g, '$1'));
-  if (!first) return false;
+  if (!text) return false;
+  const first = inHome ? home + text : text;
   if (isExecutable(path.resolve(cwd, first))) return true;
   if (first.includes('/')) return false;
   return String(env.PATH || '').split(path.delimiter).some((dir) => dir && isExecutable(path.resolve(cwd, dir, first)));
@@ -122,9 +129,9 @@ function copilotCatalog(cwd, env) {
     });
     let rows;
     if (result.status === 0) {
-      try { rows = JSON.parse(result.stdout); } catch { /* use local roots */ }
+      try { rows = JSON.parse(result.stdout); } catch { /* unavailable */ }
     }
-    copilotCatalogs.set(cwd, Array.isArray(rows) ? rows : []);
+    copilotCatalogs.set(cwd, Array.isArray(rows) ? rows : undefined);
   }
   return copilotCatalogs.get(cwd);
 }
@@ -159,6 +166,8 @@ function resolveCopilotSkill(name, cwd, home, env) {
   }
   const plugin = name.includes(':') ? name.slice(0, name.lastIndexOf(':')) : undefined;
   const catalog = copilotCatalog(cwd, env);
+  // A slow or failed listing does not show that the skill is missing.
+  if (!catalog) return name;
   for (const row of catalog) {
     if (!row || row.enabled !== true || row.name !== bare) continue;
     if (!plugin || (row.source === 'plugin' && catalogPlugin(row.path) === plugin)) return name;
@@ -175,7 +184,7 @@ function resolveRequirements(rule, cwd, home, env = process.env) {
   const dropped = [];
   for (const req of rule.require_after_change) {
     if (typeof req.bash === 'string') {
-      if (bashResolves(req.bash, cwd, env)) kept.push(req);
+      if (bashResolves(req.bash, cwd, home, env)) kept.push(req);
       else dropped.push({ kind: 'bash', name: req.bash });
       continue;
     }

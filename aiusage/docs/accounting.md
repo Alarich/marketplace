@@ -29,17 +29,17 @@ Prices come only from the LiteLLM price list, fetched into `cache/litellm_pricin
 
 ## Claude
 
-The Claude reader deduplicates streamed lines on `(requestId, message.id)` and then:
+The Claude reader deduplicates streamed lines on `(requestId, message.id)`. Older Claude Code versions logged a placeholder count first and the final count on a later line, so the reader keeps the copy with the most tokens, on the date of the first copy. A complete sync raises stored days that counted the placeholder, while their logs exist. The reader then:
 
 - Bills the top-level `usage` numbers to the executor model. Claude Code nests advisor calls in `usage.iterations`. Each iteration whose type is not `message` is billed under its own `model`, so advisor tokens are counted once, under the advisor model.
 - Emits `cache_creation_1h_tokens`, the 1-hour-TTL share of `cache_creation_tokens`, summed from the `message` iterations, or from `usage.cache_creation` when there are none. It is stored as `daily_usage.cache_create_1h_tokens`, a subset of `cache_create_tokens`. It is priced with LiteLLM's `cache_creation_input_token_cost_above_1hr`, or 2x the input rate when that field is missing. The rest is priced at the 5-minute rate.
 - Counts each `tool_use` block once by its id, including blocks on repeated lines. `Agent`, `Task` and `subagent` count as `agent_calls`.
 - Counts each tool result once by its tool-use id, including results in copied transcripts.
-- Counts as `user_prompts` only typed prompts. It skips tool results, meta records, compaction summaries, `<...>`-tagged records such as task notifications, and anything in a subagent transcript, whose user records are the parent's brief.
+- Counts as `user_prompts` only typed prompts, once each when a transcript is copied. It skips tool results, meta records, compaction summaries, `<...>`-tagged records such as task notifications, and anything in a subagent transcript, whose user records are the parent's brief.
 
 ## Reader warnings
 
-The readers require inclusive `YYYYMMDD` dates. The JSONL readers group events by local date. Sync includes the next UTC calendar date so hosts ahead of UTC can contribute usage after their local midnight. Reports end on the later of the local and UTC dates. OpenCode uses UTC day boundaries and reads its SQLite database in read-only mode. A message whose own timestamp is malformed is dated by its database row. It uses an absolute `XDG_DATA_HOME` when configured and defaults to `~/.local/share`. Invalid OpenCode message rows are skipped with a count of the affected rows. A missing root or invalid argument returns a JSON error. A directory or file access failure produces an incomplete scan warning. The readers skip symbolic links and avoid opening named pipes as session streams. A damaged line does not discard the rest of the file. Check the warnings before treating totals as complete, especially before using `--reingest`.
+The readers require inclusive `YYYYMMDD` dates. The JSONL readers group events by local date. Sync includes the next UTC calendar date so hosts ahead of UTC can contribute usage after their local midnight. Reports end on the later of the local and UTC dates. OpenCode uses UTC day boundaries and reads its SQLite database in read-only mode. A message whose own timestamp is malformed is dated by its database row. It uses an absolute `XDG_DATA_HOME` when configured and defaults to `~/.local/share`. Invalid OpenCode message rows are skipped with a count of the affected rows. A missing root or invalid argument returns a JSON error. A directory or file access failure produces an incomplete scan warning. The readers skip symbolic links and avoid opening named pipes as session streams. A damaged line does not discard the rest of the file. The Claude reader dates a damaged line, or usage without a valid timestamp, by the records around it. Inside the requested dates, one that shows part of a response makes the scan incomplete, and one that cannot be identified prints a note only. So does an unfinished last line, which a live session may still be writing. Check the warnings before treating totals as complete, especially before using `--reingest`.
 
 ## Codex
 
@@ -57,19 +57,19 @@ Rows stored by earlier versions counted reasoning twice and included fork replay
 
 Both Pi readers match copied message IDs against a readable parent log inside the session store. That distinguishes new messages even when their timestamps equal or precede the fork time. Without comparable IDs, only messages strictly after the fork timestamp qualify. The readers warn when incomplete parent history or IDs missing at the fork cutoff make replay detection uncertain. A clean truncated copy can contain a replayed ID absent from its parent, which is indistinguishable from a new message with clock skew.
 
-The `pi` and `pi-codex` readers select different transports. Activity on the other supported transport is normal. Provider warnings use only the requested dates.
+The `pi` and `pi-codex` readers select different transports. Activity on the other supported transport is normal. Usage from other providers is not counted. Inside the requested dates it prints a note and the scan stays complete. A missing provider or an unknown one starting with `openai` or `codex` may be a renamed key and makes the scan incomplete.
 
 ## GitHub Copilot CLI
 
 `tools` is an explicit list when set in `config.json`, so older configs created before Copilot support need this entry added (or `tools` omitted to use the built-in defaults, see `skills/aiusage/references/configuration.md`):
 
 ```json
-{"name": "copilot", "detect": "test -d ~/.copilot/session-state"}
+{"name": "copilot", "detect": "test -d \"${COPILOT_HOME:-$HOME/.copilot}/session-state\""}
 ```
 
 Copilot uses LiteLLM’s `github_copilot/` namespace when ordinary model and provider lookups find no usable rates. A failed compaction with no `compactionTokensUsed` field has no usage to import. Failed compactions that report tokens still count. Malformed metrics and successful compactions with missing metrics still trigger a warning. Usage with no known model is skipped and makes the scan incomplete.
 
-The reader checks event dates even when the file has an older modification time, as can happen after restoring a backup. It takes token counts from Copilot CLI session logs (`~/.copilot/session-state/<session>/events.jsonl`): one `session.usage_record` per model request, plus compaction usage. The cost is not what GitHub billed, whether the requests went through a Copilot subscription or BYOK. BYOK means bring your own key: your own provider key. Copilot logs a cost of 0 for it, and aiusage ignores that field.
+The reader checks event dates even when the file has an older modification time, as can happen after restoring a backup. It takes token counts from Copilot CLI session logs (`session-state/<session>/events.jsonl` in `COPILOT_HOME`, by default `~/.copilot`): one `session.usage_record` per model request, plus compaction usage. The cost is not what GitHub billed, whether the requests went through a Copilot subscription or BYOK. BYOK means bring your own key: your own provider key. Copilot logs a cost of 0 for it, and aiusage ignores that field.
 
 - Model ids lose Copilot's reasoning-effort suffix (`-minimal`, `-low`, `-medium`, `-high`, `-xhigh`), so `gemini-4-neon-xhigh` is priced as `gemini-4-neon`. `-max` is kept, because it is part of real model ids.
 - Copilot labels BYOK traffic by transport rather than vendor, so the provider is inferred from the model name: `claude-*` is `anthropic`, `gemini-*` is `gemini`, and everything else is recorded as `openai`.

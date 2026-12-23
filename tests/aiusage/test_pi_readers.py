@@ -260,7 +260,7 @@ def test_pi_scan_warnings_survive_open_walk_and_read_failures(
 
 
 @pytest.mark.parametrize("has_drift", [False, True])
-def test_pi_provider_warning_uses_only_in_window_unknown_providers(
+def test_pi_provider_notice_uses_only_in_window_other_providers(
     reader, tmp_path, has_drift
 ):
     _, provider = reader
@@ -277,19 +277,25 @@ def test_pi_provider_warning_uses_only_in_window_unknown_providers(
     out = scan(reader, tmp_path)
 
     assert not out["daily"]
-    assert bool(out["warnings"]) == has_drift
+    assert not out["warnings"]
+    assert bool(out["notices"]) == has_drift
 
 
-def test_pi_warns_for_unknown_provider_alongside_recognized_usage(reader, tmp_path):
+@pytest.mark.parametrize("key", ["openai-renamed", None, ["openai"]])
+def test_pi_renamed_provider_key_marks_the_scan_incomplete(reader, tmp_path, key):
     _, provider = reader
     session(
         tmp_path / "session.jsonl",
         message(provider),
-        message("unrecognized-provider", entry_id="skipped"),
+        message("anthropic", entry_id="other"),
+        message(key, entry_id="skipped"),
     )
     out = scan(reader, tmp_path)
     assert out["daily"][0]["messages"] == 1
-    assert any("unrecognized providers" in warning for warning in out["warnings"])
+    assert out["warnings"] == [
+        "incomplete scan: usage records with unrecognized provider keys=1"
+    ]
+    assert "anthropic" in out["notices"][0]
 
 
 def test_pi_uses_time_cutoff_when_parent_is_provably_damaged(reader, tmp_path):

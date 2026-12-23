@@ -3,9 +3,9 @@
 
 Keep in sync with `pi-reader.py` — the two readers share the same walk
 logic; only the PROVIDER_FILTER constant differs. Readers are streamed over
-SSH stdin to `python3 -`, so sibling-file imports are not possible at runtime.
+SSH stdin to `python3 -I -`, so sibling-file imports are not possible at runtime.
 
-    cat pi-codex-reader.py | ssh HOST python3 - --since 20260401 --until 20260421
+    cat pi-codex-reader.py | ssh HOST python3 -I - --since 20260401 --until 20260421
 
 Emits JSON to stdout:
     {"daily": [
@@ -14,6 +14,7 @@ Emits JSON to stdout:
          "cache_creation_tokens": ..., "cache_read_tokens": ..., "messages": ...}
      ],
      "warnings": [...],
+     "notices": [...],
      "stats": {"total_lines": ..., "skipped_no_info": ...,
                "filtered_by_provider": ..., "unparseable_lines": ...}
     }
@@ -242,7 +243,7 @@ def main(argv=None) -> int:
     issues: Counter = Counter()
     root = os.path.realpath(root)
     source_anchors: list[str] = []
-    unknown_providers = 0
+    other_providers: Counter = Counter()
 
     for path in _session_files(root, issues):
         try:
@@ -316,8 +317,14 @@ def main(argv=None) -> int:
                     continue
                 if provider != PROVIDER_FILTER:
                     stats["filtered_by_provider"] += 1
-                    if provider not in ("openai", "openai-codex"):
-                        unknown_providers += 1
+                    if provider in ("openai", "openai-codex"):
+                        pass
+                    elif isinstance(provider, str) and not provider.startswith(
+                        ("openai", "codex")
+                    ):
+                        other_providers[provider] += 1
+                    else:
+                        issues["usage records with unrecognized provider keys"] += 1
                     continue
 
                 if ambiguous_fork_record:
@@ -344,10 +351,13 @@ def main(argv=None) -> int:
             f"problematic lines: {bad_lines}/{stats['total_lines']} "
             f"(unparseable={bad_lines})"
         )
-    if unknown_providers:
-        warnings.append(
-            f"{unknown_providers} assistant-with-usage records have unrecognized "
-            f"providers for provider={PROVIDER_FILTER!r} — Pi may have changed its provider key"
+    # Pi readers cover OpenAI only. Other providers do not affect those rows.
+    notices = []
+    if other_providers:
+        names = ", ".join(sorted(other_providers))
+        notices.append(
+            f"{sum(other_providers.values())} responses from other Pi providers "
+            f"are not counted ({names})"
         )
 
     daily = []
@@ -371,6 +381,7 @@ def main(argv=None) -> int:
         "shape": shape,
         "source_anchors": source_anchors,
         "warnings": warnings,
+        "notices": notices,
         "stats": stats,
     }
     print(json.dumps(out))

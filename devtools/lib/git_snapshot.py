@@ -1,4 +1,4 @@
-"""Materialize raw Git index blobs for scanners, without filters or live links."""
+"""Materialize raw Git index or commit blobs for scanners, without filters or live links."""
 
 import os
 import subprocess
@@ -6,34 +6,82 @@ from pathlib import Path
 
 
 def copy_index(root: Path, destination: Path) -> list:
-    entries = subprocess.check_output(
-        ["git", "ls-files", "--stage", "-z"], cwd=root
-    ).split(b"\0")
+    listed = subprocess.check_output(["git", "ls-files", "--stage", "-z"], cwd=root)
+    entries = []
+    for entry in filter(None, listed.split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        mode, oid, stage = meta.split()
+        if stage != b"0":
+            raise ValueError("unmerged entries in Git index")
+        entries.append((mode, oid, name))
+    return copy_blobs(root, entries, destination)
+
+
+def copy_commits(root: Path, commits: list, destination: Path) -> dict:
+    """Copy each file version the commits add, once, to destination/<commit>/<path>.
+
+    Returns {commit folder: [copied files]}. Files a merge takes unchanged from
+    one parent are left out: they belong to the commit that wrote them. Raises
+    ValueError unless Git read every commit, each given as a full object ID.
+    """
+    listed = subprocess.run(
+        ["git", "--no-replace-objects", "diff-tree", "--stdin", "--root", "-r", "-c"]
+        + ["--raw", "-z", "--no-renames", "--no-abbrev", "--always"],
+        cwd=root,
+        input="".join(f"{commit}\n" for commit in commits).encode(),
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+    added = {}
+    seen = set()
+    fields = iter(listed.split(b"\0"))
+    for field in fields:
+        if not field.startswith(b":"):
+            entries = added.setdefault(field.decode(), []) if field else []
+            continue
+        # One colon, mode and blob per parent, then the commit's own: a merge has
+        # "::<mode> <mode> <mode> <oid> <oid> <oid> <status>".
+        parents = len(field) - len(field.lstrip(b":"))
+        meta = field[parents:].split()
+        mode, oid, name = meta[parents], meta[2 * parents + 1], next(fields)
+        if mode != b"000000" and (oid, name) not in seen:
+            seen.add((oid, name))
+            entries.append((mode, oid, name))
+    # diff-tree exits 0 for a line it cannot use. With --always it names every
+    # commit it did read, empty ones too.
+    unread = [commit for commit in commits if commit not in added]
+    if unread:
+        raise ValueError(f"no commit read for {', '.join(unread)}")
+    return {
+        commit: copy_blobs(root, entries, destination / commit)
+        for commit, entries in added.items()
+        if entries
+    }
+
+
+def copy_blobs(root: Path, entries: list, destination: Path) -> list:
+    """Copy (mode, blob, path) entries to destination and return the files."""
     copied = []
     with subprocess.Popen(
-        ["git", "cat-file", "--batch"],
+        ["git", "--no-replace-objects", "cat-file", "--batch"],
         cwd=root,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     ) as reader:
-        for entry in entries:
-            if not entry:
-                continue
-            meta, name = entry.split(b"\t", 1)
-            mode, oid, stage = meta.split()
-            if stage != b"0":
-                raise ValueError("unmerged entries in Git index")
-            if mode == b"160000":  # A submodule commit has no file contents.
-                continue
+        for mode, oid, name in entries:
             relative = Path(os.fsdecode(name))
             if relative.is_absolute() or ".." in relative.parts:
-                raise ValueError("unsafe index path")
-            reader.stdin.write(oid + b"\n")
-            reader.stdin.flush()
-            header = reader.stdout.readline().split()
-            if len(header) != 3 or header[:2] != [oid, b"blob"]:
-                raise ValueError(f"cannot read Git blob for {relative}")
-            size = int(header[2])
+                raise ValueError("unsafe path in Git tree or index")
+            # A submodule has a path to check but no contents: copy an empty file.
+            submodule = mode == b"160000"
+            size = 0
+            if not submodule:
+                reader.stdin.write(oid + b"\n")
+                reader.stdin.flush()
+                header = reader.stdout.readline().split()
+                if len(header) != 3 or header[:2] != [oid, b"blob"]:
+                    raise ValueError(f"cannot read Git blob for {relative}")
+                size = int(header[2])
             target = destination / relative
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -53,10 +101,10 @@ def copy_index(root: Path, destination: Path) -> list:
                         raise ValueError(f"incomplete Git blob for {relative}")
                     handle.write(data)
                     remaining -= len(data)
-            if reader.stdout.read(1) != b"\n":
+            if not submodule and reader.stdout.read(1) != b"\n":
                 raise ValueError(f"incomplete Git blob for {relative}")
             copied.append(target)
         reader.stdin.close()
         if reader.wait():
-            raise ValueError("Git index read failed")
+            raise ValueError("Git blob read failed")
     return copied

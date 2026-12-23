@@ -66,7 +66,7 @@ def state_reports_dir(config: Path) -> Path:
 def state_cache_dir(config: Path) -> Path:
     module = load_github_report()
     loaded = module.load_config(str(config))
-    return loaded.paths.cache_dir / module._state_namespace(loaded)
+    return module._cache_root(loaded)
 
 
 def run_cli(config: Path | None, *args: str, env: dict[str, str] | None = None):

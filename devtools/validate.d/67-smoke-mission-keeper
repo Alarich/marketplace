@@ -42,13 +42,13 @@ grep -q '^ok   prompt: .*triage.md$' "$workdir/doctor.out"
 # A named config that does not exist is an error, never a silent fallback.
 status=0
 "$tool" --config "$workdir/missing.json" paths 2>"$workdir/missing.err" || status=$?
-[[ "$status" -eq 1 ]]
+expect test "$status" -eq 1
 grep -q 'not found' "$workdir/missing.err"
 
 "$tool" check --transcript "$fixtures/session.jsonl" --project "$fixtures" --quiet \
   >"$workdir/check.out"
 # The narration before the verdict line is dropped.
-[[ "$(head -n 1 "$workdir/check.out")" == 'VERDICT: ON TRACK' ]]
+expect test "$(head -n 1 "$workdir/check.out")" = 'VERDICT: ON TRACK'
 
 event() {
   python3 - "$fixtures/session.jsonl" "$1" "${2:-}" <<'PY'
@@ -64,22 +64,23 @@ PY
 
 # First event only starts the clock.
 event "$fixtures" | "$tool" hook 2>"$workdir/first.err"
-[[ ! -s "$workdir/first.err" ]]
+expect test ! -s "$workdir/first.err"
 
 # Second event runs the check. An on-track verdict is kept under data/ and
 # says nothing to the session.
 event "$fixtures" | "$tool" hook >"$workdir/second.out" 2>"$workdir/second.err"
-[[ ! -s "$workdir/second.out" && ! -s "$workdir/second.err" ]]
+expect test ! -s "$workdir/second.out"
+expect test ! -s "$workdir/second.err"
 
 # The triage model ran once for this session and its choice is cached.
-[[ -f "$workdir/data/sessions/smoke-1/triage.json" ]]
+expect test -f "$workdir/data/sessions/smoke-1/triage.json"
 
 # Subagent events are ignored.
 event "$fixtures" a1 | "$tool" hook 2>"$workdir/agent.err"
-[[ ! -s "$workdir/agent.err" ]]
+expect test ! -s "$workdir/agent.err"
 
 # The run keeps what was sent to each model, their answers and the timings.
 for name in prompt.md verdict.md triage-prompt.md triage-output.md run.json; do
   compgen -G "$workdir/data/runs/smoke-1/*/$name" >/dev/null
 done
-[[ "$(cat "$workdir"/data/runs/smoke-1/*/verdict.md)" == 'VERDICT: ON TRACK' ]]
+expect test "$(cat "$workdir"/data/runs/smoke-1/*/verdict.md)" = 'VERDICT: ON TRACK'

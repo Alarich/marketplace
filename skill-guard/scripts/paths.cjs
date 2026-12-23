@@ -30,11 +30,13 @@ const userConfig = (env = process.env) => path.join(homes(env).config, PLUGIN, '
 const legacyUserRules = (env = process.env) => path.join(homes(env).config, PLUGIN, 'guards.json');
 const userRules = userConfig;
 const projectRules = (cwd) => path.join(cwd, '.claude', 'skill-guards.json');
+// Copilot hooks get each CLAUDE_ path with an equal COPILOT_ one. A CLAUDE_ path
+// alone or with another value belongs to Claude Code started from Copilot.
 const isCopilot = (env = process.env) => env.COPILOT_CLI === '1'
   && ['PLUGIN_ROOT', 'PLUGIN_DATA'].every((key) => {
     const claude = env[`CLAUDE_${key}`];
     const copilot = env[`COPILOT_${key}`];
-    return !claude || !copilot || claude === copilot;
+    return !claude || claude === copilot;
   });
 
 const dataDir = (env = process.env) => {

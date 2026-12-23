@@ -1,6 +1,6 @@
 # Configuring mission-keeper
 
-All configuration is one JSON file, `<config home>/mission-keeper/config.json`. The config home is `$AI_DEV_TOOLS_CONFIG_HOME`, else `$XDG_CONFIG_HOME/ai-dev-tools`, else `~/.config/ai-dev-tools`, the same on Linux and macOS. Every key has a built-in default in `bin/mission-keeper` (`DEFAULTS`), so the file only needs the keys that differ. A missing key takes its default; an unknown key gets a one-line warning and is ignored. You (the agent) read and edit this file yourself; `mission-keeper doctor` checks the result.
+All configuration is one JSON file, `<config home>/mission-keeper/config.json`. The config home is `$AI_DEV_TOOLS_CONFIG_HOME`, else `$XDG_CONFIG_HOME/ai-dev-tools`, else `~/.config/ai-dev-tools`, the same on Linux and macOS. Every key has a built-in default in `bin/mission-keeper.py` (`DEFAULTS`), so the file only needs the keys that differ. A missing key takes its default; an unknown key gets a one-line warning and is ignored. You (the agent) read and edit this file yourself; `mission-keeper doctor` checks the result.
 
 ## Ask at setup
 

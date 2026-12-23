@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Follow launcher symlinks without depending on GNU readlink.
-ARCHIVE_SCRIPT="$(python3 -c '
+ARCHIVE_SCRIPT="$(python3 -I -c '
 from pathlib import Path
 import sys
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 import sys
 
 from test_topic_time_flow import (
@@ -12,6 +13,8 @@ from test_topic_time_flow import (
     parse_only_session,
     pi_rows,
     rec,
+    run_topic_time,
+    write_archive_config,
     write_codex_archive,
     write_copilot_archive,
     write_opencode_archive,
@@ -413,3 +416,155 @@ def test_codex_modern_reply_and_usage_do_not_recount_legacy_records(tmp_path):
         )
         if legacy_usage not in rows:
             assert usage_events[0].model == "demo-modern"
+
+
+def write_claude_session(archive, rows, slug="-synthetic-my-app"):
+    path = archive / "hosts/example-host/projects" / slug / f"s{slug}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(jsonl_bytes(rows))
+
+
+def test_claude_splits_usage_by_billed_model(tmp_path):
+    def usage(tokens, one_hour, **extra):
+        return {
+            "input_tokens": tokens,
+            "output_tokens": tokens,
+            "cache_creation_input_tokens": tokens,
+            "cache_read_input_tokens": tokens,
+            "cache_creation": {"ephemeral_1h_input_tokens": one_hour},
+            **extra,
+        }
+
+    row = {
+        "type": "assistant",
+        "timestamp": "2026-02-03T10:00:00Z",
+        "requestId": "request",
+        "message": {
+            "id": "message",
+            "model": "claude-main",
+            "content": [{"type": "text", "text": "reply"}],
+            "usage": usage(
+                100,
+                20,
+                speed="fast",
+                iterations=[
+                    usage(40, 20, type="message"),
+                    usage(7, 9, type="advisor_message", model="claude-advisor"),
+                    usage(60, 30, type="message"),
+                ],
+            ),
+        },
+    }
+    archive = tmp_path / "archive"
+    # Claude Code repeats a request's usage on each of its records.
+    write_claude_session(archive, [row, row])
+
+    _, session = parse_only_session(archive, "claude-code")
+    billed = [
+        (event.model, event.usage.input, event.usage.cache_creation_1h)
+        for event in session.events
+        if event.usage is not None
+    ]
+    assert billed == [("claude-advisor", 7, 7), ("claude-main-fast", 100, 50)]
+
+
+def test_claude_bills_the_largest_usage_of_a_request(tmp_path):
+    def row(output, advisor):
+        iterations = [
+            {"type": "advisor_message", "model": "advisor", "output_tokens": advisor}
+        ]
+        return {
+            "type": "assistant",
+            "timestamp": "2026-02-03T10:00:00Z",
+            "requestId": "request",
+            "message": {
+                "id": "message",
+                "model": "claude-main",
+                "content": "reply",
+                "usage": {"output_tokens": output, "iterations": iterations},
+            },
+        }
+
+    archive = tmp_path / "archive"
+    write_claude_session(archive, [row(1, 2), row(90, 5), row(40, 3)])
+    _, session = parse_only_session(archive, "claude-code")
+    assert [(e.model, e.usage.output) for e in session.events if e.usage] == [
+        ("advisor", 5),
+        ("claude-main", 90),
+    ]
+
+
+def test_claude_cwd_filter_uses_the_logged_cwd(tmp_path):
+    archive = tmp_path / "archive"
+    checker = "/synthetic/.local/share/ai-dev-tools/mission-keeper/runs/x"
+    for cwd in ("/synthetic/my-app", checker):
+        write_claude_session(
+            archive,
+            [
+                {"type": "summary", "summary": "no cwd here"},
+                {
+                    "type": "user",
+                    "timestamp": "2026-02-03T10:00:00Z",
+                    "cwd": cwd,
+                    "message": {"role": "user", "content": "synthetic needle"},
+                },
+                {
+                    "type": "assistant",
+                    "timestamp": "2026-02-03T10:01:00Z",
+                    "cwd": cwd,
+                    "message": {"role": "assistant", "content": "needle reply"},
+                },
+            ],
+            slug=cwd.replace("/", "-"),
+        )
+    config = write_archive_config(tmp_path, archive)
+
+    def cwds(*args):
+        result = run_topic_time(
+            config, "report", "--keywords", "needle", "--json", *args
+        )
+        return [row["cwd"] for row in json.loads(result.stdout)["per_session"]]
+
+    assert cwds("--cwd-match", "*/my-app") == ["/synthetic/my-app"]
+    assert cwds("--cwd-match", "*/my/app") == []
+    # Mission-keeper's own checker sessions are not topic work.
+    assert cwds() == ["/synthetic/my-app"]
+
+
+def test_commands_the_person_ran_are_not_tool_results(tmp_path):
+    rows = pi_rows("pi-shell")[:1] + [
+        {
+            "type": "message",
+            "id": "shell",
+            "timestamp": "2026-02-04T10:00:00Z",
+            "message": {"role": "bashExecution", "command": "ls", "output": "a"},
+        }
+    ]
+    write_pi_session(tmp_path / "pi", "example-host", "dir", "pi-shell", rows)
+    _, session = parse_only_session(tmp_path / "pi", "pi")
+    assert [event.kind for event in session.events] == ["user_command"]
+
+    log = write_copilot_archive(tmp_path / "copilot", gz=False)
+    start = log.read_text(encoding="utf-8").splitlines()[0]
+    done = {
+        "type": "tool.execution_complete",
+        "timestamp": "2026-02-04T10:00:00Z",
+        "data": {"toolCallId": "t", "isUserRequested": True, "result": {}},
+    }
+    log.write_text(f"{start}\n{json.dumps(done)}\n", encoding="utf-8")
+    _, session = parse_only_session(tmp_path / "copilot", "copilot")
+    assert [event.kind for event in session.events] == ["user_command"]
+
+    write_claude_session(
+        tmp_path / "claude",
+        [
+            {
+                "type": "user",
+                "timestamp": "2026-02-04T10:00:00Z",
+                "message": {"role": "user", "content": text},
+            }
+            for text in ("<bash-input>ls</bash-input>", "<bash-stdout>a</bash-stdout>")
+        ],
+    )
+    _, session = parse_only_session(tmp_path / "claude", "claude-code")
+    assert [event.kind for event in session.events] == ["user_command"] * 2

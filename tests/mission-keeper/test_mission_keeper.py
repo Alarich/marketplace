@@ -3253,3 +3253,78 @@ def test_zero_triage_caps_offer_nothing(
     _, _, info = triage(config, tmp_path, session, mk.segments(session.items))
     assert (info["candidates"], info["segments"]) == offered
     assert triage_runs(tmp_path) == int(any(offered))
+
+
+def test_shell_mode_entries_are_not_requests(tmp_path):
+    session = read(
+        tmp_path,
+        [
+            user("fix the widget"),
+            user("<bash-input>git status</bash-input>"),
+            user("<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"),
+            user("why does <bash-input> show up in the log?"),
+        ],
+    )
+    assert session.asked == [
+        "fix the widget",
+        "why does <bash-input> show up in the log?",
+    ]
+    assert "[harness] <bash-input>git status" in tail(session)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_unreachable_paths_do_not_stop_the_candidate_search(tmp_path):
+    root = tmp_path / "project"
+    make_tree(root)
+    locked = root / "pgdata"
+    locked.mkdir()
+    (locked / "README.md").write_text("private", encoding="utf-8")
+    changes = root / "openspec" / "changes"
+    (root / "TODO.md").symlink_to(locked / "README.md")
+    (changes / "locked").symlink_to(locked / "folder")
+    session = mk.Session(mentions=["pgdata/README.md"])
+    locked.chmod(0)
+    try:
+        found = mk.gather_candidates(root, session, 200)
+        changes.chmod(0)
+        without_changes = mk.gather_candidates(root, session, 200)
+    finally:
+        changes.chmod(0o755)
+        locked.chmod(0o755)
+    names = [mk.display_path(path, root) for path in found]
+    assert "MISSION.md" in names
+    assert "openspec/changes/add-x/proposal.md" in names
+    assert (root / "MISSION.md").resolve() in without_changes
+
+
+def test_mention_of_an_unknown_account_does_not_stop_the_candidate_search(tmp_path):
+    root = tmp_path / "project"
+    make_tree(root)
+    (root / "~draft.md").write_text("# Draft\n", encoding="utf-8")
+    session = mk.Session(mentions=["~no-such-account/plan.md", "~draft.md"])
+    found = mk.gather_candidates(root, session, 200)
+    assert found[0] == (root / "~draft.md").resolve()
+    assert (root / "MISSION.md").resolve() in found
+
+
+def test_unparseable_retry_after_has_no_reset_time(monkeypatch):
+    def parse(value):  # As Python 3.8 and 3.9 do for a date they cannot parse.
+        raise TypeError("cannot unpack non-iterable NoneType object")
+
+    monkeypatch.setattr(mk, "parsedate_to_datetime", parse)
+    assert mk.provider_reset("429\nRetry-After: 30 seconds", 0.0) is None
+
+
+def test_named_plan_picked_by_triage_is_read_once(tmp_path, monkeypatch):
+    project = make_project(tmp_path)
+    (project / "PLAN.md").write_text("plan line\n" * 700, encoding="utf-8")
+    (project / "docs").mkdir()
+    (project / "docs/next.md").write_text("later document\n", encoding="utf-8")
+    fake_triage(tmp_path, 'echo \'["PLAN.md", "docs/next.md"]\'')
+    checker = fake_checker(tmp_path, 'echo "VERDICT: ON TRACK"')
+    config = mk.load_config(str(write_config(tmp_path, checker, plan_files=[])))
+    monkeypatch.chdir(project)
+    _, _, _, info = mk.check(
+        config, project, FIXTURES / "session.jsonl", SESSION, [Path("PLAN.md")]
+    )
+    assert info["documents"] == ["PLAN.md", "docs/next.md"]

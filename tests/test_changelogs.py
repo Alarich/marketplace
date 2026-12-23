@@ -55,6 +55,7 @@ LOADER.exec_module(CHECK)
             "## 1.2.0\n- Fixes cache reads, retries, etc. It logs failures.\n",
             "must contain a single sentence",
         ),
+        ("1.2.0", "## 1.2.0\n- Support GitHub, GitLab, etc. in reports.\n", ""),
         ("1.2.0", "## 1.2.0\n```\n```\n", "no description"),
         (
             "1.2.0",

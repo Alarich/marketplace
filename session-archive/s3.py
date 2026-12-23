@@ -8,7 +8,6 @@ import hmac
 import http.client
 import os
 import random
-import shutil
 import tempfile
 import time
 import urllib.error
@@ -143,10 +142,8 @@ class S3Client:
             body, headers = self._request("GET", bucket, key)
             with body, os.fdopen(fd, "wb") as out:
                 fd = -1
-                try:
-                    shutil.copyfileobj(body, out)
-                except http.client.HTTPException as exc:
-                    raise S3Error(f"GET {key}: incomplete response body") from exc
+                for chunk in _response_chunks(body, f"GET {key}"):
+                    out.write(chunk)
                 if "content-length" in headers:
                     try:
                         expected_length = int(headers["content-length"])
@@ -177,11 +174,8 @@ class S3Client:
                 # providers reject the combination.
                 query = {"prefix": prefix, "marker": marker}
             body, _headers = self._request("GET", bucket, "", query=query)
-            try:
-                with body:
-                    data = body.read()
-            except http.client.HTTPException as exc:
-                raise S3Error("LIST response body was incomplete") from exc
+            with body:
+                data = b"".join(_response_chunks(body, "LIST"))
             try:
                 root = ET.fromstring(data)
             except ET.ParseError as exc:
@@ -302,10 +296,22 @@ class S3Client:
             ) from exc
         except http.client.HTTPException as exc:
             raise S3Error(f"{method} {key or bucket}: invalid HTTP response") from exc
-        except urllib.error.URLError as exc:
+        except OSError as exc:  # URLError, or a bare timeout or reset
             reason = getattr(exc, "reason", exc)
             raise S3Error(f"{method} {key or bucket}: {reason}") from exc
         return response, {k.lower(): v for k, v in response.headers.items()}
+
+
+def _response_chunks(body, label: str) -> Iterator[bytes]:
+    """Read a response, so that network errors differ from local disk errors."""
+    while True:
+        try:
+            chunk = body.read(1024 * 1024)
+        except (OSError, http.client.HTTPException) as exc:
+            raise S3Error(f"{label}: incomplete response body: {exc}") from exc
+        if not chunk:
+            return
+        yield chunk
 
 
 def _retry_after(headers) -> float | None:
@@ -371,9 +377,8 @@ def client_from_env(
             bucket=os.environ[names["bucket"]],
             access_key=os.environ[names["access_key"]],
             secret_key=os.environ[names["secret_key"]],
-            region=os.environ.get(
-                names.get("region", DEFAULT_ENV_NAMES["region"]), "us-east-1"
-            ),
+            region=os.environ.get(names.get("region", DEFAULT_ENV_NAMES["region"]))
+            or "us-east-1",
         )
     except (S3Error, ValueError) as exc:
         return InvalidEnvError(names["endpoint_url"], _endpoint_reason(exc))

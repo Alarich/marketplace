@@ -45,6 +45,12 @@ echo "ACTUAL=${result%% *}"
 _tabstatus_validate_tty "${result%% *}" "${result##* }"
 device="$(_tabstatus_tty_identity "$PTY_PATH")"
 _tabstatus_osc_try_write "native pty frame" "$PTY_PATH" "$device"
+# On macOS a write changes the terminal's ctime; chmod does the same here.
+if command -v perl >/dev/null 2>&1; then
+  before="$(_tabstatus_darwin_tty_identity "$PTY_PATH")"
+  chmod u+rw "$PTY_PATH"
+  [[ "$(_tabstatus_darwin_tty_identity "$PTY_PATH")" == "$before" ]]
+fi
 '''
 pid, fd = pty.fork()
 if pid == 0:

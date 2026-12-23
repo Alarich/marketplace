@@ -64,7 +64,9 @@ def test_streamed_readers_keep_usage_after_invalid_utf8(tmp_path, monkeypatch):
             host, cli["READERS"][reader], "20260304", "20260304"
         )
         assert result["exit_code"] == 0, (reader, result)
-        rows, shapes, warnings, _, gaps = cli["parse_reader_envelope"](result["stdout"])
+        rows, shapes, warnings, _, gaps, _ = cli["parse_reader_envelope"](
+            result["stdout"]
+        )
         assert gaps == 0
         (row,) = rows
         assert row["model"] == f"{reader}-test"

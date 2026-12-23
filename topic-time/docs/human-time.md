@@ -1,6 +1,6 @@
 # Your time: hands-on and supervised
 
-Assistant(A) is agent-active time. It excludes the person's reading and typing. Reports also estimate the person's own time, following the open-source agent-hours tool (`topic_time/human.py`). Both figures are inferred from log timestamps, not measured.
+Assistant(A) is agent-active time. It excludes the person's reading and typing. Time before a shell command you ran yourself, and between it and your next input, is also excluded. Reports also estimate the person's own time, following the open-source agent-hours tool (`topic_time/human.py`). Both figures are inferred from log timestamps, not measured.
 
 ## Human input
 
@@ -9,13 +9,15 @@ Human input is a prompt the person typed or queued, an interrupt, or an answer t
 - Claude Code records are judged by `origin` / `promptSource`. Older logs fall back to rejecting injected text.
 - Codex prompts count only in threads a person drives. That excludes `exec` and threads another agent starts.
 - Pi, Copilot and OpenCode logs carry no such signal, so every root prompt counts there.
-- Subagent prompts and answers never count.
+- Subagent messages are automated: its prompts, plan approvals and results never count, and neither do task notifications. Only the person's answer to a subagent's own question tool counts (`AskUserQuestion`, `ask_user`, `request_user_input`, `question`).
 - For Claude Code, decision results that Claude Code wrote itself, such as validation errors and hook denials, do not count. The other adapters count every answer to a question.
 - Answers alone do not make a session human-driven.
 
 ## Hands-on
 
 Hands-on is the gap from the agent's latest event to the next human input. The event is a reply, tool call or tool result. If you send input during an unfinished tool call, only estimated typing time counts, even when a parallel tool has already returned.
+
+Subagent activity, in the foreground or background, is never something you read or a sign that the agent stopped, so the gap starts at the main agent's latest event. A subagent's question to you is the exception and starts a wait like the main agent's. Pi logs do not mark subagents. A Codex subagent whose main thread is not archived is a session of its own with no human time.
 
 The count is length-aware. Each gap has a budget made of three parts:
 

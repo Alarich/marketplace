@@ -3,7 +3,7 @@
 
 Self-contained so it can be streamed over SSH stdin:
 
-    cat copilot-reader.py | ssh HOST python3 - --since 20261101 --until 20261130
+    cat copilot-reader.py | ssh HOST python3 -I - --since 20261101 --until 20261130
 
 Copilot CLI writes one `<root>/<session-id>/events.jsonl` per session. Usage
 comes from two event kinds:
@@ -44,7 +44,9 @@ import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
-DEFAULT_ROOT = os.path.expanduser("~/.copilot/session-state")
+DEFAULT_ROOT = os.path.join(
+    os.path.expanduser(os.environ.get("COPILOT_HOME") or "~/.copilot"), "session-state"
+)
 EVENTS_FILE = "events.jsonl"
 WARN_THRESHOLD = 0.05
 # Keep model normalisation in sync with topic-time/topic_time/adapters/copilot.py.

@@ -42,16 +42,16 @@ def test_pre_commit_validates_staged_contents(tmp_path, monkeypatch, unborn):
         script = scans / name
         script.write_text("""#!/usr/bin/env bash
 set -eu
-[[ "$1" == --root && -e "$2/untracked" ]]
+[[ "$1" == --root && -e "$2/untracked" ]] || exit 1
 echo "privacy ${0##*/}"
 """)
         script.chmod(0o755)
     validator.write_text("""#!/usr/bin/env bash
 set -eu
-[[ $# == 0 ]]
-[[ -z "${GIT_INDEX_FILE+x}" ]]
-[[ "$(cat "$PUBLIC_AUDIT_FORBIDDEN_CONFIG")" == "synthetic rules" ]]
-[[ ! -e untracked ]]
+[[ $# == 0 ]] || exit 1
+[[ -z "${GIT_INDEX_FILE+x}" ]] || exit 1
+[[ "$(cat "$PUBLIC_AUDIT_FORBIDDEN_CONFIG")" == "synthetic rules" ]] || exit 1
+[[ ! -e untracked ]] || exit 1
 echo "checked $(cat sample)"
 [[ "$(cat sample)" == valid ]]
 """)
@@ -109,3 +109,32 @@ def test_opt_in_pii_uses_staged_reviewer_on_original_index(tmp_path, monkeypatch
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == "staged"
+
+
+def test_pre_commit_works_in_a_shallow_clone(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("PI_PII_REVIEW", "0")
+    source, shallow = tmp_path / "source", tmp_path / "shallow"
+
+    def git(*args, cwd=source):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    tools = source / "devtools"
+    (tools / "validate.d").mkdir(parents=True)
+    for name in ("validate", "validate.d/10-public-audit", "validate.d/12-gitleaks"):
+        (tools / name).write_text("#!/bin/sh\n[ ! -e sample ] || cat sample\n")
+        (tools / name).chmod(0o755)
+    git("init", "--template=")
+    git("add", ".")
+    identity = ("-c", "user.name=Test", "-c", "user.email=t@example.com")
+    for message in ("Base", "Second"):
+        git(*identity, "commit", "--allow-empty", "-m", message)
+    git("clone", "--depth=1", "--template=", f"file://{source}", str(shallow))
+    (shallow / "sample").write_text("staged in a shallow clone")
+    git("add", "sample", cwd=shallow)
+    result = subprocess.run(
+        [HOOK], cwd=shallow, capture_output=True, text=True, timeout=15
+    )
+    assert result.returncode == 0, result.stderr
+    assert "staged in a shallow clone" in result.stdout

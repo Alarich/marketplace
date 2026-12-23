@@ -93,6 +93,36 @@ const rule = (...items) => ({ start: ['/x'], block_until_required: [], require_a
   }
 }
 
+// Assignments are skipped and an unquoted ~ or $HOME is expanded, as the shell would.
+{
+  const { home, cwd } = setup();
+  const executable = path.join(home, 'bin', 'check');
+  writeFile(executable, '#!/bin/sh\n');
+  fs.chmodSync(executable, 0o755);
+  for (const command of ['~/bin/check', '$HOME/bin/check --all', '"${HOME}/bin/check"', '"$HOME"/bin/check', 'CI=1 X="a b" ~/bin/check', 'CI= check']) {
+    assert.equal(resolveRequirements(rule({ bash: command }), cwd, home, { PATH: path.dirname(executable) }).active, true, command);
+  }
+  for (const command of ["'~/bin/check'", '~/bin/other', 'CI=1']) {
+    assert.equal(resolveRequirements(rule({ bash: command }), cwd, home, { PATH: '' }).active, false, command);
+  }
+}
+
+// Copilot: a failed skill listing keeps the requirement; a listing without the skill drops it.
+{
+  const { root, home, cwd } = setup();
+  const copilot = path.join(root, 'bin', 'copilot');
+  const other = path.join(root, 'other');
+  fs.mkdirSync(other);
+  writeFile(copilot, '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(copilot, 0o755);
+  const env = { COPILOT_CLI: '1', PATH: `${path.dirname(copilot)}:/usr/bin:/bin` };
+  const requested = rule({ skill: 'example-workflow:check' });
+  assert.deepEqual(resolveRequirements(requested, cwd, home, env).rule.require_after_change,
+    [{ skill: 'example-workflow:check', invocable: 'example-workflow:check' }]);
+  writeFile(copilot, '#!/bin/sh\necho "[]"\n');
+  assert.equal(resolveRequirements(requested, other, home, env).active, false);
+}
+
 {
   const { root, home, cwd } = setup();
   const profile = path.join(root, 'profile');

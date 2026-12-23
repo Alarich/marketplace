@@ -673,7 +673,10 @@ _tabstatus_tty() {
     local cached_path cached_parent cached_pid cached_generation marker
     if _tabstatus_cache_record && [[ "$path" == "$cached_path" && "$shell_pid" == "$cached_pid" ]]; then
       marker="$CLAUDE_PLUGIN_DATA/.bad-tty.$cached_generation"
-      if [[ -f "$marker" && -n "$(find "$marker" -mmin -1 -print 2>/dev/null)" ]]; then
+      # BSD find rounds ages up to whole minutes, so there -2 means one minute.
+      local window=-1
+      [[ "$OSTYPE" != darwin* ]] || window=-2
+      if [[ -f "$marker" && -n "$(find "$marker" -mmin "$window" -print 2>/dev/null)" ]]; then
         _tabstatus_debug_trace "$hook_name" "skip" "/dev/null" "recent_write_failure" "$shell_pid"
         printf '/dev/null'
         return 0
@@ -811,11 +814,12 @@ _tabstatus_tty_identity() {
 
 # Darwin's descriptor namespace need not expose the opened device's metadata
 # through a pathname. Check the descriptor itself before emitting a frame.
+# Leave out the change time: devfs updates it on every write to the terminal.
 _tabstatus_darwin_tty_identity() {
-  perl -MTime::HiRes=stat -MFcntl=S_ISCHR -e '
+  perl -MFcntl=S_ISCHR -e '
     my @s = @ARGV ? stat($ARGV[0]) : stat(\*STDIN);
     exit 1 unless @s && S_ISCHR($s[2]);
-    printf "%d:%d:%d:%.6f\n", @s[0, 1, 6, 10];
+    printf "%d:%d:%d\n", @s[0, 1, 6];
   ' -- "$@" 2>/dev/null
 }
 

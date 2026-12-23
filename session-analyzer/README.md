@@ -40,6 +40,7 @@ session-analyzer doctor
 session-analyzer sync
 session-analyzer report
 session-analyzer forensics
+session-analyzer init  # creates the profile that calibrate updates
 session-analyzer calibrate --profile ~/.config/ai-dev-tools/session-analyzer/profiles/default.json --dry-run
 ```
 
@@ -51,7 +52,7 @@ The plugin ships no scheduler. A weekly cron entry that indexes and then reports
 7 22 * * 0  { <clone>/session-analyzer/bin/session-analyzer sync --quiet && <clone>/session-analyzer/bin/session-analyzer report --days 7; } >> <log> 2>&1
 ```
 
-Reports require a sync with the selected profile. Default reports save a separate copy of the displayed output, including archive warnings. Report files must be outside the checkout. Daily ratio columns use the tool-call volume of the harnesses that support each ratio. Calibration preserves bands without qualifying observations. Skill counts cover distinct sessions across the report window after the next sync.
+Reports require a sync with the selected profile. Days are local dates, as in aiusage. Default reports save a separate copy of the displayed output, including archive warnings. Report files must be outside the checkout. Daily ratio columns use the tool-call volume of the harnesses that support each ratio. Calibration preserves bands without qualifying observations. Skill counts cover distinct sessions across the report window after the next sync.
 
 ## Configuration
 

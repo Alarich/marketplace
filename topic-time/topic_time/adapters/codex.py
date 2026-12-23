@@ -150,10 +150,15 @@ def parse_descriptor(
         paths=descriptor.paths,
         header_ts=descriptor.header_ts,
     )
+    root = _read_meta(descriptor.paths[0], [], None) if descriptor.paths[1:] else None
     for index, path in enumerate(descriptor.paths):
         session.events.extend(
             parse_thread_file(
-                path, session.warnings, parent_scope=index == 0, counters=counters
+                path,
+                session.warnings,
+                parent_scope=index == 0,
+                asks_person=root is not None and _interactive(root[0]),
+                counters=counters,
             )
         )
     session.events.sort(key=lambda e: (e.ts is None, e.ts, str(e.source_path), e.line))
@@ -226,8 +231,11 @@ def parse_thread_file(
     warnings: list[AdapterWarning],
     *,
     parent_scope: bool = True,
+    asks_person: bool = False,
     counters: ParseCounters | None = None,
 ) -> list[NormalizedEvent]:
+    """Events of one thread. `asks_person` says whether a person drives the
+    session of a subagent thread, so they answer its questions too."""
     events: list[NormalizedEvent] = []
     fallback_usage: list[NormalizedEvent] = []
     modern_replies: list[NormalizedEvent] = []
@@ -251,7 +259,7 @@ def parse_thread_file(
             if rtype != META_TYPE:
                 return []
             meta = payload
-            human_thread = parent_scope and _interactive(payload)
+            human_thread = _interactive(payload) if parent_scope else asks_person
             model = _model_name(payload.get("model"))
             if payload.get("forked_from_id"):
                 in_replay = True

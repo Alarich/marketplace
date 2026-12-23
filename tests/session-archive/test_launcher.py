@@ -34,3 +34,11 @@ def test_launcher_works_without_gnu_readlink(tmp_path, linked):
     )
 
     assert "usage: session-archive" in result.stdout
+
+
+def test_launcher_ignores_modules_in_the_current_folder(tmp_path):
+    (tmp_path / "pathlib.py").write_text("raise SystemExit('planted module ran')\n")
+    result = subprocess.run(
+        [LAUNCHER, "--help"], cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr

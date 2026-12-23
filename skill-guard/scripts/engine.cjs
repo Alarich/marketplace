@@ -13,20 +13,28 @@ function labelFrom(args) {
   return LABEL.test(first) ? first : undefined;
 }
 
+// Leading NAME=value words. Values may be empty, quoted or escaped.
+const ASSIGNMENTS = String.raw`(?:[A-Za-z_][A-Za-z0-9_]*\+?=(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\])*\s+)*`;
+
 function commandStartsWith(command, words) {
   const operators = /\\.|"(?:[^"\\]|\\.)*"|'[^']*'|(\|\||&&|;)/gs;
   if (Array.from(command.matchAll(operators)).some((match) => match[1])) return false;
   const escaped = words.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-  // A pipe, & or redirection also ends the last word. Not a process substitution,
-  // which joins it, nor < or > after digits, which are then a file descriptor.
+  // A pipe, &, redirection or the end of a subshell also ends the last word. Not a process
+  // substitution, which joins it, nor < or > after digits, which are then a file descriptor.
   const redirect = /(?:^|\s)\d+\s*$/.test(words) ? '' : '|[<>](?![<>]?\\(|\\s*$)';
-  return new RegExp(`^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\\s]+\\s+)*(?:npx\\s+)?${escaped}(?:\\s|$|[|&]${redirect})`, 'i').test(command);
+  return new RegExp(`^\\s*(?:\\(\\s*)*${ASSIGNMENTS}(?:npx\\s+)?${escaped}(?:\\s|$|[|&)]${redirect})`, 'is').test(command);
 }
 
 function splitBashStages(command) {
   const stages = [];
   let current = '';
   let quote = null;
+  // Open parentheses, and the state outside each "$(...)" being read. Inside one the
+  // shell parses afresh: quotes and heredocs there are not the outer string's.
+  let parens = 0;
+  const outer = [];
+  let arithmetic = 0; // the parenthesis count that $(( or (( opened at
   const heredocs = [];
   const text = String(command);
   for (let i = 0; i < text.length; i++) {
@@ -36,33 +44,71 @@ function splitBashStages(command) {
       i++;
       continue;
     }
-    if (quote) { if (ch === quote) quote = null; current += ch; continue; }
-    if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
-    if (ch === '#' && (!current || /\s$/.test(current))) {
+    if (quote === '"' && ch === '$' && text[i + 1] === '(') {
+      outer.push([parens, arithmetic]);
+      parens = arithmetic = 0;
+      quote = null;
+      current += ch;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      // Keep the outer string in one piece for commandStartsWith.
+      if (ch !== '"' || !outer.length) current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      if (ch !== '"' || !outer.length) current += ch;
+      continue;
+    }
+    if (ch === '#' && text[i - 1] !== '"' && (!current || /\s$/.test(current))) {
       const end = text.indexOf('\n', i + 1);
       i = end === -1 ? text.length : end - 1;
       continue;
     }
-    if (ch === '<' && text[i + 1] === '<' && text[i - 1] !== '<' && text[i + 2] !== '<') {
-      const heredoc = text.slice(i).match(/^<<(-?)[ \t]*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;|&<>]+))/);
+    if (ch === '(') {
+      parens++;
+      if (!arithmetic && text[i + 1] === '(') arithmetic = parens;
+    } else if (ch === ')' && parens) {
+      if (parens === arithmetic) arithmetic = 0;
+      if (--parens === 0 && outer.length) {
+        [parens, arithmetic] = outer.pop();
+        quote = '"';
+      }
+    } else if (ch === ')') {
+      // A case label. Move its parenthesis first, so the label is not read as a command.
+      current = `)${current}`;
+      continue;
+    }
+    if (!arithmetic && ch === '<' && text[i + 1] === '<' && text[i - 1] !== '<' && text[i + 2] !== '<') {
+      const heredoc = text.slice(i).match(/^<<(-?)[ \t]*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;|&<>()]+))/);
       if (heredoc) heredocs.push({ delimiter: (heredoc[2] ?? heredoc[3] ?? heredoc[4]).replace(/^\\/, ''), tabs: heredoc[1] === '-' });
     }
-    if (ch === '\n' || ch === ';' || (ch === '&' && text[i + 1] === '&')) {
+    const newline = ch === '\n';
+    if (!outer.length && (newline || ch === ';' || (ch === '&' && text[i + 1] === '&'))) {
       stages.push(current);
       current = '';
       if (ch === '&') i++;
-      if (ch === '\n') {
-        while (heredocs.length && i < text.length) {
-          const end = text.indexOf('\n', i + 1);
-          let line = text.slice(i + 1, end === -1 ? text.length : end);
-          if (heredocs[0].tabs) line = line.replace(/^\t+/, '');
-          if (line === heredocs[0].delimiter) heredocs.shift();
-          i = end === -1 ? text.length : end;
-        }
-      }
-      continue;
+    } else {
+      current += ch;
     }
-    current += ch;
+    if (newline) {
+      while (heredocs.length && i < text.length) {
+        const end = text.indexOf('\n', i + 1);
+        let line = text.slice(i + 1, end === -1 ? text.length : end);
+        if (heredocs[0].tabs) line = line.replace(/^\t+/, '');
+        // `EOF)` also ends a heredoc inside parentheses. Read on from the `)`.
+        const { delimiter } = heredocs[0];
+        if (parens && delimiter && line.startsWith(`${delimiter})`)) {
+          heredocs.length = 0;
+          i = (end === -1 ? text.length : end) - line.length + delimiter.length - 1;
+          break;
+        }
+        if (line === delimiter) heredocs.shift();
+        i = end === -1 ? text.length : end;
+      }
+    }
   }
   stages.push(current);
   return stages.map((stage) => stage.trim()).filter(Boolean);
@@ -293,6 +339,7 @@ function createEngine(guards) {
 
 module.exports = {
   ENGINE_VERSION,
+  ASSIGNMENTS,
   REMINDERS_PER_ITEM,
   createEngine,
   splitBashStages,

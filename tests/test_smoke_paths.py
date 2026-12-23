@@ -164,6 +164,29 @@ def test_live_smoke_ignores_relative_config_home(
     assert "configured" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("plugin", "ready"), [("skill-guard", True), ("example", False)]
+)
+def test_live_smoke_accepts_only_skill_guard_legacy_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plugin: str, ready: bool
+) -> None:
+    copy_file(tmp_path, "devtools/lib/smoke-live.sh")
+    copy_file(tmp_path, "lib/aidt_paths.py")
+    rules = tmp_path / "config" / plugin / "guards.json"
+    rules.parent.mkdir(parents=True)
+    rules.touch()
+    monkeypatch.setenv("AI_DEV_TOOLS_CONFIG_HOME", str(tmp_path / "config"))
+    item = tmp_path / "devtools" / "smoke.d" / "probe"
+    fake_command(
+        item,
+        f'source "$(dirname "$0")/../lib/smoke-live.sh"\nneed_config {plugin}\necho ready',
+    )
+    result = run_smoke(item)
+    assert result.returncode == 0
+    assert ("ready" in result.stdout) == ready
+    assert ("skipped" in result.stdout) != ready
+
+
 def test_session_analyzer_smoke_accepts_brackets_in_tmpdir(
     quoted_checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

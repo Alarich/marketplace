@@ -8,6 +8,7 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const BOOLEANS = { enabled: true, enforce: false };
 const RULE_FIELDS = ['start', 'require_after_change', 'block_until_required', 'enforce'];
 
+const plain = (value) => String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isStrings = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
 const hasOnly = (value, key) => isObject(value) && Object.keys(value).length === 1 && typeof value[key] === 'string';
@@ -62,7 +63,7 @@ function readTier(tier, warn) {
   const unknownKeys = Object.keys(config).filter((k) => k !== 'guards').sort();
   if (warn) {
     for (const key of unknownKeys) {
-      process.stderr.write(`warning: unknown config key '${key}' ignored\n`);
+      process.stderr.write(`warning: unknown config key '${plain(key)}' ignored\n`);
     }
   }
   if (!('guards' in config) || config.guards === undefined) {
@@ -144,4 +145,4 @@ function fingerprint(rule) {
   return JSON.stringify(RULE_FIELDS.map((field) => rule[field]));
 }
 
-module.exports = { loadConfig, fingerprint, tierPaths, validateRule };
+module.exports = { plain, loadConfig, fingerprint, tierPaths, validateRule };

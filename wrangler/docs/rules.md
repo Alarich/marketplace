@@ -14,7 +14,7 @@
 
    Ordinary messages that mention review or comments pass, for example `Fix comments in parser`, `Add review feedback form` or `Link PR #45`. *Always-on regardless of mode*.
 
-   The scan covers `-m`/`--message`/`-am` text, the body of a heredoc opened on the `git commit` line (`-F-`), and the contents of a `-F <path>` / `--file <path>` regular file (first 1 MiB). A heredoc is skipped when a later redirection plainly replaces it as stdin, and scanned when that is in doubt. Relative paths start from the working directory in the hook payload and follow any Git `-C` options. If the file is not there, the hook looks in `$CLAUDE_PROJECT_DIR` or `$PWD`. Other heredocs in the same call, such as a CHANGELOG written before the commit, are not the message.
+   The scan covers `-m`/`--message`/`-am` text, the body of a heredoc opened on the `git commit` line (`-F-`, `-F /dev/stdin` or `-m "$(cat <<EOF`), and the contents of a `-F <path>` / `--file <path>` regular file (first 1 MiB). A heredoc is skipped when a later redirection plainly replaces it as stdin, and scanned when that is in doubt. Relative paths start from the working directory in the hook payload and follow any Git `-C` options. If the file is not there, the hook looks in `$CLAUDE_PROJECT_DIR` or `$PWD`. Other heredocs in the same call, such as a CHANGELOG written before the commit, are not the message.
 
 ## How command words are found
 
@@ -24,7 +24,7 @@ Each command word is read de-quoted, so `"eval"`, `\eval` and `e''val` all read 
 
 - `env`, with `-i`, `-u NAME` / `-uNAME` / `--unset[=]NAME`, `-C` / `--chdir DIR` (attached `-C/tmp`, `--chdir=/tmp`), `-P`/`-L`/`-U` operands, clustered short flags (`-iu X`), quoted option words (`'-u'`), `--`, and `-S` / `--split-string`. The `-S` string is parsed as the command.
 - `command` (`-p`), `builtin`, `time` (`-p`, `-f`/`-o`/`--format`/`--output` operands), `exec` (`-c`, `-l`, `-a NAME`, clusters like `-ca NAME`), `nohup`, `nice` (`-n N`, `--adjustment N`, `-N`).
-- `timeout` (`-s`/`--signal`, `-k`/`--kill-after` operands, then the DURATION) and `sudo` (`-u`/`-g`/`-C`/`-D`/`-h`/`-p`/`-r`/`-t`/`-U` operands and their long forms).
+- `timeout` (`-s`/`--signal`, `-k`/`--kill-after` operands, then the DURATION) and `sudo` (`-u`/`-g`/`-C`/`-D`/`-h`/`-p`/`-r`/`-t`/`-U`/`-R`/`-T` operands and their long forms).
 
 So `FOO=1 eval …`, `env -i eval …`, `command eval …` and `nice -n 5 eval …` are caught. `command -v eval` and `command -V` are lookups and stay allowed.
 
@@ -36,8 +36,8 @@ The hook is a lexer, not a shell.
 - Backtick substitution is not split into commands. `$(eval …)` inside an argument is seen only when the line already takes the slow path.
 - `bash -c 'eval x'` passes in `auto` mode, because rule 3a is mode-gated and the quoted string is data.
 - A heredoc fed to an interpreter (`bash <<EOF`) runs its body unchecked.
-- Arithmetic `<<` (`$((1<<2))`, `(( y = 1 << 2 ))`) reads as a heredoc opener and hides the lines after it.
 - A `cd` in the same command is not followed when finding a relative `-F` file.
+- A `-F` file that the same command first overwrites with `>` is not scanned, because its old text is not the message. When it is unclear that both are the same file (a relative path in a command that also uses `cd`, or a `..`), the file is scanned.
 - Anything resolved at run time is not seen: `$X`, `$'\x65…'` escapes, aliases, shell functions.
 
 ## Cost

@@ -9,11 +9,11 @@ Never edit a released `template-vX.Y.html` in place.
 1. Choose the next version (patch for tweaks, minor for new components/structure): e.g. v0.1 → v0.2.
 2. Write the new template to **both** `template-v<new>.html` (the new pinned history file) **and** `template.html` (active = latest). The previous `template-v<old>.html` stays untouched — that's the preserved copy of the prior active template.
 3. Bump the "Template version" line in `SKILL.md`, add the new file to its "Currently:" list, and bump the footer version string in the new template.
-4. Bump the skill `version` in the `SKILL.md` frontmatter (minor for a template release) and add a matching `## <version>` section to the skill's `CHANGELOG.md` describing the template change.
+4. Bump the skill `version` in the `SKILL.md` frontmatter (minor for a template release) and the plugin `version` in `.claude-plugin/plugin.json`, and add a matching `## <version>` section to the skill's `CHANGELOG.md` describing the template change.
 
 ## Instruction-only changes
 
-Every change to `SKILL.md` or its references bumps the skill `version` (patch) and gets a `## <version>` section in `CHANGELOG.md`. The template version stays as it is.
+Every change to `SKILL.md` or its references bumps the skill `version` (patch) and the plugin `version`, and gets a `## <version>` section in `CHANGELOG.md`. The template version stays as it is.
 
 ## Shared components
 

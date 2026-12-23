@@ -62,6 +62,9 @@ GONE_STATUSES = {404, 451}
 HTTP_STATUS_RE = re.compile(r"\(HTTP (\d{3})\)")
 RATE_LIMIT_RE = re.compile(r"rate limit", re.IGNORECASE)
 PRIMARY_RATE_LIMIT_RE = re.compile(r"API rate limit exceeded", re.IGNORECASE)
+# GitHub adds events to the feed up to 6 hours late, so a cached day is final
+# only when it was read this long after it ended.
+SETTLE_SECONDS = 6 * 3600
 # The events feed only serves a few hundred recent events.
 MAX_EVENT_PAGES = 3
 # GitHub search returns at most this many results per query.
@@ -382,12 +385,13 @@ def load_config(config_path: str | None = None, *, require_file: bool = True) ->
         provider_command=provider_command,
         provider_timeout=timeout_value,
         quality=QualityConfig(
-            review_bot_usernames=set(
-                _as_str_list(
+            review_bot_usernames={
+                name.lower()
+                for name in _as_str_list(
                     quality.get("review_bot_usernames"),
                     "quality.review_bot_usernames",
                 )
-            ),
+            },
             excluded_commits={k.lower(): v for k, v in excluded.items()},
             ticket_re=_compile_regex(ticket_pattern, "quality.ticket_regex"),
             release_patterns=[
@@ -986,7 +990,8 @@ class GhProvider:
         return items, incomplete or len(items) < total
 
 
-def _write_text(path: Path, text: str) -> None:
+def _write_text(path: Path, text: str, read_at: float | None = None) -> None:
+    """Replace a file atomically; `read_at` keeps the time of an earlier read."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=path.parent, prefix=".write-", delete=False
@@ -995,13 +1000,15 @@ def _write_text(path: Path, text: str) -> None:
         try:
             stream.write(text)
             stream.close()
+            if read_at is not None:
+                os.utime(temporary, (read_at, read_at))
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
 
 
-def _dump_json(path: Path, data: Any) -> None:
-    _write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+def _dump_json(path: Path, data: Any, read_at: float | None = None) -> None:
+    _write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n", read_at)
 
 
 def _load_json_file(path: Path) -> Any:
@@ -1019,6 +1026,19 @@ def _load_cached(path: Path, validator: Callable[[Any], None] | None = None) -> 
     except (ValueError, RecursionError, FileNotFoundError, ProviderError):
         return None
     return data
+
+
+def _day_is_final(path: Path, day: str) -> bool:
+    """Whether a day bucket was read late enough to hold all of its day."""
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    return path.stat().st_mtime >= start.timestamp() + 86400 + SETTLE_SECONDS
+
+
+def _merged_events(existing: list, new: list) -> list:
+    merged = {}
+    for event in [*existing, *new]:
+        merged[str(event.get("id") or json.dumps(event, sort_keys=True))] = event
+    return list(merged.values())
 
 
 def _static_fetch(
@@ -1110,7 +1130,7 @@ def _is_bot(config: Config, login: str, user_type: str) -> bool:
     return (
         user_type == "Bot"
         or login.endswith("[bot]")
-        or login in config.quality.review_bot_usernames
+        or login.lower() in config.quality.review_bot_usernames
     )
 
 
@@ -1167,6 +1187,7 @@ class UserReportBuilder:
             if (
                 day < refresh_floor
                 and _load_cached(day_file, _validate_event_page) is not None
+                and _day_is_final(day_file, day)
             ):
                 cached += 1
                 continue
@@ -1188,11 +1209,7 @@ class UserReportBuilder:
         for day in pending:
             path = events_dir / f"{day}.json"
             existing = _load_cached(path, _validate_event_page) or []
-            merged = {}
-            for event in existing + by_day.get(day, []):
-                key = str(event.get("id") or json.dumps(event, sort_keys=True))
-                merged[key] = event
-            _dump_json(path, list(merged.values()))
+            _dump_json(path, _merged_events(existing, by_day.get(day, [])))
         return len(pending), cached
 
     def _search_activity(
@@ -1224,26 +1241,30 @@ class UserReportBuilder:
             )
             out = [{"repo": repo} for repo in repos]
         else:
+            # A PR updated during the search can be returned twice.
+            latest: dict[tuple[str, int], dict] = {}
             for item in items:
-                out.append(
-                    {
-                        "number": int(
-                            _safe_id(item.get("number"), "search.items[].number")
-                        ),
-                        "repo": _repo_from_url(
-                            item.get("repository_url"),
-                            "search.items[].repository_url",
-                        ),
-                        "title": str(item.get("title") or ""),
-                        "state": str(item.get("state") or ""),
-                        "created_at": item.get("created_at"),
-                        "updated_at": item.get("updated_at"),
-                        "merged_at": _as_dict(item.get("pull_request")).get(
-                            "merged_at"
-                        ),
-                        "author": str(_as_dict(item.get("user")).get("login") or ""),
-                    }
-                )
+                found = {
+                    "number": int(
+                        _safe_id(item.get("number"), "search.items[].number")
+                    ),
+                    "repo": _repo_from_url(
+                        item.get("repository_url"),
+                        "search.items[].repository_url",
+                    ),
+                    "title": str(item.get("title") or ""),
+                    "state": str(item.get("state") or ""),
+                    "created_at": item.get("created_at"),
+                    "updated_at": item.get("updated_at"),
+                    "merged_at": _as_dict(item.get("pull_request")).get("merged_at"),
+                    "author": str(_as_dict(item.get("user")).get("login") or ""),
+                }
+                key = (found["repo"].lower(), found["number"])
+                if str(found["updated_at"] or "") >= str(
+                    latest.get(key, {}).get("updated_at") or ""
+                ):
+                    latest[key] = found
+            out = list(latest.values())
         if incomplete:
             self.incomplete = True
             self._log(
@@ -1997,12 +2018,14 @@ class UserReportBuilder:
     def _quality(
         self,
         projects: list,
+        commit_projects: list,
         dates: list[str],
         since_date: str,
         today: str,
         days: int,
         cache_base: Path,
     ) -> dict:
+        """Quality metrics; `commit_projects` are those whose commits are readable."""
         reverted_numbers: dict[str, set[int]] = {}
         reverted_shas: dict[str, set[str]] = {}
         revert_commits_found = 0
@@ -2098,7 +2121,9 @@ class UserReportBuilder:
                     independent_reviewed += int(independent)
 
         self_reverts = revert_line_volume = ticket_total = ticket_matched = 0
-        for project, _raw, unique in self._window_commits(projects, dates, cache_base):
+        for project, _raw, unique in self._window_commits(
+            commit_projects, dates, cache_base
+        ):
             for commit in unique:
                 if len(commit.get("parent_ids") or []) > 1:
                     continue
@@ -2139,7 +2164,7 @@ class UserReportBuilder:
                 total_open += 1
                 if created < cutoff:
                     stale_open += 1
-        if days < 14:
+        if since_date >= cutoff:  # No PR in the window can be old enough.
             stale_open = None
 
         return {
@@ -2209,12 +2234,13 @@ class UserReportBuilder:
         dates = _generate_dates(since_date, today)
         start = time.time()
         timings: dict[str, int] = {}
-        cache_dir = self.config.paths.cache_dir / _state_namespace(self.config)
+        cache_dir = _cache_root(self.config)
         reports_dir = self.config.paths.reports_dir / _state_namespace(self.config)
         cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         reports_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
         phase_start = time.monotonic()
+        _adopt_earlier_caches(self.config, username, cache_dir)
         user = self._resolve_user(username, cache_dir)
         login = user["username"]
         cache_base = user["cache_base"]
@@ -2300,6 +2326,7 @@ class UserReportBuilder:
             phase_start = time.monotonic()
             quality_block = self._quality(
                 projects,
+                commit_projects,
                 dates,
                 since_date,
                 today,
@@ -2839,6 +2866,68 @@ def _state_namespace(config: Config) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
+
+
+def _cache_root(config: Config) -> Path:
+    """The provider cache, shared by all settings since none changes its content.
+
+    Reports depend on the settings, so they stay in the state namespace.
+    """
+    payload = {"provider_command": config.provider_command, "host": _state_host(config)}
+    name = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    return config.paths.cache_dir / name[:16]
+
+
+def _adopt_earlier_caches(config: Config, username: str, cache_dir: Path) -> None:
+    """Copy a user's data out of caches that earlier versions kept per config.
+
+    Each config edit used to start an empty cache. The abandoned ones hold events
+    that GitHub no longer serves, so all of them for this host are merged once.
+    """
+    target = cache_dir / _safe_component(username, "username")
+    marker = target / "static" / "adopted-caches.json"
+    done = _load_cached(marker)
+    done = done if isinstance(done, list) else []
+    adopted = []
+    for source in sorted(config.paths.cache_dir.iterdir()):
+        base = source / username
+        if (
+            source == cache_dir
+            or source.name in done
+            or not re.fullmatch(r"[0-9a-f]{16}", source.name)
+            or not base.is_dir()
+        ):
+            continue
+        if source.name != _state_namespace(config):
+            user = _as_dict(_load_cached(base / "static" / "user.json"))
+            host = urlparse(str(user.get("html_url") or "")).netloc.lower()
+            if not host or host != _state_host(config):
+                continue
+        for path in sorted((base / "events").glob("*.json")):
+            events = _load_cached(path, _validate_event_page)
+            if events is not None:
+                _adopt_events(path, events, target / "events" / path.name)
+        for path in sorted((base / "static").glob("*.json")):
+            copy = target / "static" / path.name
+            read_at = path.stat().st_mtime
+            if path.name != marker.name and (
+                not copy.exists() or copy.stat().st_mtime < read_at
+            ):
+                data = _load_cached(path)
+                if data is not None:
+                    _dump_json(copy, data, read_at)
+        adopted.append(source.name)
+    if adopted:
+        _dump_json(marker, sorted([*done, *adopted]))
+
+
+def _adopt_events(source: Path, events: list, target: Path) -> None:
+    """Merge one day of events, keeping the time it was last read from GitHub."""
+    read_at = source.stat().st_mtime
+    existing = _load_cached(target, _validate_event_page)
+    if existing is not None:
+        read_at = max(read_at, target.stat().st_mtime)
+    _dump_json(target, _merged_events(existing or [], events), read_at)
 
 
 def _sync_key(

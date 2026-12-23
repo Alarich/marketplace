@@ -15,6 +15,15 @@ smoke_cleanup() {
   rm -rf "$homes"
 }
 trap smoke_cleanup EXIT
+
+# expect COMMAND...: end the smoke run, naming the command, when it fails. Use it
+# with test instead of a bare [[ ]]: Bash 3.2 (macOS) does not apply set -e to one.
+expect() {
+  "$@" && return
+  echo "smoke check failed: $*" >&2
+  exit 1
+}
+
 workdir="$(mktemp -d)" || exit 1
 # Tools print resolved paths, and the macOS temp folder is behind a symlink.
 workdir="$(cd "$workdir" && pwd -P)" || exit 1

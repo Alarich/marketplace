@@ -16,7 +16,9 @@ from plugin_checks import ROOT, load_json, plugin_dirs, report  # noqa: E402
 _BULLET = re.compile(r"(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]+|$)")
 _SENTENCE_BREAK = re.compile(r"""[.!?]+["'”’)*_`]*\s+["'“‘(*_`]*[^\W_]""")
 _ABBREVIATION = re.compile(
-    r"\b(?:e\.g|i\.e|vs|cf|mr|mrs|ms|dr|prof|no|fig)\.",
+    r"\b(?:e\.g|i\.e|vs|cf|mr|mrs|ms|dr|prof|no|fig)\."
+    # "etc." can also end a sentence, so the next word must be lowercase.
+    r"|\betc\.(?=[\"'”’)*_`]*\s+(?-i:[a-z]))",
     re.IGNORECASE,
 )
 

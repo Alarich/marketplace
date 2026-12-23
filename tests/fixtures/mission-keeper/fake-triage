@@ -8,6 +8,6 @@ grep -qxF 'ship the widget by friday' <<<"$prompt"
 grep -qxF '# DOCUMENTS' <<<"$prompt"
 grep -qxF '    > # Widget plan' <<<"$prompt"
 id="$(sed -n 's/^- \(D[0-9]*\): docs\/widget-plan\.md (.*/\1/p' <<<"$prompt")"
-[[ -n "$id" ]]
+[[ -n "$id" ]] || exit 1
 echo 'Here is my choice:'
 echo "{\"documents\": [{\"id\": \"$id\", \"why\": \"the widget plan\"}, {\"path\": \"/etc/passwd\", \"why\": \"not offered\"}], \"activity\": []}"

@@ -50,7 +50,10 @@ DEFAULT_LOG_DIR = DATA_ROOT / "logs"
 DEFAULT_TOOLS = [
     {"name": "claude", "detect": "test -d ~/.claude/projects"},
     {"name": "codex", "detect": "test -d ~/.codex/sessions"},
-    {"name": "copilot", "detect": "test -d ~/.copilot/session-state"},
+    {
+        "name": "copilot",
+        "detect": 'test -d "${COPILOT_HOME:-$HOME/.copilot}/session-state"',
+    },
     {
         "name": "opencode",
         "detect": 'case "$XDG_DATA_HOME" in /*) test -f "$XDG_DATA_HOME/opencode/opencode.db" ;; '
@@ -116,7 +119,7 @@ _OUTPUT_DEFAULT = object()
 # Options injected into every `ssh ...` command string at config-load time.
 # accept-new: don't block on first-time host-key verification (non-interactive sync)
 # ConnectTimeout: fail fast on an unreachable host instead of hanging for the OS default
-SSH_AUTO_OPTS = ["-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5"]
+SSH_AUTO_OPTS = {"StrictHostKeyChecking": "accept-new", "ConnectTimeout": "5"}
 # ssh appends 17 characters while it creates a control socket, and macOS allows
 # 103 in total.
 SSH_SOCKET_MAX = 86
@@ -325,6 +328,9 @@ def _warn_unknown_keys(data: dict, allowed: set[str], prefix: str = "") -> None:
 def _augment_ssh_command(ssh_str: str) -> str:
     """Inject SSH_AUTO_OPTS right after the ssh binary token.
 
+    ssh keeps the first value given for an option, so an option the user set
+    in the command is left out.
+
     Public configs must start with an `ssh` token. Expands leading `~` in each
     token before re-quoting, since shlex.quote wraps the result in single quotes
     and POSIX shells don't perform tilde expansion inside single quotes.
@@ -335,7 +341,12 @@ def _augment_ssh_command(ssh_str: str) -> str:
         raise ConfigError(f"invalid ssh command: {exc}") from exc
     if not toks or toks[0] != "ssh":
         raise ConfigError("host ssh command must start with 'ssh'")
-    augmented = [toks[0]] + SSH_AUTO_OPTS + toks[1:]
+    defaults = []
+    for option, value in SSH_AUTO_OPTS.items():
+        given = re.compile(rf"(-\w*o)?\s*{option}[\s=]", re.IGNORECASE)
+        if not any(given.match(tok) for tok in toks[1:]):
+            defaults += ["-o", f"{option}={value}"]
+    augmented = [toks[0], *defaults, *toks[1:]]
     return " ".join(shlex.quote(os.path.expanduser(t)) for t in augmented)
 
 
@@ -1216,7 +1227,8 @@ def _run(cmd: str, timeout: int = CMD_TIMEOUT_SECS) -> tuple[int, str, str]:
             cmd,
             shell=True,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",  # an SSH banner can use any encoding
             timeout=timeout,
         )
         return p.returncode, p.stdout, p.stderr
@@ -1245,11 +1257,12 @@ def detect_tool(host: HostCfg, tool: ToolCfg) -> bool:
 def run_local_reader(host: HostCfg, reader_path: Path, since: str, until: str) -> dict:
     """Ship an in-repo reader script over SSH stdin (or run locally) and capture its JSON output.
 
-    The reader is streamed to `python3 -` on the executing host, so nothing is
-    installed remotely and no network registry is consulted at runtime.
+    The reader is streamed to `python3 -I -` on the executing host, so nothing is
+    installed remotely and no network registry is consulted at runtime. Without
+    -I, a module in the current or login folder would replace a standard one.
     """
     try:
-        script = reader_path.read_text()
+        script = reader_path.read_text(encoding="utf-8")
     except OSError as e:
         return {
             "exit_code": 127,
@@ -1259,10 +1272,10 @@ def run_local_reader(host: HostCfg, reader_path: Path, since: str, until: str) -
 
     args = f"--since {since} --until {until}"
     if host.ssh:
-        inner = f"python3 - {args}"
+        inner = f"python3 -I - {args}"
         cmd = f"{_ssh_command(host)} {_shell_quote(inner)}"
     else:
-        cmd = ["python3", "-", "--since", since, "--until", until]
+        cmd = ["python3", "-I", "-", "--since", since, "--until", until]
 
     try:
         p = subprocess.run(
@@ -1270,7 +1283,8 @@ def run_local_reader(host: HostCfg, reader_path: Path, since: str, until: str) -
             shell=bool(host.ssh),
             input=script,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=READER_TIMEOUT_SECS,
         )
         return {"exit_code": p.returncode, "stdout": p.stdout, "stderr": p.stderr}
@@ -1715,11 +1729,14 @@ def _normalize_date(raw) -> str:
     raise InvalidJsonError(f"row has unparseable 'date' field: {raw!r}")
 
 
-def parse_reader_envelope(raw_stdout: str) -> tuple[list, list, list, list[str], int]:
+def parse_reader_envelope(
+    raw_stdout: str,
+) -> tuple[list, list, list, list[str], int, list[str]]:
     """Parse a reader's stdout envelope.
 
-    Returns (daily_rows, shape_rows, warnings, source_anchors, nul_only_lines); the anchors are
-    empty when the reader does not fingerprint its source.
+    Returns (daily_rows, shape_rows, warnings, source_anchors, nul_only_lines, notices);
+    the anchors are empty when the reader does not fingerprint its source. Any warning
+    makes the scan partial. A notice is only shown.
 
     Raises InvalidJsonError if the JSON cannot be parsed or the shape is wrong.
     Every in-repo reader emits `{"daily": [...], "warnings": [...], ...}`; this
@@ -1739,11 +1756,12 @@ def parse_reader_envelope(raw_stdout: str) -> tuple[list, list, list, list[str],
     shape_rows = data.get("shape", [])
     if not isinstance(shape_rows, list):
         raise InvalidJsonError("reader envelope 'shape' is not a list")
-    warnings = data.get("warnings", [])
-    if not isinstance(warnings, list) or not all(
-        isinstance(item, str) for item in warnings
-    ):
-        raise InvalidJsonError("reader envelope 'warnings' is not a list of strings")
+    messages = {key: data.get(key, []) for key in ("warnings", "notices")}
+    for key, items in messages.items():
+        if not isinstance(items, list) or not all(
+            isinstance(item, str) for item in items
+        ):
+            raise InvalidJsonError(f"reader envelope {key!r} is not a list of strings")
     raw_anchors = data.get("source_anchors")
     if not isinstance(raw_anchors, list):
         raw_anchors = []
@@ -1753,7 +1771,7 @@ def parse_reader_envelope(raw_stdout: str) -> tuple[list, list, list, list[str],
     gaps = data.get("nul_only_lines", 0)
     if type(gaps) is not int or gaps < 0:
         raise InvalidJsonError("invalid NUL-only line count")
-    return rows, shape_rows, warnings, anchors, gaps
+    return rows, shape_rows, messages["warnings"], anchors, gaps, messages["notices"]
 
 
 def _coerce_counter(value) -> int | None:
@@ -2158,7 +2176,7 @@ def _is_growing_shared_store(
         result = run_local_reader(host, reader_path, since, until)
         if result["exit_code"] != 0:
             break
-        rows, shape_rows, warnings, _, gaps = parse_reader_envelope(result["stdout"])
+        rows, shape_rows, warnings, _, gaps, _ = parse_reader_envelope(result["stdout"])
         payload = json.dumps([rows, shape_rows], sort_keys=True)
         if payload == latest_payload:
             return True
@@ -2211,7 +2229,7 @@ def _sync_one(
     """Ingest one tool's usage via its in-repo reader, applying LiteLLM pricing locally.
 
     The reader (claude-reader.py / codex-reader.py / opencode-reader.py) is
-    streamed over SSH stdin to `python3 -`, emits a `{"daily": [...]}`
+    streamed over SSH stdin to `python3 -I -`, emits a `{"daily": [...]}`
     envelope, and aiusage applies pricing centrally — every tool follows this
     same path.
     """
@@ -2296,8 +2314,8 @@ def _sync_one(
             return ToolOutcome(tool=storage_tool, status=STATUS_EXEC_ERROR, error=brief)
 
         try:
-            rows, shape_rows, reader_warnings, anchors, gaps = parse_reader_envelope(
-                stdout
+            rows, shape_rows, reader_warnings, anchors, gaps, notices = (
+                parse_reader_envelope(stdout)
             )
         except InvalidJsonError as e:
             log_ingest(
@@ -2344,15 +2362,18 @@ def _sync_one(
         if not quiet:
             for warning in reader_warnings:
                 print(f"    ⚠ {tool.name}: {warning}", file=sys.stderr)
+            for notice in notices:
+                print(f"    note: {tool.name}: {notice}", file=sys.stderr)
 
         storage_host = host.name
         source_key = None
+        independent = False
         payload = ""
         if anchors and (daily or shape):
-            # A partial scan may use an existing source mapping but cannot
-            # publish one or prevent a later complete scan from contributing.
+            # Recorded with the rows below: a write here would lock the
+            # database through the rescans and the price fetch.
             storage_host = canonical_host_for_source(
-                conn, storage_tool, host.name, anchors, _now_iso(), record=not partial
+                conn, storage_tool, host.name, anchors, _now_iso(), record=False
             )
             source_key = (storage_tool, storage_host)
             payload = json.dumps([rows, shape_rows], sort_keys=True)
@@ -2360,6 +2381,9 @@ def _sync_one(
             if previously_collected is not None:
                 other_host, other_payload, _ = previously_collected
                 if payload == other_payload and not partial:
+                    canonical_host_for_source(
+                        conn, storage_tool, host.name, anchors, _now_iso()
+                    )
                     if host.name != storage_host:
                         _discard_provisional_alias_rows(
                             conn, host.name, storage_tool, daily
@@ -2393,14 +2417,7 @@ def _sync_one(
                 ):
                     storage_host = host.name
                     source_key = (storage_tool, storage_host)
-                    canonical_host_for_source(
-                        conn,
-                        storage_tool,
-                        host.name,
-                        anchors,
-                        _now_iso(),
-                        independently_collected=True,
-                    )
+                    independent = True
 
         if not daily and not shape:
             status = STATUS_PARTIAL if partial else STATUS_NO_DATA
@@ -2436,6 +2453,19 @@ def _sync_one(
         written_usage_keys: set[tuple[str, str, str]] = set()
         missing_prices: set[str] = set()
         try:
+            # A partial scan may use an existing source mapping but cannot
+            # publish one or prevent a later complete scan from contributing.
+            if source_key is not None and not partial:
+                owner = canonical_host_for_source(
+                    conn,
+                    storage_tool,
+                    host.name,
+                    anchors,
+                    ingested_at,
+                    independently_collected=independent,
+                )
+                if owner != storage_host:
+                    raise RuntimeError("another sync claimed this store, sync again")
             protected = _prepare_model_breakdown(
                 conn, storage_host, storage_tool, daily, partial, reingest
             )
@@ -2805,7 +2835,10 @@ def _parse_agent_requests(
         usage = msg.get("usage")
         if usage is not None and not isinstance(usage, dict):
             issues["invalid usage records"] += 1
-        if req["usage"] is None and _has_request_usage(usage):
+        if _has_request_usage(usage) and (
+            req["usage"] is None
+            or reader.usage_rank(usage) > reader.usage_rank(req["usage"])
+        ):
             req["usage"] = usage
         if when:
             if req["first_at"] is None:
@@ -2899,6 +2932,32 @@ def _request_row(reader, pricing: dict, req: dict, issues: Counter) -> dict:
     return row
 
 
+def _merge_copied_requests(agents: list[tuple[str, dict, list[dict]]], reader) -> None:
+    """Keep each request once, under the first transcript that holds it.
+
+    A forked agent's transcript starts with a copy of its parent's records. As
+    in the daily reader, the copy with the most tokens has the usage to bill.
+    """
+    kept: dict[tuple[str, str], dict] = {}
+    for _, _, requests in agents:
+        own = []
+        for req in requests:
+            key = (req["request_id"], req["message_id"])
+            first = kept.setdefault(key, req) if all(key) else req
+            if first is req:
+                own.append(req)
+                continue
+            if req["usage"] is not None and (
+                first["usage"] is None
+                or reader.usage_rank(req["usage"]) > reader.usage_rank(first["usage"])
+            ):
+                first["usage"] = req["usage"]
+                first["ended_at"] = max(
+                    filter(None, (first["ended_at"], req["ended_at"])), default=None
+                )
+        requests[:] = own
+
+
 def ingest_claude_session(
     conn: sqlite3.Connection,
     root: Path,
@@ -2909,24 +2968,37 @@ def ingest_claude_session(
     reader = _load_claude_reader()
     issues: Counter = Counter()
     agents = []
-    spawned_by: dict[str, str] = {}
+    spawned_by: dict[str, list[str]] = {}
     for agent_id, path, meta in _session_agent_files(root, session_id, reader, issues):
         requests, spawned = _parse_agent_requests(path, reader, issues)
         agents.append((agent_id, meta, requests))
         for tool_use_id in spawned:
-            spawned_by[tool_use_id] = agent_id
+            spawned_by.setdefault(tool_use_id, []).append(agent_id)
+    agents.sort(key=lambda agent: agent[0] != "main")
     if callable(pricing):
         pricing = pricing() if any(requests for _, _, requests in agents) else {}
     rows = []
     repairable = []
     # Keys the same requests get when a damaged record lacks an id.
-    damaged_keys = set()
+    damaged_keys = {
+        (session_id, agent_id, *ids)
+        for agent_id, _, requests in agents
+        for req in requests
+        for ids in (
+            (req["request_id"], ""),
+            ("", req["message_id"]),
+            *(("", uuid) for uuid in req["uuids"]),
+        )
+    }
+    _merge_copied_requests(agents, reader)
     for agent_id, meta, requests in agents:
+        # A forked transcript also copies the call that started it.
+        parents = spawned_by.get(_ledger_string(meta.get("toolUseId"), issues) or "")
         agent = {
             "session_id": session_id,
             "agent_id": agent_id,
-            "parent_agent_id": spawned_by.get(
-                _ledger_string(meta.get("toolUseId"), issues) or ""
+            "parent_agent_id": next(
+                (parent for parent in parents or () if parent != agent_id), None
             ),
             "description": _ledger_string(meta.get("description"), issues)
             or ("main session" if agent_id == "main" else None),
@@ -2940,14 +3012,6 @@ def ingest_claude_session(
             issue_count = sum(issues.values())
             row = {**agent, **_request_row(reader, pricing, req, issues)}
             rows.append(row)
-            damaged_keys.update(
-                (session_id, agent_id, *ids)
-                for ids in (
-                    (req["request_id"], ""),
-                    ("", req["message_id"]),
-                    *(("", uuid) for uuid in req["uuids"]),
-                )
-            )
             if (
                 req["usage"] is not None
                 and sum(issues.values()) == issue_count
@@ -2979,6 +3043,28 @@ def ingest_claude_session(
             for column in REQUEST_USAGE_COLS
             if column not in key
         )
+        owners: dict[tuple[str, str], set[str]] = {}
+        for agent_id, *ids in conn.execute(
+            "SELECT agent_id, request_id, message_id FROM request_usage "
+            "WHERE session_id=? AND request_id!='' AND message_id!=''",
+            (session_id,),
+        ):
+            owners.setdefault(tuple(ids), set()).add(agent_id)
+        # A recovered 1-hour share moves tokens out of the 5-minute
+        # column, so compare their sum.
+        counters = (
+            "{0}.input_tokens",
+            "{0}.output_tokens",
+            "{0}.cache_create_5m_tokens + {0}.cache_create_1h_tokens",
+            "{0}.cache_create_1h_tokens",
+            "{0}.cache_read_tokens",
+            "{0}.advisor_calls",
+            "{0}.advisor_input_tokens",
+            "{0}.advisor_output_tokens",
+            "{0}.advisor_cache_create_tokens",
+            "{0}.advisor_cache_read_tokens",
+        )
+        new_rows = rows
         if complete:
             # The transcript may have been shortened, so stored requests it no
             # longer holds stay, except copies of these stored without an id.
@@ -2994,21 +3080,34 @@ def ingest_claude_session(
                 f"{insert} {conflict} DO UPDATE SET {assignments}",
                 ([row[col] for col in REQUEST_USAGE_COLS] for row in observed.values()),
             )
-        else:
-            # A recovered 1-hour share moves tokens out of the 5-minute
-            # column, so compare their sum.
-            counters = (
-                "{0}.input_tokens",
-                "{0}.output_tokens",
-                "{0}.cache_create_5m_tokens + {0}.cache_create_1h_tokens",
-                "{0}.cache_create_1h_tokens",
-                "{0}.cache_read_tokens",
-                "{0}.advisor_calls",
-                "{0}.advisor_input_tokens",
-                "{0}.advisor_output_tokens",
-                "{0}.advisor_cache_create_tokens",
-                "{0}.advisor_cache_read_tokens",
+            # Earlier versions stored one row per transcript holding a request.
+            # Drop those copies, unless one has more than the row just written.
+            covered = " AND ".join(
+                f"{column.format('kept')} >= {column.format('request_usage')}"
+                for column in counters
             )
+            conn.executemany(
+                "DELETE FROM request_usage WHERE session_id=? AND agent_id=? "
+                "AND request_id=? AND message_id=? AND EXISTS ("
+                "SELECT 1 FROM request_usage AS kept "
+                "WHERE kept.session_id=request_usage.session_id AND kept.agent_id=? "
+                "AND kept.request_id=request_usage.request_id "
+                f"AND kept.message_id=request_usage.message_id AND {covered})",
+                [
+                    (session_id, other, *ids, agent_id)
+                    for _, agent_id, *ids in observed
+                    for other in owners.get(tuple(ids), set()) - {agent_id}
+                ],
+            )
+        else:
+            # The transcript that owns a stored request may be unreadable now,
+            # so do not add a second row from a copy.
+            def owned(row: dict) -> bool:
+                stored = owners.get((row["request_id"], row["message_id"]))
+                return stored is None or row["agent_id"] in stored
+
+            new_rows = [row for row in rows if owned(row)]
+            repairable = [row for row in repairable if owned(row)]
             covers = " AND ".join(
                 f"{column.format('excluded')} >= {column.format('request_usage')}"
                 for column in (*counters, "{0}.cost_usd", "{0}.advisor_cost_usd")
@@ -3029,7 +3128,7 @@ def ingest_claude_session(
             )
         conn.executemany(
             f"{insert} {conflict} DO NOTHING",
-            ([row[col] for col in REQUEST_USAGE_COLS] for row in rows),
+            ([row[col] for col in REQUEST_USAGE_COLS] for row in new_rows),
         )
     if issues:
         details = ", ".join(

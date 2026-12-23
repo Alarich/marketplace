@@ -69,6 +69,8 @@ class UsageBundle:
     cache_creation: int = 0
     cache_read: int = 0
     cost_usd: float | None = None
+    # The 1-hour share of cache_creation, billed at a higher rate.
+    cache_creation_1h: int = 0
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ class NormalizedEvent:
     ts: datetime | None
     source_path: Path
     line: int
+    # user_command is a shell command the person ran; its log entry is written
+    # when the command ends, so the gap before it is never tool work.
     kind: str
     text_surfaces: tuple[TextSurface, ...] = ()
     duration_ms: int = 0
@@ -87,7 +91,7 @@ class NormalizedEvent:
     parent_scope: bool = True
     # Input a person typed, queued or answered. None: infer from the event
     # (a parent-scope user_prompt, or a tool_result tagged as answering a
-    # decision tool). Adapters that can tell injected or machine-driven
+    # decision tool or, from a subagent, a question). Adapters that can tell injected or machine-driven
     # input apart set it explicitly.
     human_input: bool | None = None
     # (call id, tool name) of each tool dispatched here, and the call ids

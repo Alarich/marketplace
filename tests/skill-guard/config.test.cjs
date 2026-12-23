@@ -219,6 +219,13 @@ function setup() {
   assert.ok(doctor.stdout.includes(`error config: ${projectFile}`));
   assert.match(doctor.stdout, /warn not available here: sample: bash \.\/missing-fixture/);
 
+  // A repository's rules file must not reach the terminal as escape sequences.
+  for (const text of ['{"\\u001b[2Jkey":1,"guards":{"\\u001b[2J\\nok":{}}}', '\u001b[2J{']) {
+    fs.writeFileSync(projectFile, text);
+    const { stdout, stderr } = spawnSync(bin, ['doctor'], { cwd: root, env, encoding: 'utf8' });
+    assert.doesNotMatch(stdout + stderr, /\u001b|^ok (?!config|keys|guards|dependency|writable)/m);
+  }
+
   const legacy = path.join(path.dirname(cfgPath), 'guards.json');
   const original = fs.readFileSync(cfgPath, 'utf8');
   fs.renameSync(cfgPath, legacy);

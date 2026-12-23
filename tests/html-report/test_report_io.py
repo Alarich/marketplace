@@ -446,3 +446,22 @@ def test_components_preserve_chip_order_and_distinguish_nested_ladder_groups(ski
     labels = ladder.findall("text[@class='cap']/tspan")
     assert {label.text for label in labels} == {"Middle", "Whole"}
     assert len({label.attrib["y"] for label in labels}) == 2
+
+
+@pytest.mark.parametrize("skill", ["structured-report", "stylized-report"])
+def test_process_strip_defaults_avoid_colours_the_caller_assigned(skill):
+    import json
+    import re
+
+    script = PLUGIN / "skills" / skill / "scripts" / "report_components.py"
+
+    def colours(actors):
+        steps = [["plan", "Agent"], ["approve", "Person"], ["ship", "Robot"]]
+        args = {"steps": steps, "variant": "cards", "actors": actors}
+        result = run_cli(script, "process_strip", "--json", json.dumps(args))
+        assert result.returncode == 0, result.stderr
+        return re.findall(r"border-top-color:var\(--(\w+)\)", result.stdout)
+
+    assert colours(None) == ["accent", "warn", "s2"]
+    assert colours({"Agent": "ok"}) == ["ok", "warn", "s2"]
+    assert colours({"Agent": "warn"}) == ["warn", "accent", "s2"]

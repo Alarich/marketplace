@@ -8,6 +8,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,16 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SESSION_ANALYZER = ROOT / "session-analyzer" / "bin" / "session-analyzer"
+
+
+@pytest.fixture(autouse=True)
+def utc_days(monkeypatch):
+    # Metrics are keyed by local date.
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "UTC")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 def load_analyzer():
@@ -2683,3 +2694,175 @@ def test_auto_save_ignores_a_symlink_at_the_fixed_report_name(
     saved = [path for path in reports.iterdir() if path != fixed]
     assert [path.read_text() for path in saved] == ["example"]
     assert not list(checkout.iterdir())
+
+
+def test_forked_claude_history_and_partial_usage_count_once(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    project = archive / "hosts" / "example" / "projects" / "-example"
+
+    def record(sid, uuid, minute, kind, content, **extra):
+        message = {"content": content, **extra.pop("message", {})}
+        return {
+            "type": kind,
+            "sessionId": sid,
+            "uuid": uuid,
+            "timestamp": f"2026-02-03T12:{minute:02}:00Z",
+            "message": message,
+            **extra,
+        }
+
+    def reply(sid, uuid, minute, block, output, input_tokens=10):
+        return record(
+            sid,
+            uuid,
+            minute,
+            "assistant",
+            [block],
+            requestId="request",
+            message={
+                "id": "reply",
+                "usage": {"input_tokens": input_tokens, "output_tokens": output},
+            },
+        )
+
+    def result(call, error=False):
+        return [{"type": "tool_result", "tool_use_id": call, "is_error": error}]
+
+    read, bash = (
+        {"type": "tool_use", "id": name, "name": name, "input": {"file_path": "a"}}
+        for name in ("Read", "Bash")
+    )
+    edit = {"type": "tool_use", "id": "e", "name": "Edit", "input": {"file_path": "a"}}
+
+    def history(sid):
+        return [
+            record(sid, "u1", 0, "user", "example wrong"),
+            reply(sid, "a1", 1, read, 1),
+            reply(sid, "a2", 1, bash, 50, input_tokens=12),
+            reply(sid, "a3", 1, {"type": "text", "text": "example"}, 30),
+            record(sid, "u2", 2, "user", result("Read")),
+            record(sid, "u3", 3, "user", result("Bash", error=True)),
+        ]
+
+    write_jsonl(project / "a-original.jsonl", history("a-original"))
+    write_jsonl(
+        project / "b-fork.jsonl",
+        [
+            *history("b-fork"),
+            # A copy can hold the final count of a response cut short earlier.
+            reply("b-fork", "a3", 1, {"type": "text", "text": "example"}, 60, 12),
+            # A forked subagent repeats the last call under a new uuid.
+            reply("b-fork", "a4", 1, bash, 50, input_tokens=12),
+            record("b-fork", "u4", 4, "user", "example"),
+            record("b-fork", "a5", 5, "assistant", [edit]),
+        ],
+    )
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        daily = conn.execute(
+            "SELECT input_tokens, output_tokens, user_prompts, frustrated, "
+            "tool_calls, tool_errors, edits, edits_blind FROM daily_metrics"
+        ).fetchall()
+        sessions = conn.execute(
+            "SELECT session_id, started_at, output_tokens, user_prompt_count "
+            "FROM sessions ORDER BY session_id"
+        ).fetchall()
+    assert daily == [(12, 60, 2, 1, 3, 1, 1, 0)]
+    # The fork keeps its own row and start time, without the copied counts.
+    start = "2026-02-03T12:00:00Z"
+    assert sessions == [("a-original", start, 60, 1), ("b-fork", start, 0, 1)]
+
+
+@pytest.mark.parametrize(
+    ("output", "failed"),
+    [
+        ("Chunk ID: a\nWall time: 1 seconds\nProcess exited with code 2\nOutput:\n", 1),
+        ("Chunk ID: a\nWall time: 1 seconds\nProcess exited with code 0\nOutput:\n", 0),
+        ("Command: a\nb\nChunk ID: a\nProcess exited with code 2\nOutput:\n", 1),
+        ("Exit code: 1\nWall time: 1 seconds\nOutput:\nexample", 1),
+        ('{"output": "example", "metadata": {"exit_code": 1}}', 1),
+        ('{"output": "example", "metadata": {"exit_code": 0}}', 0),
+        ([{"type": "input_text", "text": "Script failed\nWall time 1 seconds\n"}], 1),
+        ("Wall time: 1 seconds\nOutput:\nProcess exited with code 1", 0),
+    ],
+)
+def test_codex_shell_calls_and_failures_are_read_from_output(tmp_path, output, failed):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    write_jsonl(
+        archive / "hosts/example/harnesses/codex/sessions/thread.jsonl",
+        [
+            {
+                "type": "response_item",
+                "timestamp": "2026-02-03T12:00:00Z",
+                "payload": {"call_id": "call", **payload},
+            }
+            for payload in (
+                {"type": "function_call", "name": "shell_command"},
+                {"type": "function_call_output", "output": output},
+            )
+        ],
+    )
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        assert conn.execute(
+            "SELECT bash_calls, tool_errors FROM daily_metrics"
+        ).fetchall() == [(1, failed)]
+
+
+def test_metrics_use_the_local_day(tmp_path, monkeypatch):
+    monkeypatch.setenv("TZ", "XST8")
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    row = claude_reply()
+    row["timestamp"] = "2026-02-04T02:00:00Z"
+    write_jsonl(archive / "hosts/example/projects/-example/thread.jsonl", [row])
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        assert conn.execute("SELECT date FROM daily_metrics").fetchall() == [
+            ("2026-02-03",)
+        ]
+
+
+def test_markers_match_whole_words_unless_custom_markers_predate_it(tmp_path):
+    lib = load_analyzer().profile_lib
+    profile = lib.DEFAULT_PROFILE
+    for text in ("add a stopwatch", "list piano, guitar"):
+        assert not lib.is_frustrated(text, profile)
+    for text in ("Stop.", "no, that is wrong"):
+        assert lib.is_frustrated(text, profile)
+    assert lib.count_sentiment("a badge with a cooldown", profile) == (0, 0)
+    assert lib.count_sentiment("cool, not bad", profile) == (1, 1)
+
+    path = tmp_path / "profile.json"
+
+    def load(body):
+        path.write_text(json.dumps(body), encoding="utf-8")
+        return lib.load_profile(str(path))
+
+    stock = {key: profile[key] for key in ("frustration", "sentiment", "bands")}
+    assert load(stock)["match"] == "word"
+    stems = {"frustration": {"base_words": ["frustrat"]}}
+    assert lib.is_frustrated("so frustrating", load(stems))
+    assert not lib.is_frustrated("so frustrating", load({**stems, "match": "word"}))
+    with pytest.raises(ValueError, match="profile match"):
+        load({"match": "stem"})
+
+
+def test_calibrate_reports_a_failing_index_query(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    write_jsonl(
+        archive / "hosts/example/projects/-example/thread.jsonl", [claude_reply()]
+    )
+    config = config_for(tmp_path, archive, data)
+    run_analyzer(config, "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        conn.execute("DROP TABLE daily_metrics")
+    profile = tmp_path / "profile.json"
+    profile.write_text("{}", encoding="utf-8")
+    result = run_analyzer(config, "calibrate", "--profile", str(profile), check=False)
+    assert result.returncode == 1
+    assert "calibrate: cannot read index" in result.stderr
+    assert "Traceback" not in result.stderr

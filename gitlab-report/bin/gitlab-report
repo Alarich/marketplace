@@ -46,8 +46,17 @@ MAX_DAYS = 183
 MAX_PROVIDER_PAGES = 1000
 PAGE_SIZE = 100
 MAX_PROVIDER_CONCURRENCY = 8
-# One event or commit query covers up to this many consecutive days.
+# A cached day is final once it was read this long after the day ended, as GitLab
+# records events a little late, and after the project's latest push. A push event
+# follows its commits, so that check only allows for clocks that disagree.
+SETTLE_SECONDS = 3600
+CLOCK_SKEW_SECONDS = 60
+# One commit query covers up to this many consecutive days, or more when earlier
+# results show that few commits are expected.
 QUERY_SPAN_DAYS = 31
+UNREAD_DAY_COMMITS = 2
+# GitLab writes an approval's event and its note in separate background jobs.
+APPROVAL_PAIR_SECONDS = 600
 # GitLab's GraphQL API returns the per-file counts of at most this many commits.
 DIFF_STATS_BATCH = 10
 NOTES_BATCH = 25
@@ -376,12 +385,13 @@ def load_config(
             ).items()
         },
         quality=QualityConfig(
-            review_bot_usernames=set(
-                _as_str_list(
+            review_bot_usernames={
+                name.lower()
+                for name in _as_str_list(
                     quality.get("review_bot_usernames"),
                     "quality.review_bot_usernames",
                 )
-            ),
+            },
             excluded_commits={k.lower(): v for k, v in excluded.items()},
             ticket_re=_compile_regex(ticket_pattern, "quality.ticket_regex"),
             release_patterns=[
@@ -529,6 +539,7 @@ class GlabProvider:
         self.review_candidates: dict[tuple[str, str], set[tuple[str, str]]] = {}
         self.refreshed_mr_notes: set[Path] = set()
         self.refreshed_event_days: set[tuple[Path, str]] = set()
+        self.refreshed_projects: set[Path] = set()
         self._semaphore = threading.BoundedSemaphore(max(1, max_concurrency))
         self.quiet = quiet
         self.max_wait = max_wait
@@ -610,8 +621,13 @@ class GlabProvider:
             ):
                 error = ProviderUnavailableError
             raise error(f"provider failed for {endpoint}{detail}")
+        include = args[-1] == "--include"
+        headers, body = (
+            _split_headers(result.stdout) if include else ({}, result.stdout)
+        )
         try:
-            return json.loads(result.stdout or "null")
+            data = json.loads(body or "null")
+            return (headers, data) if include else data
         except (ValueError, RecursionError) as exc:
             raise ProviderError(
                 f"provider returned invalid JSON for {endpoint}"
@@ -652,6 +668,10 @@ class GlabProvider:
     def api_page(self, endpoint: str, per_page: int = PAGE_SIZE, page: int = 1) -> list:
         sep = "&" if "?" in endpoint else "?"
         data = self.api(f"{endpoint}{sep}per_page={per_page}&page={page}")
+        return self._checked_page(data, endpoint)
+
+    @staticmethod
+    def _checked_page(data: Any, endpoint: str) -> list:
         if not isinstance(data, list):
             raise ProviderError(f"provider returned non-list page for {endpoint}")
         if any(not isinstance(item, dict) for item in data):
@@ -662,12 +682,20 @@ class GlabProvider:
         return data
 
     def api_paginated(self, endpoint: str, per_page: int = PAGE_SIZE) -> list:
+        """Every page of a list.
+
+        GitLab drops notes and events the user may not read after cutting the
+        page, so a short page can have successors. Only the header tells.
+        """
+        sep = "&" if "?" in endpoint else "?"
         out: list = []
         page = 1
         while True:
-            data = self.api_page(endpoint, per_page, page)
-            out.extend(data)
-            if len(data) < per_page:
+            url = f"{endpoint}{sep}per_page={per_page}&page={page}"
+            headers, data = self._run(["api", url, "--include"], endpoint=url)
+            out.extend(self._checked_page(data, endpoint))
+            more = headers.get("x-next-page", len(data) >= per_page)
+            if not more:
                 break
             page += 1
             if page > MAX_PROVIDER_PAGES:
@@ -675,6 +703,15 @@ class GlabProvider:
                     f"provider pagination exceeded {MAX_PROVIDER_PAGES} pages for {endpoint}"
                 )
         return out
+
+
+def _split_headers(text: str) -> tuple[dict[str, str], str]:
+    """Split `glab api --include` output; no headers when it printed only a body."""
+    if not text.startswith("HTTP/"):
+        return {}, text
+    head, _, body = text.replace("\r\n", "\n").partition("\n\n")
+    pairs = (line.partition(":") for line in head.split("\n")[1:])
+    return {name.strip().lower(): value.strip() for name, _, value in pairs}, body
 
 
 def _whole_seconds(stamp: Any) -> Any:
@@ -783,15 +820,45 @@ def _day_spans(days: list[str]) -> list[list[str]]:
     """Group sorted days into runs of consecutive days that share one query."""
     spans: list[list[str]] = []
     for day in days:
-        if (
-            spans
-            and len(spans[-1]) < QUERY_SPAN_DAYS
-            and _next_day(spans[-1][-1]) == day
-        ):
+        if spans and _next_day(spans[-1][-1]) == day:
             spans[-1].append(day)
         else:
             spans.append([day])
     return spans
+
+
+def _commit_spans(days: list[str], known: dict[str, int]) -> list[list[str]]:
+    """Day spans whose commits should fit one page, given earlier daily counts."""
+    out = []
+    for run in _day_spans(days):
+        span: list[str] = []
+        expected = 0
+        for day in run:
+            count = known.get(day, UNREAD_DAY_COMMITS)
+            if (
+                len(span) >= QUERY_SPAN_DAYS
+                and expected + count > QUERY_SPAN_DAYS * UNREAD_DAY_COMMITS
+            ):
+                out.append(span)
+                span, expected = [], 0
+            span.append(day)
+            expected += count
+        out.append(span)
+    return out
+
+
+def _epoch(stamp: str) -> float:
+    moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.timestamp()
+
+
+def _day_is_final(path: Path, day: str, latest_push: float = 0.0) -> bool:
+    """Whether a day bucket was read late enough to hold all of its day."""
+    return path.stat().st_mtime >= max(
+        _epoch(day) + 86400 + SETTLE_SECONDS, latest_push + CLOCK_SKEW_SECONDS
+    )
 
 
 def _generate_dates(since: str, until: str) -> list[str]:
@@ -843,6 +910,32 @@ def _logical_commit_key(commit: dict) -> tuple[str, ...]:
     if all(isinstance(value, str) and value for value in original):
         return original
     return (commit["id"],)
+
+
+def _link_forks(projects: list[dict]) -> None:
+    """Give each project the root of its fork chain and its distance from it."""
+    upstreams = {project["id"]: project.get("upstream_id") for project in projects}
+    for project in projects:
+        chain = [project["id"]]
+        while (upstream := upstreams.get(chain[-1])) and upstream not in chain:
+            chain.append(upstream)
+        project["fork_root"] = chain[-1]
+        project["fork_depth"] = len(chain) - 1
+
+
+def _upstream_first(projects: list[dict]) -> list[dict]:
+    """Projects in the order in which they claim shared commits."""
+    return sorted(projects, key=lambda project: project.get("fork_depth", 0))
+
+
+def _commit_claims(project: dict, commit: dict) -> set[tuple[str, ...]]:
+    """Keys that mark a commit as counted for the projects after this one.
+
+    A SHA is unique everywhere. A rebased copy has another SHA and is matched only
+    between forks of one project, as a script can commit alike in many projects.
+    """
+    family = str(project.get("fork_root") or project["id"])
+    return {("sha", commit["id"]), (family, *_logical_commit_key(commit))}
 
 
 def _cycle_hours(created_at: str | None, merged_at: str | None) -> float | None:
@@ -951,9 +1044,8 @@ class UserReportBuilder:
                 except (ValueError, RecursionError, FileNotFoundError, ProviderError):
                     pass
                 else:
-                    if (
-                        day < refresh_floor
-                        or (events_dir, day) in self.provider.refreshed_event_days
+                    if (events_dir, day) in self.provider.refreshed_event_days or (
+                        day < refresh_floor and _day_is_final(day_file, day)
                     ):
                         cached += 1
                         continue
@@ -1008,31 +1100,35 @@ class UserReportBuilder:
         )
         projects = []
         for pid in project_ids:
+            path = cache_base / "static" / f"project_{pid}.json"
             try:
                 pdata = _static_fetch(
                     self.provider,
-                    cache_base / "static" / f"project_{pid}.json",
+                    path,
                     f"projects/{pid}",
                     _validate_project_object,
+                    refresh=self.refresh
+                    and path not in self.provider.refreshed_projects,
                 )
             except ProviderUnavailableError as exc:
-                # A project that is gone stays gone, so it must not keep every
-                # later run from using the cache. Anything else may recover.
-                if re.search(r"\b404\b", str(exc).rsplit(": ", 1)[-1]):
-                    self.missing_projects.add(pid)
-                else:
-                    self.incomplete = True
+                self._note_unavailable(pid, exc)
                 self._log(f"gitlab-report: project {pid} skipped: {exc}")
                 continue
+            if self.refresh:
+                self.provider.refreshed_projects.add(path)
             if isinstance(pdata, dict) and pdata.get("id"):
+                upstream = pdata.get("forked_from_project") or {}
                 projects.append(
                     {
                         "id": _safe_id(pdata["id"], "projects[].id"),
                         "name": pdata.get("name") or str(pid),
                         "path": pdata.get("path_with_namespace", ""),
-                        "default_branch": pdata.get("default_branch") or "main",
+                        "upstream_id": str(upstream["id"])
+                        if upstream.get("id")
+                        else "",
                     }
                 )
+        _link_forks(projects)
         return all_events, projects
 
     @staticmethod
@@ -1041,77 +1137,26 @@ class UserReportBuilder:
             return True
         return str(event.get("action_name", "")).startswith("pushed")
 
-    def _invalidate_backfilled(
-        self,
-        events: list,
-        projects: list,
-        today: str,
-        refresh_floor: str,
-        cache_base: Path,
-    ) -> int:
-        watermark_path = cache_base / "static" / "push_watermark.json"
-        watermark = {}
-        if watermark_path.exists() and watermark_path.stat().st_size > 0:
-            try:
-                watermark = _load_json_file(watermark_path)
-            except (ValueError, RecursionError, FileNotFoundError):
-                watermark = {}
-            if not isinstance(watermark, dict):
-                watermark = {}
+    def _note_unavailable(self, project_id: str, exc: ProviderError) -> None:
+        """Record a gap; one that is final must not make every later run refetch."""
+        if re.search(r"\b404\b", str(exc).rsplit(": ", 1)[-1]):
+            self.missing_projects.add(project_id)
+        else:
+            self.incomplete = True
 
-        push_events: dict[str, list[dict[str, Any]]] = {}
+    def _latest_pushes(self, events: list) -> dict[str, float]:
+        """When each project last got a push, which can add commits to any day."""
+        latest: dict[str, float] = {}
         for event in events:
-            if not self._is_push_event(event) or event.get("project_id") is None:
-                continue
-            project_id = _safe_id(event.get("project_id"), "events[].project_id")
-            created_at = event.get("created_at") or ""
-            if _timestamp_day(created_at) < refresh_floor:
-                continue
-            push_events.setdefault(project_id, []).append(
-                {
-                    "created_at": created_at,
-                    "action_name": event.get("action_name") or "",
-                    "push_data": event.get("push_data") or {},
-                }
-            )
-
-        push_state: dict[str, dict[str, str]] = {}
-        for project_id, items in push_events.items():
-            push_state[project_id] = {
-                "latest": max(item["created_at"] for item in items),
-                "fingerprint": hashlib.sha256(
-                    json.dumps(
-                        sorted(json.dumps(item, sort_keys=True) for item in items)
-                    ).encode("utf-8")
-                ).hexdigest(),
-            }
-
-        purged = 0
-        new_watermark = dict(watermark)
-        for project in projects:
-            project_id = _safe_id(project["id"], "project.id")
-            current = push_state.get(project_id)
-            previous = watermark.get(project_id)
-            if not current:
-                continue
-            if not isinstance(previous, dict):
-                previous = {"latest": str(previous or ""), "fingerprint": ""}
-            if current["latest"] <= str(previous.get("latest", "")) and current[
-                "fingerprint"
-            ] == previous.get("fingerprint"):
-                continue
-            commit_dir = cache_base / "commits" / project_id
-            if commit_dir.is_dir():
-                today_file = f"{today}.json"
-                for bucket in commit_dir.glob("*.json"):
-                    if bucket.name != today_file:
-                        bucket.unlink(missing_ok=True)
-            new_watermark[project_id] = current
-            purged += 1
-
-        if new_watermark != watermark:
-            _dump_json(watermark_path, new_watermark)
-        return purged
+            if (
+                self._is_push_event(event)
+                and event.get("project_id") is not None
+                and event.get("created_at")
+            ):
+                project_id = _safe_id(event["project_id"], "events[].project_id")
+                pushed = _epoch(event["created_at"])
+                latest[project_id] = max(pushed, latest.get(project_id, 0.0))
+        return latest
 
     def _list_commits(self, endpoint: str, since: datetime, until: datetime) -> list:
         """Every commit between two UTC times.
@@ -1145,12 +1190,14 @@ class UserReportBuilder:
         author_params: list[str] | str,
         cache_base: Path,
         with_stats: bool = False,
+        latest_push: float = 0.0,
     ) -> tuple[int, int]:
         project_id = _safe_id(project_id, "project.id")
         commit_dir = cache_base / "commits" / project_id
         commit_dir.mkdir(parents=True, exist_ok=True)
         fetched = cached = 0
         missing: list[str] = []
+        known: dict[str, int] = {}
         for day in dates:
             day_file = commit_dir / f"{day}.json"
             if day_file.exists() and day_file.stat().st_size > 0:
@@ -1160,13 +1207,16 @@ class UserReportBuilder:
                 except (ValueError, RecursionError, FileNotFoundError, ProviderError):
                     pass
                 else:
-                    if day < refresh_floor and not (
-                        with_stats and not _commit_page_has_stats(cached_commits)
+                    if (
+                        day < refresh_floor
+                        and _day_is_final(day_file, day, latest_push)
+                        and (not with_stats or _commit_page_has_stats(cached_commits))
                     ):
                         cached += 1
                         continue
+                    known[day] = len(cached_commits)
             missing.append(day)
-        for span in _day_spans(missing):
+        for span in _commit_spans(missing, known):
             commits: dict[str, dict[str, dict]] = {day: {} for day in span}
             queries = (
                 [author_params] if isinstance(author_params, str) else author_params
@@ -1196,22 +1246,37 @@ class UserReportBuilder:
         author_params: list[str] | str,
         cache_base: Path,
         with_stats: bool = False,
-    ) -> None:
-        with ThreadPoolExecutor(max_workers=min(8, max(1, len(projects)))) as pool:
-            futures = [
-                pool.submit(
-                    self._fetch_commits_for_project,
+        latest_pushes: dict[str, float] | None = None,
+    ) -> list:
+        """Fetch commits per project; return the projects that could be read."""
+
+        def fetch(project: dict) -> ProviderUnavailableError | None:
+            try:
+                self._fetch_commits_for_project(
                     project["id"],
                     dates,
                     refresh_floor,
                     author_params,
                     cache_base,
                     with_stats,
+                    (latest_pushes or {}).get(project["id"], 0.0),
                 )
-                for project in projects
-            ]
-            for future in as_completed(futures):
-                future.result()
+            except ProviderUnavailableError as exc:
+                return exc
+            return None
+
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(projects)))) as pool:
+            errors = list(pool.map(fetch, projects))
+        readable = []
+        for project, error in zip(projects, errors):
+            if error is None:
+                readable.append(project)
+                continue
+            # The project itself can be read, so 403 also means that its
+            # repository is off or closed to the user, not a passing fault.
+            self.missing_projects.add(project["id"])
+            self._log(f"gitlab-report: commits of {project['id']} skipped: {error}")
+        return readable
 
     def _authored_mrs(self, user_id: str, since: str) -> list[dict]:
         """The user's merge requests in every project, updated since a day."""
@@ -1295,6 +1360,22 @@ class UserReportBuilder:
             for event in mr_events
             if event.get("project_id") and event.get("target_iid")
         }
+        approved_at: dict[tuple[str, str], list[float]] = {}
+        for event in self._reviews(events)[1]:
+            if event.get("created_at"):
+                ref = (str(event.get("project_id")), str(event.get("target_iid")))
+                approved_at.setdefault(ref, []).append(_epoch(event["created_at"]))
+
+        def has_event(ref: tuple[str, str], stamp: str) -> bool:
+            """Claim the approval event closest to a note, so each counts once."""
+            moment = _epoch(stamp)
+            times = approved_at.get(ref) or []
+            closest = min(times, key=lambda t: abs(t - moment), default=None)
+            if closest is None or abs(closest - moment) > APPROVAL_PAIR_SECONDS:
+                return False
+            times.remove(closest)
+            return True
+
         records = []
         wanted = sorted(candidates | event_candidates)
         self._prefetch_mr_notes(wanted, cache_base, refresh=refresh)
@@ -1304,7 +1385,7 @@ class UserReportBuilder:
                     project_id, iid, cache_base, refresh=refresh
                 )
             except ProviderUnavailableError as exc:
-                self.incomplete = True
+                self._note_unavailable(project_id, exc)
                 self._log(
                     f"gitlab-report: review notes unavailable for {project_id}!{iid}: {exc}"
                 )
@@ -1312,16 +1393,18 @@ class UserReportBuilder:
             for note in notes:
                 author = note.get("author") or {}
                 stamp = note.get("created_at")
-                if (
-                    str(author.get("id")) != user_id
-                    or not since <= _timestamp_day(stamp) <= end
-                ):
+                if str(author.get("id")) != user_id or not stamp:
                     continue
                 action = "commented on"
                 if note.get("system"):
                     if note.get("body") != "approved this merge request":
                         continue
                     action = "approved"
+                    # Before the date check: the pair can straddle midnight.
+                    if has_event((project_id, iid), stamp):
+                        continue
+                if not since <= _timestamp_day(stamp) <= end:
+                    continue
                 if (
                     str(note.get("id")) in known_note_ids
                     or (project_id, iid, _whole_seconds(stamp), action) in known
@@ -1348,7 +1431,6 @@ class UserReportBuilder:
         today: str,
         days: int,
         cache_base: Path,
-        refresh: bool = False,
     ) -> dict:
         totals = {"merged": 0, "open": 0}
         rows = []
@@ -1361,28 +1443,15 @@ class UserReportBuilder:
                 cache_file = (
                     static_dir / f"mrs_{cache_state}_{project_id}_{today}_{days}d.json"
                 )
-                lists[label] = None
-                if (
-                    not refresh
-                    and cache_file.exists()
-                    and cache_file.stat().st_size > 0
-                ):
-                    try:
-                        lists[label] = _load_json_file(cache_file)
-                    except (ValueError, RecursionError, FileNotFoundError):
-                        lists[label] = None
-                if not isinstance(lists[label], list) or not all(
-                    isinstance(item, dict) for item in lists[label]
-                ):
-                    stamp = "merged_at" if label == "merged" else "created_at"
-                    lists[label] = [
-                        mr
-                        for mr in self._authored_mrs(user_id, listed_since)
-                        if str(mr["project_id"]) == project_id
-                        and mr.get("state") == api_state
-                        and _timestamp_day(mr.get(stamp)) >= since_date
-                    ]
-                    _dump_json(cache_file, lists[label])
+                stamp = "merged_at" if label == "merged" else "created_at"
+                lists[label] = [
+                    mr
+                    for mr in self._authored_mrs(user_id, listed_since)
+                    if str(mr["project_id"]) == project_id
+                    and mr.get("state") == api_state
+                    and _timestamp_day(mr.get(stamp)) >= since_date
+                ]
+                _dump_json(cache_file, lists[label])
             items = []
             for state, mrs in lists.items():
                 for mr in mrs:
@@ -1669,7 +1738,8 @@ class UserReportBuilder:
             "lines_deleted_filtered": 0,
         }
         project_rows = []
-        for project in projects:
+        seen: set[tuple[str, ...]] = set()
+        for project in _upstream_first(projects):
             project_id = _safe_id(project["id"], "project.id")
             commit_dir = cache_base / "commits" / project_id
             all_commits = []
@@ -1689,9 +1759,13 @@ class UserReportBuilder:
                 commit.get("id"): commit for commit in all_commits if commit.get("id")
             }
             unique = list(by_id.values())
-            merges = sum(
-                1 for commit in unique if len(commit.get("parent_ids") or []) > 1
-            )
+            merge_keys = {
+                ("sha", commit["id"])
+                for commit in unique
+                if len(commit.get("parent_ids") or []) > 1
+            }
+            merges = len(merge_keys - seen)
+            seen |= merge_keys
             non_merge = [
                 commit for commit in unique if len(commit.get("parent_ids") or []) <= 1
             ]
@@ -1704,7 +1778,12 @@ class UserReportBuilder:
                 ):
                     logical[key] = commit
             rebase_dupes = len(non_merge) - len(logical)
-            non_merge = list(logical.values())
+            # A fork and its upstream hold the same commits; the first one counts.
+            claimed = [
+                (commit, _commit_claims(project, commit)) for commit in logical.values()
+            ]
+            non_merge = [commit for commit, claims in claimed if not claims & seen]
+            seen.update(*(claims for _, claims in claimed))
             proj_add = proj_del = proj_filtered_add = proj_filtered_del = 0
             if filtering:
                 self._prefetch_filediffs(
@@ -1812,11 +1891,10 @@ class UserReportBuilder:
         return reviews, approvals
 
     def _fetch_default_branch_commits(self, project: dict, since_date: str) -> list:
+        # Without ref_name GitLab reads the current default branch.
         project_id = _safe_id(project["id"], "project.id")
         return self.provider.api_paginated(
-            f"projects/{project_id}/repository/commits"
-            f"?ref_name={_urlencode(project.get('default_branch') or 'main')}"
-            f"&since={since_date}T00:00:00Z"
+            f"projects/{project_id}/repository/commits?since={since_date}T00:00:00Z"
         )
 
     def _cached_mr_notes(self, path: Path, refresh: bool) -> list | None:
@@ -1924,11 +2002,15 @@ class UserReportBuilder:
         cache_base: Path,
         rebase_dupes: int,
         refresh_notes: bool = False,
+        commit_projects: list | None = None,
     ) -> dict:
+        """Quality metrics; `commit_projects` are those whose commits are readable."""
+        if commit_projects is None:
+            commit_projects = projects
         reverted_iids: dict[str, set[int]] = {}
         reverted_shas: dict[str, set[str]] = {}
         revert_commits_found = 0
-        for project in projects:
+        for project in commit_projects:
             project_id = _safe_id(project["id"], "project.id")
             iids: set[int] = set()
             shas: set[str] = set()
@@ -2017,7 +2099,10 @@ class UserReportBuilder:
                 if note.get("system"):
                     continue
                 author = (note.get("author") or {}).get("username", "")
-                if not author or author in self.config.quality.review_bot_usernames:
+                if (
+                    not author
+                    or author.lower() in self.config.quality.review_bot_usernames
+                ):
                     continue
                 human = True
                 if author != ref["author"]:
@@ -2039,12 +2124,12 @@ class UserReportBuilder:
                     independent_reviewed += int(independent)
 
         self_reverts = revert_line_volume = ticket_total = ticket_matched = 0
-        for project in projects:
+        seen: set[tuple[str, ...]] = set()
+        for project in _upstream_first(commit_projects):
             project_id = _safe_id(project["id"], "project.id")
             commit_dir = cache_base / "commits" / project_id
             if not commit_dir.is_dir():
                 continue
-            seen: set[tuple[str, ...]] = set()
             for day in dates:
                 path = commit_dir / f"{day}.json"
                 if not path.exists() or path.stat().st_size == 0:
@@ -2060,10 +2145,11 @@ class UserReportBuilder:
                         or len(commit.get("parent_ids") or []) > 1
                     ):
                         continue
-                    key = _logical_commit_key(commit)
-                    if key in seen:
+                    claims = _commit_claims(project, commit)
+                    known = claims & seen
+                    seen |= claims
+                    if known:
                         continue
-                    seen.add(key)
                     title = commit.get("title") or ""
                     ticket_total += 1
                     if self.config.quality.ticket_re.search(title):
@@ -2105,7 +2191,7 @@ class UserReportBuilder:
                 total_open += 1
                 if created < cutoff:
                     stale_open += 1
-        if days < 14:
+        if since_date >= cutoff:  # No MR in the window can be old enough.
             stale_open = None
 
         return {
@@ -2181,7 +2267,7 @@ class UserReportBuilder:
         event_dates = sorted(set(discovery_dates + refresh_dates))
         start = time.time()
         timings: dict[str, int] = {}
-        cache_dir = self.config.paths.cache_dir / _state_namespace(self.config)
+        cache_dir = _cache_root(self.config)
         reports_dir = self.config.paths.reports_dir / _state_namespace(self.config)
         cache_dir.mkdir(parents=True, exist_ok=True)
         reports_dir.mkdir(parents=True, exist_ok=True)
@@ -2215,22 +2301,17 @@ class UserReportBuilder:
         timings["aggregate_events"] = int((time.monotonic() - phase_start) * 1000)
 
         phase_start = time.monotonic()
-        refresh_events, _ = self._aggregate_events(
-            refresh_dates, cache_base, resolve_projects=False
+        window_events, _ = self._aggregate_events(
+            event_dates, cache_base, resolve_projects=False
         )
-        self._invalidate_backfilled(
-            refresh_events, projects, run_date, refresh_floor, cache_base
-        )
-        timings["invalidate_backfilled"] = int((time.monotonic() - phase_start) * 1000)
-
-        phase_start = time.monotonic()
-        self._fetch_commits(
+        commit_projects = self._fetch_commits(
             projects,
             dates,
             "" if refresh else refresh_floor,
             user["author_params"],
             cache_base,
             with_stats=exclude_globs is not None,
+            latest_pushes=self._latest_pushes(window_events),
         )
         timings["fetch_commits"] = int((time.monotonic() - phase_start) * 1000)
 
@@ -2243,13 +2324,12 @@ class UserReportBuilder:
             today,
             days,
             cache_base,
-            refresh=refresh,
         )
         timings["mr_stats"] = int((time.monotonic() - phase_start) * 1000)
 
         phase_start = time.monotonic()
         commits = self._unique_commits(
-            projects,
+            commit_projects,
             dates,
             cache_base,
             exclude_globs=exclude_globs,
@@ -2279,6 +2359,7 @@ class UserReportBuilder:
                 cache_base,
                 commits["total_rebase_dupes"],
                 refresh_notes=refresh,
+                commit_projects=commit_projects,
             )
             timings["quality"] = int((time.monotonic() - phase_start) * 1000)
 
@@ -2700,7 +2781,7 @@ def render_report(
         for report in (current, prior)
     ):
         lines.append(
-            "*Projects that were deleted or that you can no longer see are left out.*"
+            "*Projects, repositories and merge requests that were deleted or that you cannot see are left out.*"
         )
     lines.append(
         "*Review and approval totals cover available merge-request activity and notes on merge requests identified through reviewer and approver filters or user events.*"
@@ -2804,6 +2885,27 @@ def _state_namespace(config: Config) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
+
+
+def _cache_root(config: Config) -> Path:
+    """The provider cache, shared by all settings since none changes its content.
+
+    Reports depend on the settings, so they stay in the state namespace. Earlier
+    versions kept the cache there too; the current one is copied once.
+    """
+    payload = {"provider_command": config.provider_command, "host": _state_host(config)}
+    name = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    root = config.paths.cache_dir / name[:16]
+    earlier = config.paths.cache_dir / _state_namespace(config)
+    if not root.exists() and earlier.is_dir():
+        with tempfile.TemporaryDirectory(dir=config.paths.cache_dir) as folder:
+            copy = shutil.copytree(earlier, Path(folder) / "cache")
+            try:
+                os.rename(copy, root)
+            except OSError:
+                if not root.exists():  # Another run may have made the copy.
+                    raise
+    return root
 
 
 def _sync_key(

@@ -22,13 +22,13 @@ Explain plainly before enabling: **whole sessions are copied verbatim — prompt
 | `hosts` | array of objects | `[]` | Remote SSH hosts to mirror. Each object has `name` (non-empty string), `ssh` (e.g. `"ssh devbox"`), and optional `enabled` (boolean, default `true`). An entry named like this machine's hostname is skipped. Names that differ only in case or punctuation otherwise collide and are rejected. |
 | `harnesses.<id>.enabled` | boolean | `true` | Enables or disables one built-in harness (`claude-code`, `pi`, `codex`, `copilot`, `opencode`). Set to `false` to opt out of a harness. |
 | `harnesses.<id>.root` | path string | Harness standard root | Overrides the source directory for a JSONL harness (`claude-code`, `pi`, `codex`, `copilot`). Relative paths resolve against the config file's folder. |
-| `harnesses.opencode.db_path` | path string | `~/.local/share/opencode/opencode.db` | Overrides the SQLite database path for `opencode`. |
+| `harnesses.opencode.db_path` | path string | `$XDG_DATA_HOME/opencode/opencode.db` when that variable is an absolute path, else `~/.local/share/opencode/opencode.db` | Overrides the SQLite database path for `opencode`. Set it if cron or non-login SSH does not see your `XDG_DATA_HOME`. |
 | `sinks` | array of objects | Local mirror in `<data home>/session-archive`, S3 disabled | Destination sinks. A `"type": "local"` sink accepts optional `enabled` (default `true`) and `path` (overrides mirror root). A `"type": "s3"` sink defaults `enabled` to `false` (an S3 sink without `enabled: true` is off) and names the credential env vars: `endpoint_env`, `bucket_env`, `access_key_env`, `secret_key_env`, `region_env`. |
 | `sources` | array of objects | Standard local source | Optional legacy/fixture source entries (`type`: `"claude-code"` or `"fixture"`, `name`, `path`, `enabled`). Fixture sources are for synthetic tests only. |
 | `logging.enabled` | boolean | `false` | Appends internal sync/command log lines to `session-archive.log`. |
 | `logging.path` | path string | `<data home>/session-archive/logs` | Directory for internal logs when logging is enabled. Relative paths resolve against the config file's folder. |
 
-SSH paths expand a leading `~/` or `$HOME/` against the remote account home. Other dollar signs remain literal.
+SSH paths expand a leading `~/` or `$HOME/` against the remote account home. `$XDG_DATA_HOME/` works for `db_path`. Other dollar signs remain literal.
 
 A source or sink marked `"optional": true` and `"available": false` is skipped. Configure the S3 endpoint with its final HTTPS URL. The client treats redirects as S3 errors.
 

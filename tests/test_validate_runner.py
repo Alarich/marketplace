@@ -85,7 +85,9 @@ def test_validate_only_runs_one_item():
 def validate_tree(tmp_path):
     """Provide validation items that record their selection without running checks."""
     devtools = tmp_path / "devtools"
-    shutil.copytree(DEVTOOLS / "lib", devtools / "lib")
+    shutil.copytree(
+        DEVTOOLS / "lib", devtools / "lib", ignore=shutil.ignore_patterns("__pycache__")
+    )
     shutil.copy2(VALIDATE, devtools / "validate")
     shutil.copytree(ROOT / ".claude-plugin", tmp_path / ".claude-plugin")
     for folder in ("aiusage", "html-report"):

@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "topic-time"))
 
@@ -103,6 +105,152 @@ def test_topic_extension_crosses_simultaneous_events():
         _event(120, "tool_result"),
     ]
     assert report.extend_active_window(events, START) == events[-1][0]
+
+
+@pytest.mark.parametrize("gap", [0.2, 0.5])
+def test_topic_extension_crosses_sub_second_gaps(gap):
+    events = [
+        _event(0, "user_prompt"),
+        _event(10, "assistant_text"),
+        _event(10 + gap, "assistant_tool"),
+        _event(3600, "tool_result"),
+    ]
+    assert report.extend_active_window(events, START) == events[-1][0]
+
+
+def test_rapid_events_add_up_before_rounding():
+    events = [_event(0, "user_prompt")]
+    events += [_event(i * 0.4, "assistant_tool") for i in range(1, 101)]
+    day = START.date().isoformat()
+    assert report.active_seconds(events) == 40
+    assert report.per_day_gaps(events) == {day: 40}
+
+    turns = [_event(i * 0.4, "user_prompt") for i in range(0, 101, 2)]
+    turns += [_event(i * 0.4, "assistant_text") for i in range(1, 101, 2)]
+    turns.sort(key=lambda event: event[0])
+    assert report.api_seconds(turns) == 20
+    assert report.per_day_api(turns, turns[0][0], turns[-1][0]) == {day: 20}
+
+
+def _human_time(*rows):
+    """Hands-on and supervised seconds of (seconds, kind, tool, words, scope) rows.
+
+    Launching `Agent` leaves it running until its result, as in a real log.
+    A path as scope puts the row in that subagent's own log.
+    """
+    session = NormalizedSession("claude-code", "host", "s", "", (SOURCE,))
+    for line, (seconds, kind, tool, words, main) in enumerate(rows):
+        launched = tool == "Agent" and kind == "assistant_tool"
+        session.events.append(
+            NormalizedEvent(
+                START + timedelta(seconds=seconds),
+                main if isinstance(main, Path) else SOURCE,
+                line,
+                kind,
+                text_surfaces=(TextSurface("word " * words, "assistant"),),
+                tool_name="" if tool == "Agent" and not launched else tool,
+                parent_scope=main is True,
+                tool_calls=(("a", "Agent"),) if launched else (),
+                tool_results=("a",) if tool == "Agent" and not launched else (),
+            )
+        )
+    events, flags, words = report._timeline(session)
+    segments = human.session_segments(events, flags, report._gap_seconds, words=words)
+    measured = human.measure(human.usable(segments, 10))
+    return round(measured.hands_on_sec), round(measured.supervised_sec)
+
+
+PROMPT = (0, "user_prompt", "", 0, True)
+LAUNCH = (5, "assistant_tool", "Agent", 0, True)
+BACKGROUND = (PROMPT, LAUNCH, (6, "tool_result", "Agent", 0, True))
+REPLY = (10, "assistant_text", "", 0, True)
+SUB_ASKS = (400, "assistant_tool", "AskUserQuestion", 0, False)
+SUB_ANSWER = (420, "tool_result", "AskUserQuestion", 0, False)
+
+
+def test_background_subagent_text_is_not_the_agents_reply():
+    # 5,000 words from the subagent would excuse any slow reaction.
+    text = (65, "assistant_text", "", 5000, False)
+
+    # Reading starts at the main reply, and the slow reaction is judged from it.
+    assert _human_time(*BACKGROUND, REPLY, text, (75, "user_prompt", "", 0, True)) == (
+        65,
+        5,
+    )
+    # The main agent never stopped: the subagent's text is not a reason to react.
+    working = (12, "assistant_tool", "Read", 0, True)
+    assert _human_time(
+        *BACKGROUND, working, text, (75, "user_prompt", "", 0, True)
+    ) == (0, 0)
+
+
+def test_foreground_subagent_text_is_not_a_reply():
+    text = (65, "assistant_text", "", 5000, False)
+    second, third = (75, "user_prompt", "", 0, True), (300, "user_prompt", "", 0, True)
+
+    assert _human_time(PROMPT, LAUNCH, text, second) == (0, 0)
+    # Still running since before the previous input.
+    assert _human_time(PROMPT, LAUNCH, second, text, third) == (0, 0)
+
+
+@pytest.mark.parametrize("launch", [(PROMPT, LAUNCH), (*BACKGROUND, REPLY)])
+def test_a_subagents_question_to_the_person_counts_like_the_main_agents(launch):
+    text = (390, "assistant_text", "", 5000, False)
+
+    hands_on, supervised = _human_time(*launch, text, SUB_ASKS, SUB_ANSWER)
+
+    assert hands_on == 20
+    # A fast answer: the agent work before the question was watched.
+    assert supervised > 0
+
+
+def test_a_subagents_question_nobody_answered_is_not_a_wait():
+    closed = (*SUB_ANSWER[:2], "", 0, False)
+    prompt = (430, "user_prompt", "", 0, True)
+
+    assert _human_time(PROMPT, LAUNCH, SUB_ASKS, closed, prompt) == (0, 0)
+
+
+def test_a_parallel_subagents_result_leaves_a_question_open():
+    other = (410, "tool_result", "", 0, Path("agent-2.jsonl"))
+
+    asked = _human_time(PROMPT, LAUNCH, SUB_ASKS, other, SUB_ANSWER)
+
+    assert asked == _human_time(PROMPT, LAUNCH, SUB_ASKS, SUB_ANSWER)
+    assert asked[0] == 20
+
+
+def test_user_command_gaps_are_not_agent_time():
+    events = [
+        _event(0, "user_prompt"),
+        _event(60, "assistant_text"),
+        _event(36000, "user_command"),
+        _event(36030, "user_command"),
+        _event(36060, "user_prompt"),
+        _event(36100, "assistant_text"),
+    ]
+    assert report.active_seconds(events) == 100
+
+
+@pytest.mark.parametrize(
+    ("price", "expected"),
+    [
+        ({"cache_creation_input_token_cost_above_1hr": 7.0}, 4 * 3.0 + 6 * 7.0),
+        ({}, 4 * 3.0 + 6 * 2 * 1.0),
+    ],
+)
+def test_one_hour_cache_writes_use_their_own_rate(monkeypatch, price, expected):
+    base = {"input_cost_per_token": 1.0, "cache_creation_input_token_cost": 3.0}
+    monkeypatch.setattr(report, "_PRICING_CACHE", {"m": {**base, **price}})
+    event = NormalizedEvent(
+        START,
+        SOURCE,
+        1,
+        "assistant_text",
+        model="m",
+        usage=UsageBundle(cache_creation=10, cache_creation_1h=6),
+    )
+    assert report._event_cost_usd(event, "claude-code") == expected
 
 
 def test_pi_title_does_not_anchor_bracket_before_fractional_prompt(monkeypatch):
@@ -370,7 +518,7 @@ def test_oversized_token_count_does_not_abort_the_report(monkeypatch):
         2,
         "assistant_text",
         model="demo",
-        usage=claude._usage(record),
+        usage=claude._usage_by_model(record, "demo")[0][1],
     )
     _set_sessions(
         monkeypatch,

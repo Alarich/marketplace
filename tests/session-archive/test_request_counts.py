@@ -285,6 +285,290 @@ def test_opencode_snapshot_is_always_checked(archive, tmp_path, monkeypatch):
         assert archive.sync() == {"LIST": 1, "HEAD": 2}
 
 
+def strip_metadata(archive, index, plain):
+    archive.bucket.store(archive.key(index), gzip.compress(plain), {})
+
+
+def test_object_without_size_metadata_is_measured_once(archive):
+    archive.sync()
+    shorter, longer = b"{}\n", b'{"n":1}\n{"n":2}\n'
+    strip_metadata(archive, 0, shorter)
+    strip_metadata(archive, 1, longer)
+    assert archive.sync() == {"LIST": 3, "HEAD": 4, "GET": 2, "PUT": 2}
+    assert archive.phases == []
+    assert archive.bucket.plain(archive.key(0)) == b'{"n":1}\n'
+    assert archive.bucket.plain(archive.key(1)) == longer
+    assert archive.mirrored(1) == longer
+    assert archive.sync() == {"LIST": 3}
+
+
+def damaged_copies(archive):
+    return [p.read_bytes() for p in archive.module.MIRROR_ROOT.rglob("*.damaged")]
+
+
+def interrupt_download(archive, monkeypatch, how):
+    """Make every GET fail for a reason that says nothing about the object."""
+    module, bucket = archive.module, archive.bucket
+    get = module.s3.S3Client.get_object
+
+    def failing(client, name, key, dest):
+        if how == "network":
+            raise module.s3.S3Error("GET: timed out")
+        if how == "disk":
+            raise OSError("synthetic: disk full")
+        get(client, name, key, dest)
+        if how == "short":
+            dest.write_bytes(dest.read_bytes()[:-1])
+        else:  # another machine replaces the object meanwhile
+            bucket.store_plain(key, b"replaced elsewhere")
+
+    monkeypatch.setattr(module.s3.S3Client, "get_object", failing)
+
+
+@pytest.mark.parametrize("sha256", [None, "0" * 64])
+def test_damaged_session_object_is_kept_and_replaced(archive, sha256, capsys):
+    archive.sync()
+    body = gzip.compress(b"{}\n") if sha256 else b"not gzip"
+    meta = {"x-amz-meta-uncompressed-sha256": sha256} if sha256 else {}
+    archive.bucket.store(archive.key(0), body, meta)
+    assert archive.sync() == {"LIST": 3, "HEAD": 3, "GET": 1, "PUT": 1}
+    assert archive.phases == []
+    assert "damaged S3 object" in capsys.readouterr().err
+    assert archive.bucket.plain(archive.key(0)) == b'{"n":1}\n'
+    assert archive.mirrored(0) == b'{"n":1}\n'
+    assert damaged_copies(archive) == [body]
+    assert archive.sync() == {"LIST": 3}
+
+
+@pytest.mark.parametrize("how", ["network", "disk", "short", "replaced"])
+def test_failed_download_never_replaces_a_session_object(archive, monkeypatch, how):
+    archive.sync()
+    archive.bucket.store(archive.key(0), b"not gzip", {})
+    interrupt_download(archive, monkeypatch, how)
+    assert "PUT" not in archive.sync()
+    assert archive.phases[0] == ("local_io" if how == "disk" else "s3_put")
+    if how != "replaced":
+        assert archive.bucket.objects[archive.key(0)][0] == b"not gzip"
+    assert damaged_copies(archive) == []
+
+
+def test_damaged_copy_with_a_tmp_segment_survives_cleanup(archive):
+    root = archive.module.MIRROR_ROOT / "hosts" / "example-host" / "projects"
+    root.mkdir(parents=True)
+    kept = root / "a.tmp.b.jsonl.gz.0123456789abcdef.damaged"
+    kept.touch()
+    archive.module.cleanup_tmp_files()
+    assert kept.exists()
+
+
+def test_restored_session_keeps_its_upload_time(archive):
+    archive.bucket.store_plain(archive.key(9), b"{}\n")
+    archive.sync()
+    path = archive.module.mirror_path("example-host", "s9.jsonl")
+    assert int(path.stat().st_mtime) == int(
+        datetime(2026, 1, 2, 3, 4, 6, 0, timezone.utc).timestamp()
+    )
+
+
+def write_opencode(path, *sessions):
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS session (id TEXT PRIMARY KEY)")
+        conn.execute("DELETE FROM session")
+        conn.executemany("INSERT INTO session VALUES (?)", [(s,) for s in sessions])
+        conn.commit()
+
+
+@pytest.mark.parametrize("kept_upload_fails", [False, True])
+def test_opencode_history_only_in_s3_survives_a_new_database(
+    archive, tmp_path, kept_upload_fails
+):
+    archive.harnesses = {
+        name: archive.module.HarnessConfig(definition, enabled=name == "opencode")
+        for name, definition in archive.module.HARNESS_DEFINITIONS.items()
+    }
+    archive.root = tmp_path / "opencode.db"
+    write_opencode(archive.root, "s1", "s2")
+    archive.sync()
+    latest = "example-host/harnesses/opencode/latest/opencode.db.gz"
+    full = archive.bucket.plain(latest)
+
+    # A reinstalled machine: no mirror, and a database with one new session.
+    archive.module.set_archive_root(str(tmp_path / "fresh"))
+    write_opencode(archive.root, "s3")
+    if kept_upload_fails:
+
+        def refuse(method, key):
+            if method == "PUT" and "kept" in key:
+                raise archive.module.s3.S3Error("synthetic", 500)
+
+        archive.bucket.before = refuse
+        archive.sync()
+        assert archive.phases == ["s3_put", "s3_put"]
+        assert archive.bucket.plain(latest) == full
+        archive.bucket.before = lambda *_: None
+    archive.sync()
+    assert archive.phases == []
+    (kept,) = set(archive.bucket.objects) - {latest}
+    assert archive.bucket.plain(kept) == full
+    assert archive.bucket.plain(latest) != full
+    # The kept copy costs no further requests; the latest one is checked twice.
+    archive.sync()
+    assert archive.sync() == {"LIST": 1, "HEAD": 2}
+
+    # Another machine restores both.
+    archive.module.set_archive_root(str(tmp_path / "third"))
+    archive.root = tmp_path / "missing.db"
+    archive.sync()
+    assert archive.phases == []
+    folder = archive.module.opencode_mirror_path("example-host").parent
+    assert {p.name for p in folder.glob("*.gz")} == {
+        Path(kept).name,
+        "opencode.db.gz",
+    }
+
+
+def test_name_that_is_not_utf8_stops_no_other_file(archive, raw_name, capsys):
+    name = raw_name(b"a-bad-\xff.jsonl")
+    if name is None:
+        pytest.skip("this filesystem only stores UTF-8 names")
+    (archive.root / name).write_bytes(b"{}\n")
+    archive.sync()
+    # The bad name sorts first, so every upload and the ledger come after it.
+    assert set(archive.bucket.objects) == {archive.key(i) for i in range(FILES)}
+    assert archive.phases == ["s3_key"]
+    assert archive.stats.s3 == "errors: 1"
+    assert "a-bad-\\udcff.jsonl.gz" in capsys.readouterr().err
+    assert archive.module.mirror_path("example-host", name).is_file()
+    status = archive.module.host_root("example-host") / ".meta/last-sync.json"
+    assert json.loads(status.read_text())["errors"][0]["phase"] == "s3_key"
+    assert archive.sync() == {"LIST": 3}
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out"), ConnectionResetError()])
+@pytest.mark.parametrize("method", ["HEAD", "PUT"])
+def test_network_errors_count_as_s3_errors(tmp_path, monkeypatch, error, method):
+    # Only the opener is replaced, so the real client translates the error.
+    module = load_archive()
+    module.set_archive_root(str(tmp_path / "mirror"))
+    path = module.mirror_path("example-host", "s.jsonl")
+    module.atomic_gzip_from_stream(io.BytesIO(b"{}\n"), path)
+
+    class Opener:
+        def open(self, request, timeout):
+            if request.method == method:
+                raise error
+            raise module.s3.urllib.error.HTTPError(request.full_url, 404, "", {}, None)
+
+    monkeypatch.setattr(module.s3.urllib.request, "build_opener", lambda *_: Opener())
+    client = module.s3.S3Client("https://example.com", "example-bucket", "a", "b")
+    stats = module.HostStats(started=module.utc_now())
+    host = module.Host("example-host", "example-host", None, True)
+    harnesses = {
+        name: module.HarnessConfig(definition)
+        for name, definition in module.HARNESS_DEFINITIONS.items()
+    }
+    module._run_s3_push(host, stats, harnesses, client, False)
+    assert [e["phase"] for e in stats.errors] == ["s3_put"]
+
+
+@pytest.mark.parametrize("call", ["get", "list"])
+def test_timeout_while_reading_a_response_is_an_s3_error(
+    client, tmp_path, monkeypatch, call
+):
+    s3, client = client
+
+    class Body(io.BytesIO):
+        def read(self, size=-1):
+            raise TimeoutError("timed out")
+
+    monkeypatch.setattr(s3.S3Client, "_request", lambda *_a, **_k: (Body(), {}))
+    with pytest.raises(s3.S3Error, match="incomplete response body"):
+        if call == "get":
+            client.get_object(client.bucket, "a.gz", tmp_path / "a.gz")
+        else:
+            list(client.list_objects_v2(client.bucket, "example-host/"))
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("source_exists", [True, False])
+@pytest.mark.parametrize(
+    "state", ["good", "truncated", "mislabelled", "network", "disk", "short"]
+)
+def test_upgrade_keeps_a_fuller_opencode_copy_in_s3(
+    archive, tmp_path, monkeypatch, source_exists, state
+):
+    module = archive.module
+    archive.harnesses = {
+        name: module.HarnessConfig(definition, enabled=name == "opencode")
+        for name, definition in module.HARNESS_DEFINITIONS.items()
+    }
+    archive.root = tmp_path / "opencode.db"
+    target = module.opencode_mirror_path("example-host")
+    latest = module.s3_key_for_mirror("example-host", target)
+    write_opencode(archive.root, "s1", "s2")
+    archive.sync()
+    full = archive.bucket.plain(latest)
+    uploaded = module.read_hash_sidecar(target)
+
+    # An older version replaced the snapshot unchecked and then failed to upload.
+    write_opencode(archive.root, "s1")
+    snapshot, _size, digest = module.create_sqlite_snapshot(archive.root, tmp_path)
+    module.write_snapshot_to_archive(snapshot, target, digest)
+    module.s3_base_sidecar(target).write_text(f"{uploaded}\n")
+    if not source_exists:
+        archive.root = tmp_path / "missing.db"
+    body, meta, _time = archive.bucket.objects[latest]
+    if state in {"network", "disk", "short"}:
+        interrupt_download(archive, monkeypatch, state)
+        for _ in range(2):
+            assert "PUT" not in archive.sync()
+            assert archive.phases == ["local_io" if state == "disk" else "s3_put"]
+        assert archive.bucket.objects[latest][0] == body
+        return
+    if state == "truncated":
+        archive.bucket.store(latest, body[:-9], meta)
+        assert archive.sync()["PUT"] == 1
+        assert archive.phases == []
+        assert damaged_copies(archive) == [body[:-9]]
+        assert set(archive.bucket.objects) == {latest}
+        mirrored = module.gzip.decompress(target.read_bytes())
+        assert archive.bucket.plain(latest) == mirrored
+        assert archive.sync() == {"LIST": 1, "HEAD": 2}
+        return
+    if state == "mislabelled":
+        # The metadata is wrong, but the sessions are readable.
+        wrong = {**meta, "x-amz-meta-uncompressed-size": "1"}
+        archive.bucket.store(latest, body, wrong)
+
+    assert archive.sync()["GET"] == 1
+    assert archive.phases == []
+    (kept,) = set(archive.bucket.objects) - {latest}
+    assert archive.bucket.plain(kept) == full
+    assert module.gzip.decompress(target.read_bytes()) == archive.bucket.plain(latest)
+    archive.sync()
+    assert archive.sync() == {"LIST": 1, "HEAD": 2}
+    if source_exists:
+        # A later change needs no download, since the result was recorded.
+        write_opencode(archive.root, "s1", "s3")
+        assert archive.sync() == {"LIST": 1, "HEAD": 2, "PUT": 1}
+
+
+def test_upgrade_with_matching_copies_downloads_nothing(archive, tmp_path):
+    module = archive.module
+    archive.harnesses = {
+        name: module.HarnessConfig(definition, enabled=name == "opencode")
+        for name, definition in module.HARNESS_DEFINITIONS.items()
+    }
+    archive.root = tmp_path / "opencode.db"
+    write_opencode(archive.root, "s1")
+    archive.sync()
+    target = module.opencode_mirror_path("example-host")
+    base = module.s3_base_sidecar(target)
+    base.write_text(f"{module.read_hash_sidecar(target)}\n")
+    write_opencode(archive.root, "s1", "s2")
+    assert archive.sync() == {"LIST": 1, "HEAD": 2, "PUT": 1}
+
+
 class Throttled:
     """Answers with the given statuses, then succeeds."""
 

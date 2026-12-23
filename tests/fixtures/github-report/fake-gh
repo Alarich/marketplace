@@ -668,6 +668,8 @@ def handle_api(endpoint: str):
         user = dict(user)
         if os.environ.get("FAKE_GH_BAD_USER_ID"):
             user["id"] = "../bad"
+        host = os.environ.get("FAKE_GH_HOST", "github.example.invalid")
+        user["html_url"] = f"https://{host}/{user['login']}"
         emit(user)
         return 0
     if endpoint == "rate_limit":

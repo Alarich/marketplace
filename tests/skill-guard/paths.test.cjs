@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const path = require('path');
-const { userRules, dataDir } = require('../../skill-guard/scripts/paths.cjs');
+const { userRules, dataDir, isCopilot } = require('../../skill-guard/scripts/paths.cjs');
 
 const HOME = '/h';
 const shell = (env) => execFileSync('bash', ['-c', '. "$0"; printf "%s\\n%s" "$SG_RULES" "$SG_DATA"', path.join(__dirname, '..', '..', 'skill-guard', 'scripts', 'paths.sh')], {
@@ -27,6 +27,18 @@ for (const [env, rules, data] of [
   assert.equal(userRules(full), rules, JSON.stringify(env));
   assert.equal(dataDir(full), data, JSON.stringify(env));
   assert.deepEqual(shell(full), [rules, data], `shell ${JSON.stringify(env)}`);
+}
+
+// Copilot hooks set both spellings. A CLAUDE_ path of its own means a nested Claude session.
+for (const [env, copilot] of [
+  [{ COPILOT_PLUGIN_DATA: '/c/skill-guard', CLAUDE_PLUGIN_DATA: '/c/skill-guard' }, true],
+  [{}, true],
+  [{ CLAUDE_PLUGIN_DATA: '/plugins/skill-guard-inline' }, false],
+  [{ CLAUDE_PLUGIN_ROOT: '/r' }, false],
+]) {
+  const full = { HOME, COPILOT_CLI: '1', ...env };
+  assert.equal(isCopilot(full), copilot, JSON.stringify(env));
+  assert.equal(shell(full)[1], dataDir(full), JSON.stringify(env));
 }
 
 // Without HOME both sides use the account's home, and absolute homes need none.

@@ -6,7 +6,9 @@ Claude Code, Pi, Copilot, Codex, and OpenCode archives are supported by default.
 
 ## Claude Code
 
-Claude Code sessions are read from the legacy `hosts/<host>/projects/` layout. Each request is priced using the model that produced it. Claude Code repeats a request's usage on every record it writes for that request, so topic-time counts it once per session.
+Claude Code sessions are read from the legacy `hosts/<host>/projects/` layout. Each request is priced using the model that produced it. Claude Code repeats a request's usage on every record it writes for that request, so topic-time counts it once per session, using the largest count because earlier records can hold a partial one. As in aiusage, 1-hour cache writes use their own rate, fast mode is priced as `<model>-fast` (unknown when the list has no such entry), and advisor calls are added under the advisor's model.
+
+The session's cwd, which `--cwd-match` tests, is the first one its log records. Sessions without one use session-analyzer's cwd or a path guessed from the project folder name.
 
 Text that Claude Code adds to a session is not searchable: hook feedback, system reminders, task notifications, skill bodies, `!` command output and messages from other sessions. Prompts given to subagents and SDK sessions are searchable.
 

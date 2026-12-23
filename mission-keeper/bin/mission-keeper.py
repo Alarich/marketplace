@@ -272,6 +272,10 @@ MACHINE_MARKERS = (
     "[SYSTEM NOTIFICATION",
     "<local-command",
     "<command-name>",
+    # A `!command` typed in the prompt, and its output.
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
     "Another Claude session sent",
     "This session is being continued",
     "A session-scoped Stop hook is now active",
@@ -502,7 +506,7 @@ def find_plan(start: Path, names: list[str]) -> Path | None:
     for folder in [start, *start.parents]:
         for name in names:
             candidate = folder / name
-            if candidate.is_file():
+            if os.path.isfile(candidate):
                 return candidate
     return None
 
@@ -891,20 +895,25 @@ def admissible(path: Path, root: Path) -> Path | None:
             parts = path.relative_to(base).parts
         except ValueError:
             continue
-        if parts and not SKIP_DIRS.intersection(parts[:-1]) and path.is_file():
+        if parts and not SKIP_DIRS.intersection(parts[:-1]) and os.path.isfile(path):
             return path
         return None
     return None
 
 
 def gather_candidates(root: Path, session: Session, limit: int) -> list[Path]:
-    """Plan-like files of the project, found without a model, most likely first."""
+    """Plan-like files of the project, found without a model, most likely first.
+
+    os.path tests, unlike Path's, are False for a path in a folder this user
+    may not search, so one such path does not end the search.
+    """
     if limit <= 0:
         return []
     budget = [WALK_LIMIT]
     mentioned: list[Path] = []
     for text in reversed(session.mentions):
-        raw = Path(text).expanduser()
+        # Unlike Path.expanduser, leaves ~name as it is when there is no such user.
+        raw = Path(os.path.expanduser(text))
         mentioned.append(raw if raw.is_absolute() else root / raw)
     named: list[Path] = []
     try:
@@ -912,20 +921,24 @@ def gather_candidates(root: Path, session: Session, limit: int) -> list[Path]:
             stem = path.stem.upper()
             suffix = path.suffix.lower()
             if stem in CANDIDATE_STEMS and suffix in DOC_SUFFIXES | {""}:
-                if path.is_file():
+                if os.path.isfile(path):
                     named.append(path)
     except OSError:
         pass
 
     spec: list[Path] = []
     changes = root / "openspec" / "changes"
-    for change in sorted(changes.iterdir()) if changes.is_dir() else []:
-        if change.name in SKIP_DIRS or not change.is_dir():
+    try:
+        proposed = sorted(changes.iterdir())
+    except OSError:
+        proposed = []
+    for change in proposed:
+        if change.name in SKIP_DIRS or not os.path.isdir(change):
             continue
         for name in ("proposal.md", "design.md", "tasks.md"):
-            if (change / name).is_file():
+            if os.path.isfile(change / name):
                 spec.append(change / name)
-        if (change / "specs").is_dir():
+        if os.path.isdir(change / "specs"):
             spec += walk_docs(change / "specs", budget)
     docs = walk_docs(root / ".claude" / "plans", budget)
     docs += walk_docs(root / "docs", budget)
@@ -1160,7 +1173,8 @@ def provider_reset(message: str, now: float) -> float | None:
     reset = re.search(
         r"resets? at\s+(\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))", message, re.I
     )
-    with suppress(ValueError, OverflowError):
+    # Python before 3.10 raises TypeError for a date it cannot parse.
+    with suppress(TypeError, ValueError, OverflowError):
         if header:
             value = header[1].strip()
             return (
@@ -1899,7 +1913,9 @@ def check_in_run(
         run_dir,
         covered_without_candidates,
     )
-    docs += [(path, why) for path, why in picks if path not in [p for p, _ in docs]]
+    # Picks are resolved; a --plan or plan_files path may be relative or a link.
+    named = {os.path.realpath(path) for path, _ in docs}
+    docs += [(path, why) for path, why in picks if os.path.realpath(path) not in named]
     triage = config["triage"]
     unreadable: list[str] = []
     documents = read_documents(

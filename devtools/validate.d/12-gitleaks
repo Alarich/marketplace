@@ -4,7 +4,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCOPE="$ROOT"
-if [[ $# -ne 0 ]]; then
+COMMITS=""
+if [[ $# == 4 && "$1" == --root && "$3" == --commits && -f "$4" ]]; then
+  # Scan only what the commits listed in this file add.
+  SCOPE="$2"
+  COMMITS="$4"
+elif [[ $# -ne 0 ]]; then
   [[ $# == 2 && "$1" == --root && -e "$2/.git" ]] || exit 2
   SCOPE="$2"
 fi
@@ -23,7 +28,7 @@ if ! version_output="$(gitleaks version 2>/dev/null)" ||
   exit 1
 fi
 version_raw="${BASH_REMATCH[1]}"
-python3 - "$version_raw" "$MIN_VERSION" <<'PY'
+python3 -I - "$version_raw" "$MIN_VERSION" <<'PY'
 import sys
 
 def parse(v):
@@ -40,7 +45,9 @@ tmp="$(mktemp -d)"
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
-python3 - "$ROOT" "$tmp" "$SCOPE" <<'PY'
+# -I keeps modules in the current folder off the import path.
+mkdir "$tmp/scope"
+python3 -I - "$ROOT" "$tmp/scope" "$SCOPE" "$COMMITS" <<'PY'
 import shutil
 import subprocess
 import sys
@@ -49,7 +56,14 @@ from pathlib import Path
 root = Path(sys.argv[3])
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(sys.argv[1]) / "devtools/lib"))
-from git_snapshot import copy_index
+from git_snapshot import copy_commits, copy_index
+
+if sys.argv[4]:
+    try:
+        copy_commits(root, Path(sys.argv[4]).read_text().split(), Path(sys.argv[2]))
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"gitleaks: cannot scan commits: {exc}")
+    raise SystemExit(0)
 
 out = Path(sys.argv[2]) / "checkout"
 copy_index(root, Path(sys.argv[2]) / "index")
@@ -77,9 +91,31 @@ for raw in result.stdout.split(b"\0"):
 PY
 
 status=0
-gitleaks detect --no-git --source "$tmp" --redact --no-banner --exit-code 23 || status=$?
+gitleaks detect --no-git --source "$tmp/scope" --redact --no-banner --exit-code 23 \
+  --report-format json --report-path "$tmp/report.json" || status=$?
 if [[ "$status" == 23 ]]; then
+  # The scanner itself logs only how many it found. Name the places, never the value.
+  named=1
+  python3 -I - "$tmp/report.json" "$tmp/scope/" "$COMMITS" >&2 <<'PY' || named=0
+import json
+import sys
+
+places = {}
+for finding in json.load(open(sys.argv[1], encoding="utf-8")):
+    # The first folder is the scanned copy: index, checkout or a commit.
+    copy, _, path = finding["File"].split(sys.argv[2], 1)[-1].partition("/")
+    place = f"rule: {finding['RuleID']}; path: {path}:{finding['StartLine']}"
+    places[place + (f" (commit {copy[:12]})" if sys.argv[3] else "")] = None
+print("\n".join(places))
+PY
+  if [[ "$named" == 0 ]]; then
+    echo "gitleaks: a secret-like value is in the public scope, but the scanner's report could not be read, so its place is unknown" >&2
+    exit 1
+  fi
   echo "gitleaks: a secret-like value is in the public scope (paths above are relative to the repo); remove it or replace it with a synthetic value, and rotate it if it was real" >&2
+  if [[ -n "$COMMITS" ]]; then
+    echo "gitleaks: a later commit does not remove it from history; rewrite the commits named above before pushing" >&2
+  fi
   exit 1
 fi
 if [[ "$status" != 0 ]]; then

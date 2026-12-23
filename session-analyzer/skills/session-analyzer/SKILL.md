@@ -79,10 +79,10 @@ session-analyzer report --days 30 --by-project
 session-analyzer report --project example-project
 session-analyzer forensics --days 14 --output /tmp/session-forensics.md
 session-analyzer sync
-session-analyzer calibrate --profile ~/.config/ai-dev-tools/session-analyzer/profiles/local.json
+session-analyzer calibrate --profile ~/.config/ai-dev-tools/session-analyzer/profiles/default.json
 ```
 
-Pass `--profile PATH` when you want a non-default or private calibration profile. Calibration preserves bands that have no qualifying observations.
+Pass `--profile PATH` when you want a non-default or private calibration profile. `calibrate` updates an existing profile, so run `session-analyzer init` first if `profiles/default.json` is missing. It preserves bands that have no qualifying observations.
 
 ## Common flags
 

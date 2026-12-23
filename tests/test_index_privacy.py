@@ -149,3 +149,113 @@ test "$(cat "$2/checkout/example.txt")" = unstaged
         check=True,
         timeout=15,
     )
+
+
+def test_gitleaks_names_the_file_and_line_but_not_the_value(tmp_path):
+    git(tmp_path, "init")
+    value = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder/notes.txt").write_text(f"first line\n{value}\n")
+    git(tmp_path, "add", ".")
+    result = subprocess.run(
+        [ROOT / "devtools/validate.d/12-gitleaks", "--root", tmp_path],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert result.stderr.count("path: folder/notes.txt:2\n") == 1
+    assert value not in result.stdout + result.stderr
+
+
+@pytest.fixture
+def history(tmp_path):
+    """A repository whose first commit is empty and whose second adds a file."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "--template=")
+    git(root, "config", "user.name", "Example")
+    git(root, "config", "user.email", "dev@example.com")
+    git(root, "commit", "--allow-empty", "-m", "Empty")
+    (root / "notes.txt").write_text("safe\n")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "Notes")
+    return root
+
+
+def revision(root, name):
+    return subprocess.check_output(
+        ["git", "rev-parse", name], cwd=root, text=True
+    ).strip()
+
+
+def scan_commits(root, check, commits, **env):
+    listed = root.parent / "commits"
+    listed.write_text("".join(f"{commit}\n" for commit in commits))
+    return subprocess.run(
+        [ROOT / "devtools/validate.d" / check, "--root", root, "--commits", listed],
+        capture_output=True,
+        text=True,
+        cwd=root,
+        env={**os.environ, **env},
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("check", ["10-public-audit", "12-gitleaks"])
+def test_commit_scan_fails_unless_it_reads_every_commit(history, check):
+    git(history, "tag", "-a", "sample", "-m", "Sample")
+    full = [revision(history, "HEAD^"), revision(history, "HEAD")]
+    assert scan_commits(history, check, full).returncode == 0
+    tag, missing = revision(history, "sample"), "a" * len(full[0])
+    for bad in (full[1][:9], "HEAD", tag, missing):
+        for commits in ([bad], [full[0], bad], [bad, full[1]]):
+            result = scan_commits(history, check, commits)
+            assert result.returncode == 1, commits
+            assert f"cannot scan commits: no commit read for {bad}" in result.stderr
+            assert "Traceback" not in result.stderr
+            assert "named above" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "rule"),
+    [
+        ("private/tool", "tracked-private-config"),
+        ("secrets/tool", "tracked-or-public-secrets-dir"),
+        ("private" + "-host-01", "synthetic-hostname"),
+    ],
+)
+def test_audit_checks_submodule_paths(history, path, rule):
+    audit = ROOT / "devtools/validate.d/10-public-audit"
+    oid = revision(history, "HEAD")
+    git(history, "update-index", "--add", "--cacheinfo", f"160000,{oid},{path}")
+    staged = subprocess.run(
+        [audit, "--root", history], capture_output=True, text=True, cwd=history
+    )
+    git(history, "commit", "-m", "Submodule")
+    tip = revision(history, "HEAD")
+    committed = scan_commits(history, audit.name, [tip])
+    for result in (staged, committed):
+        assert result.returncode == 1
+        assert f"rule: {rule}; path: {path}" in result.stderr
+    assert "rewrite the commits named above" in committed.stderr
+
+
+def test_gitleaks_without_a_readable_report_does_not_mention_named_commits(
+    history, tmp_path
+):
+    scanner = tmp_path / "gitleaks"
+    scanner.write_text(
+        '#!/bin/sh\nif [ "$1" = version ]; then echo 8.30.0; else exit 23; fi\n'
+    )
+    scanner.chmod(0o755)
+    result = scan_commits(
+        history,
+        "12-gitleaks",
+        [revision(history, "HEAD")],
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+    )
+    assert result.returncode == 1
+    assert "its place is unknown" in result.stderr
+    assert "above" not in result.stderr

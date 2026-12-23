@@ -34,12 +34,17 @@ from topic_time.adapters import (
     discover_session_descriptors,
     parse_session_descriptor,
 )
-from topic_time.adapters.claude import _classify_record, _event_self_duration
+from topic_time.adapters.claude import (
+    _classify_record,
+    _event_self_duration,
+    logged_cwd,
+)
 from topic_time.adapters.model import (  # noqa: E402
     ArchiveSafetyError,
     NormalizedEvent,
     NormalizedSession,
     ParseCounters,
+    ASK_USER_QUESTION,
     USER_DECISION_TOOLS,
     SessionDescriptor,
     emit_warnings,
@@ -338,8 +343,9 @@ def _extract_tool_name(rec: dict) -> str:
 
 
 Event = Tuple[
-    datetime, Path, int, str, int, str, bool
-]  # (ts, path, lineno, kind, duration_ms_self, tool_name, tools_running)
+    datetime, Path, int, str, int, str, bool, bool
+]  # (ts, path, lineno, kind, duration_ms_self, tool_name, tools_running,
+#    from_subagent)
 # tool_name is the dispatched tool's name on `assistant_tool` records, and
 # decision tool's name ("AskUserQuestion", "ExitPlanMode") on a `tool_result`
 # that answers a question or plan approval. A result known to come from any
@@ -372,6 +378,7 @@ def iter_session_events(jsonl_paths: Iterable[Path]) -> list[Event]:
                     _event_self_duration(rec, path),
                     _extract_tool_name(rec),
                     False,
+                    path.parent.name == "subagents",
                 )
             )
         emit_warnings(warnings, debug=True)
@@ -388,21 +395,32 @@ def _is_decision_wait(prev: Event, curr: Event) -> bool:
     return prev[3] == "assistant_tool" and prev[5] in USER_DECISION_TOOLS
 
 
-def _gap_seconds(prev: Event, curr: Event) -> int:
-    """Seconds to credit for the gap from prev → curr — agent-active only.
+def _gap_seconds(prev: Event, curr: Event) -> float:
+    """Seconds to credit for the gap from prev → curr.
 
-    Drop rules (return 0):
+    Unrounded: callers round their totals, so rapid events still add up.
+    """
+    if _gap_dropped(prev, curr):
+        return 0.0
+    return max(0.0, (curr[0] - prev[0]).total_seconds())
+
+
+def _gap_dropped(prev: Event, curr: Event) -> bool:
+    """Whether the gap from prev → curr is not agent work.
+
+    Drop rules:
 
     1. User reading + typing. `assistant_text → user_prompt` is the user
        consuming the answer and composing the next message — not agent work.
-       Always dropped regardless of length.
+       Always dropped regardless of length. A shell command the user ran
+       (`user_command`) counts the same on either side.
 
     2. AskUserQuestion / ExitPlanMode wait. `assistant_tool(decision) →
        tool_result` is the user thinking about and answering an agent
        question or plan approval — pure user-think time, not agent work.
        Always dropped regardless of length.
 
-    Keep rules (return gap):
+    Keep rules:
 
     3. Gap ≤ IDLE_DROP_SEC (75s): counted in full. Default for all other
        transitions — fast agent flow and brief model pauses.
@@ -416,7 +434,7 @@ def _gap_seconds(prev: Event, curr: Event) -> int:
        or `assistant_tool`, the model is resuming work — inferring its next
        output. Pauses up to 5 min here are real inference time, not idle.
        Anything longer is treated as idle (compaction stall, session left
-       open across a break, etc) — dropped to 0.
+       open across a break, etc) — dropped.
 
     All other gaps > IDLE_DROP_SEC are dropped (system→user_prompt is a
     hook-then-typing pattern, system→system is repeat hook firings during
@@ -426,35 +444,34 @@ def _gap_seconds(prev: Event, curr: Event) -> int:
     curr_kind = curr[3]
 
     # Rule 1: user reading
-    if prev_kind == "assistant_text" and curr_kind == "user_prompt":
-        return 0
+    if prev_kind in ("assistant_text", "user_command") and curr_kind in (
+        "user_prompt",
+        "user_command",
+    ):
+        return True
 
     if _is_decision_wait(prev, curr):
-        return 0
+        return True
 
     gap = (curr[0] - prev[0]).total_seconds()
-    if gap <= 0:
-        return 0
 
     # Rule 3: small gap — count in full
     if gap <= IDLE_DROP_SEC:
-        return int(round(gap))
+        return False
 
     # Rule 4: agent waiting on its own tool — count in full
     if curr_kind == "tool_result":
-        return int(round(gap))
+        return False
 
     # Rule 5: legitimate model thinking — count up to MODEL_THINK_MAX_SEC
     if curr_kind in ("assistant_text", "assistant_tool") and prev_kind in (
         "tool_result",
         "user_prompt",
     ):
-        if gap <= MODEL_THINK_MAX_SEC:
-            return int(round(gap))
-        return 0
+        return gap > MODEL_THINK_MAX_SEC
 
     # Everything else above IDLE_DROP_SEC: drop
-    return 0
+    return True
 
 
 def claude_reported_seconds(
@@ -531,7 +548,9 @@ def active_seconds(events: list[Event]) -> int:
     """Sum credited inter-event gaps. Returns 0 for ≤1 events."""
     if len(events) <= 1:
         return 0
-    return sum(_gap_seconds(events[i - 1], events[i]) for i in range(1, len(events)))
+    return round(
+        math.fsum(_gap_seconds(events[i - 1], events[i]) for i in range(1, len(events)))
+    )
 
 
 def active_seconds_bracketed(
@@ -553,12 +572,12 @@ def active_seconds_bracketed(
         end = min(curr[0], bracket_end)
         credited = (end - start).total_seconds()
         if credited > 0:
-            total += min(float(sec), credited)
+            total += min(sec, credited)
     return int(round(total))
 
 
-def _api_gap_seconds(prev: Event, curr: Event) -> int:
-    """Wall time of one assistant API call landing at `curr`, or 0 if not an API call.
+def _api_gap_seconds(prev: Event, curr: Event) -> float:
+    """Unrounded wall time of one assistant API call landing at `curr`, or 0 if not an API call.
 
     An assistant_text / assistant_tool event marks the moment the API response
     arrived. The predecessor's timestamp marks when the request was sent —
@@ -572,15 +591,11 @@ def _api_gap_seconds(prev: Event, curr: Event) -> int:
     The cap value MUST equal MODEL_THINK_MAX_SEC for that invariant to hold.
     """
     if curr[3] not in ("assistant_text", "assistant_tool"):
-        return 0
+        return 0.0
     if prev[3] not in ("user_prompt", "tool_result"):
-        return 0
+        return 0.0
     gap = (curr[0] - prev[0]).total_seconds()
-    if gap <= 0:
-        return 0
-    if gap > API_CALL_MAX_SEC:
-        return 0
-    return int(round(gap))
+    return gap if 0 < gap <= API_CALL_MAX_SEC else 0.0
 
 
 def api_seconds(events: list[Event]) -> int:
@@ -599,8 +614,10 @@ def api_seconds(events: list[Event]) -> int:
     """
     if len(events) <= 1:
         return 0
-    return sum(
-        _api_gap_seconds(events[i - 1], events[i]) for i in range(1, len(events))
+    return round(
+        math.fsum(
+            _api_gap_seconds(events[i - 1], events[i]) for i in range(1, len(events))
+        )
     )
 
 
@@ -616,9 +633,11 @@ def _bracketed_api_calls(events: list[Event], start: datetime, end: datetime):
 def api_seconds_bracketed(
     events: list[Event], bracket_start: datetime, bracket_end: datetime
 ) -> int:
-    return sum(
-        seconds
-        for _, seconds in _bracketed_api_calls(events, bracket_start, bracket_end)
+    return round(
+        math.fsum(
+            seconds
+            for _, seconds in _bracketed_api_calls(events, bracket_start, bracket_end)
+        )
     )
 
 
@@ -626,17 +645,17 @@ def per_day_api(
     events: list[Event], bracket_start: datetime, bracket_end: datetime
 ) -> dict[str, int]:
     """Group API calls inside the bracket by the request's UTC day."""
-    out: dict[str, int] = {}
+    out: dict[str, float] = {}
     for started, seconds in _bracketed_api_calls(events, bracket_start, bracket_end):
         day = started.date().isoformat()
-        out[day] = out.get(day, 0) + seconds
-    return out
+        out[day] = out.get(day, 0.0) + seconds
+    return {day: round(sec) for day, sec in out.items()}
 
 
 def extend_active_window(events: list[Event], anchor_ts: datetime) -> datetime:
     """Walk events forward from anchor_ts, returning the latest event timestamp
     reachable through an unbroken active chain — i.e., stopping at the first
-    gap that `_gap_seconds` drops (idle, user reading/typing, or a decision
+    gap that `_gap_dropped` drops (idle, user reading/typing, or a decision
     wait).
 
     Used by `report`'s `dominant` rule to extend the right bracket past
@@ -653,15 +672,8 @@ def extend_active_window(events: list[Event], anchor_ts: datetime) -> datetime:
     if cur < 0:
         return anchor_ts
     while cur + 1 < len(events):
-        prev = events[cur]
-        nxt = events[cur + 1]
-        # Simultaneous events preserve the chain unless they cross a
-        # user prompt or decision boundary.
-        if _gap_seconds(prev, nxt) == 0 and (
-            prev[0] != nxt[0]
-            or _is_decision_wait(prev, nxt)
-            or (prev[3] == "assistant_text" and nxt[3] == "user_prompt")
-        ):
+        # Not `_gap_seconds`: it is also 0 for simultaneous events.
+        if _gap_dropped(events[cur], events[cur + 1]):
             break
         cur += 1
     return events[cur][0]
@@ -669,16 +681,16 @@ def extend_active_window(events: list[Event], anchor_ts: datetime) -> datetime:
 
 def per_day_gaps(events: list[Event]) -> dict[str, int]:
     """Return {YYYY-MM-DD: seconds} attributing each credited gap to the start-side UTC date."""
-    out: dict[str, int] = {}
+    out: dict[str, float] = {}
     if len(events) <= 1:
-        return out
+        return {}
     for i in range(1, len(events)):
         sec = _gap_seconds(events[i - 1], events[i])
         if not sec:
             continue
         day = events[i - 1][0].date().isoformat()
-        out[day] = out.get(day, 0) + sec
-    return out
+        out[day] = out.get(day, 0.0) + sec
+    return {day: round(sec) for day, sec in out.items()}
 
 
 def per_day_gaps_bracketed(
@@ -705,7 +717,7 @@ def per_day_gaps_bracketed(
         if credited <= 0:
             continue
         day = start.date().isoformat()
-        out[day] = out.get(day, 0.0) + min(float(sec), credited)
+        out[day] = out.get(day, 0.0) + min(sec, credited)
     return {day: int(round(sec)) for day, sec in out.items()}
 
 
@@ -1111,6 +1123,7 @@ def _event_tuple(event: NormalizedEvent) -> Event | None:
         event.duration_ms,
         event.tool_name,
         False,
+        not event.parent_scope,
     )
 
 
@@ -1176,20 +1189,23 @@ def _link_tool_results(pairs: list[tuple[Event, NormalizedEvent]]) -> list[Event
             elif event.kind in ("tool_result", "user_prompt"):
                 running.difference_update(event.tool_results)
                 batch_returned = True
-        out.append((*item[:5], tool_name, bool(running)))
+        out.append((*item[:5], tool_name, bool(running), item[7]))
     return out
 
 
 def _is_human_input(event: NormalizedEvent) -> bool:
     """Adapters that cannot tell typed from injected input (Pi, Copilot,
     OpenCode, and interactive Codex threads) leave ``human_input`` unset:
-    every root prompt and tagged answer then counts."""
+    every root prompt and tagged answer then counts. From a subagent only an
+    answer to its question does: its prompts and plan approvals come from the
+    main agent."""
     if event.human_input is not None:
         return event.human_input
-    return event.parent_scope and (
-        event.kind == "user_prompt"
-        or (event.kind == "tool_result" and event.tool_name in USER_DECISION_TOOLS)
-    )
+    if event.kind == "tool_result":
+        if event.parent_scope:
+            return event.tool_name in USER_DECISION_TOOLS
+        return event.tool_name == ASK_USER_QUESTION
+    return event.parent_scope and event.kind == "user_prompt"
 
 
 def _session_cache_key(row: dict) -> tuple[str, str, str]:
@@ -1231,7 +1247,12 @@ def _wall_min(started: str | None, ended: str | None) -> int | None:
 
 def _descriptor_cwd(descriptor: SessionDescriptor, meta: dict | None) -> str | None:
     if descriptor.harness == "claude-code":
-        return descriptor.cwd or _cwd_from_metadata(meta, descriptor.cwd_slug)
+        # The slug cannot tell `/` from `-`, so prefer the cwd in the log.
+        return (
+            descriptor.cwd
+            or logged_cwd(descriptor, _PARSE_COUNTERS)
+            or _cwd_from_metadata(meta, descriptor.cwd_slug)
+        )
     return descriptor.cwd or _metadata_cwd(meta)
 
 
@@ -1481,6 +1502,7 @@ def _event_cost_usd(event: NormalizedEvent, harness: str) -> float | None:
             "input": usage.input,
             "output": usage.output,
             "cache_creation": usage.cache_creation,
+            "cache_creation_1h": usage.cache_creation_1h,
             "cache_read": usage.cache_read,
         },
         [event.model or ""],
@@ -1891,8 +1913,11 @@ _RATE_KEYS = (
     "input_cost_per_token",
     "output_cost_per_token",
     "cache_creation_input_token_cost",
+    "cache_creation_input_token_cost_above_1hr",
     "cache_read_input_token_cost",
 )
+# A model with no listed 1-hour cache write rate pays this times its input rate.
+_ONE_HOUR_WRITE_INPUT_MULTIPLIER = 2.0
 
 
 def _load_pricing() -> dict:
@@ -1993,11 +2018,18 @@ def _compute_cost_usd_raw(
     if p is None:
         _UNPRICED_MODELS.add(model or "(unknown model)")
         return None
+    input_rate = float(p.get("input_cost_per_token") or 0)
+    one_hour_rate = float(
+        p.get("cache_creation_input_token_cost_above_1hr")
+        or input_rate * _ONE_HOUR_WRITE_INPUT_MULTIPLIER
+    )
+    one_hour = tokens.get("cache_creation_1h", 0)
     return (
-        tokens.get("input", 0) * float(p.get("input_cost_per_token") or 0)
+        tokens.get("input", 0) * input_rate
         + tokens.get("output", 0) * float(p.get("output_cost_per_token") or 0)
-        + tokens.get("cache_creation", 0)
+        + (tokens.get("cache_creation", 0) - one_hour)
         * float(p.get("cache_creation_input_token_cost") or 0)
+        + one_hour * one_hour_rate
         + tokens.get("cache_read", 0) * float(p.get("cache_read_input_token_cost") or 0)
     )
 

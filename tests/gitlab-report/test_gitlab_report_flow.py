@@ -65,7 +65,7 @@ def state_reports_dir(config: Path) -> Path:
 def state_cache_dir(config: Path) -> Path:
     module = load_gitlab_report()
     loaded = module.load_config(str(config))
-    return loaded.paths.cache_dir / module._state_namespace(loaded)
+    return module._cache_root(loaded)
 
 
 def run_cli(config: Path | None, *args: str, env: dict[str, str] | None = None):
@@ -643,36 +643,6 @@ def test_recent_event_and_commit_buckets_are_refetched(tmp_path):
         for event in json.loads(event_file.read_text(encoding="utf-8"))
     )
     assert json.loads(commit_file.read_text(encoding="utf-8"))[0]["id"] == "101aaa0001"
-
-
-def test_backfilled_commit_cache_self_heals_on_new_push_watermark(tmp_path):
-    config = write_config(tmp_path)
-    first = run_cli(config, "report", "--user", "example.user1", "--days", "7")
-    assert first.returncode == 0, first.stderr
-
-    cache_base = state_cache_dir(config) / "example.user1"
-    old_bucket = cache_base / "commits" / "1001" / "2026-02-04.json"
-    old_bucket.write_text("[]", encoding="utf-8")
-    watermark = cache_base / "static" / "push_watermark.json"
-    watermark.write_text('{"1001": "2026-02-01T00:00:00Z"}', encoding="utf-8")
-
-    healed = run_cli(
-        config,
-        "report",
-        "--user",
-        "example.user1",
-        "--days",
-        "7",
-        "--no-cache",
-    )
-
-    assert healed.returncode == 0, healed.stderr
-    assert "| Lines added | +18 |" in healed.stdout
-    assert json.loads(old_bucket.read_text(encoding="utf-8"))[0]["id"] == "101ccc0003"
-    assert (
-        json.loads(watermark.read_text(encoding="utf-8"))["1001"]["latest"]
-        == "2026-02-10T08:00:00Z"
-    )
 
 
 def test_corrupt_event_cache_is_refetched(tmp_path):
@@ -1648,25 +1618,6 @@ def test_init_uses_existing_data_dir_and_refuses_checkout(tmp_path):
         assert not list(Path(directory).iterdir())
 
 
-def test_push_watermark_uses_the_same_recent_days_for_short_windows(tmp_path):
-    config = write_config(tmp_path)
-    watermarks = []
-    for days in ("1", "3", "1"):
-        result = run_cli(
-            config,
-            "report",
-            "--days",
-            days,
-            "--no-cache",
-            env={"FAKE_GLAB_RECENT_PUSH": "1"},
-        )
-        assert result.returncode == 0, result.stderr
-        cache = state_cache_dir(config) / "example.user1"
-        watermark = (cache / "static" / "push_watermark.json").read_text()
-        watermarks.append(watermark)
-    assert len(set(watermarks)) == 1
-
-
 def test_project_seen_only_in_prior_events_has_date_scoped_commits(tmp_path):
     config = write_config(tmp_path)
     result = run_cli(
@@ -2076,10 +2027,10 @@ def test_report_keeps_its_run_date_when_sync_crosses_midnight(
     monkeypatch.setenv("GITLAB_REPORT_TODAY", "2026-02-10")
 
     class MidnightProvider(module.GlabProvider):
-        def api(self, endpoint):
+        def _run(self, args, *, endpoint):
             if "/events?" in endpoint:
                 monkeypatch.setenv("GITLAB_REPORT_TODAY", "2026-02-11")
-            return super().api(endpoint)
+            return super()._run(args, endpoint=endpoint)
 
     monkeypatch.setattr(module, "GlabProvider", MidnightProvider)
     assert (

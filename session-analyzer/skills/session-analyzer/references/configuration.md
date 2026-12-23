@@ -25,7 +25,7 @@ The analyzer works from defaults whenever `session-archive` uses its default mir
 
 Configured paths must be non-empty strings. An explicit `--config`, `--profile`, `profile`, or `projects` path must point to an existing file. Relative paths resolve against the config file's folder. `init` writes the built-in defaults to `config.json`, writes `profiles/default.json` if missing, and creates `<data home>/session-analyzer` with mode `0700`. Re-running `init` restores a missing default profile and preserves the existing config. `--force` overwrites `config.json` and resets `profiles/default.json`.
 
-Profile sections `frustration`, `sentiment`, and `bands` must be JSON objects. Marker lists may be empty. Every entry in a marker list must be a non-blank string. A band has finite numeric `good` and `mid` thresholds and a `direction` of `higher_better` or `lower_better`. For `higher_better`, `good` must be at least `mid`. For `lower_better`, `good` must be at most `mid`.
+Profile sections `frustration`, `sentiment`, and `bands` must be JSON objects. Marker lists may be empty. Every entry in a marker list must be a non-blank string. `match` is `word` or `substring`. The built-in profile uses `word`, so `stop` does not match `stopwatch`. A profile file with custom markers and no `match` keeps `substring`, so word stems still work; set `"match": "word"` to change it, then run `sync`. A band has finite numeric `good` and `mid` thresholds and a `direction` of `higher_better` or `lower_better`. For `higher_better`, `good` must be at least `mid`. For `lower_better`, `good` must be at most `mid`.
 
 ## Worked example
 

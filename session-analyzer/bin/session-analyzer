@@ -593,6 +593,16 @@ def _parse_ts(value: object) -> datetime | None:
         return None
 
 
+def _day(dt: datetime | None) -> str | None:
+    """Local date, matching the report window and aiusage's daily costs."""
+    if dt is None:
+        return None
+    try:
+        return dt.astimezone().date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def _fmt_ts(dt: datetime | None) -> str | None:
     if dt is None:
         return None
@@ -1551,6 +1561,13 @@ def _error_rows(
     ]
 
 
+def _claude_file_path(block: dict[str, Any]) -> object:
+    args = block.get("input")
+    if not isinstance(args, dict):
+        return None
+    return args.get("file_path") or args.get("path") or args.get("file")
+
+
 def scan_claude_archive(
     archive_root: Path, profile: dict[str, Any], projects_path: Path
 ) -> ScanResult:
@@ -1569,14 +1586,27 @@ def scan_claude_archive(
         tuple[str, str, str, str], tuple[tuple[str, str, str, str], str, str, str]
     ] = {}
     pending_reads: dict[tuple[str, str, str, str], str] = {}
-    seen_usage: set[tuple[str, str, str, str]] = set()
+    # Forks and resumed transcripts repeat earlier records with their uuid and
+    # timestamp, sometimes under a new session id. Each counts once per host.
+    seen_records: set[str] = set()
+    seen_calls: dict[
+        tuple[str, object], tuple[tuple[str, str, str, str], str, str, str]
+    ] = {}
+    # Counted tokens of each response, with the session and day they went to.
+    counted_usage: dict[
+        tuple[str, str], tuple[dict[str, int], SessionSummary, dict[str, Any]]
+    ] = {}
     hosts_seen: set[str] = set()
 
     for raw_host, slug, sid_from_path, path in iter_archive_files(
         archive_root, on_nonregular=result.unreadable_files.add
     ):
         host = _index_identifier(raw_host, "host")
-        hosts_seen.add(host)
+        if host not in hosts_seen:
+            hosts_seen.add(host)
+            seen_records.clear()
+            seen_calls.clear()
+            counted_usage.clear()
         _add_source(result, archive_root, host, CLAUDE_HARNESS, path)
         fallback_cwd = slug_to_cwd(slug)
         for _line_no, rec in _iter_json_records(result, host, CLAUDE_HARNESS, path):
@@ -1614,7 +1644,73 @@ def scan_claude_archive(
             if isinstance(cwd, str) and cwd:
                 _set_session_cwd(meta, cwd, slug, rules, default_project)
             project = meta.project
-            day = ts.date().isoformat() if ts else None
+            day = _day(ts)
+            msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+            content = msg.get("content")
+            _add_model_provider(meta, msg.get("provider"), msg.get("model"))
+            record_id = rec.get("uuid")
+            if not isinstance(record_id, str):
+                record_id = ""
+            copied = record_id in seen_records
+            request_id, message_id = rec.get("requestId"), msg.get("id")
+            response = None
+            if rec.get("type") == "assistant" and all(
+                isinstance(value, str) and value for value in (request_id, message_id)
+            ):
+                response = (request_id, message_id)
+            usage = msg.get("usage")
+            if isinstance(usage, dict) and day and (response or not copied):
+                tokens = {
+                    name: _token_count(result, host, CLAUDE_HARNESS, usage.get(source))
+                    for name, source in (
+                        ("input_tokens", "input_tokens"),
+                        ("output_tokens", "output_tokens"),
+                        ("cache_creation_tokens", "cache_creation_input_tokens"),
+                        ("cache_read_tokens", "cache_read_input_tokens"),
+                    )
+                }
+                added = tokens
+                usage_meta = meta
+                usage_bucket = daily[(day, project, host, CLAUDE_HARNESS)]
+                if response:
+                    # A response spans several records, and early ones can hold
+                    # a partial output count. The largest is the final one, as
+                    # in aiusage, and can sit on a copied record.
+                    counted = counted_usage.get(response)
+                    if counted:
+                        previous, usage_meta, usage_bucket = counted
+                        tokens = max(previous, tokens, key=lambda t: sum(t.values()))
+                        added = {
+                            name: value - previous[name]
+                            for name, value in tokens.items()
+                        }
+                    counted_usage[response] = (tokens, usage_meta, usage_bucket)
+                _add_tokens(result, usage_meta, usage_bucket, **added)
+            if record_id:
+                if copied:
+                    # Later edits and results in a fork still depend on the
+                    # reads and calls it copied.
+                    for block in content if isinstance(content, list) else ():
+                        if not isinstance(block, dict):
+                            continue
+                        if block.get("type") == "tool_use":
+                            call_key = (*session_key, str(block.get("id")))
+                            ctx = seen_calls.get(
+                                (str(block.get("id")), rec.get("timestamp"))
+                            )
+                            if ctx:
+                                tool_use_to_ctx[call_key] = ctx
+                            fp = _claude_file_path(block)
+                            if block.get("name") == "Read" and isinstance(fp, str):
+                                pending_reads[call_key] = fp
+                        elif block.get("type") == "tool_result":
+                            read_path = pending_reads.pop(
+                                (*session_key, str(block.get("tool_use_id"))), None
+                            )
+                            if read_path is not None and not block.get("is_error"):
+                                read_files_by_session[session_key].add(read_path)
+                    continue
+                seen_records.add(record_id)
             bucket = daily[(day, project, host, CLAUDE_HARNESS)] if day else None
             if rec.get("type") == "assistant":
                 meta.assistant_event_count += 1
@@ -1627,41 +1723,6 @@ def scan_claude_archive(
                 meta.user_prompt_count += 1
                 _count_prompt_text(bucket, text, profile)
 
-            msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
-            content = msg.get("content") if isinstance(msg, dict) else None
-            if isinstance(msg, dict):
-                _add_model_provider(meta, msg.get("provider"), msg.get("model"))
-                usage = msg.get("usage")
-                usage_key = None
-                if (
-                    rec.get("type") == "assistant"
-                    and isinstance(usage, dict)
-                    and bucket is not None
-                ):
-                    request_id, message_id = rec.get("requestId"), msg.get("id")
-                    if all(
-                        isinstance(value, str) and value
-                        for value in (request_id, message_id)
-                    ):
-                        usage_key = (host, sid, request_id, message_id)
-                        if usage_key in seen_usage:
-                            usage = None
-                if isinstance(usage, dict) and bucket is not None:
-                    tokens = {
-                        name: _token_count(
-                            result, host, CLAUDE_HARNESS, usage.get(source)
-                        )
-                        for name, source in (
-                            ("input_tokens", "input_tokens"),
-                            ("output_tokens", "output_tokens"),
-                            ("cache_creation_tokens", "cache_creation_input_tokens"),
-                            ("cache_read_tokens", "cache_read_input_tokens"),
-                        )
-                    }
-                    # A record without counts must not hide a later one with them.
-                    if usage_key is not None and any(tokens.values()):
-                        seen_usage.add(usage_key)
-                    _add_tokens(result, meta, bucket, **tokens)
             if rec.get("type") == "user" and isinstance(content, list):
                 for block in content:
                     if (
@@ -1733,7 +1794,7 @@ def scan_claude_archive(
                         if isinstance(block.get("input"), dict)
                         else {}
                     )
-                    fp = tin.get("file_path") or tin.get("path") or tin.get("file")
+                    fp = _claude_file_path(block)
                     target = None
                     if name == "Skill":
                         target = _safe_target(
@@ -1741,6 +1802,24 @@ def scan_claude_archive(
                         )
                     elif name in {"Agent", "Task"}:
                         target = _safe_target(name, tin.get("subagent_type"))
+                    tuid = block.get("id")
+                    if tuid:
+                        call_key = (*session_key, str(tuid))
+                        if name == "Read" and isinstance(fp, str):
+                            pending_reads[call_key] = fp
+                        # A forked subagent repeats its parent's last call in
+                        # a record with a new uuid but the same timestamp.
+                        call_id = (str(tuid), rec.get("timestamp"))
+                        known = seen_calls.get(call_id)
+                        ctx = known or (
+                            (day, project, host, CLAUDE_HARNESS),
+                            name,
+                            project,
+                            day,
+                        )
+                        seen_calls[call_id] = tool_use_to_ctx[call_key] = ctx
+                        if known:
+                            continue
                     meta.tool_call_count += 1
                     _count_tool_call(
                         bucket,
@@ -1752,17 +1831,6 @@ def scan_claude_archive(
                         skey = (day, project, host, CLAUDE_HARNESS, target)
                         skills[skey]["calls"] += 1
                         skills[skey]["sessions"].add(sid)
-                    tuid = block.get("id")
-                    if tuid:
-                        call_key = (*session_key, str(tuid))
-                        if name == "Read" and isinstance(fp, str):
-                            pending_reads[call_key] = fp
-                        tool_use_to_ctx[call_key] = (
-                            (day, project, host, CLAUDE_HARNESS),
-                            name,
-                            project,
-                            day,
-                        )
 
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
@@ -1959,7 +2027,7 @@ def scan_pi_archive(
                 elif event_ts <= header_ts:
                     continue
             _touch_session(meta, event_ts)
-            day = event_ts.date().isoformat() if event_ts else None
+            day = _day(event_ts)
             bucket = daily[(day, meta.project, host, PI_HARNESS)] if day else None
             rtype = rec.get("type")
             if not isinstance(rtype, str):
@@ -2147,6 +2215,40 @@ def _codex_content(payload: dict[str, Any]) -> str:
     return ""
 
 
+CODEX_SHELL_TOOLS = {"exec_command", "shell", "shell_command", "container.exec"}
+CODEX_EXIT_CODE = re.compile(
+    r"(?:Command: [\s\S]*?\n(?=Chunk ID: ))?"
+    r"(?:(?:Chunk ID|Wall time): [^\n]*\n)*"
+    r"(?:Process exited with code|Exit code:) (-?\d+)"
+)
+CODEX_FAILURE_PREFIXES = (
+    "Script failed\n",
+    "exec_command failed",
+    "write_stdin failed",
+    "apply_patch verification failed",
+    "failed to parse function arguments",
+)
+
+
+def _codex_call_failed(payload: dict[str, Any], text: str) -> bool:
+    """Codex reports most failures only in the header of the output text."""
+    if payload.get("is_error") or payload.get("isError"):
+        return True
+    if text.startswith(CODEX_FAILURE_PREFIXES):
+        return True
+    match = CODEX_EXIT_CODE.match(text.partition("\nOutput:")[0])
+    if match:
+        return int(match.group(1)) != 0
+    if text.startswith("{") and '"exit_code"' in text:
+        try:
+            metadata = json.loads(text).get("metadata")
+        except (ValueError, RecursionError):
+            return False
+        code = metadata.get("exit_code") if isinstance(metadata, dict) else None
+        return isinstance(code, int) and code != 0
+    return False
+
+
 def _codex_usage(
     result: ScanResult, host: str, payload: dict[str, Any]
 ) -> tuple[int, int, int, int]:
@@ -2279,7 +2381,7 @@ def scan_codex_archive(
                     ),
                 )
             _touch_session(meta, ts)
-            day = ts.date().isoformat() if ts else None
+            day = _day(ts)
             payload = (
                 rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
             )
@@ -2362,7 +2464,7 @@ def scan_codex_archive(
                     )
                 continue
             tool_name = payload.get("tool_name") or payload.get("name")
-            if tool_name == "exec_command":
+            if isinstance(tool_name, str) and tool_name in CODEX_SHELL_TOOLS:
                 tool_name = "Bash"
             call_id = payload.get("call_id")
             web_search = rtype == "response_item" and ptype == "web_search_call"
@@ -2415,7 +2517,7 @@ def scan_codex_archive(
                 if text:
                     meta.text_event_count += 1
                 call = calls.get(call_id) if isinstance(call_id, str) else None
-                if payload.get("is_error") or payload.get("isError"):
+                if _codex_call_failed(payload, text):
                     meta.tool_error_count += 1
                     name, error_day, project = call or (None, None, meta.project)
                     if error_day is None:
@@ -3670,6 +3772,9 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
             "SELECT date, harness, tool_calls, reads, edits, edits_blind, user_prompts, frustrated FROM daily_metrics WHERE date BETWEEN ? AND ? AND profile_hash=?",
             (start.isoformat(), end.isoformat(), p_hash),
         ).fetchall()
+    except sqlite3.Error as exc:
+        print(f"session-analyzer calibrate: cannot read index: {exc}", file=sys.stderr)
+        return 1
     finally:
         conn.close()
     metrics = {

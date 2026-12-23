@@ -91,10 +91,19 @@ LOCAL_COPILOT_SESSIONS_ROOT = Path("~/.copilot/session-state").expanduser()
 REMOTE_COPILOT_SESSIONS_ROOT_SHELL = "$HOME/.copilot/session-state"
 COPILOT_EVENTS_FILE = "events.jsonl"
 COPILOT_EVENTS_DEPTH = 2  # <session-dir>/events.jsonl
-LOCAL_OPENCODE_DB_PATH = Path("~/.local/share/opencode/opencode.db").expanduser()
-REMOTE_OPENCODE_DB_PATH_SHELL = "$HOME/.local/share/opencode/opencode.db"
+OPENCODE_DB = "opencode.db"
+
+
+def _xdg_data_home() -> Path:
+    raw = os.environ.get("XDG_DATA_HOME", "")
+    return Path(raw if os.path.isabs(raw) else "~/.local/share").expanduser()
+
+
+LOCAL_OPENCODE_DB_PATH = _xdg_data_home() / "opencode" / OPENCODE_DB
+# The remote side falls back to ~/.local/share, see REMOTE_EXPAND_PY and _SH.
+REMOTE_OPENCODE_DB_PATH_SHELL = f"$XDG_DATA_HOME/opencode/{OPENCODE_DB}"
 MIRROR_ROOT = DEFAULT_MIRROR_ROOT
-SSH_AUTO_OPTS = ["-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5"]
+SSH_AUTO_OPTS = {"StrictHostKeyChecking": "accept-new", "ConnectTimeout": "5"}
 # ssh appends 17 characters while it creates a control socket, and macOS allows
 # 103 in total.
 SSH_SOCKET_MAX = 86
@@ -118,6 +127,10 @@ class HostError(Exception):
 
 class RemoteSourceMissing(FileNotFoundError):
     """The remote snapshot command confirmed the source is missing."""
+
+
+class DamagedObject(s3.S3Error):
+    """A downloaded object is not the archive its metadata describes."""
 
 
 class InvalidSidecar(HostError):
@@ -718,9 +731,16 @@ def augment_ssh_command(ssh_prefix: str, field: str = "ssh") -> str:
         raise ConfigError(f"{field} is not a valid shell command: {exc}") from exc
     if not parts or parts[0] != "ssh":
         return ssh_prefix
+    # ssh keeps the first value given for an option, so an option the user set in
+    # the command is left out.
+    defaults: list[str] = []
+    for option, value in SSH_AUTO_OPTS.items():
+        given = re.compile(rf"(-\w*o)?\s*{option}[\s=]", re.IGNORECASE)
+        if not any(given.match(part) for part in parts[1:]):
+            defaults += ["-o", f"{option}={value}"]
     return " ".join(
         shlex.quote(os.path.expanduser(part))
-        for part in [parts[0], *SSH_AUTO_OPTS, *parts[1:]]
+        for part in [parts[0], *defaults, *parts[1:]]
     )
 
 
@@ -832,8 +852,21 @@ def enumerate_local(
     root: Path = LOCAL_PROJECTS_ROOT,
     limit: int | None = None,
     max_depth: int | None = None,
+    errors: list[str] | None = None,
 ) -> list[SourceFile]:
-    """List `*.jsonl` under root; max_depth bounds the path parts of a result."""
+    """List `*.jsonl` under root; max_depth bounds the path parts of a result.
+
+    Unreadable entries are added to `errors`, or raise HostError without it.
+    """
+
+    def failed(path: object, exc: OSError) -> None:
+        if isinstance(exc, FileNotFoundError):
+            return  # deleted during the scan
+        message = f"local enumerate failed for {path}: {exc}"
+        if errors is None:
+            raise HostError(message) from exc
+        errors.append(message)
+
     files: list[SourceFile] = []
     if not root.exists():
         return files
@@ -862,25 +895,29 @@ def enumerate_local(
                             if limit is not None and len(files) >= limit:
                                 return files
                     except OSError as exc:
-                        raise HostError(
-                            f"local enumerate failed for {entry.path}: {exc}"
-                        ) from exc
+                        failed(entry.path, exc)
         except OSError as exc:
-            raise HostError(f"local enumerate failed for {current}: {exc}") from exc
+            failed(current, exc)
     return files
 
 
 REMOTE_EXPAND_PY = r"""
 def expand_remote_path(path):
     home = os.environ.get("HOME", "")
-    for prefix in ("~", "$HOME"):
+    data_home = os.environ.get("XDG_DATA_HOME", "")
+    if not os.path.isabs(data_home):
+        data_home = home + "/.local/share"
+    for prefix, value in (("~", home), ("$HOME", home), ("$XDG_DATA_HOME", data_home)):
         if path == prefix:
-            return home
+            return value
         if path.startswith(prefix + "/"):
-            return home + path[len(prefix):]
+            return value + path[len(prefix):]
     return path
 """
 
+
+# Exit status of a remote listing that lacks some unreadable entries.
+ENUM_PARTIAL = 4
 
 REMOTE_ENUM_PY = (
     r"""
@@ -899,8 +936,12 @@ emitted = 0
 root = expand_remote_path(root_arg)
 if not os.path.isdir(root):
     sys.exit(0)
+failed = False
 def report_walk_error(exc):
-    raise exc
+    global failed
+    if not isinstance(exc, FileNotFoundError):
+        failed = True
+        sys.stderr.write(ascii(str(exc)) + "\n")
 
 for dirpath, dirnames, files in os.walk(root, onerror=report_walk_error):
     rel_dir = os.path.relpath(dirpath, root)
@@ -917,12 +958,17 @@ for dirpath, dirnames, files in os.walk(root, onerror=report_walk_error):
                 continue
             size = stat_result.st_size
             rel = os.path.relpath(path, root)
-        except FileNotFoundError:
+        except OSError as exc:
+            report_walk_error(exc)
             continue
-        sys.stdout.write(f"{size}\t{stat_result.st_mtime_ns}\t{rel}\0")
+        # Bytes, since a name that is not valid UTF-8 cannot be written as text.
+        record = f"{size}\t{stat_result.st_mtime_ns}\t{rel}\0"
+        sys.stdout.buffer.write(os.fsencode(record))
         emitted += 1
         if limit and emitted >= limit:
             sys.exit(0)
+if failed:
+    sys.exit(4)
 """.strip()
 )
 
@@ -956,7 +1002,8 @@ emit() {
     if ! info=$(stat -f '%z %m' "$path" 2>/dev/null); then
       [ -e "$path" ] || return 0
       printf 'cannot stat %s\n' "$path" >&2
-      exit 1
+      failed=1
+      return 0
     fi
   fi
   mtime=${info#* }
@@ -977,6 +1024,7 @@ emit() {
 (find -H "${prefix%/}" "$@" -type f -name '*.jsonl' -print; printf '%s/%s\n' "$prefix" "$?") |
 {
   path=
+  failed=0
   while IFS= read -r line; do
     case "$line" in
       "$prefix"*) ;;
@@ -989,7 +1037,10 @@ $line"
     [ -z "$path" ] || emit
     path=$line
     case "$line" in
-      "$prefix"/*) exit "${line#"$prefix/"}" ;;
+      "$prefix"/*)
+        [ "$failed" -eq 0 ] && [ "${line#"$prefix/"}" -eq 0 ] || exit 4
+        exit 0
+        ;;
     esac
   done
   exit 1
@@ -1002,7 +1053,9 @@ def enumerate_remote(
     root: str = REMOTE_PROJECTS_ROOT_SHELL,
     limit: int | None = None,
     max_depth: int | None = None,
+    errors: list[str] | None = None,
 ) -> list[SourceFile]:
+    """List a remote root; `errors` works as in enumerate_local."""
     argv = ssh_argv(ssh_prefix)
     try:
         probe = subprocess.run(
@@ -1010,6 +1063,7 @@ def enumerate_remote(
                 *argv,
                 f"sh -c {shlex.quote('command -v python3 >/dev/null 2>&1')}",
             ],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             timeout=SSH_PROBE_TIMEOUT,
@@ -1023,7 +1077,7 @@ def enumerate_remote(
             result = subprocess.run(
                 [
                     *argv,
-                    f"python3 - {shlex.quote(root)} {int(limit or 0)} {int(max_depth or 0)}",
+                    f"python3 -I - {shlex.quote(root)} {int(limit or 0)} {int(max_depth or 0)}",
                 ],
                 input=REMOTE_ENUM_PY,
                 text=True,
@@ -1056,7 +1110,9 @@ def enumerate_remote(
             ) from exc
     if result.returncode != 0:
         stderr = result.stderr.strip() or f"exit {result.returncode}"
-        raise HostError(f"remote enumeration failed: {stderr}")
+        if result.returncode != ENUM_PARTIAL or errors is None:
+            raise HostError(f"remote enumeration failed: {stderr}")
+        errors.append(f"remote enumeration is incomplete: {stderr}")
     return parse_manifest(result.stdout)
 
 
@@ -1088,6 +1144,11 @@ case "$1" in
   ("~/"*) printf '%s\n' "$HOME/${1#\~/}" ;;
   ('$HOME') printf '%s\n' "$HOME" ;;
   ('$HOME/'*) printf '%s\n' "$HOME/${1#\$HOME/}" ;;
+  ('$XDG_DATA_HOME/'*)
+    case "$XDG_DATA_HOME" in
+      (/*) printf '%s\n' "$XDG_DATA_HOME/${1#\$XDG_DATA_HOME/}" ;;
+      (*) printf '%s\n' "$HOME/.local/share/${1#\$XDG_DATA_HOME/}" ;;
+    esac ;;
   (*) printf '%s\n' "$1" ;;
 esac
 """.strip()
@@ -1119,6 +1180,7 @@ def remote_path_exists(ssh_prefix: str, path: str, kind: str) -> bool:
                 *ssh_argv(ssh_prefix),
                 f"sh -c {shlex.quote(script)} sh {shlex.quote(path)}",
             ],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             timeout=SSH_PROBE_TIMEOUT,
@@ -1318,8 +1380,18 @@ def opencode_mirror_path(host_slug: str, root: Path | None = None) -> Path:
         / "harnesses"
         / HARNESS_OPENCODE
         / "latest"
-        / "opencode.db.gz"
+        / f"{OPENCODE_DB}.gz"
     )
+
+
+# Older snapshots kept beside the latest one, named after their content.
+OPENCODE_KEPT = re.compile(r"opencode-kept-[0-9a-f]{16}\.db\.gz")
+# Rows that hold session history. OpenCode rewrites its other tables freely.
+OPENCODE_HISTORY_TABLES = ("session", "message", "part", "session_message")
+
+
+def _is_latest_snapshot(path: Path) -> bool:
+    return path.name == f"{OPENCODE_DB}.gz"
 
 
 def size_sidecar(path: Path) -> Path:
@@ -1338,7 +1410,9 @@ def s3_base_sidecar(path: Path) -> Path:
     """Digest of the OpenCode snapshot last known to be in S3.
 
     Empty means unknown. While it differs from the local snapshot, the mirror
-    may hold the only copy, so S3 must not replace it.
+    may hold the only copy, so S3 must not replace it. S3_BASE_COMPARED after
+    the digest means that later local snapshots were compared with that one.
+    Versions that did not compare them wrote the digest alone.
     """
     return path.with_name(f"{path.name}.s3-base")
 
@@ -1394,29 +1468,44 @@ def write_hash_sidecar(final_path: Path, digest: str) -> None:
     _atomic_text_write(sidecar, f"{digest}\n", "ascii")
 
 
-def read_s3_base(path: Path) -> str | None:
-    """Return None when no base was ever recorded, "" when it is unknown."""
+S3_BASE_COMPARED = " compared"
+
+
+def _read_s3_base_record(path: Path) -> tuple[str | None, bool]:
     try:
         with os.fdopen(_regular_file(s3_base_sidecar(path)), encoding="ascii") as f:
             text = f.read().strip()
     except FileNotFoundError:
-        return None
+        return None, False
     except (OSError, HostError, UnicodeError):
-        return ""
-    return text if re.fullmatch(r"[0-9a-f]{64}", text) else ""
+        return "", False
+    match = re.fullmatch(rf"([0-9a-f]{{64}})({S3_BASE_COMPARED})?", text)
+    return (match[1], bool(match[2])) if match else ("", False)
+
+
+def read_s3_base(path: Path) -> str | None:
+    """Return None when no base was ever recorded, "" when it is unknown."""
+    return _read_s3_base_record(path)[0]
 
 
 def write_s3_base(final_path: Path, digest: str | None) -> None:
     sidecar = s3_base_sidecar(final_path)
     _ensure_safe_mirror_output(sidecar)
-    _atomic_text_write(sidecar, f"{digest or ''}\n", "ascii")
+    text = f"{digest}{S3_BASE_COMPARED}" if digest else ""
+    _atomic_text_write(sidecar, f"{text}\n", "ascii")
 
 
 def _track_s3_base(final_path: Path) -> None:
     # Runs before a source snapshot is published, so an interrupted run
-    # cannot leave it looking like one that S3 may replace.
-    if read_s3_base(final_path) is None:
+    # cannot leave it looking like one that S3 may replace. Without a readable
+    # local snapshot, S3 may hold history that was never compared.
+    base = read_s3_base(final_path)
+    metadata = _gzip_metadata(final_path, with_hash=True)
+    if base is None or metadata is None:
         write_s3_base(final_path, None)
+    elif base == metadata[1]:
+        # Still the uploaded snapshot, so the coming comparison covers S3's copy.
+        write_s3_base(final_path, base)
 
 
 def sha256_file(path: Path) -> str:
@@ -1729,6 +1818,112 @@ def _snapshot_is_current(path: Path, size: int, digest: str) -> bool:
     return True
 
 
+def _unpack_snapshot(path: Path, folder: Path) -> Path:
+    fd, name = tempfile.mkstemp(prefix=".opencode-snapshot.", suffix=".db", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as out, os.fdopen(_regular_file(path), "rb") as raw:
+            with gzip.GzipFile(fileobj=raw) as stream:
+                shutil.copyfileobj(stream, out, 1024 * 1024)
+    except BaseException:
+        os.unlink(name)
+        raise
+    return Path(name)
+
+
+def _snapshot_covers(new_db: Path, old_db: Path) -> bool:
+    """Whether every session, message and part of old_db is also in new_db."""
+
+    def uri(path: Path) -> str:
+        # immutable keeps SQLite from creating WAL files beside the snapshot.
+        return f"{path.resolve().as_uri()}?mode=ro&immutable=1"
+
+    try:
+        with contextlib.closing(sqlite3.connect(uri(old_db), uri=True)) as conn:
+            conn.execute("ATTACH ? AS new", (uri(new_db),))
+            rows = conn.execute(
+                "SELECT name FROM main.sqlite_master WHERE type='table'"
+            )
+            tables = {name for (name,) in rows}
+            if "session" not in tables:
+                return False
+            return not any(
+                conn.execute(
+                    f"SELECT 1 FROM main.{table} AS old WHERE NOT EXISTS "
+                    f"(SELECT 1 FROM new.{table} AS n WHERE n.id = old.id) LIMIT 1"
+                ).fetchone()
+                for table in OPENCODE_HISTORY_TABLES
+                if table in tables
+            )
+    except sqlite3.Error:
+        return False
+
+
+def _copy_beside(source: Path, kept: Path) -> None:
+    _ensure_safe_mirror_output(kept)
+    fd, tmp_name = tempfile.mkstemp(prefix=f"{kept.name}.tmp.", dir=kept.parent)
+    try:
+        with os.fdopen(fd, "wb") as out, source.open("rb") as raw:
+            shutil.copyfileobj(raw, out, 1024 * 1024)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp_name, kept)
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
+
+
+def _keep_superseded_snapshot(
+    old_gz: Path, new: Path, new_digest: str, final_path: Path
+) -> Path | None:
+    """Before `new` replaces `old_gz`, keep a copy if history would be lost.
+
+    `new` is a database or a gzip of one. Returns the copy, or None when `new`
+    holds everything. Snapshots that cannot be compared are kept.
+    """
+    if not old_gz.is_file() or old_gz.stat().st_size == 0:
+        return None
+    folder = final_path.parent
+    old_db = new_db = None
+    try:
+        try:
+            old_db = _unpack_snapshot(old_gz, folder)
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            with contextlib.suppress(InvalidSidecar):
+                if read_hash_sidecar(old_gz) == new_digest:
+                    return None
+            # Not named .gz, since neither S3 nor a reader can use it.
+            name = f"opencode-kept-{sha256_file(old_gz)[:16]}.db.damaged"
+        else:
+            digest = sha256_file(old_db)
+            if digest == new_digest:
+                return None
+            if new.name.endswith(".db"):
+                covered = _snapshot_covers(new, old_db)
+            else:
+                new_db = _unpack_snapshot(new, folder)
+                covered = _snapshot_covers(new_db, old_db)
+            if covered:
+                return None
+            name = f"opencode-kept-{digest[:16]}.db.gz"
+        kept = folder / name
+        if old_db is None or _gzip_metadata(kept, with_hash=True) != (
+            old_db.stat().st_size,
+            digest,
+        ):
+            _copy_beside(old_gz, kept)
+            if old_db is not None:
+                write_size_sidecar(kept, old_db.stat().st_size)
+                write_hash_sidecar(kept, digest)
+        print(
+            f"opencode: the new snapshot lacks archived history, kept the old one as {kept}",
+            flush=True,
+        )
+        return kept
+    finally:
+        for path in (old_db, new_db):
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+
 def mirror_opencode_local(source_path: Path, final_path: Path) -> tuple[bool, int, str]:
     _ensure_safe_mirror_output(final_path)
     snapshot_path: Path | None = None
@@ -1739,6 +1934,7 @@ def mirror_opencode_local(source_path: Path, final_path: Path) -> tuple[bool, in
         _track_s3_base(final_path)
         if _snapshot_is_current(final_path, size, digest):
             return False, size, digest
+        _keep_superseded_snapshot(final_path, snapshot_path, digest, final_path)
         write_snapshot_to_archive(snapshot_path, final_path, digest)
         return True, size, digest
     finally:
@@ -1803,7 +1999,7 @@ finally:
 def remote_opencode_argv(ssh_prefix: str, db_path: str, run_id: str) -> list[str]:
     return [
         *ssh_argv(ssh_prefix),
-        f"python3 - {shlex.quote(db_path)} {shlex.quote(run_id)}",
+        f"python3 -I - {shlex.quote(db_path)} {shlex.quote(run_id)}",
     ]
 
 
@@ -1813,6 +2009,7 @@ def best_effort_remote_opencode_cleanup(ssh_prefix: str, run_id: str) -> None:
     try:
         subprocess.run(
             [*ssh_argv(ssh_prefix), f"sh -c {shlex.quote(script)}"],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             timeout=SSH_PROBE_TIMEOUT,
@@ -1847,6 +2044,7 @@ def mirror_opencode_remote(
             _track_s3_base(final_path)
             if _snapshot_is_current(final_path, size, digest):
                 return False, size, digest
+            _keep_superseded_snapshot(final_path, tmp_path, digest, final_path)
             promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
             write_hash_sidecar(final_path, digest)
             return True, size, digest
@@ -1911,7 +2109,7 @@ def cleanup_tmp_files(root: Path | None = None) -> None:
     for pattern in patterns:
         for path in hosts.glob(pattern):
             if path.name.endswith(
-                (".gz", ".gz.size", ".gz.sha256", ".gz.source-mtime")
+                (".gz", ".gz.size", ".gz.sha256", ".gz.source-mtime", ".damaged")
             ):
                 continue
             if path.is_symlink() or not _under_root(path.resolve(), root.resolve()):
@@ -2034,11 +2232,12 @@ def mirror_path_from_s3_key(host_slug: str, key: str) -> Path:
             raise HostError(
                 f"unexpected Copilot harness key for host {host_slug}: {key}"
             )
-    if harness_id == HARNESS_OPENCODE and rel_parts != (
-        "harnesses",
-        HARNESS_OPENCODE,
-        "latest",
-        "opencode.db.gz",
+    if harness_id == HARNESS_OPENCODE and not (
+        len(rel_parts) == 4
+        and rel_parts[2] == "latest"
+        and (
+            rel_parts[3] == f"{OPENCODE_DB}.gz" or OPENCODE_KEPT.fullmatch(rel_parts[3])
+        )
     ):
         raise HostError(f"unexpected OpenCode harness key for host {host_slug}: {key}")
     return host_root(host_slug).joinpath(*rel_parts)
@@ -2172,7 +2371,9 @@ def cmd_init(args: argparse.Namespace) -> int:
             raise ConfigError(f"init path inside this repo: {path}")
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     _mkdir_0700(MIRROR_ROOT)
-    if CONFIG_PATH.exists() and not getattr(args, "force", False):
+    if (CONFIG_PATH.exists() or CONFIG_PATH.is_symlink()) and not getattr(
+        args, "force", False
+    ):
         print(f"config exists: {CONFIG_PATH}")
         print("use --force to overwrite")
         return 0
@@ -2290,6 +2491,7 @@ def _walk_mirror_artifacts(host_slug: str) -> list[Path]:
         path
         for path in list_local_mirror(host_slug)
         if "subagents" not in path.relative_to(host_root(host_slug)).parts
+        and not OPENCODE_KEPT.fullmatch(path.name)
     ]
 
 
@@ -2346,6 +2548,16 @@ def _fmt_harness_report(host_slug: str, cur_files: list[Path]) -> str:
         else:
             parts.append(f"{harness_id}:{status}")
     return ",".join(parts)
+
+
+def _artifact_time(path: Path) -> datetime:
+    """When the session last changed at its source, else when it was archived."""
+    try:
+        sidecar = source_mtime_sidecar(path)
+        with os.fdopen(_regular_file(sidecar), encoding="ascii") as handle:
+            return datetime.fromtimestamp(int(handle.read()) / 1e9, tz=timezone.utc)
+    except (OSError, HostError, ValueError, OverflowError):
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 
 
 def _file_uncompressed_size(p: Path) -> int:
@@ -2473,7 +2685,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         sized = 0
         for p in files:
             try:
-                mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+                mtime = _artifact_time(p)
             except OSError:
                 continue
             if size_sidecar(p).exists():
@@ -2610,6 +2822,7 @@ def _mirror_jsonl_harness(
     is_copilot = harness.id == HARNESS_COPILOT
     enum_limit = None if is_copilot else remaining_limit
     max_depth = COPILOT_EVENTS_DEPTH if is_copilot else None
+    unreadable: list[str] = []
     try:
         if host.local:
             root = _harness_local_path(host, harness)
@@ -2619,7 +2832,7 @@ def _mirror_jsonl_harness(
                 return remaining_limit
             print(f"{host.slug}: enumerating {harness.id}", flush=True)
             t_enum = time.monotonic()
-            files = enumerate_local(root, enum_limit, max_depth)
+            files = enumerate_local(root, enum_limit, max_depth, unreadable)
         else:
             root_text = _harness_remote_path(harness)
             if not remote_path_exists(host.ssh or "", root_text, "dir"):
@@ -2628,11 +2841,15 @@ def _mirror_jsonl_harness(
                 return remaining_limit
             print(f"{host.slug}: enumerating {harness.id}", flush=True)
             t_enum = time.monotonic()
-            files = enumerate_remote(host.ssh or "", root_text, enum_limit, max_depth)
+            files = enumerate_remote(
+                host.ssh or "", root_text, enum_limit, max_depth, unreadable
+            )
     except (HostError, OSError) as exc:
         stats.add_error("enumerate", str(exc), harness=harness.id)
         print(f"{host.slug}: {harness.id} enumerate FAILED: {exc}", flush=True)
         return remaining_limit
+    for message in unreadable:
+        stats.add_error("enumerate", message, harness=harness.id)
 
     if is_copilot:
         files = [f for f in files if is_copilot_events_path(f.rel_path)]
@@ -2882,13 +3099,17 @@ def _s3_identity(etag: str, size: str, modified: datetime | None) -> dict | None
     }
 
 
-def _listed_identity(item: dict[str, str]) -> dict | None:
+def _listed_time(item: dict[str, str]) -> datetime | None:
     try:
         # Only the fraction, whose length varies, is dropped.
         raw = re.sub(r"\.\d+", "", item.get("last_modified", ""))
-        modified = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z")
+        return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z")
     except ValueError:
         return None
+
+
+def _listed_identity(item: dict[str, str]) -> dict | None:
+    modified = _listed_time(item)
     return _s3_identity(item.get("etag", ""), item.get("size", ""), modified)
 
 
@@ -3050,6 +3271,8 @@ def _run_s3_push(
         uploaded=0,
         errors=len(stats.errors or []),
     )
+    s3_snapshot_compared = False
+    unsent_kept: set[str] = set()
     for position, gz_path in enumerate(upload_candidates, start=1):
         key = s3_key_for_mirror(host.slug, gz_path)
         harness_id = harness_for_mirror_path(host.slug, gz_path)
@@ -3067,7 +3290,18 @@ def _run_s3_push(
             continue
         hstats = stats.harness(harness_id)
         try:
-            snapshot = harness_id == HARNESS_OPENCODE
+            key.encode("utf-8")
+        except UnicodeEncodeError:
+            message = "file name is not valid UTF-8, so it has no S3 copy"
+            stats.add_error("s3_key", message, key, harness_id)
+            print(
+                f"WARNING: {host.slug}: {message}: {key!a}", file=sys.stderr, flush=True
+            )
+            continue
+        try:
+            snapshot = _is_latest_snapshot(gz_path)
+            if OPENCODE_KEPT.fullmatch(gz_path.name):
+                unsent_kept.add(key)
             local_metadata = _gzip_metadata(gz_path, with_hash=True)
             if (
                 not snapshot
@@ -3089,11 +3323,14 @@ def _run_s3_push(
                     )
                 continue
             local_size, local_hash = local_metadata
-            base = read_s3_base(gz_path) if snapshot else None
+            base, base_compared = (
+                _read_s3_base_record(gz_path) if snapshot else (None, False)
+            )
             if _s3_object_is_current(
                 headers, local_size, local_hash, snapshot=snapshot
             ):
-                if snapshot and base != local_hash:
+                unsent_kept.discard(key)
+                if snapshot and (base != local_hash or not base_compared):
                     write_s3_base(gz_path, local_hash)
                 if verbose:
                     print(
@@ -3110,13 +3347,13 @@ def _run_s3_push(
                     )
                 continue
             if snapshot and headers is not None:
+                remote_hash = s3_hash(headers)
                 if stats.opencode_source_verified:
-                    # The source supersedes this S3 copy even if the PUT fails.
-                    write_s3_base(gz_path, s3_hash(headers))
+                    pass
                 elif base is None or base == local_hash:
                     # S3 already had this snapshot, so its copy may be newer.
                     continue
-                elif not base or s3_hash(headers) != base:
+                elif not base or remote_hash != base:
                     stats.add_error(
                         "s3_conflict",
                         "S3 and the local snapshot both changed; kept both until "
@@ -3125,6 +3362,45 @@ def _run_s3_push(
                         harness_id,
                     )
                     continue
+                if not s3_snapshot_compared and (
+                    remote_hash is None or remote_hash != base or not base_compared
+                ):
+                    # No record that the mirror's history covers this S3 copy,
+                    # so it may have sessions found nowhere else.
+                    s3_snapshot_compared = True
+                    with _fetched_archive(
+                        client, key, gz_path, s3_size(headers), remote_hash, headers
+                    ) as fetched:
+                        kept = _keep_superseded_snapshot(
+                            fetched[0], gz_path, local_hash, gz_path
+                        )
+                    if kept is not None and kept.name.endswith(".gz"):
+                        # Upload the kept copy first, then come back here.
+                        upload_candidates += [kept, gz_path]
+                        continue
+                # The local snapshot supersedes this S3 copy even if the PUT fails.
+                write_s3_base(gz_path, remote_hash)
+                if unsent_kept:
+                    raise s3.S3Error("waiting for a kept OpenCode snapshot to upload")
+            elif headers is not None and (
+                s3_size(headers) is None and s3_hash(headers) != local_hash
+            ):
+                # Nothing says how long the object is, so measure it. The upload
+                # below records the size, which makes this a one-time download.
+                with _fetched_archive(
+                    client, key, gz_path, None, s3_hash(headers), headers
+                ) as fetched:
+                    tmp_path, tmp_sidecar, remote_size, remote_hash = fetched
+                    if remote_size is None:
+                        # Its length is unknown, so it may hold lines found
+                        # nowhere else. Not named .gz, since no reader can use it.
+                        name = f"{gz_path.name}.{sha256_file(tmp_path)[:16]}.damaged"
+                        _copy_beside(tmp_path, gz_path.with_name(name))
+                    elif remote_size > local_size:
+                        promote_gzip_temps(gz_path, tmp_path, tmp_sidecar)
+                        local_size, local_hash = remote_size, remote_hash
+                        stats.files_s3_backstop_downloaded += 1
+                        hstats.files_s3_backstop_downloaded += 1
             if verbose:
                 print(f"{host.slug}: s3 put {key} ({local_size} bytes)", flush=True)
             metadata = {"uncompressed-size": str(local_size)}
@@ -3133,6 +3409,7 @@ def _run_s3_push(
             _put_archive(client, key, gz_path, metadata, headers)
             if snapshot:
                 write_s3_base(gz_path, local_hash)
+            unsent_kept.discard(key)
             stats.files_uploaded += 1
             hstats.files_uploaded += 1
             pushed = gz_path.stat().st_size
@@ -3190,45 +3467,100 @@ def _remote_artifact_needs_pull(
     return local_size < remote_size or (compare_hash and local_hash != remote_hash)
 
 
-def _pull_archive(
+def _verify_archive(
+    path: Path, key: str, remote_size: int | None, remote_hash: str | None
+) -> tuple[int, str]:
+    count = 0
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as raw:
+            if raw.peek(2)[:2] != b"\x1f\x8b":
+                raise gzip.BadGzipFile("missing gzip header")
+            with gzip.GzipFile(fileobj=raw) as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    count += len(chunk)
+                    if remote_size is not None and count > remote_size:
+                        raise DamagedObject(f"GET {key}: uncompressed size mismatch")
+                    digest.update(chunk)
+    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        raise DamagedObject(f"GET {key}: invalid gzip") from exc
+    if remote_size is not None and count != remote_size:
+        raise DamagedObject(f"GET {key}: uncompressed size mismatch")
+    if remote_hash and digest.hexdigest() != remote_hash:
+        raise DamagedObject(f"GET {key}: uncompressed digest mismatch")
+    return count, digest.hexdigest()
+
+
+def _downloaded_whole(
+    client: s3.S3Client, key: str, headers: dict[str, str], downloaded: int
+) -> bool:
+    """Whether a download is all of the object that `headers` still describes."""
+
+    def version(found: dict[str, str]) -> tuple:
+        return _headers_identity(found), s3_size(found), s3_hash(found)
+
+    known = _headers_identity(headers)
+    if known is None or known["size"] != downloaded:
+        return False
+    # Another machine may have replaced the object between its HEAD and GET.
+    return version(client.head_object(client.bucket, key) or {}) == version(headers)
+
+
+@contextlib.contextmanager
+def _fetched_archive(
     client: s3.S3Client,
     key: str,
     local_path: Path,
     remote_size: int | None,
     remote_hash: str | None,
-) -> None:
+    headers: dict[str, str] | None = None,
+):
+    """Download and verify an object; yield its temp files, size and digest.
+
+    Given the object's `headers`, one that is itself damaged is yielded with None
+    as size and digest. A download that may be at fault always raises.
+    """
     fd, name = tempfile.mkstemp(prefix=f"{local_path.name}.tmp.", dir=local_path.parent)
     os.close(fd)
     tmp_path = Path(name)
     tmp_sidecar = size_sidecar(tmp_path)
     try:
         client.get_object(client.bucket, key, tmp_path)
-        count = 0
-        digest = hashlib.sha256() if remote_hash else None
+        count = digest = None
         try:
-            with tmp_path.open("rb") as raw:
-                if raw.peek(2)[:2] != b"\x1f\x8b":
-                    raise gzip.BadGzipFile("missing gzip header")
-                with gzip.GzipFile(fileobj=raw) as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        count += len(chunk)
-                        if remote_size is not None and count > remote_size:
-                            raise s3.S3Error(f"GET {key}: uncompressed size mismatch")
-                        if digest is not None:
-                            digest.update(chunk)
-        except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
-            raise s3.S3Error(f"GET {key}: invalid gzip") from exc
-        if remote_size is not None and count != remote_size:
-            raise s3.S3Error(f"GET {key}: uncompressed size mismatch")
-        if digest is not None and digest.hexdigest() != remote_hash:
-            raise s3.S3Error(f"GET {key}: uncompressed digest mismatch")
-        _atomic_text_write(tmp_sidecar, f"{count}\n", "ascii")
-        promote_gzip_temps(local_path, tmp_path, tmp_sidecar)
-        if remote_hash:
-            write_hash_sidecar(local_path, remote_hash)
+            count, digest = _verify_archive(tmp_path, key, remote_size, remote_hash)
+        except DamagedObject as exc:
+            if headers is None or not _downloaded_whole(
+                client, key, headers, tmp_path.stat().st_size
+            ):
+                raise
+            print(f"WARNING: replacing a damaged S3 object: {exc}", file=sys.stderr)
+        else:
+            _atomic_text_write(tmp_sidecar, f"{count}\n", "ascii")
+        yield tmp_path, tmp_sidecar, count, digest
     finally:
         tmp_path.unlink(missing_ok=True)
         tmp_sidecar.unlink(missing_ok=True)
+
+
+def _pull_archive(
+    client: s3.S3Client,
+    key: str,
+    local_path: Path,
+    remote_size: int | None,
+    remote_hash: str | None,
+    modified: datetime | None = None,
+) -> None:
+    with _fetched_archive(client, key, local_path, remote_size, remote_hash) as fetched:
+        tmp_path, tmp_sidecar, _count, digest = fetched
+        if _is_latest_snapshot(local_path):
+            _keep_superseded_snapshot(local_path, tmp_path, digest, local_path)
+        if modified is not None:
+            # The upload time is closer to the session than the restore time.
+            os.utime(tmp_path, (modified.timestamp(), modified.timestamp()))
+        promote_gzip_temps(local_path, tmp_path, tmp_sidecar)
+        if remote_hash:
+            write_hash_sidecar(local_path, remote_hash)
 
 
 def _s3_list_object_size(item: dict[str, str]) -> int:
@@ -3311,7 +3643,7 @@ def _run_s3_backstop(
             headers = index.current.get(key)
             if headers is None:
                 headers = client.head_object(client.bucket, key)
-                if harness_id != HARNESS_OPENCODE:
+                if not _is_latest_snapshot(local_path):
                     index.record(key, headers)
             remote_uncompressed = s3_size(headers)
             remote_hash = s3_hash(headers)
@@ -3329,7 +3661,7 @@ def _run_s3_backstop(
                     flush=True,
                 )
             continue
-        if harness_id == HARNESS_OPENCODE and (
+        if _is_latest_snapshot(local_path) and (
             stats.opencode_source_verified or _snapshot_is_unpushed(local_path)
         ):
             # Keep a source snapshot that S3 is not known to hold.
@@ -3349,7 +3681,7 @@ def _run_s3_backstop(
             local_path,
             remote_uncompressed,
             remote_hash,
-            snapshot=harness_id == HARNESS_OPENCODE,
+            snapshot=_is_latest_snapshot(local_path),
         ):
             plan_bytes = max(
                 remote_uncompressed or 0, _s3_list_object_size(objects_by_key[key])
@@ -3394,7 +3726,7 @@ def _run_s3_backstop(
                 local_path,
                 remote_uncompressed,
                 remote_hash,
-                snapshot=harness_id == HARNESS_OPENCODE,
+                snapshot=_is_latest_snapshot(local_path),
             ):
                 if (
                     local_path.exists()
@@ -3403,8 +3735,15 @@ def _run_s3_backstop(
                     write_size_sidecar(local_path, remote_uncompressed)
                 return
             _ensure_safe_mirror_output(local_path)
-            _pull_archive(client, key, local_path, remote_uncompressed, remote_hash)
-            if harness_id == HARNESS_OPENCODE:
+            _pull_archive(
+                client,
+                key,
+                local_path,
+                remote_uncompressed,
+                remote_hash,
+                _listed_time(objects_by_key[key]),
+            )
+            if _is_latest_snapshot(local_path):
                 pulled = _gzip_metadata(local_path, with_hash=True)
                 write_s3_base(local_path, pulled[1] if pulled else None)
             with stats_lock:

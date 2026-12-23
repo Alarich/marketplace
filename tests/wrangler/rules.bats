@@ -1318,3 +1318,103 @@ expect_modes() {
   assert_deny_reason "pipes"
   [[ ! -s "$stderr_file" ]]
 }
+
+@test "rule 3a: -c is found in any option cluster" {
+  local command
+  for command in "bash -euo pipefail -c 'a; b'" "bash -oO pipefail extglob -c 'a'" \
+    "bash -ce 'a; b'" "sh -cx 'a'" "bash -co pipefail 'a'"; do
+    wcmd "$command"
+    assert_deny_reason 'shells'
+  done
+  for command in 'bash -euo pipefail build.sh -c x' 'bash -x build.sh -ce'; do
+    wcmd "$command"
+    assert_allow
+  done
+}
+
+@test "rule 3b: += prefixes and sudo -R/-T operands do not hide the command word" {
+  local command
+  for command in 'PATH+=:/x eval "$cmd"' 'sudo -T 30 eval x' 'sudo --chroot /srv eval x' 'sudo -nR /srv eval x'; do
+    wcmd "$command" auto
+    assert_deny_reason 'Do not use eval'
+  done
+}
+
+@test "a heredoc inside a quoted substitution is data, and still the commit message" {
+  wcmd $'git commit -m "$(cat <<\'EOF\'\nReplace "x; eval y" usage\nEOF\n)"' auto
+  assert_allow
+  wcmd $'git commit -m "$(cat <<\'EOF\'\nSay "hi"\n\nAddress review\nEOF\n)"' auto
+  assert_deny_reason 'address review'
+  wcmd $'git commit -m "$(cat <<\'EOF\'\nFix "can\'t open"\nEOF\n)" && eval x' auto
+  assert_deny_reason 'Do not use eval'
+}
+
+@test "an arithmetic shift does not open a heredoc" {
+  local command
+  for command in $'echo $((1 << 2))\neval x' $'echo "$((1 << 2))"\neval x' $'(( y = 1 << 2 ))\neval x'; do
+    wcmd "$command" auto
+    assert_deny_reason 'Do not use eval'
+  done
+}
+
+@test "linter scans a heredoc read through /dev/stdin" {
+  wcmd $'git commit -F /dev/stdin <<\'EOF\'\nAddress review\nEOF'
+  assert_deny_reason 'address review'
+}
+
+@test "linter expands an unquoted ~ in -F" {
+  materialize_fixture commit-msg-banned.txt
+  HOME="$WRANGLER_TEST_TMPDIR" wcmd 'git commit -F ~/commit-msg-banned.txt'
+  assert_deny_reason 'Commit message contains'
+}
+
+@test "linter skips an -F file that the same command overwrites first" {
+  local path
+  path=$(materialize_fixture commit-msg-banned.txt)
+  wcmd "printf 'Fix X' > '$path' && git commit -F $path" auto
+  assert_allow
+  wcmd "printf 'Fix X' >> $path && git commit -F $path" auto
+  assert_deny_reason 'Commit message contains'
+  wcmd "git commit -F $path && : > $path" auto
+  assert_deny_reason 'Commit message contains'
+}
+
+@test "a quoted substitution inside arithmetic does not end it" {
+  wcmd $'(( y = "$(echo 1)" << 2 ))\neval x' auto
+  assert_deny_reason 'Do not use eval'
+}
+
+@test "a heredoc in a substitution inside arithmetic is data" {
+  wcmd $'echo $(( $(wc -l <<EOF\neval x\nEOF\n) + 1 ))' auto
+  assert_allow
+  wcmd $'echo $(( $(wc -l <<EOF\nx\nEOF\n) + 1 ))\neval x' auto
+  assert_deny_reason 'Do not use eval'
+}
+
+@test "a heredoc closed by its delimiter and ) keeps later commands visible" {
+  wcmd $'git commit -m "$(cat <<EOF\nmsg\nEOF)" && eval x' auto
+  assert_deny_reason 'Do not use eval'
+  wcmd $'git commit -m "$(cat <<EOF\nAddress review\nEOF)"' auto
+  assert_deny_reason 'address review'
+}
+
+@test "the -F overwrite check accepts equal spellings and scans when the directory is uncertain" {
+  materialize_fixture commit-msg-banned.txt
+  local command
+  overwrite() {
+    wrangler "$(jq -nc --arg c "$1" --arg d "$WRANGLER_TEST_TMPDIR" '{tool_input:{command:$c}, permission_mode:"auto", cwd:$d}')"
+  }
+  for command in 'echo x > ./commit-msg-banned.txt && git commit -F commit-msg-banned.txt' \
+    'echo x > commit-msg-banned.txt && git commit -F .//./commit-msg-banned.txt' \
+    'echo x > commit-msg-banned.txt && git -C . commit -F commit-msg-banned.txt' \
+    "cd . && echo x > $WRANGLER_TEST_TMPDIR/commit-msg-banned.txt && git commit -F $WRANGLER_TEST_TMPDIR/commit-msg-banned.txt"; do
+    overwrite "$command"
+    assert_allow
+  done
+  for command in '(cd /tmp && date > commit-msg-banned.txt); git commit -F commit-msg-banned.txt' \
+    "cd /tmp && date > commit-msg-banned.txt; git commit -F $WRANGLER_TEST_TMPDIR/commit-msg-banned.txt" \
+    'date > sub/../commit-msg-banned.txt; git commit -F commit-msg-banned.txt'; do
+    overwrite "$command"
+    assert_deny_reason 'Commit message contains'
+  done
+}

@@ -38,6 +38,9 @@ main() {
   elif [ "$identical" = yes ]; then
     state="The ccc launcher at $target matches the shipped contents but is not executable."
     action="run: chmod u+x '$target'."
+  elif [ -L "$target" ] && [ ! -e "$target" ]; then
+    state="$target is a broken symlink, so ccc cannot run from it. Tell the user where it points (readlink '$target') and that the plugin ships the launcher at $source."
+    action="ask whether to restore the missing file it points to or to replace the link with the launcher. To replace it, run: rm '$target' and then: install -m 755 '$source' '$target'. Do only what they choose."
   elif [ -L "$target" ]; then
     state="$target is a symlink (likely managed elsewhere, such as a dotfiles repo) whose content differs from the one this plugin ships ($source). Do not replace the link: tell the user where it points (readlink '$target') and that they can copy $source into that source themselves."
     action="leave the link alone and only help them update the file it points to, if they ask."

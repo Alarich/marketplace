@@ -565,10 +565,14 @@ def _actors(steps, actors):
     for s in steps:
         if s["actor"] not in order:
             order.append(s["actor"])
-    cols = {}
+    cols = {a: c for a, c in (actors or {}).items() if c is not None}
     for i, a in enumerate(order):
-        c = (actors or {}).get(a)
-        cols[a] = c if c is not None else ACTOR_COLOURS[i % len(ACTOR_COLOURS)]
+        if a not in cols:
+            # A default another actor already has gives way to an unused colour.
+            c = ACTOR_COLOURS[i % len(ACTOR_COLOURS)]
+            taken = {str(used) for used in cols.values()}
+            free = [f for f in ACTOR_COLOURS if f not in taken]
+            cols[a] = free[0] if c in taken and free else c
     return order, cols
 
 

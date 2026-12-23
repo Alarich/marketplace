@@ -9,6 +9,6 @@ echo "==> tool smoke: init"
 
 for tool in aiusage session-archive session-analyzer topic-time gitlab-report github-report; do
   "$tool/bin/$tool" init >/dev/null
-  [[ -f "$homes/config/$tool/config.json" ]]
-  [[ -d "$homes/share/$tool" ]]
+  expect test -f "$homes/config/$tool/config.json"
+  expect test -d "$homes/share/$tool"
 done

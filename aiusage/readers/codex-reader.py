@@ -3,7 +3,7 @@
 
 Self-contained so it can be streamed over SSH stdin:
 
-    cat codex-reader.py | ssh HOST python3 - --since 20260401 --until 20260421
+    cat codex-reader.py | ssh HOST python3 -I - --since 20260401 --until 20260421
 
 Emits JSON to stdout:
     {"daily": [

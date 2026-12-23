@@ -9,6 +9,9 @@ method follows the open-source agent-hours tool:
   ``NormalizedEvent.human_input``; injected context, hook feedback, task
   notifications, peer-agent messages and machine-driven sessions are not
   human input.
+- Subagent messages go to the main agent, so they are never a reply the
+  person reads and never mean the agent stopped. A subagent's question to
+  the person counts like the main agent's.
 - Hands-on time is the gap from the agent's latest event (or, with no
   agent event in between, the previous human input) to the next human
   input: reading, thinking and typing. Unlike agent-hours, a tool result
@@ -50,7 +53,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable, Sequence
 
-from topic_time.adapters.model import USER_DECISION_TOOLS
+from topic_time.adapters.model import ASK_USER_QUESTION, USER_DECISION_TOOLS
 
 HANDS_ON_CUTOFF_MIN = 10.0
 SWEEP_CUTOFFS_MIN = (1, 2, 3, 5, 10, 15)
@@ -117,7 +120,7 @@ def type_seconds(words: int) -> float:
 def session_segments(
     events: Sequence[tuple],
     human: Sequence[bool],
-    gap_seconds: Callable[[tuple, tuple], int],
+    gap_seconds: Callable[[tuple, tuple], float],
     cutoff_min: float = HANDS_ON_CUTOFF_MIN,
     words: Sequence[int] | None = None,
 ) -> list[Segment]:
@@ -125,8 +128,8 @@ def session_segments(
     supervised ones.
 
     ``events`` are report Event tuples ``(ts, path, line, kind, dur, tool,
-    tools_running)`` sorted by time, where a missing last field means no
-    tools running; ``human[i]`` says whether ``events[i]`` is human input
+    tools_running, from_subagent)`` sorted by time, where a missing trailing
+    field means false; ``human[i]`` says whether ``events[i]`` is human input
     and ``words[i]`` how many words of text it carries. The cutoff also
     applies to supervised time: a reaction slower than it (after reading
     and typing) earns no weight, and silent stretches longer than it are
@@ -141,9 +144,23 @@ def session_segments(
     previous_human: int | None = None
     run_end: int | None = None
     stopped_at: int | None = None
+    # A subagent's open question, kept apart from the main agent's own state.
+    asked_at: int | None = None
     last_read = 0
     for index, event in enumerate(events):
         if not human[index]:
+            if any(event[7:]):
+                if event[3] == "assistant_tool" and event[5] == ASK_USER_QUESTION:
+                    asked_at = index
+                elif (
+                    asked_at is not None
+                    and event[1] == events[asked_at][1]  # not a parallel subagent's
+                    and event[3] == "tool_result"
+                    and event[5] in ("", ASK_USER_QUESTION)
+                ):
+                    # Closed without an answer from the person.
+                    asked_at = None
+                continue
             if event[3] in _AGENT_KINDS:
                 run_end = index
                 waiting_for_decision = (
@@ -157,18 +174,21 @@ def session_segments(
             continue
         ts = event[0]
         typing = type_seconds(words[index])
+        if asked_at is not None:
+            run_end = max(asked_at, asked_at if run_end is None else run_end)
+            stopped_at = max(asked_at, asked_at if stopped_at is None else stopped_at)
         anchor = run_end if run_end is not None else previous_human
         if anchor is not None and ts > events[anchor][0]:
             start = events[anchor][0]
             budget = ORIENT_SEC + read_seconds(last_read) + typing
             if (
-                run_end is not None
-                and stopped_at is None
+                stopped_at is None
                 and (
-                    events[run_end][3] == "assistant_tool"
-                    # A parallel tool returned while another still runs. An
-                    # answer to a question was still read before it was given.
-                    or (event[3] != "tool_result" and any(events[run_end][6:]))
+                    events[anchor][3] == "assistant_tool"
+                    # A tool still runs, after a parallel one returned or since
+                    # before the previous input. An answer to a question was
+                    # still read before it was given.
+                    or (event[3] != "tool_result" and any(events[anchor][6:7]))
                 )
             ):
                 # An outstanding tool has no end marker before this input.
@@ -194,6 +214,7 @@ def session_segments(
         previous_human = index
         run_end = None
         stopped_at = None
+        asked_at = None
         last_read = 0
     return segments
 
@@ -208,7 +229,7 @@ def _supervised(
     start: int,
     end: int,
     weight: float,
-    gap_seconds: Callable[[tuple, tuple], int],
+    gap_seconds: Callable[[tuple, tuple], float],
     cutoff_sec: float,
 ) -> Iterable[Segment]:
     end_ts = events[end][0]

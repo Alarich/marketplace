@@ -42,5 +42,7 @@ need_config() {
   local config
   config="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$REPO/lib" python3 -c \
     'import sys; from aidt_paths import default_config; print(default_config(sys.argv[1]))' "$1")" || return 1
+  # skill-guard still loads its older guards.json when config.json is absent.
+  [[ "$1" == skill-guard && -f "${config%/*}/guards.json" ]] && return 0
   [[ -f "$config" ]] || skip "$1 is not set up ($config missing)"
 }

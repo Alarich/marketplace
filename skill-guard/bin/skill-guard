@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const { userConfig, legacyUserRules, dataDir } = require('../scripts/paths.cjs');
-const { loadConfig } = require('../scripts/config.cjs');
+const { loadConfig, plain } = require('../scripts/config.cjs');
 const { resolveRequirements } = require('../scripts/resolve.cjs');
 
 const DEFAULT_CONFIG = { guards: {} };
@@ -58,6 +58,9 @@ function hasCommand(name) {
   }
 }
 
+// Names, paths and errors can come from a cloned repository's rules file.
+const say = (line) => process.stdout.write(`${plain(line)}\n`);
+
 function cmdDoctor() {
   const cfgPath = userConfig();
   const legacyPath = legacyUserRules();
@@ -68,57 +71,56 @@ function cmdDoctor() {
   const config = loadConfig(cwd, cfgPath, { legacyUserRules: legacyPath });
   const userTier = config.tiers[0];
   if (userTier && userTier.found) {
-    process.stdout.write(`ok config: ${userTier.path}\n`);
+    say(`ok config: ${userTier.path}`);
     if (config.legacyNotice) {
-      process.stdout.write(`warn legacy: ${config.legacyNotice}\n`);
+      say(`warn legacy: ${config.legacyNotice}`);
     }
     if (userTier.error) {
-      process.stdout.write(`error config: ${userTier.error}\n`);
+      say(`error config: ${userTier.error}`);
       ok = false;
     } else {
       const overrides = config.guards.length ? ['guards'] : [];
       const changed = overrides.length ? overrides.join(', ') : 'none (all defaults)';
-      process.stdout.write(`ok keys changed from defaults: ${changed}\n`);
-      process.stdout.write(`ok guards: ${config.guards.length} loaded\n`);
+      say(`ok keys changed from defaults: ${changed}`);
+      say(`ok guards: ${config.guards.length} loaded`);
       for (const item of config.invalid) {
-        process.stdout.write(`warn invalid guard ${item.name} (${item.source}): ${item.reason}\n`);
+        say(`warn invalid guard ${item.name} (${item.source}): ${item.reason}`);
       }
       if (!config.guards.length) {
-        process.stdout.write('hint: add guards under "guards" in config.json (see skills/skill-guard/references/configuration.md)\n');
+        say('hint: add guards under "guards" in config.json (see skills/skill-guard/references/configuration.md)');
       }
     }
   } else {
-    process.stdout.write(`missing config: ${cfgPath}\n`);
-    process.stdout.write('hint: run `skill-guard init`\n');
+    say(`missing config: ${cfgPath}`);
+    say('hint: run `skill-guard init`');
     ok = false;
   }
   for (const tier of config.tiers.slice(1)) {
     if (tier.error) {
-      process.stdout.write(`error config: ${tier.path}: ${tier.error}\n`);
+      say(`error config: ${tier.path}: ${tier.error}`);
       ok = false;
     }
   }
   for (const guard of config.guards) {
     const { dropped } = resolveRequirements(guard.rule, cwd, process.env.HOME || require('os').homedir());
     for (const item of dropped) {
-      const name = item.name.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
-      process.stdout.write(`warn not available here: ${guard.name}: ${item.kind} ${name}\n`);
+      say(`warn not available here: ${guard.name}: ${item.kind} ${item.name}`);
     }
   }
 
   for (const bin of ['node', 'jq']) {
     if (hasCommand(bin)) {
-      process.stdout.write(`ok dependency: ${bin}\n`);
+      say(`ok dependency: ${bin}`);
     } else {
-      process.stdout.write(`missing dependency: ${bin}\n`);
+      say(`missing dependency: ${bin}`);
       ok = false;
     }
   }
   const lockCommand = ['flock', 'perl'].find(hasCommand);
   if (lockCommand) {
-    process.stdout.write(`ok dependency: ${lockCommand} (session locking)\n`);
+    say(`ok dependency: ${lockCommand} (session locking)`);
   } else {
-    process.stdout.write('missing dependency: flock or Perl (session locking)\n');
+    say('missing dependency: flock or Perl (session locking)');
     ok = false;
   }
 
@@ -127,9 +129,9 @@ function cmdDoctor() {
     fs.chmodSync(data, 0o700);
     const probe = fs.mkdtempSync(path.join(data, '.doctor-write-test-'));
     fs.rmdirSync(probe);
-    process.stdout.write(`ok writable data: ${data}\n`);
+    say(`ok writable data: ${data}`);
   } catch (err) {
-    process.stdout.write(`error writable data: ${err.message}\n`);
+    say(`error writable data: ${err.message}`);
     ok = false;
   }
 

@@ -7,9 +7,10 @@ import math
 from dataclasses import replace
 import re
 from pathlib import Path
-from typing import Iterator
+from typing import Dict, Iterator, List, Optional, Tuple, Union
 
 from .model import (
+    ASK_USER_QUESTION,
     NormalizedEvent,
     NormalizedSession,
     ParseCounters,
@@ -28,6 +29,14 @@ from .discovery import iter_legacy_claude_jsonl_files
 HARNESS = "claude-code"
 _CMD_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
 _CMD_ARGS_RE = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
+
+
+# Each request's largest usage so far: (token total, 1-hour cache writes), index
+# of the event that carries it, and its parts from `_usage_by_model`.
+_Billed = Dict[
+    Tuple[str, Union[str, int]],
+    Tuple[Tuple[int, int], int, List[Tuple[Optional[str], UsageBundle]]],
+]
 
 
 def discover(archive_root: Path, *, debug: bool = False) -> list[NormalizedSession]:
@@ -87,12 +96,29 @@ def parse_descriptor(
     )
     decision_calls: dict[str, str] = {}
     decision_results: dict[tuple[Path, int], dict] = {}
-    seen_requests: set[tuple[str, str]] = set()
+    billed: _Billed = {}
     for path in descriptor.paths:
-        _parse_path(
-            session, path, counters, decision_calls, decision_results, seen_requests
+        _parse_path(session, path, counters, decision_calls, decision_results, billed)
+    for _, index, ((_, usage), *others) in billed.values():
+        event = replace(session.events[index], usage=usage)
+        session.events[index] = event
+        session.events.extend(
+            NormalizedEvent(
+                ts=None,
+                source_path=event.source_path,
+                line=event.line,
+                kind="metadata",
+                provider=event.provider,
+                model=model,
+                usage=tokens,
+                parent_scope=event.parent_scope,
+            )
+            for model, tokens in others
         )
-    session.events.sort(key=lambda e: (e.ts is None, e.ts, str(e.source_path), e.line))
+    # Untimed advisor usage goes first, so the last model stays the session's own.
+    session.events.sort(
+        key=lambda e: (e.ts is not None, e.ts, str(e.source_path), e.line)
+    )
     for index, event in enumerate(session.events):
         record = decision_results.get((event.source_path, event.line))
         if record is None:
@@ -106,6 +132,18 @@ def parse_descriptor(
     return session
 
 
+def logged_cwd(
+    descriptor: SessionDescriptor, counters: ParseCounters | None = None
+) -> str | None:
+    """The cwd a full parse would find, reading only up to its first record."""
+    for path in descriptor.paths:
+        for _, record in read_jsonl(path, [], counters=counters):
+            cwd = _cwd(record)
+            if cwd:
+                return cwd
+    return None
+
+
 def iter_archive_files(archive_root: Path) -> Iterator[tuple[str, str, str, Path]]:
     yield from iter_legacy_claude_jsonl_files(archive_root)
 
@@ -116,7 +154,7 @@ def _parse_path(
     counters: ParseCounters | None,
     decision_calls: dict[str, str],
     decision_results: dict[tuple[Path, int], dict],
-    seen_requests: set[tuple[str, str]],
+    billed: _Billed,
 ) -> None:
     # A project slug may itself be "subagents". Identify parent files by
     # their archive suffix, and support standalone descriptors for workers.
@@ -129,18 +167,32 @@ def _parse_path(
         path.parent.name == "subagents" and path.parent.parent.name == session.sid
     )
     for line_no, record in read_jsonl(path, session.warnings, counters=counters):
+        if session.cwd is None:
+            session.cwd = _cwd(record)
         ts = parse_ts(record.get("timestamp"))
         kind = _classify_record(record)
-        if parent_scope and kind == "assistant_tool":
-            decision_calls.update(_decision_calls(record))
-        if parent_scope and kind == "tool_result":
+        if kind == "assistant_tool":
+            decision_calls.update(
+                (call, name)
+                for call, name in _decision_calls(record).items()
+                # The main agent, not the person, approves a subagent's plan.
+                if parent_scope or name == ASK_USER_QUESTION
+            )
+        if kind == "tool_result":
             decision_results[(path, line_no)] = record
-        usage = _usage(record)
-        request = _request_key(record)
-        if usage is not None and request is not None:
-            if request in seen_requests:
-                usage = None
-            seen_requests.add(request)
+        model = _model(record)
+        usage = _usage_by_model(record, model)
+        if usage:
+            request = _request_key(record) or (str(path), line_no)
+            rank = (
+                sum(
+                    part.input + part.output + part.cache_creation + part.cache_read
+                    for _, part in usage
+                ),
+                sum(part.cache_creation_1h for _, part in usage),
+            )
+            if request not in billed or rank > billed[request][0]:
+                billed[request] = rank, len(session.events), usage
         event = NormalizedEvent(
             ts=ts,
             source_path=path,
@@ -153,8 +205,7 @@ def _parse_path(
                 for text, where in _searchable_texts(record)
             ),
             provider=_provider(record),
-            model=_model(record),
-            usage=usage,
+            model=model,
             git_branch=record.get("gitBranch")
             if isinstance(record.get("gitBranch"), str)
             else None,
@@ -168,6 +219,8 @@ def _parse_path(
 
 _LOCAL_COMMAND_PREFIX = "<local-command-"
 _CONTINUATION_PREFIX = "This session is being continued from a previous conversation"
+# A `!` shell command the person ran, and the records holding its output.
+_USER_COMMAND_PREFIXES = ("<bash-input", "<bash-stdout", "<bash-stderr")
 # Injected user records in logs that predate the origin/promptSource fields.
 _MACHINE_PROMPT_PREFIXES = (
     "<task-notification",
@@ -314,6 +367,8 @@ def _classify_record(rec: dict) -> str:
                 return "other"
             if stripped.startswith(_CONTINUATION_PREFIX):
                 return "other"
+            if stripped.startswith(_USER_COMMAND_PREFIXES):
+                return "user_command"
             return "user_prompt"
         return "other"
     if etype == "assistant":
@@ -544,15 +599,26 @@ def _model(record: dict) -> str | None:
     message = record.get("message")
     if isinstance(message, dict) and isinstance(message.get("model"), str):
         model = message["model"]
-        return model if model and model != "<synthetic>" else None
+        if not model or model == "<synthetic>":
+            return None
+        usage = message.get("usage")
+        # aiusage's label for fast mode, which bills at its own rate.
+        fast = isinstance(usage, dict) and usage.get("speed") == "fast"
+        return f"{model}-fast" if fast else model
     return None
+
+
+def _cwd(record: dict) -> str | None:
+    cwd = record.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else None
 
 
 def _request_key(record: dict) -> tuple[str, str] | None:
     """Identify one API request, as aiusage does.
 
     Claude Code writes a record per content block and repeats the request's
-    usage on each, so only the first record of a request carries it here.
+    usage on each. Older logs can start with a partial count, so the largest
+    one is billed.
     """
     message = record.get("message")
     request_id = record.get("requestId")
@@ -563,16 +629,53 @@ def _request_key(record: dict) -> tuple[str, str] | None:
     return None
 
 
-def _usage(record: dict) -> UsageBundle | None:
-    message = record.get("message")
-    if not isinstance(message, dict):
-        return None
-    usage = message.get("usage")
-    if not isinstance(usage, dict):
-        return None
+def _one_hour_writes(part: dict) -> int:
+    cache_creation = part.get("cache_creation")
+    if not isinstance(cache_creation, dict):
+        return 0
+    return coerce_int(cache_creation.get("ephemeral_1h_input_tokens"))
+
+
+def _usage_bundle(part: dict, one_hour: int) -> UsageBundle:
+    cache_creation = coerce_int(part.get("cache_creation_input_tokens"))
     return UsageBundle(
-        input=coerce_int(usage.get("input_tokens")),
-        output=coerce_int(usage.get("output_tokens")),
-        cache_creation=coerce_int(usage.get("cache_creation_input_tokens")),
-        cache_read=coerce_int(usage.get("cache_read_input_tokens")),
+        input=coerce_int(part.get("input_tokens")),
+        output=coerce_int(part.get("output_tokens")),
+        cache_creation=cache_creation,
+        cache_read=coerce_int(part.get("cache_read_input_tokens")),
+        cache_creation_1h=min(one_hour, cache_creation),
     )
+
+
+def _usage_by_model(
+    record: dict, model: str | None
+) -> list[tuple[str | None, UsageBundle]]:
+    """Split a request's usage by billed model, as aiusage does.
+
+    The top-level counts cover only the `message` iterations. Every other
+    iteration (an advisor call) is billed under its own model.
+    """
+    message = record.get("message")
+    usage = message.get("usage") if isinstance(message, dict) else None
+    if not isinstance(usage, dict):
+        return []
+    raw = usage.get("iterations")
+    iterations = (
+        [item for item in raw if isinstance(item, dict)]
+        if isinstance(raw, list)
+        else []
+    )
+    # The top-level 1-hour share can describe only the first iteration.
+    one_hour = max(
+        _one_hour_writes(usage),
+        sum(_one_hour_writes(it) for it in iterations if it.get("type") == "message"),
+    )
+    parts = [(model, _usage_bundle(usage, one_hour))]
+    for item in iterations:
+        if item.get("type") == "message":
+            continue
+        item_model = item.get("model")
+        if not isinstance(item_model, str) or not item_model:
+            item_model = f"{model}-{item.get('type') or 'iteration'}"
+        parts.append((item_model, _usage_bundle(item, _one_hour_writes(item))))
+    return parts

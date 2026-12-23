@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from git_snapshot import copy_index  # noqa: E402
+from git_snapshot import copy_commits, copy_index  # noqa: E402
 from plugin_checks import ROOT, plugin_dirs  # noqa: E402
 
 FORBIDDEN_SUFFIXES = {
@@ -193,9 +193,9 @@ def in_fixtures(rel, plugin_folders):
     )
 
 
-def _tracked_forbidden(root, plugin_folders):
+def _tracked_forbidden(paths, plugin_folders):
     findings = []
-    for rel in _tracked_files(root):
+    for rel in paths:
         parts = rel.parts
         if parts[:1] == ("openspec",):
             findings.append(("tracked-openspec-artifact", rel))
@@ -284,11 +284,37 @@ def iter_files(root):
     yield from _public_scope_files(root)
 
 
-def check(root):
-    plugin_folders = {
+def plugin_folder_names():
+    return {
         directory.name for _, directory in plugin_dirs([]) if directory.parent == ROOT
     }
-    findings = _tracked_forbidden(root, plugin_folders)
+
+
+def check_commits(root, commits):
+    """Audit every file version the commits add, not only the ones that survive."""
+    plugin_folders = plugin_folder_names()
+    rules = SYNTHETIC_RULES + BUILTIN_SECRET_RULES + load_private_rules(root)
+    findings = []
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            copied = copy_commits(root, commits, Path(tmp))
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"public-audit: cannot scan commits: {exc}", file=sys.stderr)
+            return [("unreadable-commits", Path("."))]
+        for commit, paths in copied.items():
+            snapshot = Path(tmp) / commit
+            tracked = [path.relative_to(snapshot) for path in paths]
+            found = _tracked_forbidden(tracked, plugin_folders)
+            found += check_paths(snapshot, paths, rules, plugin_folders)
+            findings += [
+                (rule, f"{path} (commit {commit[:12]})") for rule, path in found
+            ]
+    return list(dict.fromkeys(findings))
+
+
+def check(root):
+    plugin_folders = plugin_folder_names()
+    findings = _tracked_forbidden(_tracked_files(root), plugin_folders)
     rules = SYNTHETIC_RULES + BUILTIN_SECRET_RULES + load_private_rules(root)
     findings.extend(check_paths(root, iter_files(root), rules, plugin_folders))
     # Standalone fixture directories have no index. In the actual checkout,
@@ -357,17 +383,28 @@ def check_paths(root, paths, rules, plugin_folders):
     return findings
 
 
-def run(root):
-    findings = check(root)
+def run(root, commits=None):
+    findings = check(root) if commits is None else check_commits(root, commits)
     for rule, path in findings:
         print(f"rule: {rule}; path: {path}", file=sys.stderr)
-    if findings:
+    if any(rule == "unreadable-commits" for rule, _ in findings):
+        print(
+            "public-audit: the commits were not audited; fix the error above and retry",
+            file=sys.stderr,
+        )
+    elif findings:
         print(
             "public-audit: this repo is public; replace the flagged values with "
             "synthetic ones, or move private files out of the repo (see "
             "docs/privacy.md)",
             file=sys.stderr,
         )
+        if commits is not None:
+            print(
+                "public-audit: a later commit does not remove them from history; "
+                "rewrite the commits named above before pushing",
+                file=sys.stderr,
+            )
     return 1 if findings else 0
 
 
@@ -377,6 +414,11 @@ def main():
         description="Audit public artifact for private data"
     )
     parser.add_argument("--root", default=str(ROOT))
+    parser.add_argument(
+        "--commits",
+        type=Path,
+        help="audit only what the commits listed in this file add",
+    )
     parser.add_argument("--fixture", choices=sorted(FIXTURES))
     args = parser.parse_args()
     if args.fixture:
@@ -387,7 +429,8 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             raise SystemExit(run(root))
-    raise SystemExit(run(Path(args.root)))
+    commits = args.commits.read_text().split() if args.commits else None
+    raise SystemExit(run(Path(args.root), commits))
 
 
 if __name__ == "__main__":

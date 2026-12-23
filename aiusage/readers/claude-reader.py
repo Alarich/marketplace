@@ -3,7 +3,7 @@
 
 Self-contained so it can be streamed over SSH stdin:
 
-    cat claude-reader.py | ssh HOST python3 - --since 20260401 --until 20260421
+    cat claude-reader.py | ssh HOST python3 -I - --since 20260401 --until 20260421
 
 Emits JSON to stdout:
     {"daily": [
@@ -14,11 +14,13 @@ Emits JSON to stdout:
      ],
      "shape": [...],
      "source_anchors": ["..."],
-     "warnings": [...]
+     "warnings": [...],
+     "notices": [...]
     }
 
 `cache_creation_1h_tokens` is the 1-hour-TTL share of `cache_creation_tokens`.
 Advisor iterations nested in `usage.iterations` are emitted under their own model.
+Any warning marks the scan incomplete; notices only inform.
 
 On fatal error (root missing, bad argument) prints a JSON error envelope and exits non-zero.
 """
@@ -29,6 +31,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 from collections import Counter, defaultdict
@@ -191,6 +194,49 @@ def request_usage_by_model(
     return parts
 
 
+def usage_rank(usage: dict) -> tuple[int, int]:
+    """Order copies of one response's usage: the larger is the more complete.
+
+    Claude Code can log a placeholder count with the first content blocks and
+    the final one with a later block. A copied transcript can stop in between,
+    so the last line is not always the final count.
+    """
+    parts = [tokens for _, tokens in request_usage_by_model("", usage)]
+    return (
+        sum(
+            tokens[field]
+            for tokens in parts
+            for field in USAGE_FIELDS
+            if field != "cache_creation_1h_tokens"  # part of cache_creation_tokens
+        ),
+        sum(tokens["cache_creation_1h_tokens"] for tokens in parts),
+    )
+
+
+# Types found inside a response, which do not identify the record around them.
+RESPONSE_PART_TYPES = {
+    b"message",
+    b"text",
+    b"thinking",
+    b"redacted_thinking",
+    b"tool_use",
+}
+
+
+# Usage may be lost here, but nothing shows that it is.
+NOTICE_ONLY = {"unidentifiable damaged lines", "unfinished last lines"}
+
+
+def _damaged_line_kind(line: bytes) -> str | None:
+    """Tell from an unparseable line's bytes whether it can hide usage."""
+    if b'"assistant"' in line or b'"usage"' in line:
+        return "damaged response lines"
+    types = set(re.findall(rb'"type"\s*:\s*"([\w-]+)"', line))
+    if types - RESPONSE_PART_TYPES:
+        return None
+    return "unidentifiable damaged lines"
+
+
 def _is_prompt_text(text: str) -> bool:
     # Claude transcripts can include command output and injected reminders
     # without metadata flags. Ordinary markup remains valid prompt text.
@@ -333,37 +379,58 @@ def main(argv: list | None = None) -> int:
         lambda: {**dict.fromkeys(USAGE_FIELDS, 0), "messages": 0}
     )
     shape_buckets: dict[tuple, dict] = defaultdict(_shape_bucket)
-    seen_keys: set[tuple] = set()
     seen_tool_use_ids: set[str] = set()
     seen_tool_result_ids: set[str] = set()
     sessions_seen: set[tuple] = set()
     relative_paths: list[str] = []
     issues: Counter = Counter()
+    notices: Counter = Counter()
+    requests: list[dict] = []
+    requests_by_key: dict[tuple, dict | None] = {}  # None outside the window
+    seen_prompt_ids: set[str] = set()
     total_lines = 0
     unparseable_lines = 0
     skipped_no_usage = 0
     skipped_synthetic = 0
     dedup_dropped = 0
 
+    def report_undated(undated: Counter, after: str | None, before: str) -> None:
+        # The records around a gap date it, so old damage leaves the window.
+        if (after is None or after <= until_iso) and since_iso <= before:
+            for label, count in undated.items():
+                target = notices if label in NOTICE_ONLY else issues
+                target[label] += count
+        undated.clear()
+
     for path in _walk_jsonl(root, issues):
         relative_paths.append(os.path.relpath(path, root))
         is_subagent_file = os.path.basename(os.path.dirname(path)) == "subagents"
         pending_user_shape: dict[str, dict] = defaultdict(_shape_bucket)
+        pending_prompts: dict[str, list] = defaultdict(list)
+        undated: Counter = Counter()
+        last_date: str | None = None
         last_model_by_date: dict[str, str] = {}
         tool_models: dict[str, str] = {}
         for line in _session_lines(path, issues):
             total_lines += 1
+            unfinished = not line.endswith(b"\n")
             line = line.strip()
             if not line:
                 continue
             try:
                 r = json.loads(line.decode("utf-8"))
-            except UnicodeDecodeError:
-                issues["invalid UTF-8 lines"] += 1
+            except (ValueError, RecursionError) as error:
                 unparseable_lines += 1
-                continue
-            except (ValueError, RecursionError):
-                unparseable_lines += 1
+                if unfinished:
+                    # A live session may still be writing its last line.
+                    undated["unfinished last lines"] += 1
+                    continue
+                if isinstance(error, UnicodeDecodeError):
+                    issues["invalid UTF-8 lines"] += 1
+                    continue
+                kind = _damaged_line_kind(line)
+                if kind:
+                    undated[kind] += 1
                 continue
 
             if not isinstance(r, dict):
@@ -404,20 +471,23 @@ def main(argv: list | None = None) -> int:
             ):
                 skipped_synthetic += 1
                 continue
-            ts_str = r.get("timestamp")
-            ts = _parse_iso_timestamp(ts_str)
-            if ts is None:
-                skipped_no_usage += 1
-                continue
+            usage = msg.get("usage")
+            ts = _parse_iso_timestamp(r.get("timestamp"))
             # Bucket by local-timezone date to match ccusage's default
             # (Intl.DateTimeFormat with the system timezone).
             try:
-                date_iso = ts.astimezone().date().isoformat()
+                date_iso = ts.astimezone().date().isoformat() if ts else None
             except (OverflowError, OSError, ValueError):
-                issues["invalid event timestamps"] += 1
+                date_iso = None
+            if date_iso is None:
+                skipped_no_usage += 1
+                if rtype == "assistant" and isinstance(usage, dict):
+                    undated["usage records without usable timestamps"] += 1
                 continue
+            if undated:
+                report_undated(undated, last_date, date_iso)
+            last_date = date_iso
             in_window = since_iso <= date_iso <= until_iso
-            usage = msg.get("usage")
             if (
                 rtype == "assistant"
                 and isinstance(usage, dict)
@@ -449,20 +519,6 @@ def main(argv: list | None = None) -> int:
                 skipped_no_usage += 1
                 continue
 
-            req_id = r.get("requestId")
-            msg_id = msg.get("id")
-            if (
-                isinstance(req_id, str)
-                and req_id
-                and isinstance(msg_id, str)
-                and msg_id
-            ):
-                key = (req_id, msg_id)
-                if key in seen_keys:
-                    dedup_dropped += 1
-                    continue
-                seen_keys.add(key)
-
             if rtype == "user":
                 pending = _shape_bucket()
                 if (
@@ -470,7 +526,7 @@ def main(argv: list | None = None) -> int:
                     and not is_subagent_file
                     and _is_human_prompt(r, msg.get("content"))
                 ):
-                    pending["user_prompts"] += 1
+                    pending_prompts[date_iso].append(r.get("uuid"))
                 for item in _iter_content_items(msg.get("content")):
                     if item.get("type") != "tool_result":
                         continue
@@ -497,7 +553,41 @@ def main(argv: list | None = None) -> int:
                 if any(pending.values()):
                     _merge_shape_counts(pending_user_shape[date_iso], pending)
                 continue
+
+            req_id = r.get("requestId")
+            msg_id = msg.get("id")
+            key = None
+            if (
+                isinstance(req_id, str)
+                and req_id
+                and isinstance(msg_id, str)
+                and msg_id
+            ):
+                key = (req_id, msg_id)
+                if key in requests_by_key:
+                    dedup_dropped += 1
+                    # The first copy keeps its date, so a response never moves
+                    # between days that are already stored.
+                    request = requests_by_key[key]
+                    if (
+                        request is not None
+                        and usage != request["usage"]
+                        and usage_rank(usage) > usage_rank(request["usage"])
+                    ):
+                        request.update(model=model, usage=usage)
+                    continue
+                requests_by_key[key] = None
+
             # Keep each prompt on its own day when its response arrives later.
+            for prompt_day in list(pending_prompts):
+                if prompt_day <= date_iso:
+                    for prompt_id in pending_prompts.pop(prompt_day):
+                        # A copied transcript repeats its prompts under their ids.
+                        if isinstance(prompt_id, str) and prompt_id:
+                            if prompt_id in seen_prompt_ids:
+                                continue
+                            seen_prompt_ids.add(prompt_id)
+                        shape_buckets[(prompt_day, model)]["user_prompts"] += 1
             for prompt_day in list(pending_user_shape):
                 if prompt_day <= date_iso:
                     _merge_shape_counts(
@@ -507,11 +597,10 @@ def main(argv: list | None = None) -> int:
             if not in_window:
                 continue
 
-            for part_model, tokens in request_usage_by_model(model, usage, issues):
-                b = buckets[(date_iso, part_model)]
-                for field in USAGE_FIELDS:
-                    b[field] += tokens[field]
-                b["messages"] += 1
+            request = {"date": date_iso, "model": model, "usage": usage}
+            requests.append(request)
+            if key is not None:
+                requests_by_key[key] = request
 
             sb = shape_buckets[(date_iso, model)]
             last_model_by_date[date_iso] = model
@@ -520,6 +609,23 @@ def main(argv: list | None = None) -> int:
             if session_key not in sessions_seen:
                 sessions_seen.add(session_key)
                 sb["sessions"] += 1
+
+        if undated:
+            try:
+                modified = datetime.fromtimestamp(os.stat(path).st_mtime)
+                end = max(modified.date().isoformat(), last_date or "")
+            except (OverflowError, OSError, ValueError):
+                end = until_iso
+            report_undated(undated, last_date, end)
+
+    for request in requests:
+        for part_model, tokens in request_usage_by_model(
+            request["model"], request["usage"], issues
+        ):
+            b = buckets[(request["date"], part_model)]
+            for field in USAGE_FIELDS:
+                b[field] += tokens[field]
+            b["messages"] += 1
 
     warnings = [f"incomplete scan: {label}={n}" for label, n in sorted(issues.items())]
     if total_lines > 0 and unparseable_lines / total_lines > WARN_THRESHOLD:
@@ -553,6 +659,10 @@ def main(argv: list | None = None) -> int:
         "shape": shape,
         "source_anchors": source_anchors(root, relative_paths),
         "warnings": warnings,
+        "notices": [
+            f"{label}={n}, usage on them would be missing"
+            for label, n in sorted(notices.items())
+        ],
         "stats": {
             "total_lines": total_lines,
             "unparseable_lines": unparseable_lines,

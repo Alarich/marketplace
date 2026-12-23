@@ -177,10 +177,10 @@ def test_session_ledger_retains_requests_from_damaged_transcripts(tmp_path, caps
     os.mkfifo(subagents / "agent-special.jsonl")
     os.mkfifo(subagents / "agent-healthy.meta.json")
     (subagents / "agent-healthy.jsonl").write_text(
-        json.dumps(following), encoding="utf-8"
+        json.dumps({**following, "requestId": "request-healthy"}), encoding="utf-8"
     )
     (subagents / "agent-bad-meta.jsonl").write_text(
-        json.dumps(following), encoding="utf-8"
+        json.dumps({**following, "requestId": "request-bad-meta"}), encoding="utf-8"
     )
     (subagents / "agent-bad-meta.meta.json").write_text(
         json.dumps({"toolUseId": {}, "description": [], "model": "\ud800"}),
@@ -197,10 +197,94 @@ def test_session_ledger_retains_requests_from_damaged_transcripts(tmp_path, caps
     assert first["input_tokens"] == 0
     assert first["output_tokens"] == 7
     assert requests["main", "request-2"]["input_tokens"] == 11
-    assert requests["healthy", "request-2"]["input_tokens"] == 11
-    assert requests["bad-meta", "request-2"]["requested_model"] is None
+    assert requests["healthy", "request-healthy"]["input_tokens"] == 11
+    assert requests["bad-meta", "request-bad-meta"]["requested_model"] is None
     warning = capsys.readouterr().err
     assert "partial session ledger" in warning
     assert "2 malformed JSON records" in warning
     assert "2 non-regular session files" in warning
     assert "1 invalid token counts" in warning
+
+
+@pytest.mark.parametrize("order", [(1, 90), (90, 1)])
+def test_ledger_stores_the_most_complete_copy_of_a_request(tmp_path, order):
+    aiusage = load_aiusage()
+    project = tmp_path / "projects" / "example"
+    project.mkdir(parents=True)
+    (project / "synthetic-session.jsonl").write_text(
+        "".join(json.dumps(request("1", 1, tokens)) + "\n" for tokens in order)
+    )
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    aiusage.ingest_claude_session(conn, project.parent, "synthetic-session", {})
+    assert conn.execute("SELECT input_tokens FROM request_usage").fetchall() == [(90,)]
+
+
+def write_fork(root, parent, child):
+    """A parent with a forked helper whose transcript starts with a copy."""
+    folder = root / "example" / "synthetic-session" / "subagents"
+    folder.mkdir(parents=True, exist_ok=True)
+    call = {"type": "tool_use", "id": "spawn", "name": "Agent"}
+    parent["message"]["content"] = child["message"]["content"] = [call]
+    (root / "example" / "synthetic-session.jsonl").write_text(json.dumps(parent) + "\n")
+    own = json.dumps(request("own", 5, 3))
+    (folder / "agent-a.jsonl").write_text(json.dumps(child) + "\n" + own + "\n")
+    (folder / "agent-a.meta.json").write_text(json.dumps({"toolUseId": "spawn"}))
+
+
+def ledger(conn):
+    return conn.execute(
+        "SELECT agent_id, parent_agent_id, request_id, input_tokens "
+        "FROM request_usage ORDER BY agent_id DESC, request_id"
+    ).fetchall()
+
+
+@pytest.mark.parametrize("copy_tokens", [1, 7, 9])
+def test_ledger_counts_a_request_copied_into_a_fork_once(tmp_path, copy_tokens):
+    aiusage = load_aiusage()
+    root = tmp_path / "projects"
+    write_fork(root, request("1", 1, 7), request("1", 1, copy_tokens))
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    assert ledger(conn) == [
+        ("main", None, "request-1", max(7, copy_tokens)),
+        ("a", "main", "request-own", 3),
+    ]
+
+
+def test_refresh_removes_stored_copies_only_when_covered(tmp_path):
+    aiusage = load_aiusage()
+    root = tmp_path / "projects"
+    write_fork(root, request("1", 1, 7), request("1", 1, 7))
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    clean = ledger(conn)
+
+    def store_copy(request_id, tokens):
+        conn.execute(
+            "INSERT INTO request_usage (session_id, agent_id, request_id, message_id, "
+            "model, input_tokens) VALUES ('synthetic-session', 'a', ?, ?, 'm', ?)",
+            (f"request-{request_id}", f"message-{request_id}", tokens),
+        )
+
+    store_copy("1", 7)
+    store_copy("gone", 5)
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    kept = ("a", None, "request-gone", 5)
+    assert ledger(conn) == [clean[0], kept, clean[1]]
+
+    store_copy("1", 8)
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    assert ("a", None, "request-1", 8) in ledger(conn)
+
+
+def test_partial_refresh_does_not_store_a_copy_again(tmp_path, capsys):
+    aiusage = load_aiusage()
+    root = tmp_path / "projects"
+    write_fork(root, request("1", 1, 7), request("1", 1, 9))
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    clean = ledger(conn)
+    (root / "example" / "synthetic-session.jsonl").write_text("{damaged\n")
+    aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
+    assert "partial session ledger" in capsys.readouterr().err
+    assert ledger(conn) == clean

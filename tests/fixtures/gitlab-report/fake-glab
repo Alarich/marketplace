@@ -304,7 +304,7 @@ def handle_api(endpoint: str):
         return 0
     if endpoint.startswith("projects/1001/repository/commits?"):
         params = query(endpoint)
-        if "ref_name" in params:
+        if "author" not in params:
             emit(
                 [
                     {

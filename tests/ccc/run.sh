@@ -80,6 +80,10 @@ check "symlink: hook output shape" 'shape_ok "$out"'
 check "symlink: asks first" '[[ $note == *"$ask_first"* ]]'
 check "symlink: no install or backup command" '[[ $note != *"install -m 755"* && $note != *"cp -p"* && $note != *"mkdir -p"* ]]'
 rm "$tgt"
+ln -s "$work/home/moved-away" "$tgt"
+note="$(note_of "$(hook)")"
+check "a broken symlink is reported as broken" '[[ $note == *"is a broken symlink"* && $note != *"content differs"* && $note == *"ask whether to restore"*"rm '"'"'$tgt'"'"'"*"$install_cmd"*"Do only what they choose"* && $note == *"$ask_first"* ]]'
+rm "$tgt"
 
 cp "$src" "$tgt"
 out="$(hook)"
@@ -270,6 +274,12 @@ check "codex opens a home path with SQLite URI punctuation" \
   '[[ $(CCC_TEST_HOME="$special_home" run --codex) == "codex resume --approve-for-me t1" ]]'
 rm "$work/home"
 mv "$special_home" "$work/home"
+for module in json hashlib sqlite3 os; do
+  printf 'open(%s, "w").close()\n' "'$work/project-code-ran'" >"$work/proj/$module.py"
+done
+check "session lookups never import the project's modules" \
+  '[[ $(run --codex) == "codex resume --approve-for-me t1" && $(run --copilot) == copilot && ! -e "$work/project-code-ran" ]]'
+rm "$work/proj/"*.py
 codex_db here 1 present
 check "codex skips an archived thread" '[[ $(run --codex) == "codex --approve-for-me" ]]'
 codex_db other 0 present

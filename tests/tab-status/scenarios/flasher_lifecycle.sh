@@ -52,7 +52,10 @@ feed_event tab-red.sh '{"tool_name":"Bash","tool_use_id":"first"}' >/dev/null
 first_token="$(flasher_token)"
 feed_event tab-red.sh '{"tool_name":"Bash","tool_use_id":"second"}' >/dev/null
 second_token="$(flasher_token)"
-[[ "$first_token" != "$second_token" ]]
+if [[ "$first_token" == "$second_token" ]]; then
+  echo "FAIL: parallel alerts share a token"
+  exit 1
+fi
 feed_event tab-green.sh '{"tool_name":"Bash","tool_use_id":"second"}' >/dev/null
 case "$(capture_read)" in
   💭*) echo "FAIL: thinking title shown while another alert is pending"; exit 1 ;;

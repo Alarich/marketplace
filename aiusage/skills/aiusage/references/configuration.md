@@ -16,7 +16,7 @@ The defaults enable all six built-in readers on this machine. If the user wants 
 | Key | Type | Default | What it does and when to change it |
 | --- | --- | --- | --- |
 | `local` | boolean | `true` | Collect AI tool usage on this machine. Set to `false` only if this machine only aggregates remote SSH hosts. |
-| `hosts` | array of objects | `[]` | Remote SSH hosts to collect from. Each object has `name` (non-empty string, unique), `ssh` (string starting with `ssh`, e.g. `"ssh example-workstation"`), and optional `enabled` (boolean, default `true`). |
+| `hosts` | array of objects | `[]` | Remote SSH hosts to collect from. Each object has `name` (non-empty string, unique), `ssh` (string starting with `ssh`, e.g. `"ssh example-workstation"`; `StrictHostKeyChecking=accept-new` and `ConnectTimeout=5` are added unless the command sets them), and optional `enabled` (boolean, default `true`). |
 | `tools` | non-empty array of objects | All 6 built-in tools (`claude`, `codex`, `copilot`, `opencode`, `pi`, `pi-codex`) | Readers to run on each host. Each object has `name` (one of the built-in tool names) and `detect` (shell test command run before invoking the reader). Trim the list only if you want to skip an installed tool. |
 | `pricing.source` | string | `"litellm"` | Must be `"litellm"`. Prices come only from the fetched LiteLLM price list; there are no built-in rates. |
 | `pricing.refresh_days` | integer >= 1 | `7` | Days before `sync` refreshes the cached LiteLLM price list. Raise or lower to control fetch frequency. |
@@ -50,7 +50,7 @@ Synthetic values for collecting this machine plus one SSH host, with logging ena
     },
     {
       "name": "copilot",
-      "detect": "test -d ~/.copilot/session-state"
+      "detect": "test -d \"${COPILOT_HOME:-$HOME/.copilot}/session-state\""
     }
   ],
   "pricing": {

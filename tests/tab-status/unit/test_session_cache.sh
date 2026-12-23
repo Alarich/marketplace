@@ -226,6 +226,15 @@ setup_test "cache_failed_route_backoff"
   printf '%s\n%s %s 1.1\n' "$candidate" "$PPID" "$$" > "$TEST_DATA/.tty.backoff"
   touch "$TEST_DATA/.bad-tty.1.1"
   assert_eq "$(_tabstatus_tty)" /dev/null "recent failure suppresses the same route"
+  # Stand in for BSD find, which rounds a 30 second age up to one minute.
+  (
+    OSTYPE=darwin24
+    find() {
+      [[ "$2 $3" == "-mmin -"* ]] || return 1
+      (( 1 >= ${3#-} )) || printf '%s\n' "$1"
+    }
+    assert_eq "$(_tabstatus_tty)" /dev/null "the cooldown lasts a minute with BSD find"
+  )
   candidate=/dev/pts/21
   assert_eq "$(_tabstatus_tty)" "$candidate" "a changed route is eligible immediately"
   printf '%s\n%s %s 1.1\n' "$candidate" "$PPID" "$$" > "$TEST_DATA/.tty.backoff"

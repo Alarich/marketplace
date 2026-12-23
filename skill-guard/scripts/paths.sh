@@ -46,13 +46,11 @@ sg_paths() {
     SG_RULES="$SG_CONFIG"
   fi
   SG_DATA="${data_home:+$data_home/skill-guard}"
-  # Copilot exports the Claude aliases as well. A nested Claude session
-  # supplies its own values, which must take precedence over inherited flags.
+  # Copilot hooks get each CLAUDE_ path with an equal COPILOT_ one. A CLAUDE_ path
+  # alone or with another value belongs to Claude Code started from Copilot.
   SG_COPILOT="${COPILOT_CLI:-}"
-  if [[ ( -n "${COPILOT_PLUGIN_ROOT:-}" && -n "${CLAUDE_PLUGIN_ROOT:-}" &&
-          "$COPILOT_PLUGIN_ROOT" != "$CLAUDE_PLUGIN_ROOT" ) ||
-        ( -n "${COPILOT_PLUGIN_DATA:-}" && -n "${CLAUDE_PLUGIN_DATA:-}" &&
-          "$COPILOT_PLUGIN_DATA" != "$CLAUDE_PLUGIN_DATA" ) ]]; then
+  if [[ ( -n "${CLAUDE_PLUGIN_ROOT:-}" && "${COPILOT_PLUGIN_ROOT:-}" != "$CLAUDE_PLUGIN_ROOT" ) ||
+        ( -n "${CLAUDE_PLUGIN_DATA:-}" && "${COPILOT_PLUGIN_DATA:-}" != "$CLAUDE_PLUGIN_DATA" ) ]]; then
     SG_COPILOT=
   fi
   local inherited="${CLAUDE_PLUGIN_DATA:-}"

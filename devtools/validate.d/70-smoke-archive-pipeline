@@ -7,6 +7,9 @@ set -euo pipefail
 # shellcheck source=devtools/lib/smoke-env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
 
+# session-analyzer groups by local day, and the fixtures are dated at midnight UTC.
+export TZ=UTC
+
 echo "==> session-archive/session-analyzer/topic-time smoke"
 
 archive_root="$workdir/session-archive"

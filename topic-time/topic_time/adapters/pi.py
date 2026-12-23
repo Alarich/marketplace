@@ -503,7 +503,7 @@ def _bash_execution_event(
         ts=ts,
         source_path=path,
         line=line_no,
-        kind="tool_result",
+        kind="user_command",
         text_surfaces=(TextSurface("\n".join(parts), "tool_result"),) if parts else (),
         tool_name="bash",
     )

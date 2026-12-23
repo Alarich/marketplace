@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ DEFAULT_PROFILE_PATH = (
 DEFAULT_PROFILE: dict[str, Any] = {
     "name": "default",
     "description": "Synthetic public default profile.",
+    "match": "word",
     "frustration": {
         "mode": "any",
         "base_words": ["no,", "wrong", "stop", "don't", "terrible", "broken"],
@@ -64,6 +67,14 @@ def load_profile(path: str | None = None) -> dict:
     if not isinstance(loaded, dict):
         raise ValueError(f"profile root must be an object: {profile_path}")
     profile = deep_merge(DEFAULT_PROFILE, loaded)
+    if "match" not in loaded and any(
+        profile[section] != DEFAULT_PROFILE[section]
+        for section in ("frustration", "sentiment")
+    ):
+        # Custom markers written before `match` existed can be word stems.
+        profile["match"] = "substring"
+    if profile["match"] not in ("word", "substring"):
+        raise ValueError(f"profile match must be word or substring: {profile_path}")
     for section in ("frustration", "sentiment", "bands"):
         if not isinstance(profile[section], dict):
             raise ValueError(f"profile {section} must be an object: {profile_path}")
@@ -126,21 +137,42 @@ def profile_hash(profile: dict) -> str:
         "frustration": profile.get("frustration", {}),
         "sentiment": profile.get("sentiment", {}),
     }
+    if profile.get("match") == "word":
+        semantic["match"] = "word"
     blob = json.dumps(semantic, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
+
+
+@lru_cache(maxsize=None)
+def _marker_pattern(marker: str) -> re.Pattern[str]:
+    # A marker such as "no," or "!!" has a word edge only where it has a letter.
+    before = r"(?<!\w)" if re.match(r"\w", marker) else ""
+    after = r"(?!\w)" if re.search(r"\w\Z", marker) else ""
+    return re.compile(before + re.escape(marker) + after)
+
+
+def _marker_count(marker: str, text_lower: str, profile: dict) -> int:
+    marker = marker.lower()
+    count = text_lower.count(marker)
+    if not count or profile.get("match") != "word":
+        return count
+    return len(_marker_pattern(marker).findall(text_lower))
 
 
 def is_frustrated(text: str, profile: dict) -> bool:
     text_lower = text.lower()
     has_base = any(
-        w.lower() in text_lower for w in profile["frustration"].get("base_words", [])
+        _marker_count(w, text_lower, profile)
+        for w in profile["frustration"].get("base_words", [])
     )
     if not has_base:
         return False
     if profile["frustration"].get("mode", "any") == "any":
         return True
     intensifiers = {w.lower() for w in profile["frustration"].get("intensifiers", [])}
-    matched = {marker for marker in intensifiers if marker in text_lower}
+    matched = {
+        marker for marker in intensifiers if _marker_count(marker, text_lower, profile)
+    }
     score = len(matched)
     if not matched.intersection(("!!", "???")) and ("!!" in text or "???" in text):
         score += 1
@@ -155,11 +187,11 @@ def is_frustrated(text: str, profile: dict) -> bool:
 def count_sentiment(text: str, profile: dict) -> tuple[int, int]:
     text_lower = text.lower()
     pos = sum(
-        text_lower.count(w.lower())
+        _marker_count(w, text_lower, profile)
         for w in profile["sentiment"].get("positive_words", [])
     )
     neg = sum(
-        text_lower.count(w.lower())
+        _marker_count(w, text_lower, profile)
         for w in profile["sentiment"].get("negative_words", [])
     )
     return pos, neg

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 HOOK = Path(__file__).resolve().parents[1] / ".githooks" / "pre-push"
+PRIVATE_RULES = '{"patterns": [{"name": "codename", "pattern": "synthetic-codename"}]}'
 
 
 @pytest.fixture
@@ -30,13 +31,13 @@ def repo(tmp_path, monkeypatch):
     validator.write_text(
         """#!/usr/bin/env bash
 set -eu
-[[ -z "${GIT_DIR+x}${GIT_WORK_TREE+x}${GIT_INDEX_FILE+x}${GIT_CONFIG_COUNT+x}" ]]
-[[ ! "$PWD" -ef "$SOURCE_REPO" ]]
-[[ "$(git rev-parse --show-toplevel)" == "$(pwd -P)" ]]
-[[ -z "$(git status --porcelain)" ]]
+[[ -z "${GIT_DIR+x}${GIT_WORK_TREE+x}${GIT_INDEX_FILE+x}${GIT_CONFIG_COUNT+x}" ]] || exit 1
+[[ ! "$PWD" -ef "$SOURCE_REPO" ]] || exit 1
+[[ "$(git rev-parse --show-toplevel)" == "$(pwd -P)" ]] || exit 1
+[[ -z "$(git status --porcelain)" ]] || exit 1
 printf 'validated %s\n' "$(git rev-parse HEAD)"
 if [[ -n "${PUBLIC_AUDIT_FORBIDDEN_CONFIG:-}" ]]; then
-  [[ "$(cat "$PUBLIC_AUDIT_FORBIDDEN_CONFIG")" == "synthetic config" ]]
+  grep -q '"patterns"' "$PUBLIC_AUDIT_FORBIDDEN_CONFIG"
   printf 'validated with private rules\n'
 fi
 [[ ! -e invalid ]]
@@ -108,7 +109,7 @@ def test_push_deduplicates_tags_and_branches_and_clears_git_local_env(repo):
     second = git(repo, "rev-parse", "HEAD")
     rules = repo / ".private/public-audit-forbidden.json"
     rules.parent.mkdir()
-    rules.write_text("synthetic config", encoding="utf-8")
+    rules.write_text(PRIVATE_RULES, encoding="utf-8")
     rules.chmod(0o600)
     result = push(
         repo,
@@ -144,7 +145,7 @@ def test_push_uses_default_private_rules(repo):
     head = git(repo, "rev-parse", "HEAD")
     rules = repo / ".private/public-audit-forbidden.json"
     rules.parent.mkdir()
-    rules.write_text("synthetic config", encoding="utf-8")
+    rules.write_text(PRIVATE_RULES, encoding="utf-8")
     rules.chmod(0o600)
 
     result = push(repo, update("refs/heads/main", head))
@@ -183,3 +184,130 @@ def test_private_blob_tag_and_missing_object_fail_closed(repo):
     assert result.returncode != 0
     assert "synthetic-hostname" in result.stderr
     assert push(repo, update("refs/tags/data", "a" * len(oid))).returncode != 0
+
+
+def commit_file(repo, name, text, message="Change"):
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    git(repo, "add", "-f", name)
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "rule"),
+    [
+        ("notes.txt", "private" + "-host-01\n", "synthetic-hostname"),
+        ("notes.txt", "synthetic-codename\n", "codename"),
+        ("private/notes.txt", "safe\n", "tracked-private-config"),
+    ],
+)
+def test_push_rejects_private_data_that_a_later_commit_removes(repo, name, text, rule):
+    rules = repo / ".private/public-audit-forbidden.json"
+    rules.parent.mkdir()
+    rules.write_text(PRIVATE_RULES, encoding="utf-8")
+    base = git(repo, "rev-parse", "HEAD")
+    leak = commit_file(repo, name, text)
+    git(repo, "rm", "-q", name)
+    git(repo, "commit", "-m", "Remove it")
+    tip = git(repo, "rev-parse", "HEAD")
+
+    result = push(repo, update("refs/heads/main", tip, base))
+
+    assert result.returncode == 1
+    assert f"rule: {rule}; path: {name} (commit {leak[:12]})" in result.stderr
+    assert "validated" not in result.stdout
+
+
+def test_push_names_the_commit_and_file_of_a_removed_secret(repo):
+    value = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    leak = commit_file(repo, "folder/notes.txt", f"first line\n{value}\n")
+    tip = commit_file(repo, "folder/notes.txt", "clean\n")
+    result = push(repo, update("refs/heads/main", tip))
+    assert result.returncode == 1
+    assert f"path: folder/notes.txt:2 (commit {leak[:12]})" in result.stderr
+    assert value not in result.stdout + result.stderr
+
+
+def test_push_rejects_private_data_added_while_merging(repo):
+    git(repo, "checkout", "-b", "side")
+    commit_file(repo, "side.txt", "side\n")
+    git(repo, "checkout", "main")
+    commit_file(repo, "main.txt", "main\n")
+    git(repo, "merge", "--no-ff", "--no-commit", "side")
+    leak = commit_file(repo, "merged.txt", "private" + "-host-01\n")
+    assert len(git(repo, "rev-list", "--parents", "-n1", leak).split()) == 3
+    git(repo, "rm", "-q", "merged.txt")
+    git(repo, "commit", "-m", "Remove it")
+    result = push(repo, update("refs/heads/main", git(repo, "rev-parse", "HEAD")))
+    assert result.returncode == 1
+    assert f"path: merged.txt (commit {leak[:12]})" in result.stderr
+
+
+def test_push_skips_history_the_destination_already_has(repo):
+    commit_file(repo, "notes.txt", "private" + "-host-01\n")
+    published = commit_file(repo, "notes.txt", "clean\n")
+    tip = commit_file(repo, "notes.txt", "still clean\n")
+    result = push(repo, update("refs/heads/main", tip, published))
+    assert result.returncode == 0, result.stderr
+    assert f"validated {tip}\n" in result.stdout
+
+
+def test_push_does_not_trust_tracking_refs(repo):
+    """They can be stale, or come from a fetch URL other than the push URL."""
+    leak = commit_file(repo, "notes.txt", "private" + "-host-01\n")
+    published = commit_file(repo, "notes.txt", "clean\n")
+    git(repo, "update-ref", "refs/remotes/origin/main", published)
+    tip = commit_file(repo, "notes.txt", "still clean\n")
+    result = push(repo, update("refs/heads/main", tip))
+    assert result.returncode == 1
+    assert f"path: notes.txt (commit {leak[:12]})" in result.stderr
+
+
+def test_push_does_not_republish_history_another_ref_is_dropping(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    leak = commit_file(repo, "notes.txt", "private" + "-host-01\n")
+    old = commit_file(repo, "notes.txt", "clean\n")
+    git(repo, "checkout", "-b", "rewritten", base)
+    new = commit_file(repo, "other.txt", "clean\n")
+    result = push(
+        repo,
+        update("refs/heads/main", new, old) + update("refs/heads/topic", old),
+    )
+    assert result.returncode == 1
+    assert f"validated {new}\n" in result.stdout
+    assert f"path: notes.txt (commit {leak[:12]})" in result.stderr
+
+
+def test_push_scans_history_when_the_remote_tip_is_unknown_here(repo):
+    commit_file(repo, "notes.txt", "private" + "-host-01\n")
+    tip = commit_file(repo, "notes.txt", "clean\n")
+    result = push(repo, update("refs/heads/main", tip, "a" * len(tip)))
+    assert result.returncode == 1
+    assert "synthetic-hostname" in result.stderr
+
+
+def test_push_history_scan_runs_nothing_from_the_commits(repo):
+    marker = repo / "ran"
+    body = f"open({str(marker)!r}, 'w').close()\n"
+    for name in ("shutil.py", "devtools/lib/git_snapshot.py"):
+        commit_file(repo, name, body)
+    result = push(repo, update("refs/heads/main", git(repo, "rev-parse", "HEAD")))
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists()
+
+
+def test_push_from_a_shallow_clone(repo, tmp_path, monkeypatch):
+    commit_file(repo, "notes.txt", "clean\n")
+    shallow = tmp_path / "shallow"
+    git(repo, "clone", "--depth=1", "--template=", f"file://{repo}", str(shallow))
+    monkeypatch.setenv("SOURCE_REPO", str(shallow))
+    git(shallow, "config", "user.name", "Synthetic Contributor")
+    git(shallow, "config", "user.email", "dev@example.com")
+    git(shallow, "checkout", "--detach")
+    tip = commit_file(shallow, "notes.txt", "still clean\n")
+    git(shallow, "checkout", "--detach", "HEAD^")  # No ref reaches the tip now.
+    result = push(shallow, update("refs/heads/main", tip))
+    assert result.returncode == 0, result.stderr
+    assert f"validated {tip}\n" in result.stdout

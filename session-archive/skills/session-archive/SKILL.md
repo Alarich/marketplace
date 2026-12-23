@@ -69,7 +69,7 @@ session-archive s3-smoke /tmp/session-archive-probe.jsonl
 ## Three-leg sync
 
 1. **Source to local mirror.** For each host and harness, enumerate JSONL stores or create an OpenCode SQLite backup snapshot, then gzip changed artifacts into the mirror.
-2. **Local mirror to S3.** When an S3 sink is enabled and env vars are set, push local mirror files whose remote object is missing, smaller, or has a different OpenCode snapshot hash.
+2. **Local mirror to S3.** When an S3 sink is enabled and env vars are set, push local mirror files whose remote object is missing, smaller, or has a different OpenCode snapshot hash. An OpenCode snapshot whose history the new one lacks is kept as `opencode-kept-*.db.gz`.
 3. **S3 to local mirror.** List the bucket and pull valid legacy or `harnesses/<harness>/` keys that have no matching local file or hash. A local OpenCode snapshot that S3 never received is kept. If S3 changed too, sync reports `s3_conflict` until the source is available again. Before any download, the tool prints a plan line, then reconciles the missing objects in full.
 
 There is no separate restore command. S3-to-local reconciliation is part of `sync`.
@@ -101,10 +101,11 @@ The mirror layout allows ad-hoc read-only queries. Prefer compressed reads over 
 # Total archived bytes per host
 find "$MIRROR/hosts" -mindepth 1 -maxdepth 1 -type d -exec du -sh {} +
 
-# Count top-level sessions per host; exclude subagent files
+# Count top-level sessions per host; exclude subagent files.
+# OpenCode keeps all its sessions in one database, which this does not count.
 for h in "$MIRROR"/hosts/*; do
   [ -d "$h" ] || continue
-  printf '%s %s\n' "$(basename "$h")" "$(find "$h" -name '*.gz' ! -path '*/subagents/*' | wc -l)"
+  printf '%s %s\n' "$(basename "$h")" "$(find "$h" -name '*.jsonl.gz' ! -path '*/subagents/*' | wc -l)"
 done
 
 # Grep across archived sessions for a public-safe pattern.
