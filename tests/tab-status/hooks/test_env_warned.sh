@@ -47,8 +47,10 @@ teardown_test
 
 setup_test "env_warned_not_marked_when_emit_fails"
 use_fixture single-repo
-# stdout closed: the message cannot be delivered, so it must not be marked shown
-run_start >&- 2>/dev/null || true
+# stdout closed: the message cannot be delivered, so it must not be marked shown.
+# Close it after env, because the Rust env in Ubuntu 26.04 reopens it as /dev/null.
+# shellcheck disable=SC2016  # $0 is the script that run_start appends
+run_start bash -c 'exec "$0" >&-' 2>/dev/null || true
 assert_no_file_matching "$TEST_DATA/.env-warned" "sentinel NOT written when the warning could not be emitted"
 out="$(run_start)"
 assert_contains "$out" "systemMessage" "warning retried on the next session start"
