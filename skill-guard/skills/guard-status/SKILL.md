@@ -10,7 +10,7 @@ allowed-tools: Bash(node:*)
 In Claude Code, run this command and print its output to the user unchanged:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hook.cjs" status --session "${CLAUDE_SESSION_ID}" --cwd "${CLAUDE_PROJECT_DIR}"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hook.cjs" status --session "${CLAUDE_SESSION_ID}" --cwd "${CLAUDE_PROJECT_DIR}" --data "${CLAUDE_PLUGIN_DATA}"
 ```
 
 In Copilot CLI, use the session ID from `/session info` and the session's project directory. If the plugin root is unavailable in the environment, find it two levels above this skill's real directory. Pass the Copilot plugin data directory explicitly if its environment variable is unavailable. When hooks use the default data home, omit `--data` to use that same fallback.

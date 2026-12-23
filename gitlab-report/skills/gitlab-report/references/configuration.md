@@ -19,7 +19,7 @@ Nothing is required. `init` plus a signed-in `glab` gives a working setup. Ask o
 | Key | Type | Default | What it does and when to change it |
 | --- | --- | --- | --- |
 | `provider.command` | string | `"glab"` | Command used for GitLab access. A path or a command with arguments; `~` expands. Change when `glab` is not on `PATH` or a wrapper is needed. |
-| `commit_authors` | object mapping GitLab usernames to arrays of strings | `{}` | Additional Git author emails or names to pass to GitLab’s commit author filter for each username. Results are deduplicated by commit ID. |
+| `commit_authors` | object mapping GitLab usernames to arrays of strings | `{}` | Additional Git author emails or names to pass to GitLab’s commit author filter for each username. GitLab also returns partial matches, so commits whose email only contains the given one, or whose name only contains it inside a longer word, are skipped with a note. Results are deduplicated by commit ID. |
 | `provider.timeout_sec` | positive integer | `30` | Timeout for each `glab` call. Raise it for slow hosts. |
 | `quality.review_bot_usernames` | string array | `[]` | Bot usernames left out of the human-review and human-discussion metrics. Add review bots used on the user's projects. |
 | `quality.excluded_commits` | object, SHA prefix (7–40 hex) → reason string | `{}` | Commits whose line counts are suppressed (generated code, vendored imports, outliers). The commit still counts. |

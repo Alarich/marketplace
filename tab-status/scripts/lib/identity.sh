@@ -78,7 +78,9 @@ _tabstatus_hook_vars_jq() {
     "TS_TOOL=\(.tool_name | s | @sh)",
     "TS_TOOL_ID=\(.tool_use_id | s | @sh)",
     "TS_CWD=\(.cwd | s | @sh)",
-    "TS_SOURCE=\(((.tool_input | try (.file_path // .path // .pattern) catch null) // .cwd) | s | @sh)",
+    # A Glob pattern can name a folder. A Grep pattern is a regex.
+    (.tool_name == "Grep") as $grep |
+    "TS_SOURCE=\(((.tool_input | try (.file_path // .notebook_path // .path // (if $grep then null else .pattern end)) catch null) // .cwd) | s | @sh)",
     "TS_SKILL=\((try .tool_input.skill catch null) | s | @sh)"
   ' 2>/dev/null <<<"$in"
 }
@@ -89,7 +91,7 @@ _tabstatus_hook_vars_jq() {
 _tabstatus_hook_vars_fast() {
   local in="${TAB_STATUS_HOOK_INPUT:-}" LC_ALL=C
   local ws=$'[ \t\r\n]*' key value seen='|' inner_seen='|' nested=0
-  local sid="" tool="" tool_id="" cwd="" skill="" file_path="" path="" pattern="" source_path=""
+  local sid="" tool="" tool_id="" cwd="" skill="" file_path="" notebook="" path="" pattern="" source_path=""
   local open="^${ws}\\{${ws}"
   local member="^\"([A-Za-z0-9_-]+)\"${ws}:${ws}"
   local str='([^"\\[:cntrl:]]*)'
@@ -127,7 +129,7 @@ _tabstatus_hook_vars_fast() {
         value="${BASH_REMATCH[2]}"
         in="${in:${#BASH_REMATCH[0]}}"
         case "$nested:$key" in
-          0:session_id|0:tool_name|0:tool_use_id|0:cwd|1:skill|1:file_path|1:path|1:pattern)
+          0:session_id|0:tool_name|0:tool_use_id|0:cwd|1:skill|1:file_path|1:notebook_path|1:path|1:pattern)
             [[ "$raw" == \"* ]] || return 1
             ;;
           0:tool_input) [[ "$raw" == null ]] || return 1 ;;
@@ -139,6 +141,7 @@ _tabstatus_hook_vars_fast() {
           0:cwd) cwd="$value" ;;
           1:skill) skill="$value" ;;
           1:file_path) file_path="$raw" ;;
+          1:notebook_path) notebook="$raw" ;;
           1:path) path="$raw" ;;
           1:pattern) pattern="$raw" ;;
         esac
@@ -160,7 +163,9 @@ _tabstatus_hook_vars_fast() {
     done
   fi
   [[ -z "$in" ]] || return 1
-  raw="${file_path:-${path:-$pattern}}"
+  # A Glob pattern can name a folder. A Grep pattern is a regex.
+  [[ "$tool" != Grep ]] || pattern=""
+  raw="${file_path:-${notebook:-${path:-$pattern}}}"
   if [[ -n "$raw" ]]; then
     source_path="${raw#\"}"
     source_path="${source_path%\"}"

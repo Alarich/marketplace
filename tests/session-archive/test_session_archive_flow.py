@@ -1535,7 +1535,7 @@ def test_enumerators_bound_copilot_depth_through_their_entry_points(tmp_path):
     # The python3 probe fails: the REMOTE_ENUM_SH fallback runs.
     no_python_ssh = tmp_path / "ssh-no-python"
     no_python_ssh.write_text(
-        '#!/bin/sh\nshift\ncase "$1" in *"command -v python3"*) exit 1 ;; esac\n'
+        '#!/bin/sh\nshift\ncase "$1" in *"python3 -I -c"*) exit 1 ;; esac\n'
         'exec sh -c "$1"\n',
         encoding="utf-8",
     )
@@ -2514,7 +2514,7 @@ def shell_only_ssh(tmp_path: Path) -> str:
     ssh = tmp_path / "ssh"
     ssh.write_text(
         "#!/bin/sh\nshift\n"
-        'case "$1" in *"command -v python3"*) exit 1 ;; esac\nexec sh -c "$1"\n'
+        'case "$1" in *"python3 -I -c"*) exit 1 ;; esac\nexec sh -c "$1"\n'
     )
     ssh.chmod(0o755)
     return f"{ssh} example-host"
@@ -3073,3 +3073,56 @@ def test_ssh_defaults_yield_to_options_in_the_command():
     assert augment("ssh -o 'StrictHostKeyChecking yes' example-host") == (
         "ssh -o ConnectTimeout=5 -o 'StrictHostKeyChecking yes' example-host"
     )
+
+
+def test_disabled_local_sink_is_refused_before_anything_is_written(tmp_path, capsys):
+    archive = load_archive()
+    off = {"type": "local", "enabled": False, "path": str(tmp_path / "elsewhere")}
+    config = config_for(tmp_path, {"sinks": [off]})
+    before = archive.MIRROR_ROOT
+    assert archive.main(["sync", "--config", str(config)]) == 2
+    assert "local sink cannot be disabled" in capsys.readouterr().err
+    assert not (before / "hosts").exists()
+    assert not (tmp_path / "elsewhere").exists()
+
+    config = config_for(
+        tmp_path, {"sinks": [off, {"type": "local", "path": "./archive"}]}
+    )
+    archive.load_config(config)
+    assert archive.MIRROR_ROOT == tmp_path / "archive"
+
+
+def test_remote_python_that_cannot_run_uses_the_shell_listing(tmp_path):
+    archive = load_archive()
+    write_jsonl(tmp_path / "source" / "a.jsonl", {})
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    python = stubs / "python3"
+    python.write_text("#!/bin/sh\necho 'xcode-select: note' >&2\nexit 1\n")
+    python.chmod(0o755)
+    ssh = tmp_path / "ssh"
+    ssh.write_text(f'#!/bin/sh\nshift\nPATH="{stubs}:$PATH" exec sh -c "$1"\n')
+    ssh.chmod(0o755)
+    files = archive.enumerate_remote(f"{ssh} example-host", str(tmp_path / "source"))
+    assert [f.rel_path for f in files] == ["a.jsonl"]
+
+
+def test_s3_env_values_with_stray_characters(monkeypatch):
+    s3 = load_archive().s3
+    for name in s3.DEFAULT_ENV_NAMES.values():
+        monkeypatch.setenv(name, "demo\r\n")
+    client = s3.client_from_env()
+    assert client == s3.S3Client("demo", "demo", "demo", "demo", "demo")
+    access_key = s3.DEFAULT_ENV_NAMES["access_key"]
+    monkeypatch.setenv(access_key, "private\nvalue")
+    error = s3.client_from_env()
+    assert isinstance(error, s3.InvalidEnvError)
+    assert access_key in error.message()
+    assert "private" not in error.message()
+
+
+def test_opencode_accepts_path_like_the_other_harnesses(tmp_path):
+    archive = load_archive()
+    entry = {"path": "synthetic.db"}
+    cfg = archive.load_config(config_for(tmp_path, {"harnesses": {"opencode": entry}}))
+    assert cfg.harnesses["opencode"].local_path == tmp_path / "synthetic.db"

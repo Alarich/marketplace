@@ -564,7 +564,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"ok hosts: {len([h for h in cfg.hosts if h.enabled])} enabled")
         if cfg.logging_enabled:
             try:
-                cfg.log_dir.mkdir(parents=True, exist_ok=True)
+                _make_folder(cfg.log_dir)
                 with tempfile.TemporaryFile(dir=cfg.log_dir):
                     pass
             except OSError as exc:
@@ -612,11 +612,18 @@ def _doctor_pricing_lines() -> list[str]:
     return lines
 
 
+def _make_folder(path: Path) -> None:
+    """Create a folder; a data folder created on the way is private."""
+    if path == DATA_ROOT or DATA_ROOT in path.parents:
+        DATA_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.mkdir(parents=True, exist_ok=True)
+
+
 def _write_internal_log(cfg: Config, message: str) -> None:
     if not cfg.logging_enabled:
         return
     try:
-        cfg.log_dir.mkdir(parents=True, exist_ok=True)
+        _make_folder(cfg.log_dir)
         path = cfg.log_dir / "aiusage.log"
         ts = datetime.now(timezone.utc).isoformat()
         with path.open("a", encoding="utf-8") as handle:
@@ -788,8 +795,7 @@ def _json_union(left: object, right: object) -> str:
 
 
 def open_db(path: Path) -> sqlite3.Connection:
-    mode = 0o700 if path.parent == DATA_ROOT else 0o777
-    path.parent.mkdir(mode=mode, parents=True, exist_ok=True)
+    _make_folder(path.parent)
     conn = sqlite3.connect(str(path))
     conn.create_function("_json_union", 2, _json_union)
     try:
@@ -1323,13 +1329,29 @@ def _read_pricing_cache() -> tuple[dict | None, datetime | None]:
     return models, fetched_at
 
 
+def _replace_file(path: Path, text: str) -> None:
+    """Write a file whole, so a failed write leaves the previous copy."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(text)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
 def _record_pricing_error(message: str | None) -> None:
     """Remember (or clear) the last fetch failure for reports and doctor."""
     try:
         if message is None:
             LITELLM_PRICING_ERROR.unlink(missing_ok=True)
             return
-        LITELLM_PRICING_ERROR.parent.mkdir(parents=True, exist_ok=True)
+        _make_folder(LITELLM_PRICING_ERROR.parent)
         LITELLM_PRICING_ERROR.write_text(
             json.dumps({"at": _now_iso(), "error": message}), encoding="utf-8"
         )
@@ -1378,8 +1400,8 @@ def load_litellm_pricing(
         # Drop the sample_spec stub.
         data.pop("sample_spec", None)
         envelope = {"_fetched_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "models": data}
-        LITELLM_PRICING_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        LITELLM_PRICING_CACHE.write_text(json.dumps(envelope, sort_keys=True))
+        _make_folder(LITELLM_PRICING_CACHE.parent)
+        _replace_file(LITELLM_PRICING_CACHE, json.dumps(envelope, sort_keys=True))
         _record_pricing_error(None)
         LAST_PRICING_FETCH_ERROR = None
         return data
@@ -1959,7 +1981,7 @@ def sync_run(
             had_collection_failure = True
             print(
                 f"    ✗ {host.name} unreachable{(' — ' + ping_err) if ping_err else ''}",
-                file=sys.stderr if quiet else sys.stdout,
+                file=sys.stderr,
                 flush=True,
             )
             started = _now_iso()
@@ -1992,9 +2014,11 @@ def sync_run(
                 quiet=quiet,
             )
             failed = outcome.status in (STATUS_INVALID_JSON, STATUS_EXEC_ERROR)
+            # Callers may discard stdout, and the host line with it.
             print(
-                _format_tool_line(outcome, tool_col),
-                file=sys.stderr if quiet and failed else sys.stdout,
+                _format_tool_line(outcome, tool_col)
+                + (f" (host {host.name})" if failed else ""),
+                file=sys.stderr if failed else sys.stdout,
                 flush=True,
             )
             if outcome.status == STATUS_PARTIAL and outcome.usable_with_gaps:
@@ -4684,7 +4708,6 @@ def _lastsync_write(
     scope: str = "",
     conn: sqlite3.Connection | None = None,
 ) -> None:
-    temporary = None
     try:
         generation = None
         if conn is not None:
@@ -4694,29 +4717,17 @@ def _lastsync_write(
                     "INSERT OR REPLACE INTO sync_generation (singleton, token) VALUES (1, ?)",
                     (generation,),
                 )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            json.dump(
-                {
-                    "collected_at": datetime.now(timezone.utc).isoformat(),
-                    "since": since,
-                    "until": until,
-                    "scope": scope,
-                    "generation": generation,
-                },
-                stream,
-            )
-            stream.write("\n")
-        temporary.replace(path)
+        _make_folder(path.parent)
+        marker = {
+            "collected_at": datetime.now(timezone.utc).isoformat(),
+            "since": since,
+            "until": until,
+            "scope": scope,
+            "generation": generation,
+        }
+        _replace_file(path, json.dumps(marker) + "\n")
     except (OSError, sqlite3.Error) as exc:
         print(f"WARNING: cannot write sync freshness marker: {exc}", file=sys.stderr)
-    finally:
-        if temporary is not None:
-            with contextlib.suppress(OSError):
-                temporary.unlink(missing_ok=True)
 
 
 def _sync_window(days: int) -> tuple[str, str]:
@@ -4902,7 +4913,7 @@ def _emit_report(
     try:
         if output is not None:
             _check_report_destination(output, db_path, config_path)
-            output.parent.mkdir(parents=True, exist_ok=True)
+            _make_folder(output.parent)
             output.write_text(buf)
     except (OSError, ValueError) as exc:
         print(f"ERROR: cannot write output: {exc}", file=sys.stderr)

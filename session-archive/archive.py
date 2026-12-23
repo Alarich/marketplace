@@ -382,6 +382,7 @@ def load_config(
         {"local", "sources", "harnesses", "hosts", "external", "sinks", "logging"},
     )
     _validate_provider_types(raw)
+    _require_local_sink(raw)
 
     if "local" in raw:
         local_enabled = raw.get("local", True)
@@ -575,7 +576,7 @@ def _load_harness_config(
             raise ConfigError(f"harnesses.{harness_id}.enabled must be a boolean")
         path_key = definition.config_path_key
         raw_path = entry.get(path_key)
-        if raw_path is None and definition.kind == "jsonl" and "path" in entry:
+        if raw_path is None and "path" in entry:
             raw_path = entry.get("path")
         if raw_path is not None and (
             not isinstance(raw_path, str)
@@ -705,6 +706,21 @@ def _local_source_enabled(raw: dict[str, object]) -> bool:
         if source.get("type") == "claude-code" and source.get("local", False):
             return bool(source.get("enabled", True))
     return False
+
+
+def _require_local_sink(raw: dict[str, object]) -> None:
+    """Refuse a config that turns the mirror off, since every sync writes it."""
+    local = [
+        sink
+        for sink in raw.get("sinks") or []
+        if sink.get("type") == "local" and not _provider_unavailable(sink)
+    ]
+    if local and not any(sink.get("enabled", True) for sink in local):
+        raise ConfigError(
+            "the local sink cannot be disabled: every sync writes the local "
+            "mirror, and S3 uploads are made from it. Set its 'path' to keep the "
+            "mirror elsewhere, or stop running sync to archive nothing"
+        )
 
 
 def _apply_local_sink_path(raw: dict[str, object], base_dir: Path) -> None:
@@ -1058,10 +1074,11 @@ def enumerate_remote(
     """List a remote root; `errors` works as in enumerate_local."""
     argv = ssh_argv(ssh_prefix)
     try:
+        # Run it: macOS without developer tools has a python3 that only fails.
         probe = subprocess.run(
             [
                 *argv,
-                f"sh -c {shlex.quote('command -v python3 >/dev/null 2>&1')}",
+                f"sh -c {shlex.quote('python3 -I -c pass >/dev/null 2>&1')}",
             ],
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -3113,11 +3130,15 @@ def _listed_identity(item: dict[str, str]) -> dict | None:
     return _s3_identity(item.get("etag", ""), item.get("size", ""), modified)
 
 
-def _headers_identity(headers: dict[str, str]) -> dict | None:
+def _headers_time(headers: dict[str, str]) -> datetime | None:
     try:
-        modified = email.utils.parsedate_to_datetime(headers.get("last-modified", ""))
+        return email.utils.parsedate_to_datetime(headers.get("last-modified", ""))
     except (TypeError, ValueError):
         return None
+
+
+def _headers_identity(headers: dict[str, str]) -> dict | None:
+    modified = _headers_time(headers)
     return _s3_identity(
         headers.get("etag", ""), headers.get("content-length", ""), modified
     )
@@ -3397,6 +3418,7 @@ def _run_s3_push(
                         name = f"{gz_path.name}.{sha256_file(tmp_path)[:16]}.damaged"
                         _copy_beside(tmp_path, gz_path.with_name(name))
                     elif remote_size > local_size:
+                        _set_upload_time(tmp_path, _headers_time(headers))
                         promote_gzip_temps(gz_path, tmp_path, tmp_sidecar)
                         local_size, local_hash = remote_size, remote_hash
                         stats.files_s3_backstop_downloaded += 1
@@ -3543,6 +3565,12 @@ def _fetched_archive(
         tmp_sidecar.unlink(missing_ok=True)
 
 
+def _set_upload_time(path: Path, modified: datetime | None) -> None:
+    """Date a restored file; its upload is closer to the session than now."""
+    if modified is not None:
+        os.utime(path, (modified.timestamp(), modified.timestamp()))
+
+
 def _pull_archive(
     client: s3.S3Client,
     key: str,
@@ -3555,9 +3583,7 @@ def _pull_archive(
         tmp_path, tmp_sidecar, _count, digest = fetched
         if _is_latest_snapshot(local_path):
             _keep_superseded_snapshot(local_path, tmp_path, digest, local_path)
-        if modified is not None:
-            # The upload time is closer to the session than the restore time.
-            os.utime(tmp_path, (modified.timestamp(), modified.timestamp()))
+        _set_upload_time(tmp_path, modified)
         promote_gzip_temps(local_path, tmp_path, tmp_sidecar)
         if remote_hash:
             write_hash_sidecar(local_path, remote_hash)

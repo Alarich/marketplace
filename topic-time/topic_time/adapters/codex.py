@@ -15,8 +15,8 @@ already logged. Replay ends at the first `task_started` whose `started_at` is
 at or after the fork's `session_meta` time; everything before it is skipped.
 A fork whose boundary never appears is skipped whole, with a
 `skipped_fork_unknown_boundary` warning. Codex also re-emits an unchanged
-`token_count` record; a record identical to
-the previous one in the file is skipped. Threads without usable
+`token_count` record; a record identical to the previous one in the file, which
+for a fork's first live record is the last replayed one, is skipped. Threads without usable
 `token_count` usage fall back to `token_usage_record`; Codex often writes
 both for the same request. Codex `output_tokens` already include reasoning.
 
@@ -226,6 +226,16 @@ def _read_meta(
     return None
 
 
+def _usage_fingerprint(info: dict, model: str) -> tuple[str, str]:
+    """Identify a usage record, as in aiusage's reader.
+
+    An unchanged running total means no new request, whatever model the turn
+    names now. Without one, equal usage under another model is a new request.
+    """
+    has_total = isinstance(info.get("total_token_usage"), dict)
+    return "" if has_total else model, json.dumps(info, sort_keys=True)
+
+
 def parse_thread_file(
     path: Path,
     warnings: list[AdapterWarning],
@@ -243,7 +253,7 @@ def parse_thread_file(
     in_replay = False
     fork_ts = None
     model: str | None = None
-    previous_usage: str | None = None
+    previous_usage: tuple[str, str] | None = None
     has_legacy_usage = False
     ask_call_ids: set[str] = set()
     human_thread = False
@@ -283,6 +293,12 @@ def parse_thread_file(
                         started = parse_ts(record.get("timestamp"))
                     if started is not None and started >= fork_ts:
                         in_replay = False
+            elif rtype == "event_msg" and ptype == "token_count":
+                info = payload.get("info")
+                if isinstance(info, dict) and isinstance(
+                    info.get("total_token_usage"), dict
+                ):
+                    previous_usage = _usage_fingerprint(info, "")
             continue
 
         if rtype == "token_usage_record":
@@ -310,11 +326,6 @@ def parse_thread_file(
             info = payload.get("info")
             if not isinstance(info, dict):
                 continue
-            fingerprint = json.dumps(info, sort_keys=True)
-            if fingerprint == previous_usage:
-                continue
-            previous_usage = fingerprint
-            usage = _usage_bundle(info.get("last_token_usage"))
             # A model named on the usage record sticks, as in aiusage's reader.
             model = (
                 _model_name(info.get("model"))
@@ -322,6 +333,11 @@ def parse_thread_file(
                 or _model_name(payload.get("model"))
                 or model
             )
+            fingerprint = _usage_fingerprint(info, model or LEGACY_FALLBACK_MODEL)
+            if fingerprint == previous_usage:
+                continue
+            previous_usage = fingerprint
+            usage = _usage_bundle(info.get("last_token_usage"))
             if usage is not None:
                 has_legacy_usage = True
                 fallback_usage.clear()

@@ -41,7 +41,7 @@ trap 'rm -rf -- "$snapshot_dir"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ "$mode" == push-history ]]; then
-  # Scan what each outgoing commit adds with this checkout's scanners. Nothing
+  # Scan the message of each outgoing commit and what it adds with this checkout's scanners. Nothing
   # from those commits runs. The arguments after the tip need no scan.
   shift 2
   clear_git_env
@@ -68,6 +68,10 @@ repo="$snapshot_dir/repo"
     push-commit) git -c core.hooksPath=/dev/null checkout --quiet --detach "$object" ;;
     # A tag can point to data alone. Scan its index without executing any of it.
     push-tree) git read-tree "$object" ;;
+    push-tag)
+      blob="$(git --no-replace-objects cat-file tag "$object" | LC_ALL=C sed '1,/^$/d' |
+        git hash-object -w --stdin)"
+      git update-index --add --cacheinfo "100644,$blob,tag-message" ;;
     push-blob) git update-index --add --cacheinfo "100644,$object,tag-blob" ;;
     *) exit 2 ;;
   esac
@@ -75,7 +79,7 @@ repo="$snapshot_dir/repo"
 # Bash 3.2 does not apply set -e to a failed subshell.
 status=$?
 [[ "$status" -eq 0 ]] || exit "$status"
-if [[ "$mode" == push-tree || "$mode" == push-blob ]]; then
+if [[ "$mode" == push-tag || "$mode" == push-tree || "$mode" == push-blob ]]; then
   clear_git_env
   scan_public "$HOOK_DIR/../devtools" "$repo"
   exit 0

@@ -16,7 +16,8 @@ Emits JSON to stdout:
 uniform reader envelope consumed by aiusage's central pricing path.
 
 A missing or unreadable database produces a JSON error and a nonzero exit.
-Malformed messages are skipped and counted in the warnings.
+Malformed messages are skipped and counted in the warnings. Messages copied
+by a session fork are counted once.
 """
 
 from __future__ import annotations
@@ -146,6 +147,8 @@ def main(argv: list | None = None) -> int:
     shape_buckets: dict[tuple, dict] = defaultdict(lambda: {"assistant_turns": 0})
 
     skipped = 0
+    copied = 0
+    seen: set[tuple] = set()
     try:
         real_db = os.path.realpath(db_path)
         source_anchors = [
@@ -249,6 +252,26 @@ def main(argv: list | None = None) -> int:
                 skipped += 1
                 continue
 
+            # A session fork copies messages under new ids and keeps their times
+            # and tokens. Two requests never share both millisecond times.
+            completed = t_raw.get("completed") if isinstance(t_raw, dict) else None
+            if type(created) is int and type(completed) is int:
+                copy_key = (
+                    created,
+                    completed,
+                    provider,
+                    model,
+                    input_tokens,
+                    output_tokens,
+                    reasoning_tokens,
+                    cache_write,
+                    cache_read,
+                )
+                if copy_key in seen:
+                    copied += 1
+                    continue
+                seen.add(copy_key)
+
             key = (date, provider, model)
             b = buckets[key]
             b["input_tokens"] += input_tokens
@@ -297,6 +320,7 @@ def main(argv: list | None = None) -> int:
         if skipped
         else [],
         "skipped_rows": skipped,
+        "copied_messages": copied,
         "db_path": db_path,
     }
     print(json.dumps(out))

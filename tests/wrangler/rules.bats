@@ -230,6 +230,24 @@ load 'test_helper'
   assert_allow
 }
 
+@test "denies commands separated by a single &" {
+  local c
+  for c in 'sleep 1 & touch x' 'sleep 1&touch x' 'make >out 2>&1 & touch x' 'a & b &' 'a & >f b'; do
+    wcmd "$c"
+    assert_deny_reason 'pipes' || { echo "case: $c" >&2; return 1; }
+  done
+}
+
+@test "allows & in redirections, quotes and at the end" {
+  local c
+  for c in 'make &>out' 'make &>>out' 'make >&2' 'make 2>&-' 'cat <&3' 'make >& out' 'server &' \
+    'server >out 2>&1 &' $'server &\n' 'curl "http://example.com/?a=1&b=2"' 'echo a \& b' \
+    'make 2>&1 | tail -5' 'grep "a & b" f'; do
+    wcmd "$c"
+    assert_allow || { echo "case: $c" >&2; return 1; }
+  done
+}
+
 @test "allows trailing semicolon or newline" {
   wcmd $'ls;\n'
   assert_allow

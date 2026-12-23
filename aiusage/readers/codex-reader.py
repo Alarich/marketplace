@@ -79,6 +79,16 @@ def _coerce_int(v, issues: Counter) -> int:
     return 0
 
 
+def _usage_fingerprint(info: dict, model: str) -> tuple[str, str]:
+    """Identify a usage record, so that an unchanged re-emission is skipped.
+
+    An unchanged running total means no new request, whatever model the turn
+    names now. Without one, equal usage under another model is a new request.
+    """
+    has_total = isinstance(info.get("total_token_usage"), dict)
+    return "" if has_total else model, json.dumps(info, sort_keys=True)
+
+
 def _starts_after(started_at, marker_timestamp, fork_ts: datetime | None) -> bool:
     """Use the precise event timestamp to disambiguate a rounded start time."""
     if fork_ts is None or isinstance(started_at, bool):
@@ -247,7 +257,8 @@ def main(argv: list | None = None) -> int:
         # A forked thread (subagent or user fork) first replays its parent's
         # history, restamped at fork time; replay ends at the first
         # task_started at or after the fork header. Codex also re-emits an
-        # unchanged token_count; skip a record identical to the previous one.
+        # unchanged token_count; skip a record identical to the previous one,
+        # which for a fork's first live record is the last replayed one.
         seen_meta = False
         in_replay = False
         fork_ts: datetime | None = None
@@ -308,7 +319,13 @@ def main(argv: list | None = None) -> int:
                 ):
                     in_replay = False
                 else:
-                    skipped_fork_usage += payload.get("type") == "token_count"
+                    if payload.get("type") == "token_count":
+                        skipped_fork_usage += 1
+                        info = payload.get("info")
+                        if isinstance(info, dict) and isinstance(
+                            info.get("total_token_usage"), dict
+                        ):
+                            previous_info = _usage_fingerprint(info, "")
                     continue
             if payload.get("type") != "token_count":
                 continue
@@ -351,7 +368,7 @@ def main(argv: list | None = None) -> int:
             if extracted is not None:
                 current_model = extracted
             resolved_model = current_model or session_model or LEGACY_FALLBACK_MODEL
-            fingerprint = (resolved_model, json.dumps(info, sort_keys=True))
+            fingerprint = _usage_fingerprint(info, resolved_model)
             if fingerprint == previous_info:
                 repeated += 1
                 continue

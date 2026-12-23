@@ -317,3 +317,78 @@ def test_adapters_link_tool_results_to_their_calls(tmp_path):
 def test_early_timestamp_round_trips():
     raw = "0001-01-01T00:00:00Z"
     assert fmt_iso(parse_ts(raw)) == raw
+
+
+def test_pi_thinking_is_searchable_but_not_part_of_the_reply(tmp_path):
+    from report import _timeline
+
+    stamp = "2026-02-03T10:00:00Z"
+    blocks = [
+        {"type": "thinking", "thinking": "hidden widget plan"},
+        {"type": "text", "text": "short answer"},
+    ]
+    write_jsonl(
+        tmp_path / "hosts/example/harnesses/pi/sessions/project/s.jsonl",
+        {"type": "session", "id": "s", "timestamp": stamp},
+        {
+            "type": "message",
+            "id": "m",
+            "timestamp": stamp,
+            "message": {"role": "assistant", "content": blocks},
+        },
+    )
+    [session] = pi.discover(tmp_path)
+    [event] = session.events
+    assert "widget" in event.text_surfaces[0].text
+    _events, _flags, words = _timeline(session)
+    assert words == [2]
+
+
+def codex_usage(second, total, last, **info):
+    usage = {"last_token_usage": {"input_tokens": last}, **info}
+    if total is not None:
+        usage["total_token_usage"] = {"input_tokens": total}
+    return {
+        "type": "event_msg",
+        "timestamp": f"2026-02-03T10:00:{second:02d}Z",
+        "payload": {"type": "token_count", "info": usage},
+    }
+
+
+def test_codex_fork_skips_the_parents_last_usage_repeated_live(tmp_path):
+    fork_time = "2026-02-03T10:00:00Z"
+    path = write_jsonl(
+        tmp_path / "fork.jsonl",
+        {
+            "type": "session_meta",
+            "timestamp": fork_time,
+            "payload": {"id": "f", "forked_from_id": "p", "timestamp": fork_time},
+        },
+        codex_usage(0, 50, 20),
+        {
+            "type": "event_msg",
+            "timestamp": "2026-02-03T10:00:01Z",
+            "payload": {
+                "type": "task_started",
+                "started_at": parse_ts("2026-02-03T10:00:01Z").timestamp(),
+            },
+        },
+        codex_usage(2, 50, 20),
+        codex_usage(3, 57, 7),
+    )
+    usages = [e.usage.input for e in codex.parse_thread_file(path, []) if e.usage]
+    assert usages == [7]
+
+
+def test_codex_equal_usage_without_a_total_counts_per_model(tmp_path):
+    path = write_jsonl(
+        tmp_path / "thread.jsonl",
+        {"type": "session_meta", "payload": {"id": "t"}},
+        {"type": "turn_context", "payload": {"model": "model-a"}},
+        codex_usage(1, None, 5),
+        codex_usage(2, None, 5),
+        {"type": "turn_context", "payload": {"model": "model-b"}},
+        codex_usage(3, None, 5),
+    )
+    models = [e.model for e in codex.parse_thread_file(path, []) if e.usage]
+    assert models == ["model-a", "model-b"]

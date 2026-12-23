@@ -311,3 +311,69 @@ def test_push_from_a_shallow_clone(repo, tmp_path, monkeypatch):
     result = push(shallow, update("refs/heads/main", tip))
     assert result.returncode == 0, result.stderr
     assert f"validated {tip}\n" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("message", "place"),
+    [
+        (
+            "Move to private" + "-host-01",
+            "rule: synthetic-hostname; path: commit message",
+        ),
+        ("Use synthetic" + "-codename", "rule: codename; path: commit message"),
+        ("Add ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "path: commit message:1"),
+        ("Subject\n\nAsk dev@fixture" + ".synthetic", "rule: real-email-address"),
+    ],
+)
+def test_push_rejects_a_private_commit_message(repo, message, place):
+    rules = repo / ".private/public-audit-forbidden.json"
+    rules.parent.mkdir()
+    rules.write_text(PRIVATE_RULES, encoding="utf-8")
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "commit", "--allow-empty", "-m", message)
+    leak = git(repo, "rev-parse", "HEAD")
+    tip = commit_file(repo, "notes.txt", "clean\n")
+
+    result = push(repo, update("refs/heads/main", tip, base))
+
+    assert result.returncode == 1
+    assert place in result.stderr
+    assert f"(commit {leak[:12]})" in result.stderr
+    assert "validated" not in result.stdout
+    published = push(repo, update("refs/heads/main", tip, leak))
+    assert published.returncode == 0, published.stderr
+
+
+def test_push_accepts_ordinary_messages(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    commit_file(
+        repo,
+        "notes.txt",
+        "clean\n",
+        "Fix the token key: caf\u00e9\n\nCloses #12, see https://example.com/a?b=1\n\n"
+        "Co-Authored-By: Claude <noreply@anthropic.com>\n"
+        "Co-authored-by: Someone <1+someone@users.noreply.github.com>",
+    )
+    git(repo, "revert", "--no-edit", "HEAD")
+    tip = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-a", "v1", "-m", "Release 1\n\nThanks <noreply@anthropic.com>")
+    tag = git(repo, "rev-parse", "refs/tags/v1")
+    result = push(
+        repo, update("refs/heads/main", tip, base) + update("refs/tags/v1", tag)
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count(f"validated {tip}\n") == 1
+
+
+def test_push_rejects_a_private_tag_message_even_on_a_checked_commit(repo):
+    head = git(repo, "rev-parse", "HEAD")
+    git(repo, "tag", "-a", "inner", "-m", "Runs on private" + "-host-01")
+    git(repo, "tag", "-a", "outer", "-m", "Clean", "inner")
+    for name in ("inner", "outer"):
+        tag = git(repo, "rev-parse", f"refs/tags/{name}")
+        result = push(
+            repo, update("refs/heads/main", head) + update(f"refs/tags/{name}", tag)
+        )
+        assert result.returncode == 1
+        assert f"validated {head}\n" in result.stdout
+        assert "rule: synthetic-hostname; path: tag-message" in result.stderr

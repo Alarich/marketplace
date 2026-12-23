@@ -1153,6 +1153,7 @@ def _timeline(
         flags = [False] * len(flags)
     words = [
         sum(len(surface.text.split()) for surface in event.text_surfaces)
+        - event.thinking_words
         for _, event in pairs
     ]
     return events, flags, words
@@ -1234,6 +1235,17 @@ def _parse_since(since_raw: str) -> datetime:
     """Parse YYYY-MM-DD into a UTC-midnight datetime, or raise ValueError."""
     dt = datetime.strptime(since_raw, "%Y-%m-%d")
     return dt.replace(tzinfo=timezone.utc)
+
+
+def _ended_at(
+    meta: dict | None, events: list[Event], fallback: datetime | None
+) -> str | None:
+    """The later end: a resumed session outruns the analyzer's last index."""
+    indexed = (meta or {}).get("ended_at")
+    indexed_ts = _parse_ts(indexed) if indexed else None
+    if events and (indexed_ts is None or events[-1][0] > indexed_ts):
+        return _fmt_iso(events[-1][0])
+    return indexed or fmt_iso(fallback)
 
 
 def _wall_min(started: str | None, ended: str | None) -> int | None:
@@ -1654,7 +1666,6 @@ def run_candidates(
 def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower):
     harness, host = session.harness, session.host
     db_started = meta["started_at"] if meta else None
-    db_ended = meta["ended_at"] if meta else None
     prompts_with_ts: list[tuple[datetime, str]] = []
     hits_by_where: dict[str, list[tuple[datetime, str]]] = {
         "prompt": [],
@@ -1759,12 +1770,7 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
         started_at = _fmt_iso(events[0][0])
     else:
         started_at = None
-    if db_ended:
-        ended_at: str | None = db_ended
-    elif events:
-        ended_at = _fmt_iso(events[-1][0])
-    else:
-        ended_at = fmt_iso(session.header_ts)
+    ended_at = _ended_at(meta, events, session.header_ts)
 
     if since_dt or before_dt:
         check_dt: datetime | None = None
@@ -2934,9 +2940,7 @@ def run_show(
     started_at = (meta or {}).get("started_at") or (
         _fmt_iso(events[0][0]) if events else fmt_iso(session.header_ts)
     )
-    ended_at = (meta or {}).get("ended_at") or (
-        _fmt_iso(events[-1][0]) if events else fmt_iso(session.header_ts)
-    )
+    ended_at = _ended_at(meta, events, session.header_ts)
     return {
         "sid": sid,
         "harness": session.harness,

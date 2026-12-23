@@ -6,7 +6,7 @@ Copilot CLI reads the Claude-format manifest and supplies the same project and p
 
 Seven entry scripts share the same identity library:
 
-- **`tab-title.sh`** (PreToolUse) composes the title with the tool's icon and a short label: the tool name, `Skill: <name>`, `<server>: <method>` for MCP tools, or `Waiting for input` for `AskUserQuestion` and `ExitPlanMode`. It never shows tool input. It detects the sub-repo from `tool_input.file_path` / `.path` / `.pattern` / top-level `cwd` and updates the per-session tally.
+- **`tab-title.sh`** (PreToolUse) composes the title with the tool's icon and a short label: the tool name, `Skill: <name>`, `<server>: <method>` for MCP tools, or `Waiting for input` for `AskUserQuestion` and `ExitPlanMode`. It never shows tool input. It detects the sub-repo from `tool_input.file_path` / `.notebook_path` / `.path` / `.pattern` (not for Grep) / top-level `cwd` and updates the per-session tally.
 - **`tab-thinking.sh`** (UserPromptSubmit) composes the idle-shaped title with `💭`.
 - **`tab-ready.sh`** (Stop) cancels the alert for this session and marks the tab ready with ✅.
 - **`tab-red.sh`** (PermissionRequest or permission notification) starts an alternating red and white alert only when it has a terminal and a state directory.

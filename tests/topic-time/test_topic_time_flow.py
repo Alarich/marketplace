@@ -3499,6 +3499,102 @@ def test_aiusage_reader_skips_a_fork_without_boundary(tmp_path):
     assert out["stats"]["replayed_fork_usage"] == 1
 
 
+def opencode_forks(conn, message, part):
+    """A fork of ses_root, then a fork of that fork with one reply of its own."""
+    rows = conn.execute(
+        "SELECT id, time_created, data FROM message WHERE session_id = 'ses_root'"
+    ).fetchall()
+    parts = conn.execute(
+        "SELECT id, message_id, time_created, data FROM part "
+        "WHERE session_id = 'ses_root'"
+    ).fetchall()
+    for fork, created in (("a", "2026-02-04T09:00:00Z"), ("b", "2026-02-05T09:00:00Z")):
+        sid = f"ses_fork_{fork}"
+        conn.execute(
+            "INSERT INTO session VALUES (?, NULL, '/synthetic/opencode-project', ?)",
+            (sid, ms(created)),
+        )
+        for mid, stamp, data in rows:
+            conn.execute(
+                "INSERT INTO message VALUES (?, ?, ?, ?)",
+                (f"{mid}{fork}", sid, stamp, data),
+            )
+        for pid, mid, stamp, data in parts:
+            conn.execute(
+                "INSERT INTO part VALUES (?, ?, ?, ?, ?)",
+                (f"{pid}{fork}", f"{mid}{fork}", sid, stamp, data),
+            )
+    start, end = "2026-02-05T09:00:10Z", "2026-02-05T09:00:20Z"
+    for mid, role, stamp, text in (
+        ("n1", "user", start, "More pricing work"),
+        ("n2", "assistant", end, "pricing done"),
+    ):
+        data = {"role": role, "time": {"created": ms(stamp)}}
+        if role == "assistant":
+            data["time"]["completed"] = ms(stamp)
+            data["tokens"] = {"input": 7, "output": 0, "cache": {}}
+        message(mid, "ses_fork_b", stamp, data)
+        part(f"{mid}-text", mid, "ses_fork_b", stamp, {"type": "text", "text": text})
+
+
+@pytest.mark.parametrize("original_deleted", [False, True])
+def test_opencode_fork_history_counts_once(tmp_path, monkeypatch, original_deleted):
+    hermetic_tmp(monkeypatch, tmp_path)
+    archive = tmp_path / "archive"
+
+    def forks(conn, message, part):
+        opencode_forks(conn, message, part)
+        if original_deleted:
+            for table, column in (
+                ("part", "session_id"),
+                ("message", "session_id"),
+                ("session", "id"),
+            ):
+                conn.execute(
+                    f"DELETE FROM {table} WHERE {column} IN ('ses_root', 'ses_child')"
+                )
+
+    write_opencode_archive(archive, tmp_path, forks)
+    topic_report = import_report_module()
+    topic_report.set_archive_root(archive)
+    topic_report.set_session_data_dir(tmp_path / "no-session-analyzer-db")
+    topic_report.configure_harnesses({})
+
+    out = topic_report.run_report(["pricing"], None, None)
+
+    history = "ses_fork_a" if original_deleted else "ses_root"
+    rows = {row["sid"]: row for row in out["per_session"]}
+    assert set(rows) == {history, "ses_fork_b"}
+    assert rows["ses_fork_b"]["tokens"]["input"] == 7
+    assert rows["ses_fork_b"]["user_prompt_count"] == 1
+    assert rows["ses_fork_b"]["session_totals"]["active_min"] == 0
+    # ses_root also holds its child's 100 tokens.
+    history_input = 300 if original_deleted else 400
+    assert out["total_tokens"]["input"] == history_input + 7
+
+
+def test_opencode_prompts_sent_at_the_same_time_are_not_copies(tmp_path, monkeypatch):
+    hermetic_tmp(monkeypatch, tmp_path)
+    archive = tmp_path / "archive"
+    stamp = "2026-02-06T10:00:00Z"
+
+    def parallel(conn, message, part):
+        for name in ("x", "y"):
+            conn.execute(
+                "INSERT INTO session VALUES (?, NULL, '/synthetic/p', ?)",
+                (f"ses_{name}", ms(stamp)),
+            )
+            data = {"role": "user", "time": {"created": ms(stamp)}}
+            message(f"m{name}", f"ses_{name}", stamp, data)
+
+    snapshot = write_opencode_archive(archive, tmp_path, parallel)
+    import_report_module()
+    from topic_time.adapters import opencode
+
+    conn = opencode._connect(snapshot, [], None)
+    assert opencode._copied_messages(conn, snapshot) == set()
+
+
 def test_opencode_sweep_spares_symlinks_and_other_users(tmp_path, monkeypatch):
     temp = hermetic_tmp(monkeypatch, tmp_path)
     import_report_module()
@@ -3563,6 +3659,31 @@ def test_opencode_sigterm_during_open_still_removes_the_copy(tmp_path, monkeypat
 
     assert list(temp.iterdir()) == []
     assert signal.getsignal(signal.SIGTERM) is before
+
+
+def test_opencode_open_keeps_ignoring_sighup_under_nohup(tmp_path, monkeypatch):
+    import signal
+
+    hermetic_tmp(monkeypatch, tmp_path)
+    snapshot = write_opencode_archive(tmp_path / "archive", tmp_path)
+    import_report_module()
+    from topic_time.adapters import opencode
+
+    real_connect = opencode.sqlite3.connect
+
+    def connect_then_hang_up(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGHUP)
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(opencode.sqlite3, "connect", connect_then_hang_up)
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        conn = opencode._open_snapshot(snapshot, [])
+        assert conn is not None
+        conn.close()
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)
 
 
 def test_opencode_parent_cycle_keeps_its_sessions(tmp_path, monkeypatch):

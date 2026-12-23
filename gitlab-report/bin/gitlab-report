@@ -633,6 +633,11 @@ class GlabProvider:
                 f"provider returned invalid JSON for {endpoint}"
             ) from exc
 
+    @property
+    def signed_in_user(self) -> dict | None:
+        """The signed-in user when this run has looked it up; makes no request."""
+        return self._current_user
+
     def current_user(self) -> dict:
         """The user the CLI is signed in as, on its default host."""
         if self._current_user is not None:
@@ -903,6 +908,31 @@ def _timestamp_day(value: Any) -> str:
     raise ProviderError("provider timestamp must be an ISO 8601 date or datetime")
 
 
+def _is_own_commit(commit: dict, authors: dict) -> bool:
+    """Whether a commit is more than a partial match for the user's author query.
+
+    GitLab finds the query anywhere in `Name <email>`, so `ann@example.com` also
+    returns the commits of `joann@example.com`. An email has to match in full. A
+    name may have words around it, as people add a surname or a title in Git.
+    """
+    name, email = (
+        str(commit.get(key) or "").strip().casefold()
+        for key in ("author_name", "author_email")
+    )
+    author = f"{name} <{email}>"
+    if not authors["known"].isdisjoint((name, email, author)):
+        return True
+    partial = False
+    for query in authors["queries"]:
+        if query not in author:
+            continue
+        partial = True
+        whole = rf"(?<!\w){re.escape(query)}(?!\w)"
+        if "@" not in query and re.search(whole, author):
+            return True
+    return not partial
+
+
 def _logical_commit_key(commit: dict) -> tuple[str, ...]:
     original = tuple(
         commit.get(key) for key in ("author_email", "authored_date", "message")
@@ -958,6 +988,8 @@ class UserReportBuilder:
         self.incomplete = False
         self.missing_projects: set[str] = set()
         self.refresh = False
+        self.authors: dict | None = None
+        self.noted_other_authors = False
         self.provider = provider
         self.quiet = quiet
 
@@ -1022,8 +1054,59 @@ class UserReportBuilder:
             "display_name": display,
             "author_email": email,
             "author_params": [f"author={_urlencode(author)}" for author in authors],
+            "authors": self._known_authors(username, user, authors),
             "cache_base": cache_base,
         }
+
+    def _known_authors(self, username: str, user: dict, queries: list[str]) -> dict:
+        """The author queries, and every name and email known to be the user's."""
+        known = {*queries, username}
+        profiles = [user]
+        signed_in = self.provider.signed_in_user
+        if signed_in and signed_in["username"].lower() == username.lower():
+            profiles.append(signed_in)
+        for profile in profiles:
+            for key in ("name", "email", "public_email", "commit_email"):
+                known.add(profile.get(key) or "")
+        return {
+            "queries": [query.strip().casefold() for query in queries],
+            "known": {str(value).strip().casefold() for value in known} - {""},
+        }
+
+    def _cached_commits(
+        self, projects: list, dates: list[str], cache_base: Path
+    ) -> dict[str, list[dict]]:
+        """The user's cached commits in each project, day by day."""
+        found: dict[str, list[dict]] = {}
+        for project in projects:
+            project_id = _safe_id(project["id"], "project.id")
+            commits = found.setdefault(project_id, [])
+            for day in dates:
+                path = cache_base / "commits" / project_id / f"{day}.json"
+                if not path.exists() or path.stat().st_size == 0:
+                    continue
+                try:
+                    commits.extend(
+                        commit
+                        for commit in _load_json_file(path)
+                        if _timestamp_day(commit.get("committed_date")) == day
+                    )
+                except (ValueError, RecursionError, FileNotFoundError):
+                    continue
+        if self.authors is None:
+            return found
+        own = {
+            project_id: [c for c in commits if _is_own_commit(c, self.authors)]
+            for project_id, commits in found.items()
+        }
+        others = sum(len(found[key]) - len(own[key]) for key in found)
+        if others and not self.noted_other_authors:
+            self.noted_other_authors = True
+            self._log(
+                f"gitlab-report: {others} commits by authors with a similar name or "
+                "email skipped; if any are yours, add their author to commit_authors"
+            )
+        return own
 
     def _fetch_events(
         self,
@@ -1172,15 +1255,34 @@ class UserReportBuilder:
         # Both ends are inclusive and commit times are whole seconds, so the
         # halves need not overlap and can shrink to a single second.
         seconds = int((until - since).total_seconds())
-        middle = since + timedelta(seconds=seconds // 2)
         if not seconds:
-            raise ProviderSafetyError(
-                f"more than {PAGE_SIZE} commits within one second for {endpoint}"
-            )
+            return self._same_second_commits(endpoint, since, page)
+        middle = since + timedelta(seconds=seconds // 2)
         return [
             *self._list_commits(endpoint, since, middle),
             *self._list_commits(endpoint, middle + timedelta(seconds=1), until),
         ]
+
+    def _same_second_commits(self, endpoint: str, second: datetime, page: list) -> list:
+        """A second's commits, given its first page.
+
+        Git lists the newest commit of every branch before going down any of
+        them, so the page holds a starting point for each. A query from one
+        commit, without `all=true`, is served page by page.
+        """
+        found = {commit["id"]: commit for commit in page}
+        inner = {parent for commit in page for parent in commit.get("parent_ids") or []}
+        stamp = f"{second.isoformat()}Z"
+        endpoint = endpoint.replace("&all=true", "")
+        for commit in page:
+            if commit["id"] in inner:
+                continue
+            history = self.provider.api_paginated(
+                f"{endpoint}&ref_name={commit['id']}&since={stamp}&until={stamp}"
+            )
+            found.update((item["id"], item) for item in history)
+            inner.update(item["id"] for item in history)
+        return list(found.values())
 
     def _fetch_commits_for_project(
         self,
@@ -1739,22 +1841,10 @@ class UserReportBuilder:
         }
         project_rows = []
         seen: set[tuple[str, ...]] = set()
+        cached_commits = self._cached_commits(projects, dates, cache_base)
         for project in _upstream_first(projects):
             project_id = _safe_id(project["id"], "project.id")
-            commit_dir = cache_base / "commits" / project_id
-            all_commits = []
-            for day in dates:
-                path = commit_dir / f"{day}.json"
-                if not path.exists() or path.stat().st_size == 0:
-                    continue
-                try:
-                    all_commits.extend(
-                        commit
-                        for commit in _load_json_file(path)
-                        if _timestamp_day(commit.get("committed_date")) == day
-                    )
-                except (ValueError, RecursionError, FileNotFoundError):
-                    continue
+            all_commits = cached_commits[project_id]
             by_id = {
                 commit.get("id"): commit for commit in all_commits if commit.get("id")
             }
@@ -2061,6 +2151,9 @@ class UserReportBuilder:
                     for sha in (mr.get("merge_commit_sha"), mr.get("squash_commit_sha"))
                     if sha
                 ]
+                if not mr_shas and mr.get("sha"):
+                    # A fast-forward merge leaves only the branch's own commits.
+                    mr_shas = [mr["sha"]]
                 hit_iid = iid in reverted_iids.get(project_id, set())
                 hit_sha = any(
                     full.lower().startswith(prefix)
@@ -2125,46 +2218,32 @@ class UserReportBuilder:
 
         self_reverts = revert_line_volume = ticket_total = ticket_matched = 0
         seen: set[tuple[str, ...]] = set()
+        cached_commits = self._cached_commits(commit_projects, dates, cache_base)
         for project in _upstream_first(commit_projects):
             project_id = _safe_id(project["id"], "project.id")
-            commit_dir = cache_base / "commits" / project_id
-            if not commit_dir.is_dir():
-                continue
-            for day in dates:
-                path = commit_dir / f"{day}.json"
-                if not path.exists() or path.stat().st_size == 0:
+            for commit in cached_commits[project_id]:
+                if not commit.get("id") or len(commit.get("parent_ids") or []) > 1:
                     continue
-                try:
-                    day_commits = _load_json_file(path)
-                except (ValueError, RecursionError, FileNotFoundError):
+                claims = _commit_claims(project, commit)
+                known = claims & seen
+                seen |= claims
+                if known:
                     continue
-                for commit in day_commits:
-                    if (
-                        _timestamp_day(commit.get("committed_date")) != day
-                        or not commit.get("id")
-                        or len(commit.get("parent_ids") or []) > 1
-                    ):
-                        continue
-                    claims = _commit_claims(project, commit)
-                    known = claims & seen
-                    seen |= claims
-                    if known:
-                        continue
-                    title = commit.get("title") or ""
-                    ticket_total += 1
-                    if self.config.quality.ticket_re.search(title):
-                        ticket_matched += 1
-                    message = commit.get("message") or ""
-                    if (
-                        REVERT_TITLE_RE.match(title)
-                        or REVERT_MR_RE.search(message)
-                        or REVERT_COMMIT_RE.search(message)
-                    ):
-                        self_reverts += 1
-                        _add, deletions, _reason = self._fetch_commit_stats(
-                            project_id, commit["id"], cache_base, commit.get("stats")
-                        )
-                        revert_line_volume += deletions
+                title = commit.get("title") or ""
+                ticket_total += 1
+                if self.config.quality.ticket_re.search(title):
+                    ticket_matched += 1
+                message = commit.get("message") or ""
+                if (
+                    REVERT_TITLE_RE.match(title)
+                    or REVERT_MR_RE.search(message)
+                    or REVERT_COMMIT_RE.search(message)
+                ):
+                    self_reverts += 1
+                    _add, deletions, _reason = self._fetch_commit_stats(
+                        project_id, commit["id"], cache_base, commit.get("stats")
+                    )
+                    revert_line_volume += deletions
 
         cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=14)).strftime(
             "%Y-%m-%d"
@@ -2274,6 +2353,7 @@ class UserReportBuilder:
 
         phase_start = time.monotonic()
         user = self._resolve_user(username, cache_dir, refresh=refresh)
+        self.authors = user["authors"]
         cache_base = user["cache_base"]
         timings["resolve_user"] = int((time.monotonic() - phase_start) * 1000)
         phase_start = time.monotonic()

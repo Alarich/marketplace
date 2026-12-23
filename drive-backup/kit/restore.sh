@@ -70,10 +70,12 @@ trap 'rm -rf "$tools"' EXIT
 for tool in restic rclone; do
   if [[ -f $here/tools/$tool ]]; then
     install -m 755 "$here/tools/$tool" "$tools/$tool"
+    # Made for another kind of processor, or damaged: use an installed one instead.
+    "$tools/$tool" version >/dev/null 2>&1 || rm -f "$tools/$tool"
   fi
 done
 PATH="$tools:$PATH"
-command -v restic >/dev/null || { echo "restic is missing: keep the tools/ folder next to this script" >&2; exit 1; }
+command -v restic >/dev/null || { echo "restic is missing or does not run: keep the tools/ folder next to this script, or install restic" >&2; exit 1; }
 
 if [[ -n $from ]]; then
   command -v rclone >/dev/null || { echo "--from needs rclone; without it, download the backup folder and leave out --from" >&2; exit 1; }

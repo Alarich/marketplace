@@ -26,6 +26,17 @@ assert_eq "$(parsed '{"tool_name":"Bash","cwd":"/cwd","tool_input":{"pattern":"/
   "|Bash|/preferred|" "tool_input path beats cwd even for Bash"
 assert_eq "$(parsed '{"tool_name":"Bash","cwd":"/cwd","tool_input":{"file_path":"","path":"/preferred"}}')" \
   "|Bash||" "explicit empty file_path beats path and cwd"
+# The escaped description sends the same payload through jq.
+for extra in '' ',"description":"a\tb"'; do
+  assert_eq "$(parsed '{"tool_name":"NotebookEdit","cwd":"/cwd","tool_input":{"notebook_path":"/sub/a.ipynb"'"$extra"'}}')" \
+    "|NotebookEdit|/sub/a.ipynb|" "notebook_path is the source path"
+  assert_eq "$(parsed '{"tool_name":"Grep","cwd":"/cwd","tool_input":{"pattern":"/api/users"'"$extra"'}}')" \
+    "|Grep|/cwd|" "a Grep regex is not a source path"
+  assert_eq "$(parsed '{"tool_name":"Grep","cwd":"/cwd","tool_input":{"pattern":"x","path":"/sub"'"$extra"'}}')" \
+    "|Grep|/sub|" "a Grep path is the source path"
+  assert_eq "$(parsed '{"tool_name":"Glob","cwd":"/cwd","tool_input":{"pattern":"/sub/*.ts"'"$extra"'}}')" \
+    "|Glob|/sub/*.ts|" "a Glob pattern is the source path"
+done
 
 touch "$TEST_DATA/.tally" "$TEST_DATA/.tally.scoped"
 for input in '{"session_id":"scoped"' '{"session_id":"scoped"} {' '{"session_id":"scoped"} {}'; do

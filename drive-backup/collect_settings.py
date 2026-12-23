@@ -29,7 +29,10 @@ INLINE = re.compile(
 )
 # NAME = value. Numbers, booleans and values computed by a script are not credentials.
 ASSIGNMENT = re.compile(
-    rf"(?:{NAME}|_auth)[\"']?\s*[=:]\s*[\"']?(?!(?:\d+|true|false|null|none)\b)[^\s\"'$({{\[,;]",
+    rf"(?:{NAME}|_auth)[\"']?\s*[=:]\s*[\"']?"
+    # The whole value must be a number or a constant: 2024!summer is a password.
+    r"(?!(?:\d+(?:\.\d+)?|true|false|null|none)[\"']?[)}\]]*[,;]?(?:\s|$))"
+    r"[^\s\"'$({\[,;]",
     re.I,
 )
 # In code only a quoted text, or a shell-style NAME=value, is a fixed value.
@@ -44,31 +47,34 @@ def say(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-def clean_json(value, removed: list[str]):
+def clean_json(value, removed: list[str], secret: bool = False):
+    """Drop texts that look like credentials, and every text below a key named like one."""
     if isinstance(value, dict):
         kept = {}
         for key, item in value.items():
-            if (
-                isinstance(item, str)
-                and item
-                and (KEY.search(key) or INLINE.search(item))
-            ):
+            named = secret or bool(KEY.search(key))
+            if isinstance(item, str) and item and (named or INLINE.search(item)):
                 removed.append(key)
             else:
-                kept[key] = clean_json(item, removed)
+                kept[key] = clean_json(item, removed, named)
         return kept
     if isinstance(value, list):
         kept_items = []
         hide_next = False
         for item in value:
             text = item if isinstance(item, str) else ""
-            if hide_next or INLINE.search(text) or ASSIGNMENT.search(text):
+            if (
+                hide_next
+                or (secret and text)
+                or INLINE.search(text)
+                or ASSIGNMENT.search(text)
+            ):
                 removed.append("list item")
                 hide_next = False
                 continue
             # ["--password", "value"]
             hide_next = bool(re.match(rf"--?{NAME}$", text, re.I))
-            kept_items.append(clean_json(item, removed))
+            kept_items.append(clean_json(item, removed, secret))
         return kept_items
     return value
 

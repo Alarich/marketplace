@@ -216,3 +216,48 @@ def test_quality_leaves_out_commits_of_a_repository_that_became_unreadable(
 
     assert counts(closed=False) == (2, 2, 1)
     assert counts(closed=True) == (0, 0, 1)
+
+
+def test_profile_is_read_again_when_old_or_forced(module, tmp_path):
+    config = module.load_config(str(write_config(tmp_path)))
+    names = iter(["Old Name", "New Name", "Newest Name"])
+    calls = []
+
+    class Profile(module.GhProvider):
+        def api(self, endpoint):
+            calls.append(endpoint)
+            return {"id": 1, "login": "dev-one", "name": next(names)}
+
+    def shown(refresh=False):
+        provider = Profile(str(FAKE_GH), 5)
+        builder = module.UserReportBuilder(config, provider, quiet=True)
+        users = [
+            builder._resolve_user("dev-one", tmp_path, refresh=refresh)
+            for _window in range(2)
+        ]
+        assert users[0] == users[1]
+        return users[0]["display_name"]
+
+    assert shown() == shown() == "Old Name"
+    assert shown(refresh=True) == "New Name"
+    path = tmp_path / "dev-one" / "static" / "user.json"
+    old = path.stat().st_mtime - 8 * 24 * 3600
+    os.utime(path, (old, old))
+    assert shown() == "Newest Name"
+    assert len(calls) == 3  # Both windows of a run share one request.
+
+
+def test_forced_sync_reads_the_profile_again(tmp_path):
+    path = write_config(tmp_path)
+    assert run_cli(path, *REPORT).returncode == 0
+    log = tmp_path / "gh.log"
+    env = {"FAKE_GH_LOG": str(log)}
+    forced = run_cli(path, "sync", "--days", "7", "--no-cache", env=env)
+    assert forced.returncode == 0, forced.stderr
+    assert (
+        sum(
+            "users/dev-one" in x and "/events" not in x
+            for x in log.read_text().splitlines()
+        )
+        == 1
+    )

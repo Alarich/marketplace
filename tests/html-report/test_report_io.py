@@ -465,3 +465,24 @@ def test_process_strip_defaults_avoid_colours_the_caller_assigned(skill):
     assert colours(None) == ["accent", "warn", "s2"]
     assert colours({"Agent": "ok"}) == ["ok", "warn", "s2"]
     assert colours({"Agent": "warn"}) == ["warn", "accent", "s2"]
+
+
+@pytest.mark.parametrize("skill", ["structured-report", "stylized-report"])
+@pytest.mark.parametrize("component", ["hbar", "dot_plot", "stacked"])
+def test_labels_that_fit_the_column_are_shown_in_full(skill, component):
+    import json
+    from xml.etree import ElementTree
+
+    names = ["authentication-api", "authentication-web"]
+    value = [1] if component == "stacked" else 1
+    args = {"aria": "x", "rows": [[name, value] for name in names]}
+    if component == "stacked":
+        args["segments"] = [["All", "accent"]]
+    script = PLUGIN / "skills" / skill / "scripts" / "report_components.py"
+    result = run_cli(script, component, "--json", json.dumps(args))
+    assert result.returncode == 0, result.stderr
+    svg = ElementTree.fromstring(result.stdout)
+    labels = svg.findall("text[@class='lab']/tspan")
+    assert [label.text for label in labels] == names
+    # A wide default font such as DejaVu Sans needs about 7 units per character here.
+    assert all(float(label.attrib["x"]) >= 7 * 18 for label in labels)

@@ -435,7 +435,7 @@ def main(argv: list | None = None) -> int:
                     undated["unfinished last lines"] += 1
                     continue
                 if isinstance(error, UnicodeDecodeError):
-                    issues["invalid UTF-8 lines"] += 1
+                    undated["invalid UTF-8 lines"] += 1
                     continue
                 kind = _damaged_line_kind(line)
                 if kind:

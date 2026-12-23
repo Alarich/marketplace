@@ -312,6 +312,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         config_path = _active_config_path(args)
         cfg = _apply_config(args)
         _jira_enabled(cfg)
+        jira_worklogs.configure_classifier_rules(cfg.get("classifier_rules"))
         for key in ("density_threshold", "user_density_threshold", "human_cutoff_min"):
             value = _configured_float(cfg, "defaults", key)
             if key != "human_cutoff_min":

@@ -192,8 +192,8 @@ def doctor(path: Path) -> int:
         print(f"{tool}: {found or 'missing'}")
         if not found:
             problems.append(f"install {tool}")
-    if config["recovery"]["settings"] and not shutil.which("gitleaks"):
-        problems.append("install gitleaks, or empty recovery.settings")
+    if any(config["recovery"].values()) and not shutil.which("gitleaks"):
+        problems.append("install gitleaks, or turn off both recovery settings")
     if not config["sources"] and not config["private"]["sources"]:
         problems.append("add at least one path to sources or private.sources")
     secret = password_file(config, path)

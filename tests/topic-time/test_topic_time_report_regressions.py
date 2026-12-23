@@ -616,3 +616,16 @@ def test_copilot_namespace_prices_only_unresolved_copilot_usage(monkeypatch):
         )
         == 0.02
     )
+
+
+def test_resumed_session_ends_at_its_last_event_not_the_indexed_one():
+    first = datetime(2026, 2, 1, 10, tzinfo=timezone.utc)
+    last = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+    events = [
+        (moment, Path("s.jsonl"), 1, "user_prompt", 0, "") for moment in (first, last)
+    ]
+    stale, newer = "2026-02-01T10:05:00Z", "2026-02-01T12:30:00Z"
+    assert report._ended_at({"ended_at": stale}, events, None) == report._fmt_iso(last)
+    assert report._ended_at({"ended_at": newer}, events, None) == newer
+    assert report._ended_at({"ended_at": stale}, [], None) == stale
+    assert report._ended_at(None, [], first) == report._fmt_iso(first)

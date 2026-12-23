@@ -1,5 +1,8 @@
 import argparse
+import io
 import json
+import resource
+import signal
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -358,3 +361,71 @@ def test_legacy_rollup_survives_a_smaller_backfill(tmp_path, monkeypatch):
     assert conn.execute("SELECT model, input_tokens FROM daily_usage").fetchall() == [
         ("gpt-5", 600)
     ]
+
+
+@pytest.mark.parametrize("command", ["report", "doctor"])
+def test_logging_creates_a_private_data_folder(tmp_path, monkeypatch, capsys, command):
+    aiusage = load_aiusage()
+    data = tmp_path / "data"
+    monkeypatch.setattr(aiusage, "DATA_ROOT", data)
+    config = tmp_path / "config.json"
+    config.write_text(
+        json.dumps({"logging": {"enabled": True, "path": str(data / "logs")}})
+    )
+    options = ["--no-sync", "--db", str(data / "usage.db")]
+    args = [command, "--config", str(config), *(options if command == "report" else [])]
+    assert aiusage.main(args) == 0
+    assert (data / "logs").is_dir()
+    assert data.stat().st_mode & 0o777 == 0o700
+
+
+def test_failed_price_write_keeps_the_cached_list(tmp_path, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    cache = tmp_path / "prices.json"
+    stored = json.dumps({"_fetched_at": "2020-01-01T00:00:00Z", "models": PRICES})
+    cache.write_text(stored)
+    monkeypatch.setattr(aiusage, "LITELLM_PRICING_CACHE", cache)
+    monkeypatch.setattr(aiusage, "LITELLM_PRICING_ERROR", tmp_path / "error.json")
+    monkeypatch.setattr(
+        "urllib.request.urlopen", lambda *_, **__: io.BytesIO(b'{"new-model": {}}')
+    )
+    # A real full disk: the write fails after the file was opened.
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    handler = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (8, limits[1]))
+    try:
+        assert aiusage.load_litellm_pricing() == PRICES
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        signal.signal(signal.SIGXFSZ, handler)
+    assert cache.read_text() == stored
+    assert "using the cached copy" in capsys.readouterr().err
+    assert not list(tmp_path.glob("tmp*"))
+
+    assert aiusage.load_litellm_pricing() == {"new-model": {}}
+    assert json.loads(cache.read_text())["models"] == {"new-model": {}}
+
+
+def test_auto_sync_names_the_failed_host_and_tool(tmp_path, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", lambda **_: PRICES)
+    monkeypatch.setattr(
+        aiusage,
+        "ping_host",
+        lambda host: (host.name != "host-a", "no route"),
+    )
+    monkeypatch.setattr(
+        aiusage,
+        "run_local_reader",
+        lambda *_: {"exit_code": 124, "stdout": "", "stderr": ""},
+    )
+    conn = aiusage.open_db(tmp_path / "usage.db")
+    args = argparse.Namespace(cmd="report", days=30, no_cache=False)
+    cfg = fixture_config(aiusage, "host-a", "host-b")
+    aiusage._maybe_auto_sync(args, cfg, conn, lastsync_path=None)
+    conn.close()
+    output = capsys.readouterr()
+    assert not output.out
+    assert "host-a unreachable — no route" in output.err
+    (failure,) = [line for line in output.err.splitlines() if "timeout" in line]
+    assert "fixture" in failure and "host-b" in failure

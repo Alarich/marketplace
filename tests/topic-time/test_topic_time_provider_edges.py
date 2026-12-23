@@ -392,3 +392,18 @@ def test_subcent_partially_priced_amount_retains_known_lower_bound():
 
     assert render._fmt_currency(0.0042, unpriced=True) == "≥$0.0042"
     assert render._fmt_currency(0, unpriced=True) == "?"
+
+
+def test_doctor_reports_invalid_classifier_rules(tmp_path):
+    config = write_config(tmp_path)
+    data = json.loads(config.read_text())
+    data["classifier_rules"] = [{"label": "demo", "pattern": "("}]
+    config.write_text(json.dumps(data))
+    result = subprocess.run(
+        [str(TOPIC_TIME), "doctor", "--config", str(config)],
+        text=True,
+        capture_output=True,
+        env={**os.environ, "AI_DEV_TOOLS_DATA_HOME": str(tmp_path / "data")},
+    )
+    assert result.returncode == 1
+    assert "error config: classifier_rules[0].pattern is invalid" in result.stdout

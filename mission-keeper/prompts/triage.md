@@ -4,7 +4,7 @@ Below are what the person asked for (`# REQUEST`, taken from the session log), a
 
 Choose:
 
-- `documents`: at most 6 files that state the plan for what the person asked: proposals, designs, task lists, handoff or status notes, mission or roadmap files, and rules for how the work must be done. Prefer files that match the request and changed recently. Leave out files that are only background, about other work, or about finished work.
+- `documents`: at most {max_picks} files that state the plan for what the person asked: proposals, designs, task lists, handoff or status notes, mission or roadmap files, and rules for how the work must be done. Prefer files that match the request and changed recently. Leave out files that are only background, about other work, or about finished work.
 - `activity`: at most 4 earlier segments the checker needs to judge the recent work: where the current approach started, a failure the agent keeps returning to, a rule or decision the person gave, or work the recent activity claims to build on. Leave this empty when the recent activity speaks for itself.
 
 Choose nothing rather than something marginal: everything you choose displaces recent activity from the checker's extract.

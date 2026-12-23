@@ -368,17 +368,25 @@ def client_from_env(
 ) -> S3Client | EnvError:
     names = env_names or DEFAULT_ENV_NAMES
     required = ["endpoint_url", "bucket", "access_key", "secret_key"]
-    missing = [names[key] for key in required if not os.environ.get(names[key])]
+    # A file with Windows line endings leaves a carriage return on each value.
+    values = {
+        key: os.environ.get(names.get(key, default), "").strip()
+        for key, default in DEFAULT_ENV_NAMES.items()
+    }
+    missing = [names[key] for key in required if not values[key]]
     if missing:
         return MissingEnvError(missing)
+    for key in ("access_key", "region"):  # sent in a request header
+        if not (values[key].isascii() and values[key].isprintable()):
+            name = names.get(key, DEFAULT_ENV_NAMES[key])
+            return InvalidEnvError(name, "contains invalid characters")
     try:
         return S3Client(
-            endpoint_url=os.environ[names["endpoint_url"]],
-            bucket=os.environ[names["bucket"]],
-            access_key=os.environ[names["access_key"]],
-            secret_key=os.environ[names["secret_key"]],
-            region=os.environ.get(names.get("region", DEFAULT_ENV_NAMES["region"]))
-            or "us-east-1",
+            endpoint_url=values["endpoint_url"],
+            bucket=values["bucket"],
+            access_key=values["access_key"],
+            secret_key=values["secret_key"],
+            region=values["region"] or "us-east-1",
         )
     except (S3Error, ValueError) as exc:
         return InvalidEnvError(names["endpoint_url"], _endpoint_reason(exc))

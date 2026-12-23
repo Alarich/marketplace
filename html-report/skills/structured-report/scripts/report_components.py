@@ -255,13 +255,25 @@ def _text(x, yc, lines, cls, anchor, lh=14, base=BASE, style=""):
     return '<text class="%s" text-anchor="%s"%s>%s</text>' % (cls, anchor, st, spans)
 
 
+def _label_width(text):
+    """Width of 13px label text in viewBox units, rounded up for the widest sans fonts."""
+    return sum(
+        13
+        if ch in "MWm@%ÆŒæœ" or ch > "\u024f"
+        else 5.2
+        if ch in "iljftI.,:;'|!/\\()[]-· "
+        else 11
+        if ch.isupper() or ch in "w#&+<=>^~"
+        else 8.4
+        for ch in text
+    )
+
+
 def _label_column(labels, cap=LABEL_CAP):
     """Width of the label column and each label's wrapped lines; never wider than cap."""
-    # A label can consist entirely of wide glyphs. Budget one em per character.
-    glyph_width = 13
-    lines = [_wrap(l, (cap - 6) // glyph_width, measure=len) for l in labels]
-    longest = max(len(l) for ls in lines for l in ls)
-    return min(cap, longest * glyph_width + 6), lines
+    lines = [_wrap(l, cap - 6, measure=_label_width) for l in labels]
+    longest = max(_label_width(l) for ls in lines for l in ls)
+    return min(cap, longest + 6), lines
 
 
 def _svg(h, aria, body, cls="", width=W):

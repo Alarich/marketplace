@@ -480,14 +480,16 @@ fi
 if (( MODE_ENFORCE )) && [[ "$COMMAND_LINE" == *['|&;']* || "$COMMAND_LINE" == *$'\n'* ]]; then
   # Strip quoted substrings (unquoted newlines become `;`), drop trailing
   # blanks/`;` (they separate nothing), then a single trailing `| head` /
-  # `| tail` (allowed truncation). Any operator left, spaced or not, denies.
+  # `| tail` (allowed truncation), then the `&` of redirections and one that
+  # ends the line (it runs a single command in the background). Any operator left, spaced or not, denies.
   # Keep the newline fold linear even for large multiline input on Bash 3.2.
   CHECK_LINE=$(printf '%s' "$COMMAND_LINE" | tr '\n' '\036' |
     sed -E -e "$QUOTE_RE" -e $'y/\036/;/' \
-      -e 's/[[:space:];]+$//; s/[[:space:]]*\|[[:space:]]*(head|tail)([[:space:]][^|;&]*)?$//')
+      -e 's/[[:space:];]+$//; s/[[:space:]]*\|[[:space:]]*(head|tail)([[:space:]][^|;&]*)?$//' \
+      -e 's/[<>]&//g; s/&>//g; s/[[:space:]]*&$//')
 
-  if [[ "$CHECK_LINE" == *'|'* || "$CHECK_LINE" == *'&&'* || "$CHECK_LINE" == *';'* ]]; then
-    deny_use_tool "Do not use pipes (|), chains (&&, ||), or semicolons (;). Each command gets its own Bash call. Use Grep/Glob/Read tools for searching and reading, and jq with a file path in the project directory for JSON processing.
+  if [[ "$CHECK_LINE" == *'|'* || "$CHECK_LINE" == *'&'* || "$CHECK_LINE" == *';'* ]]; then
+    deny_use_tool "Do not use pipes (|), chains (&&, ||, &), or semicolons (;). Each command gets its own Bash call. Use Grep/Glob/Read tools for searching and reading, and jq with a file path in the project directory for JSON processing.
 
 Allowed pipes: a single trailing \`| head\` or \`| tail\` for output truncation."
   fi

@@ -2052,16 +2052,46 @@ def test_empty_archive_preserves_populated_index_unless_requested(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone() == (0,)
 
 
+def make_usage_table(conn, rows):
+    conn.execute(
+        "CREATE TABLE daily_usage (date TEXT, cost_usd REAL, input_tokens INTEGER,"
+        " output_tokens INTEGER DEFAULT 0, cache_create_tokens INTEGER DEFAULT 0,"
+        " cache_read_tokens INTEGER DEFAULT 0)"
+    )
+    conn.executemany(
+        "INSERT INTO daily_usage (date, cost_usd, input_tokens) VALUES (?, ?, ?)", rows
+    )
+
+
 def test_costs_read_reserved_characters_in_data_home(tmp_path, monkeypatch):
     analyzer = load_analyzer()
     db_dir = tmp_path / "data # example?"
     db_dir.mkdir()
     db = db_dir / "usage.db"
     with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE daily_usage (date TEXT, cost_usd REAL)")
-        conn.execute("INSERT INTO daily_usage VALUES ('2026-02-03', 1.25)")
+        make_usage_table(conn, [("2026-02-03", 1.25, 9)])
     monkeypatch.setattr(analyzer, "AIUSAGE_DB", db)
-    assert analyzer._costs("2026-02-01", "2026-02-05") == {"2026-02-03": 1.25}
+    assert analyzer._costs("2026-02-01", "2026-02-05") == {"2026-02-03": (1.25, False)}
+
+
+def test_costs_mark_days_with_unpriced_usage(tmp_path, monkeypatch):
+    analyzer = load_analyzer()
+    db = tmp_path / "usage.db"
+    with sqlite3.connect(db) as conn:
+        make_usage_table(
+            conn,
+            [
+                ("2026-02-01", 1.25, 9),
+                ("2026-02-01", 0, 0),
+                ("2026-02-02", 1.25, 9),
+                ("2026-02-02", 0, 9),
+                ("2026-02-03", None, 9),
+            ],
+        )
+    monkeypatch.setattr(analyzer, "AIUSAGE_DB", db)
+    costs = analyzer._costs("2026-02-01", "2026-02-05")
+    shown = [analyzer.fmt_cost(costs.get(f"2026-02-0{day}")) for day in range(1, 5)]
+    assert shown == ["$1.25", "≥$1.25", "?", "—"]
 
 
 def test_mixed_harness_volume_threshold_applies_per_metric(tmp_path):

@@ -99,7 +99,7 @@ Before handoff, run:
 devtools/validate
 ```
 
-GitHub Actions runs `validate` on Ubuntu and `validate-macos` on Apple Silicon (`macos-26`) in parallel on pushes, pull requests and manual dispatch. Linux stops on the first failure. The macOS job uses `devtools/validate --keep-going` to report all failing checks in one run. It still exits nonzero on failure. During rollout only the macOS job is advisory. After a clean native run, set its matrix entry to `advisory: false` and require both check names in the branch rules.
+GitHub Actions runs `validate` on Ubuntu and `validate-macos` on Apple Silicon (`macos-26`) in parallel. It starts only by hand, to save runner minutes: `gh workflow run validate.yml` or Run workflow on the Actions page. Linux stops on the first failure. The macOS job uses `devtools/validate --keep-going` to report all failing checks in one run. It still exits nonzero on failure. During rollout only the macOS job is advisory. After a clean native run, set its matrix entry to `advisory: false` and require both check names in the branch rules.
 
 On macOS, install bats-core, jq and ShellCheck with Homebrew. CI uses the system Bash and BSD tools. Plugin suites use `devtools/lib/portable/timeout` on both platforms to stop the whole process group when the deadline expires. The native terminal test requires a working pseudo-terminal in CI. CI uses synthetic fixtures and never runs the live `devtools/smoke` suite.
 

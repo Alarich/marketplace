@@ -386,6 +386,22 @@ Phases:
   bash:devtools/validate: missing"
 }
 
+@test "status: the skill's command finds the session without hook variables in its environment" {
+  user_config "{\"guards\":{\"prepare\":$(prepare_rule)}}"
+  ev '{"kind":"prompt","text":"/example-workflow:prepare foo"}'
+  stop
+  local command
+  command="$(grep '^node ' "$SG_SCRIPTS/../skills/guard-status/SKILL.md")"
+  # Claude Code fills in these values when it loads the skill.
+  command="${command//'${CLAUDE_PLUGIN_ROOT}'/$SG_SCRIPTS/..}"
+  command="${command//'${CLAUDE_PLUGIN_DATA}'/$CLAUDE_PLUGIN_DATA}"
+  command="${command//'${CLAUDE_PROJECT_DIR}'/$SG_PROJ}"
+  command="${command//'${CLAUDE_SESSION_ID}'/sess-1}"
+  run env -u CLAUDE_PLUGIN_DATA -u CLAUDE_PLUGIN_ROOT bash -c "$command"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bash:devtools/validate: missing"* ]]
+}
+
 @test "status: an unparsable user file is reported and the project tier still loads" {
   local err
   err="$(node -e 'try { JSON.parse("{ not json\n") } catch (e) { process.stdout.write(e.message) }')"

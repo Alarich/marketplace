@@ -211,11 +211,10 @@ def pi_parent_path(child: Path, parent: object) -> Path | None:
             folders = [sessions.joinpath(*parts[marker + 1 :])]
         else:
             # A custom source root has no marker, so any suffix may be the
-            # project path. parts[0] is "/"; a file directly under it maps to
-            # the mirror root.
+            # project path. The empty one is a file directly in the source
+            # root. parts[0] is "/".
             folders = [
-                sessions.joinpath(*parts[start:])
-                for start in range(1, max(len(parts), 2))
+                sessions.joinpath(*parts[start:]) for start in range(1, len(parts) + 1)
             ]
     elif not parts or parts[0] == "..":
         # Walk only leading parent steps, never crossing the host's mirror root.

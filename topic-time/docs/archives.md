@@ -31,7 +31,7 @@ Codex sessions are read from `hosts/<host>/harnesses/codex/sessions/YYYY/MM/DD/r
 - A subagent thread is one whose `session_meta` names another archived thread as its root `session_id` or, failing that, its `parent_thread_id`. It is folded into the outermost archived thread like a Claude Code subagent file, so it adds time and tokens but not keyword density. A thread whose linked threads are not archived is reported as its own session.
 - A forked thread first replays its parent's history. Topic-time skips that replay up to the first `task_started` at or after the fork.
 - Searchable text is typed prompts, assistant replies (including `response_item/agent_message`), tool calls, and tool output. Injected user-role and developer-role context is ignored.
-- Usage comes from `token_count` records, with `token_usage_record` used for threads without usable legacy usage. Codex often writes both formats for the same request. A `token_count` record that is empty or identical to the previous one is skipped. Codex `output_tokens` already include reasoning tokens.
+- Usage comes from `token_count` records, with `token_usage_record` used for threads without usable legacy usage. Codex often writes both formats for the same request. A `token_count` record that is empty or identical to the previous one is skipped, also when the previous one is the last a fork replayed. Codex `output_tokens` already include reasoning tokens.
 - A `request_user_input` wait counts as user think time.
 
 ## OpenCode
@@ -42,6 +42,7 @@ OpenCode sessions are read from the `hosts/<host>/harnesses/opencode/latest/open
 - It queries only the `session`, `message`, and `part` tables. It never reads the snapshot's account and credential tables.
 - A copy is left behind only if the process is killed between decompressing and opening. A later run with the same temporary directory removes copies at least an hour old once no process holds their lock. Repeated discovery reopens a snapshot if a sync replaced it.
 - Child sessions are folded into their root session.
+- A forked session starts with copies of the original's messages. Topic-time counts and searches them only in the oldest session of the snapshot that holds them, so a fork is matched on its own messages.
 - Usage comes from each assistant message's tokens, with reasoning added to output, and is priced per message. When OpenCode's own cost is non-zero, topic-time uses that cost.
 - A `question` tool wait counts as user think time.
 

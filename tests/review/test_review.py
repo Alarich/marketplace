@@ -196,3 +196,46 @@ def test_repair_uses_devtools_for_project_developer_commands():
     assert "discover `devtools/validate`" in prompt
     assert "no validator under `devtools/`" in template
     assert "bin/validate" not in prompt + template
+
+
+def test_repair_parent_search_skips_branches_that_contain_head(tmp_path):
+    _, body = read_prompt(PLUGIN / "skills/review-and-repair/SKILL.md")
+    context = body.split("### 1.2 Branch context", 1)[1].split("### 1.3", 1)[0]
+    test = re.search(r"`<git> (merge-base --is-ancestor HEAD) <candidate>`", context)
+    assert test, "backup and stacked branches are not told apart from a parent"
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "checkout", "-qb", "parent")
+    git(tmp_path, "commit", "-qm", "Base", "--allow-empty")
+    git(tmp_path, "checkout", "-qb", "work")
+    git(tmp_path, "commit", "-qm", "Work", "--allow-empty")
+    git(tmp_path, "branch", "backup")
+    git(tmp_path, "checkout", "-qb", "child")
+    git(tmp_path, "commit", "-qm", "Child", "--allow-empty")
+    git(tmp_path, "checkout", "-q", "work")
+    for name in ("backup", "child"):
+        git(tmp_path, *test[1].split(), name)
+    with pytest.raises(subprocess.CalledProcessError):
+        git(tmp_path, *test[1].split(), "parent")
+
+
+def test_repair_accepts_a_base_that_is_only_a_remote_branch():
+    _, body = read_prompt(PLUGIN / "skills/review-and-repair/SKILL.md")
+    context = body.split("### 1.2 Branch context", 1)[1].split("### 1.3", 1)[0]
+    assert "as a remote-tracking one (such as `origin/main`)" in context
+    assert "not reviewed because no parent branch was found" in context
+
+
+def test_repair_checks_for_regression_before_fixing():
+    _, body = read_prompt(PLUGIN / "skills/review-and-repair/SKILL.md")
+    fixing = body.split("### Fixing", 1)[1].split("## Step 5", 1)[0]
+    assert fixing.index("fix nothing in this round") < fixing.index("Auto-fix, applied")
+
+
+def test_request_reviews_record_the_head_commit_for_complete_diffs():
+    _, hard = read_prompt(PLUGIN / "skills/review-hard/SKILL.md")
+    gather = hard.split("## Step 2", 1)[1].split("## Step 3", 1)[0]
+    assert "also when the diff is complete" in gather
+    assert "record `<head-sha>` and `<base-sha>`" in gather
+    _, quick = read_prompt(PLUGIN / "skills/review/SKILL.md")
+    process = quick.split("## Review process", 1)[1]
+    assert "`git show <head-sha>:<file>`" in process

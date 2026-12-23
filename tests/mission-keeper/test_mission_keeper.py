@@ -3328,3 +3328,54 @@ def test_named_plan_picked_by_triage_is_read_once(tmp_path, monkeypatch):
         config, project, FIXTURES / "session.jsonl", SESSION, [Path("PLAN.md")]
     )
     assert info["documents"] == ["PLAN.md", "docs/next.md"]
+
+
+def test_long_run_without_a_file_name_is_searched_in_linear_time() -> None:
+    session = mk.Session()
+    started = time.monotonic()
+    session.person("a" * 60_000)
+    assert time.monotonic() - started < 5
+    assert session.mentions == []
+    session.person("see docs/plan.md, (~/x/a.b.txt) and a.md/b.rst but not c.mdx")
+    assert session.mentions == ["docs/plan.md", "~/x/a.b.txt", "a.md/b.rst"]
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="names must be UTF-8 on macOS")
+def test_non_utf8_paths_keep_triage_and_checker_running(tmp_path: Path) -> None:
+    root = Path(os.fsdecode(os.fsencode(tmp_path) + b"/caf\xe9"))
+    (root / "docs").mkdir(parents=True)
+    (root / os.fsdecode(b"docs/caf\xe9.md")).write_text("Plan text\n")
+    fake_triage(tmp_path, "echo '[\"D1\"]'")
+    checker = fake_checker(
+        tmp_path, 'grep -q "Plan text" <<<"$2"\necho "VERDICT: ON TRACK"'
+    )
+    config = mk.load_config(str(write_config(tmp_path, checker)))
+    for cached in (False, True):
+        report, _, run_dir, info = mk.check(
+            config, root, FIXTURES / "session.jsonl", SESSION
+        )
+        assert report == "VERDICT: ON TRACK"
+        assert "error" not in info["triage"]
+        assert info["triage"]["cached"] is cached
+        assert info["documents"] == ["docs/caf\ufffd.md"]
+        assert (run_dir / mk.RUN_INFO_NAME).is_file()
+
+
+def test_hook_notice_writes_nothing_before_the_named_config_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data-home"
+    monkeypatch.setenv("AI_DEV_TOOLS_DATA_HOME", str(data))
+    monkeypatch.setenv(mk.CONFIG_ENV, str(tmp_path / "missing.json"))
+    result = run_cli("hook-notice", stdin=event(make_project(tmp_path)))
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert not data.exists()
+
+
+def test_bundled_triage_prompt_states_the_configured_pick_limit(tmp_path: Path) -> None:
+    make_tree(tmp_path / "project")
+    config = triage_config(tmp_path, "echo '[]'", max_picks=10)
+    choose(config, tmp_path, mk.Session())
+    prompt = (tmp_path / "run" / mk.TRIAGE_PROMPT_NAME).read_text(encoding="utf-8")
+    assert "at most 10 files" in prompt
+    assert "{max_picks}" not in prompt

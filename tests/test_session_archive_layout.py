@@ -572,3 +572,12 @@ def test_pi_parent_sibling_symlink_rejected(pi_child, tmp_path):
     (pi_child.parent.parent / "sibling").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(layout.ArchiveSafetyError):
         layout.pi_parent_path(pi_child, "../sibling/p.jsonl")
+
+
+def test_pi_parent_directly_in_a_custom_root(pi_child):
+    sessions = pi_child.parent.parent
+    write_gzip_jsonl(sessions / "p.jsonl.gz")
+    child = sessions / "c.jsonl"
+    child.write_text("{}\n", encoding="utf-8")
+    for reference in ("/data/pi/p.jsonl", "/p.jsonl"):
+        assert layout.pi_parent_path(child, reference) == sessions / "p.jsonl.gz"

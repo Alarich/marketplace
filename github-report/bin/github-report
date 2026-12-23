@@ -52,6 +52,7 @@ QUALITY_SCAN_MAX_PAGES = 20
 COMMIT_FILES_PER_PAGE = 100
 COMMIT_FILE_MAX_PAGES = 30
 REPO_CACHE_TTL_SECONDS = 7 * 24 * 3600
+PROFILE_CACHE_TTL_SECONDS = 7 * 24 * 3600
 RATE_LIMIT_MAX_RETRIES = 4
 RATE_LIMIT_BASE_WAIT_SECS = 60
 RATE_LIMIT_MAX_TOTAL_WAIT_SECS = 600
@@ -1148,7 +1149,9 @@ class UserReportBuilder:
         if not self.quiet:
             print(message, file=sys.stderr)
 
-    def _resolve_user(self, username: str, cache_dir: Path) -> dict:
+    def _resolve_user(
+        self, username: str, cache_dir: Path, *, refresh: bool = False
+    ) -> dict:
         username = _safe_component(username, "username")
         cache_base = cache_dir / username
         (cache_base / "events").mkdir(parents=True, exist_ok=True)
@@ -1158,6 +1161,8 @@ class UserReportBuilder:
             cache_base / "static" / "user.json",
             f"users/{_urlencode(username)}",
             _validate_user_object,
+            max_age=PROFILE_CACHE_TTL_SECONDS,
+            refresh=refresh,
         )
         return {
             "username": username,
@@ -2241,7 +2246,7 @@ class UserReportBuilder:
 
         phase_start = time.monotonic()
         _adopt_earlier_caches(self.config, username, cache_dir)
-        user = self._resolve_user(username, cache_dir)
+        user = self._resolve_user(username, cache_dir, refresh=refresh)
         login = user["username"]
         cache_base = user["cache_base"]
         timings["resolve_user"] = int((time.monotonic() - phase_start) * 1000)

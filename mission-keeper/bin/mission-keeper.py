@@ -215,7 +215,9 @@ SKIP_DIRS = {
     "archive",
 }
 WALK_LIMIT = 5000
-PATH_MENTION = re.compile(r"[\w~./-]*[\w-]\.(?:md|markdown|txt|rst)\b")
+# The lookbehind tries each run of path characters once, from its start. Without it
+# a long run that names no file takes quadratic time.
+PATH_MENTION = re.compile(r"(?<![\w~./-])[\w~./-]*[\w-]\.(?:md|markdown|txt|rst)\b")
 CLAUDE_PLANS_DIR = Path.home() / ".claude" / "plans"
 
 DEFAULTS: dict[str, Any] = {
@@ -852,12 +854,13 @@ def plan_request(session: Session, cap: int) -> str:
 
 
 def display_path(path: Path, root: Path) -> str:
+    """The path as prompts show it; bytes that are not UTF-8 are replaced."""
     for base in (root, root.resolve()):
         try:
-            return str(path.relative_to(base))
+            return utf8_text(str(path.relative_to(base)))
         except ValueError:
             continue
-    return str(path)
+    return utf8_text(str(path))
 
 
 def walk_docs(folder: Path, budget: list[int]) -> list[Path]:
@@ -1426,7 +1429,7 @@ def triage_key(root: Path, session: Session) -> str:
         str(len(session.asked)),
     ]
     state += session.asked[-1:]
-    return hashlib.sha256("\0".join(state).encode("utf-8")).hexdigest()
+    return hashlib.sha256("\0".join(state).encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def triage_prompt(
@@ -1535,6 +1538,7 @@ def run_triage(
         history = [describe_segment(seg, session.items) for seg in reversed(shown)]
         with open_log(triage_prompt_path(config), "triage prompt") as handle:
             instructions = handle.read()
+        instructions = instructions.replace("{max_picks}", str(triage["max_picks"]))
         prompt = triage_prompt(
             instructions,
             request,
@@ -2154,7 +2158,11 @@ def hook_notice(args: argparse.Namespace) -> int:
     session = event.get("session_id") or event.get("sessionId")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
         return 0
-    path = config_path(args.config)
+    try:
+        path = config_path(args.config)
+    except ConfigError:
+        # Not set up yet, as in hook().
+        path = None
     if path is None:
         return 0
     config = load_config(args.config)

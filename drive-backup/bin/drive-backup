@@ -4,6 +4,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 
+# restic refuses a password from the environment together with "no password".
+unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_PASSWORD_COMMAND
+
 usage() {
   cat <<'EOF'
 Usage: drive-backup [--config FILE] [--private] <command>
@@ -60,6 +63,9 @@ is_empty_dir() {
 # restic reads paths as patterns; escape them so [id].tsx means exactly that file.
 literal() { printf '%s' "$1" | sed 's/[][*?\\]/\\&/g'; }
 
+# The replacement side of "s|...|...|".
+sed_text() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+
 load_sources() {
   local line matches path
   source_args=()
@@ -90,19 +96,32 @@ snapshot() {
 
 # Everything needed to restore lives next to the backup itself.
 upload_restore_kit() {
-  local kit="$work/kit" folder="${REMOTE##*[:/]}" file
+  local kit="$work/kit" file status=0 remote folder
+  remote="$(sed_text "$REMOTE")"
+  folder="$(sed_text "${REMOTE##*[:/]}")"
   mkdir -p "$kit"
   cp "$HERE/kit/restore.sh" "$work/CONTENTS.md" "$kit/"
   for file in RESTORE.md AGENT-SKILL.md; do
-    sed -e "s|@REMOTE@|$REMOTE|g" -e "s|@FOLDER@|$folder|g" "$HERE/kit/$file" >"$kit/$file"
+    sed -e "s|@REMOTE@|$remote|g" -e "s|@FOLDER@|$folder|g" "$HERE/kit/$file" >"$kit/$file"
   done
   # Lets "restore.sh --check" notice a download that skipped a snapshot.
   for file in repo private; do
-    [[ ! -s $work/sources.$file ]] || rclone lsf "$REMOTE/$file/snapshots" >"$kit/snapshots-$file.txt" || true
+    [[ -s $work/sources.$file ]] || continue
+    # A failed listing must not replace the good one on Drive.
+    rclone lsf "$REMOTE/$file/snapshots" >"$kit/snapshots-$file.txt" || rm -f "$kit/snapshots-$file.txt"
   done
   rclone copy --checksum "$kit" "$REMOTE"
   rclone copyto "$(readlink -f "$(command -v restic)")" "$REMOTE/tools/restic"
   rclone copyto "$(readlink -f "$(command -v rclone)")" "$REMOTE/tools/rclone"
+  # Turned off: take the copies made earlier off Drive too, or try again next time.
+  if [[ ! -s $work/settings && ! -s $work/crontab && -d $DATA/recovery-settings ]]; then
+    rclone lsf "$REMOTE/recovery/settings" >/dev/null 2>&1 || status=$?
+    case $status in
+    0) rclone purge "$REMOTE/recovery/settings" && rm -rf "$DATA/recovery-settings" ;;
+    3) rm -rf "$DATA/recovery-settings" ;; # not on Drive
+    *) false ;;
+    esac || echo "Could not remove the old recovery settings from Drive" >&2
+  fi
   # The user's own setup script and the keyless copies of their settings, if there are any.
   local recovery="$work/recovery-kit"
   mkdir -p "$recovery"
@@ -178,11 +197,12 @@ get() {
 }
 
 schedule() {
-  local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" file target backup
+  local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" file target backup root
+  root="$(sed_text "$HERE")"
   mkdir -p "$units"
   for file in "$HERE"/systemd/*; do
     target="$units/$(basename "$file")"
-    sed "s|@ROOT@|$HERE|g" "$file" >"$target.new"
+    sed "s|@ROOT@|$root|g" "$file" >"$target.new"
     if [[ -f $target ]] && ! cmp -s "$target.new" "$target"; then
       backup="$(mktemp "$target.bak-XXXXXXXX")"
       cp -p "$target" "$backup"

@@ -162,7 +162,8 @@ EOF
 
 # Codex TUI thread in this directory with the most recent user activity (recency_at; updated_at
 # also moves on a bare resume), not archived and with its rollout file still present.
-# TUI threads are stored with source 'vscode' (app-server) or 'cli'.
+# TUI threads are stored with source 'vscode' (app-server) or 'cli'. Threads from before Codex
+# recorded the originator count only as 'cli': other clients used 'vscode' too.
 codex_last() {
   python3 -I - "$PWD" "$(pwd -P)" "$codex_cwd" <<'EOF'
 import os, sqlite3, sys
@@ -179,9 +180,13 @@ try:
     c = sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True)
     columns = {row[1] for row in c.execute("pragma table_info(threads)")}
     order = "coalesce(recency_at, updated_at)" if "recency_at" in columns else "updated_at"
+    tui = "source = 'cli'"
+    if "originator" in columns:
+        tui = ("(source in ('cli', 'vscode') and originator in ('codex-tui', 'codex_cli_rs') "
+               "or source = 'cli' and originator is null)")
     rows = c.execute(
-        "select id, rollout_path from threads where cwd in (?, ?) and source in ('cli', 'vscode') "
-        "and originator in ('codex-tui', 'codex_cli_rs') and archived = 0 and first_user_message != '' "
+        f"select id, rollout_path from threads where cwd in (?, ?) and {tui} "
+        "and archived = 0 and first_user_message != '' "
         f"order by {order} desc",
         (logical, physical)).fetchall()
 except sqlite3.Error as e:

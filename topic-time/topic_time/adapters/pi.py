@@ -441,6 +441,7 @@ def _assistant_event(
     tool_names: list[str] = []
     tool_calls: list[tuple[str, str]] = []
     has_tool = False
+    thinking_words = 0
     content = message.get("content")
     if isinstance(content, str) and content:
         surfaces.append(TextSurface(content, "assistant"))
@@ -456,6 +457,8 @@ def _assistant_event(
                 text = block.get(key)
                 if isinstance(text, str) and text:
                     text_parts.append(text)
+                    if btype == "thinking":
+                        thinking_words += len(text.split())
             elif btype in ("toolCall", "tool_use"):
                 has_tool = True
                 name = block.get("name")
@@ -486,6 +489,7 @@ def _assistant_event(
         model=model,
         usage=usage,
         tool_calls=tuple(tool_calls),
+        thinking_words=thinking_words,
     )
 
 

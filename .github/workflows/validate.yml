@@ -1,8 +1,7 @@
 name: validate
 
+# Started by hand only, to save runner minutes: gh workflow run validate.yml
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:

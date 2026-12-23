@@ -18,9 +18,10 @@ def copy_index(root: Path, destination: Path) -> list:
 
 
 def copy_commits(root: Path, commits: list, destination: Path) -> dict:
-    """Copy each file version the commits add, once, to destination/<commit>/<path>.
+    """Copy each file version the commits add, once, to destination/<commit>/<path>,
+    and each commit's message to destination/<commit>.message/commit message.
 
-    Returns {commit folder: [copied files]}. Files a merge takes unchanged from
+    Returns {folder: [copied files]}. Files a merge takes unchanged from
     one parent are left out: they belong to the commit that wrote them. Raises
     ValueError unless Git read every commit, each given as a full object ID.
     """
@@ -52,11 +53,41 @@ def copy_commits(root: Path, commits: list, destination: Path) -> dict:
     unread = [commit for commit in commits if commit not in added]
     if unread:
         raise ValueError(f"no commit read for {', '.join(unread)}")
-    return {
+    copied = {
         commit: copy_blobs(root, entries, destination / commit)
         for commit, entries in added.items()
         if entries
     }
+    copied.update(copy_messages(root, commits, destination))
+    return copied
+
+
+def copy_messages(root: Path, commits: list, destination: Path) -> dict:
+    output = subprocess.run(
+        ["git", "--no-replace-objects", "cat-file", "--batch"],
+        cwd=root,
+        input="".join(f"{commit}\n" for commit in commits).encode(),
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+    copied = {}
+    start = 0
+    for commit in commits:
+        end = output.index(b"\n", start)
+        header = output[start:end].split()
+        if len(header) != 3 or header[:2] != [commit.encode(), b"commit"]:
+            raise ValueError(f"cannot read commit {commit}")
+        start = end + 1
+        end = start + int(header[2])
+        # The author and committer lines, with their addresses, are not scanned.
+        message = output[start:end].partition(b"\n\n")[2]
+        start = end + 1
+        folder = f"{commit}.message"
+        target = destination / folder / "commit message"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(message)
+        copied[folder] = [target]
+    return copied
 
 
 def copy_blobs(root: Path, entries: list, destination: Path) -> list:

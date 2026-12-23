@@ -647,6 +647,7 @@ def test_claude_bills_the_most_complete_copy_of_a_response(tmp_path, final):
 
 
 HOLE = b"\0" * 9
+BAD_UTF8 = b'{"type":"assistant","text":"\xff"}'
 TORN_RESPONSE = b'{"message":{"role":"assistant","content":[{"type":"te'
 TORN_ATTACHMENT = b'{"type":"attachment","attachment":{"type":"te'
 UNDATED = json.dumps(claude_turn("x", "bad", {"input_tokens": 9})).encode()
@@ -659,6 +660,8 @@ UNDATED = json.dumps(claude_turn("x", "bad", {"input_tokens": 9})).encode()
         (TORN_RESPONSE, (19, 21), True, False),
         (TORN_RESPONSE, (18, 19), False, False),
         (TORN_RESPONSE, (21, 22), False, False),
+        (BAD_UTF8, (20, 20), True, False),
+        (BAD_UTF8, (18, 19), False, False),
         (UNDATED, (20, 20), True, False),
         (UNDATED, (18, 19), False, False),
         (HOLE, (20, 20), False, True),
@@ -782,3 +785,44 @@ def test_claude_skips_prompts_written_for_subagents(tmp_path, folder, prompts):
     out = json.loads(run_reader("claude", "--root", str(tmp_path)).stdout)
     assert out["daily"][0]["input_tokens"] == 4
     assert out["shape"][0]["user_prompts"] == prompts
+
+
+def test_opencode_counts_messages_copied_by_a_fork_once(tmp_path):
+    path = tmp_path / "opencode.db"
+    created = 1776686400000
+
+    def message(completed, tokens=7):
+        time = {"created": created}
+        if completed is not None:
+            time["completed"] = completed
+        return {
+            "role": "assistant",
+            "modelID": "test",
+            "time": time,
+            "tokens": {"input": tokens},
+        }
+
+    rows = [
+        ("original", message(created + 5)),
+        ("fork", message(created + 5)),
+        ("second-fork", message(created + 5)),
+        # Parallel requests can start together. Only a full match is a copy.
+        ("other", message(created + 6)),
+        ("other", message(created + 5, tokens=8)),
+        ("running", message(None)),
+        ("running-too", message(None)),
+    ]
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO message VALUES (?, ?, ?)",
+            [(session, created, json.dumps(data)) for session, data in rows],
+        )
+    report = json.loads(run_reader("opencode", "--db", str(path)).stdout)
+    (row,) = report["daily"]
+    assert (row["input_tokens"], row["messages"]) == (36, 5)
+    assert report["shape"][0]["assistant_turns"] == 5
+    assert report["copied_messages"] == 2
+    assert report["warnings"] == []

@@ -369,3 +369,50 @@ def test_codex_rejects_fractional_token_counts(tmp_path):
     assert report["daily"][0]["input_tokens"] == 0
     assert report["daily"][0]["output_tokens"] == 3
     assert "incomplete scan: invalid token counts=1" in report["warnings"]
+
+
+def counted(total, model=None):
+    row = token(model=model)
+    row["payload"]["info"]["total_token_usage"] = {"input_tokens": total}
+    return row
+
+
+def turn(model):
+    return {"type": "turn_context", "payload": {"model": model}}
+
+
+def test_codex_skips_usage_repeated_after_a_model_switch(tmp_path):
+    session(
+        tmp_path, turn("gpt-one"), counted(7), turn("gpt-two"), counted(7), counted(14)
+    )
+    report = json.loads(run(tmp_path).stdout)
+    assert [(row["model"], row["messages"]) for row in report["daily"]] == [
+        ("gpt-one", 1),
+        ("gpt-two", 1),
+    ]
+    assert report["stats"]["repeated_usage"] == 1
+
+
+@pytest.mark.parametrize("live_model", ["gpt-one", "gpt-two"])
+def test_codex_fork_skips_a_repeat_of_the_last_replayed_usage(tmp_path, live_model):
+    meta = {
+        "type": "session_meta",
+        "timestamp": TIMESTAMP,
+        "payload": {"forked_from_id": "parent", "timestamp": TIMESTAMP},
+    }
+    started = {
+        "type": "event_msg",
+        "timestamp": TIMESTAMP,
+        "payload": {
+            "type": "task_started",
+            "started_at": datetime(2026, 4, 20, 12, tzinfo=timezone.utc).timestamp(),
+        },
+    }
+    replay = [meta, turn("gpt-one"), counted(7), counted(14)]
+    session(tmp_path, *replay, started, turn(live_model), counted(14), counted(21))
+    report = json.loads(run(tmp_path).stdout)
+    assert [(row["model"], row["messages"]) for row in report["daily"]] == [
+        (live_model, 1)
+    ]
+    assert report["stats"]["replayed_fork_usage"] == 2
+    assert report["stats"]["repeated_usage"] == 1

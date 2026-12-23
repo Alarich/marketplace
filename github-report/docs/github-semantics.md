@@ -2,7 +2,7 @@
 
 ## Finding repositories
 
-Repositories are found through GitHub search, for commits authored, pull requests authored and pull requests reviewed, plus recent push and pull-request events. Searches past GitHub's 1,000-result cap are split by date range. A search GitHub marks incomplete produces a partial report that the next sync retries. When a single day exceeds the result cap, a report can fall back to existing local windows. Repositories answering 403, 404, 409 or 451 are skipped with a note. Deleted or hidden ones (404 and 451) do not make a report partial, so later runs can still use the cache. Repository lookups are checked again after 7 days, or with `--no-cache`.
+Repositories are found through GitHub search, for commits authored, pull requests authored and pull requests reviewed, plus recent push and pull-request events. Searches past GitHub's 1,000-result cap are split by date range. A search GitHub marks incomplete produces a partial report that the next sync retries. When a single day exceeds the result cap, a report can fall back to existing local windows. Repositories answering 403, 404, 409 or 451 are skipped with a note. Deleted or hidden ones (404 and 451) do not make a report partial, so later runs can still use the cache. The user profile and repository lookups are checked again after 7 days, or with `--no-cache`.
 
 Rate-limited calls are retried after the reset time for the primary limit, or after a growing pause for the secondary limit. GraphQL limits, which arrive inside a normal response, are recognised too and wait for the GraphQL reset time. The wait is capped at 10 minutes per run. Searches run one at a time.
 

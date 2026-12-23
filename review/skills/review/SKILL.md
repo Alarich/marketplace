@@ -67,7 +67,7 @@ Infer the request from the current branch (`git branch --show-current`). If none
 ## Review process
 
 1. **Request mode:** Get the full diff (see the command table). If the output is truncated (ends abruptly mid-file), recover it with the verified request baseline described above. **Local mode:** Use the diff and file list gathered in the resolve step.
-2. Review **only** code from the diff. Only look at surrounding code if something in the diff looks problematic and you need context to confirm.
+2. Review **only** code from the diff. Only look at surrounding code if something in the diff looks problematic and you need context to confirm. In request mode, fetch and record `<head-sha>` as described for a truncated diff and read that code with `git show <head-sha>:<file>`, as the working tree may hold another version.
 3. If an `AGENTS.md` exists in the repo root or relevant subdirectory, read it for project context.
 4. **For large requests (>15 changed files):** Prioritise files with business logic, security-sensitive code, and data access over config, migrations, and boilerplate. Skim the latter and review in depth where bugs have the highest impact.
 

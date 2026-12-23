@@ -23,16 +23,16 @@ Choose one way to reach the backup. A and B work without rclone.
 2. In Linux or WSL, go to the folder with the zips and unpack them all into one place:
 
        mkdir ~/backup
-       for z in @FOLDER@-*.zip; do python3 -m zipfile -e "$z" ~/backup; done
+       for z in "@FOLDER@"-*.zip; do python3 -m zipfile -e "$z" ~/backup; done
 
 3. Check for missing files, because a large Drive download can skip some:
 
-       bash ~/backup/@FOLDER@/restore.sh --check
+       bash ~/backup/"@FOLDER@"/restore.sh --check
 
    If the check names a missing file, download that file from Drive into the same folder here and check again.
 4. Restore:
 
-       bash ~/backup/@FOLDER@/restore.sh ~/restored
+       bash ~/backup/"@FOLDER@"/restore.sh ~/restored
 
 Make sure the disk has room for the zips, the unpacked copy and the restored files together. You can delete the zips after step 3.
 
@@ -49,7 +49,7 @@ In the Drive folder, right-click `@FOLDER@`, make it available offline and wait 
 This way uses the least disk space and suits a few folders. Download `restore.sh` and `tools/` into one folder. Then connect a remote called `gdrive`:
 
     chmod +x tools/rclone && tools/rclone config
-    bash restore.sh --from @REMOTE@ ~/restored
+    bash restore.sh --from "@REMOTE@" ~/restored
 
 Use the Google client ID that made the backup. With another client ID, choose the full `drive` scope. Otherwise rclone cannot see these files.
 

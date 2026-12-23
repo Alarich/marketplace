@@ -260,6 +260,29 @@ with sqlite3.connect(sys.argv[1]) as db:
                "archived, first_user_message, updated_at from newer_threads")
 EOF
 check "codex resumes threads with updated_at in an older schema" '[[ $(run --codex) == "codex resume --approve-for-me t1" ]]'
+python3 - "$work/home/.codex/state_5.sqlite" <<'EOF'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("update newer_threads set originator = null")
+    db.execute("drop table threads")
+    db.execute("alter table newer_threads rename to threads")
+EOF
+check "codex resumes a thread stored before the originator was recorded" '[[ $(run --codex) == "codex resume --approve-for-me t1" ]]'
+python3 - "$work/home/.codex/state_5.sqlite" <<'EOF'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("alter table threads rename to newer_threads")
+    db.execute("create table threads as select id, rollout_path, cwd, source, "
+               "archived, first_user_message, updated_at from newer_threads")
+EOF
+check "codex resumes threads in a store without an originator column" '[[ $(run --codex) == "codex resume --approve-for-me t1" ]]'
+python3 - "$work/home/.codex/state_5.sqlite" <<'EOF'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("update threads set source = 'vscode'")
+EOF
+check "codex skips another client's thread in a store without an originator column" '[[ $(run --codex) == "codex --approve-for-me" ]]'
+codex_db here 0 present
 check "codex global options before a subcommand pass through" '[[ $(run --codex --profile work login) == "codex --profile work login" ]]'
 check "codex exec after a global option is still refused" 'refused --codex -p work exec x'
 CCC_TEST_CODEX_HOME="$work/custom-codex" CCC_TEST_PROJECT="$work/repo" codex_db here 0 present

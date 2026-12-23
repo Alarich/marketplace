@@ -63,7 +63,7 @@ Top level:
 | `fallback_models` | list of strings | `[]` | Optional triage models in retry order. |
 | `argv` | list \| null | `null` | `null` follows `checker.argv`, else the `tool` preset. |
 | `timeout_sec` | int | `180` | |
-| `prompt_path` | path \| null | `null` | `null` is the bundled `prompts/triage.md`. |
+| `prompt_path` | path \| null | `null` | `null` is the bundled `prompts/triage.md`. `{max_picks}` in the file becomes the setting below. |
 | `max_candidates` / `max_segments` / `max_picks` | int | `60` / `40` / `6` | Documents and earlier segments offered, and documents taken. `0` offers or takes none. |
 | `file_chars` / `total_chars` | int | `6000` / `12000` | Each plan document and all of them (twice as many bytes). |
 | `budget_chars` / `budget_bytes` | int | `16000` / `32000` | The triage prompt. Index entries are kept whole or left out. |

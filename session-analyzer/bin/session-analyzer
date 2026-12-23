@@ -3243,11 +3243,18 @@ def fmt_ratio(reads: int, edits: int) -> str:
     return f"{reads / edits:.1f}"
 
 
-def fmt_cost(value: float | None) -> str:
-    return "—" if value is None else f"${value:,.2f}"
+def fmt_cost(cost: tuple[float, bool] | None) -> str:
+    """A cost, marked like aiusage's own when some usage has no known price."""
+    if cost is None:
+        return "—"
+    value, unpriced = cost
+    if unpriced:
+        return f"≥${value:,.2f}" if value else "?"
+    return f"${value:,.2f}"
 
 
-def _costs(start: str, end: str) -> dict[str, float]:
+def _costs(start: str, end: str) -> dict[str, tuple[float, bool]]:
+    """Each day's cost, and whether it leaves out usage without a price."""
     if not AIUSAGE_DB.exists():
         return {}
     try:
@@ -3256,9 +3263,12 @@ def _costs(start: str, end: str) -> dict[str, float]:
         return {}
     try:
         return {
-            d: float(c or 0)
-            for d, c in conn.execute(
-                "SELECT date, SUM(cost_usd) FROM daily_usage WHERE date BETWEEN ? AND ? GROUP BY date",
+            d: (float(c or 0), bool(unpriced))
+            for d, c, unpriced in conn.execute(
+                "SELECT date, SUM(cost_usd), MAX(COALESCE(cost_usd, 0) = 0"
+                " AND input_tokens + output_tokens + cache_create_tokens"
+                " + cache_read_tokens > 0)"
+                " FROM daily_usage WHERE date BETWEEN ? AND ? GROUP BY date",
                 (start, end),
             )
         }

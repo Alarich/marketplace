@@ -80,6 +80,7 @@ Collect everything the agents will need (commands in **Resolve the provider**):
 3. Full diff (if truncated, recover it against the verified request baseline described above, reading per-file patches as needed)
 4. If a ticket key is referenced in the title, fetch the ticket (see **Ticket** below)
 5. Read the repo's `AGENTS.md` and any relevant sub-directory `AGENTS.md` files for conventions
+6. The request's commits, also when the diff is complete: fetch the head and the target branch and record `<head-sha>` and `<base-sha>` as described for a truncated diff in **Resolve the provider**. If they cannot be fetched, tell the reviewers that they have only the patch, and that working-tree files may differ from the request
 
 ### Ticket
 

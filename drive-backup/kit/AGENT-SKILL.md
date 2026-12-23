@@ -36,16 +36,16 @@ Check whether rclone is connected: `rclone lsf gdrive:` lists `@FOLDER@/` if it 
 
 **rclone is connected.** Download only the script and restic, about 40 MB. `restore.sh` then downloads only what the restore needs.
 
-    rclone copy @REMOTE@ ~/backup-kit --include /restore.sh --include /tools/restic
+    rclone copy "@REMOTE@" ~/backup-kit --include /restore.sh --include /tools/restic
     cd ~/backup-kit
 
-Add `--from @REMOTE@` to every `restore.sh` command below.
+Add `--from "@REMOTE@"` to every `restore.sh` command below.
 
 **The user wants everything, or cannot use rclone.** The user downloads the whole `@FOLDER@` folder from drive.google.com. The disk needs room for the zips, the unpacked copy and the restored files together. The folder arrives as several zips. Unpack them all into one place and check for files that the download skipped:
 
     mkdir ~/backup
-    for z in @FOLDER@-*.zip; do python3 -m zipfile -e "$z" ~/backup; done
-    cd ~/backup/@FOLDER@
+    for z in "@FOLDER@"-*.zip; do python3 -m zipfile -e "$z" ~/backup; done
+    cd ~/backup/"@FOLDER@"
     bash restore.sh --check
 
 If the check names a missing file, the user downloads that file again into the same folder.
@@ -54,7 +54,7 @@ If the check names a missing file, the user downloads that file again into the s
 
     chmod +x tools/rclone && tools/rclone config
 
-They must use the Google client ID that made the backup, or choose the full `drive` scope. Otherwise `tools/rclone lsf gdrive:` does not list `@FOLDER@/`. Add `--from @REMOTE@` to every `restore.sh` command below.
+They must use the Google client ID that made the backup, or choose the full `drive` scope. Otherwise `tools/rclone lsf gdrive:` does not list `@FOLDER@/`. Add `--from "@REMOTE@"` to every `restore.sh` command below.
 
 ## 2. Restore
 
@@ -70,7 +70,7 @@ Restored files keep their original path under the new folder, for example `~/res
 
 ## 3. Set up a new computer
 
-Restore the backups first. If you did not download the whole folder, get the rest of what you need with `rclone copy @REMOTE@/recovery ~/backup-kit/recovery` or from the browser. If `recovery/setup.sh` exists, read it, tell the user what it will do and run it with the restored folders. `bash recovery/setup.sh --help` shows the options. If the user does not have the password, `recovery/settings` holds copies of the main settings without keys.
+Restore the backups first. If you did not download the whole folder, get the rest of what you need with `rclone copy "@REMOTE@/recovery" ~/backup-kit/recovery` or from the browser. If `recovery/setup.sh` exists, read it, tell the user what it will do and run it with the restored folders. `bash recovery/setup.sh --help` shows the options. If the user does not have the password, `recovery/settings` holds copies of the main settings without keys.
 
 Go through the list that the script prints at the end with the user. Find the cause of a failed step, fix it and run the script again.
 

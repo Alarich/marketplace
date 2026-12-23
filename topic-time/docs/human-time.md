@@ -22,7 +22,7 @@ Subagent activity, in the foreground or background, is never something you read 
 The count is length-aware. Each gap has a budget made of three parts:
 
 - 20 s orientation.
-- Reading the agent's last reply before your input at 238 words a minute, the mean silent-reading rate for non-fiction (Brysbaert 2019). Progress messages during a run are watched, which is supervised time, so they are not re-read.
+- Reading the agent's last reply before your input at 238 words a minute, the mean silent-reading rate for non-fiction (Brysbaert 2019). Progress messages during a run are watched, which is supervised time, so they are not re-read. Model thinking is not part of the reply.
 - Typing your input at 52 words a minute, the mean of 136 million keystrokes (Dhakal et al. 2018). Words past 150 count as pasted and are read instead.
 
 A gap within the larger of `--human-cutoff` and twice the budget counts in full. The cutoff defaults to 10 minutes, config `defaults.human_cutoff_min`. A longer gap is time away and earns only the budget, since the output was still read and the reply still written. The speeds are population means, not calibrated to you.

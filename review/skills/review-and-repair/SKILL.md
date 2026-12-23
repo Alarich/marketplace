@@ -45,8 +45,8 @@ Run each command separately, not chained, so that simple read-only git commands 
 
 Each step is a separate tool call, with no chained pipes or loops.
 
-1. If on a feature branch with commits, find the parent via nearest merge-base. Exclude the current branch from every candidate set. Check `main`/`master`/`develop` first, then other local branches. For each candidate, run `<git> merge-base HEAD <candidate>`, then `<git> rev-list --count <merge-base>..HEAD`. Smallest distance wins. Stop early when the answer is obvious.
-2. Run `<git> diff <merge-base> --` for the net tracked patch, including branch commits and current edits. With no branch base, use `<git> diff HEAD --` (or the empty tree ID before the first commit). Add relevant untracked files from `git status --short`.
+1. If on a feature branch with commits, find the parent via nearest merge-base. Exclude the current branch from every candidate set. Check `main`/`master`/`develop` first, each as a local branch and as a remote-tracking one (such as `origin/main`), then other local branches. Leave out any of those other branches that already contains HEAD (`<git> merge-base --is-ancestor HEAD <candidate>` succeeds): it is a backup of this branch or stacked on it, not its parent. For each candidate, run `<git> merge-base HEAD <candidate>`, then `<git> rev-list --count <merge-base>..HEAD`. Smallest distance wins. Stop early when the answer is obvious.
+2. Run `<git> diff <merge-base> --` for the net tracked patch, including branch commits and current edits. With no branch base, use `<git> diff HEAD --` (or the empty tree ID before the first commit), and if the branch has commits, say that they were not reviewed because no parent branch was found. Add relevant untracked files from `git status --short`.
 3. Request description, read-only. Take the host from `git remote get-url origin`.
    - **GitHub** when the host is `github.com` or `gh auth status --hostname <host>` succeeds: `gh pr list --head <branch> --json number,title,url,headRepository,headRepositoryOwner`, then `gh pr view <n> --json title,body,baseRefName`.
    - **GitLab** otherwise, when `command -v glab` finds it and the host is `gitlab.com` or `glab auth status --hostname <host>` succeeds: `glab mr list --source-branch=<branch>`, then `glab mr view <n>`.
@@ -161,6 +161,8 @@ When several agents flag the same issue, keep the highest severity and note ever
 
 ### Fixing
 
+From round 2 on, first compare the number of [pebble]+ findings left after the investigation with the previous round's. If it rose, fix nothing in this round: escalate its findings (unresolved if no user present) and go to Step 7.
+
 Auto-fix, applied without asking (code changed in the current session). A missing test qualifies only through the missing-tests rule below, whatever its severity:
 
 - All [dust] and [sand] items
@@ -220,7 +222,7 @@ If "Needs Your Decision" items exist and a user is present, collect responses BE
 
 - **Clean enough**: < 3 findings at [pebble]+
 - **Ceiling**: 4 total rounds
-- **Regression**: [pebble]+ count INCREASED vs previous round → escalate to user (unresolved if no user present), do not auto-fix
+- **Regression**: [pebble]+ count INCREASED vs previous round (checked in Step 4, before that round's fixes)
 - **All trivial**: every finding is [dust]/[sand]
 
 After each round: `Round N complete: [mountain]=M [boulder]=B [rock]=R [pebble]=P [sand/dust]=D`

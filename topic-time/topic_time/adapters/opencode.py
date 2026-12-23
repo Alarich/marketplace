@@ -21,6 +21,10 @@ files are. Usage comes from each assistant message's `tokens`: `input` excludes
 cache reads and writes, and `reasoning` is separate from `output`. OpenCode's
 own `cost` is used when it is non-zero; otherwise the shared pricing table
 prices the tokens.
+
+A session fork is a separate root session that starts with copies of the
+original's messages under new ids, with their times and tokens. The copies are
+skipped while the snapshot still holds the original, as for Codex and Pi forks.
 """
 
 from __future__ import annotations
@@ -63,6 +67,7 @@ _TEMP_PREFIX = "topic-time-opencode-"
 _STALE_TEMP_SECONDS = 3600
 # One read-only connection per snapshot for the run.
 _CONNECTIONS: dict[str, tuple[tuple[int, ...], sqlite3.Connection]] = {}
+_COPIED: dict[str, tuple[sqlite3.Connection, set[str]]] = {}
 _SWEPT: list[str] = []
 
 
@@ -186,6 +191,7 @@ def _session_events(
             (root_id,),
         )
     ]
+    copied = _copied_messages(conn, snapshot)
     events: list[NormalizedEvent] = []
     line = 0
     for session_id in tree:
@@ -205,7 +211,7 @@ def _session_events(
             (session_id,),
         ):
             message = _json(data)
-            if message is None:
+            if message is None or message_id in copied:
                 continue
             line += 1
             events.extend(
@@ -219,6 +225,45 @@ def _session_events(
                 )
             )
     return events
+
+
+def _copied_messages(conn: sqlite3.Connection, snapshot: Path) -> set[str]:
+    """Ids of messages that a session fork copied, found once per snapshot.
+
+    The oldest session holding a message keeps it, so if the original session
+    was deleted its first fork counts the history.
+    """
+    cached = _COPIED.get(str(snapshot))
+    if cached is not None and cached[0] is conn:
+        return cached[1]
+    copied: set[str] = set()
+    seen: set[str] = set()
+    for message_id, session_created, data in conn.execute(
+        "SELECT m.id, s.time_created, m.data FROM message m "
+        "JOIN session s ON s.id = m.session_id ORDER BY s.time_created, s.id"
+    ):
+        message = _json(data)
+        if message is None:
+            continue
+        times = message.get("time") if isinstance(message.get("time"), dict) else {}
+        created, completed = times.get("created"), times.get("completed")
+        if type(created) is not int:
+            continue
+        key = json.dumps(
+            [message.get(name) for name in ("role", "providerID", "modelID", "tokens")]
+            + [created, completed],
+            sort_keys=True,
+        )
+        # Two requests never share both millisecond times. A message without a
+        # completion time, like every prompt, must also predate its session.
+        if key in seen and (
+            type(completed) is int
+            or (type(session_created) is int and created < session_created)
+        ):
+            copied.add(message_id)
+        seen.add(key)
+    _COPIED[str(snapshot)] = conn, copied
+    return copied
 
 
 def _message_events(
@@ -424,6 +469,8 @@ def _open_snapshot(
     """Open a snapshot copy; SIGTERM/SIGHUP still run the cleanup below."""
     previous: dict[int, object] = {}
     for signum in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(signum) == signal.SIG_IGN:
+            continue  # e.g. started with nohup
         try:
             previous[signum] = signal.signal(signum, _raise_terminated)
         except (ValueError, OSError):

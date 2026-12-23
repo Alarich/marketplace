@@ -98,6 +98,8 @@ class NormalizedEvent:
     # answered here; a question tool is named AskUserQuestion.
     tool_calls: tuple[tuple[str, str], ...] = ()
     tool_results: tuple[str, ...] = ()
+    # Words in text_surfaces that are model thinking, not part of the reply.
+    thinking_words: int = 0
 
 
 @dataclass

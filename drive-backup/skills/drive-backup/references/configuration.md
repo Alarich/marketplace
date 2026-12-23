@@ -24,7 +24,7 @@ If something in `private.sources` is inside a folder in `sources`, add it to `ex
 | `exclude` | list of strings | `[]` | What the ordinary backup leaves out, as restic patterns. `node_modules` matches that name anywhere, and `~/code/work` matches one folder. |
 | `private.sources` | list of strings | `[]` | The same as `sources`, for the encrypted backup. |
 | `private.exclude` | list of strings | `[]` | The same as `exclude`, for the encrypted backup. |
-| `recovery.settings` | list of strings | `[]` | Settings files or folders, relative to the home folder. Each backup uploads readable copies of them to `recovery/settings` without the lines that set a key. This needs `gitleaks`. |
+| `recovery.settings` | list of strings | `[]` | Settings files or folders, relative to the home folder. Each backup uploads readable copies of them to `recovery/settings` without the lines that set a key. This needs `gitleaks`. With this empty and `recovery.crontab` off, the next backup removes earlier copies from Drive. |
 | `recovery.crontab` | boolean | `false` | Also copies the crontab there, with the same check. |
 
 Both backups also leave out files that can be installed or built again, such as `node_modules`, `site-packages` and folders tagged as caches. The full list is `REINSTALLABLE` in `config.py`, and `CONTENTS.md` in the Drive folder repeats it.

@@ -294,11 +294,15 @@ def test_object_without_size_metadata_is_measured_once(archive):
     shorter, longer = b"{}\n", b'{"n":1}\n{"n":2}\n'
     strip_metadata(archive, 0, shorter)
     strip_metadata(archive, 1, longer)
+    uploaded = archive.bucket.clock.replace(microsecond=0)
     assert archive.sync() == {"LIST": 3, "HEAD": 4, "GET": 2, "PUT": 2}
     assert archive.phases == []
     assert archive.bucket.plain(archive.key(0)) == b'{"n":1}\n'
     assert archive.bucket.plain(archive.key(1)) == longer
     assert archive.mirrored(1) == longer
+    # The restored session is dated by its upload, not by this sync.
+    restored = archive.module.mirror_path("example-host", "s1.jsonl")
+    assert archive.module._artifact_time(restored) == uploaded
     assert archive.sync() == {"LIST": 3}
 
 

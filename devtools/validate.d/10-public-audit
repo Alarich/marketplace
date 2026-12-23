@@ -291,7 +291,7 @@ def plugin_folder_names():
 
 
 def check_commits(root, commits):
-    """Audit every file version the commits add, not only the ones that survive."""
+    """Audit every message and file version the commits add, surviving or not."""
     plugin_folders = plugin_folder_names()
     rules = SYNTHETIC_RULES + BUILTIN_SECRET_RULES + load_private_rules(root)
     findings = []

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -341,3 +342,132 @@ def test_stale_count_needs_a_window_that_can_hold_stale_requests(tmp_path, days,
     path = write_config(tmp_path)
     result = run_cli(path, "report", "--days", days, "--quality")
     assert f"| Stale open MRs (>14d) | {shown} |" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("email", "name", "author_email", "own"),
+    [
+        ("ann@example.com", "Joann Lee", "joann@example.com", False),
+        ("ann@example.com", "Ann Other", "mary-ann@example.com", False),
+        ("ann@example.com", "Ann Other", "ann@example.com.invalid", False),
+        ("ann@example.com", "A. L.", "Ann@Example.com", True),
+        # Names and emails of the profile, the signed-in user and commit_authors.
+        ("ann@example.com", "Ann Lee", "old-ann@example.com", True),
+        ("ann@example.com", "x", "7-ann@example.com", True),
+        ("ann@example.com", "x", "alias-ann@example.com", True),
+        # Without a public email GitLab is asked for the display name.
+        (None, "Joann Lee", "joann@example.com", False),
+        (None, "Ann Lee", "any@example.net", True),
+        (None, "Ann Lee (Example Ltd)", "any@example.net", True),
+        # Found by something else than a partial match, such as an earlier query.
+        (None, "annlee", "any@example.net", True),
+    ],
+)
+def test_partial_author_matches_are_not_counted(
+    module, config, tmp_path, capsys, email, name, author_email, own
+):
+    class Profile(module.GlabProvider):
+        def api(self, endpoint):
+            return [{"id": 1, "name": "Ann Lee", "public_email": email}]
+
+    aliases = {"ann.lee": ["alias-ann@example.com"]}
+    config = replace(config, commit_authors=aliases)
+    provider = Profile(str(FAKE_GLAB), 5)
+    provider._current_user = {
+        "username": "Ann.Lee",
+        "commit_email": "7-ann@example.com",
+    }
+    builder = module.UserReportBuilder(config, provider)
+    builder.authors = builder._resolve_user("ann.lee", tmp_path)["authors"]
+    day = "2026-02-09"
+    found = commit(
+        "aaaa001", title="PROJ-1", author_name=name, author_email=author_email
+    )
+    module._dump_json(tmp_path / "commits" / "1" / f"{day}.json", [found])
+    projects = [{"id": "1", "name": "project"}]
+    builder._fetch_default_branch_commits = lambda *_args: []
+
+    counted = builder._unique_commits(projects, [day], tmp_path)
+    assert counted["total_unique"] == int(own)
+    assert counted["total_lines_added"] == 5 * int(own)
+    quality = builder._quality(projects, [day], day, day, 1, tmp_path, 0)
+    assert quality["ticket_linkage_total"] == int(own)
+    assert capsys.readouterr().err.count("skipped") == int(not own)
+
+
+@pytest.mark.parametrize("count", [100, 130, 250])
+def test_many_commits_in_one_second_are_read_from_their_branches(
+    module, config, tmp_path, count
+):
+    """Two branches rewritten in one second, listed the way Git does."""
+    second = "2026-02-09T10:00:00Z"
+    branches = {
+        name: [
+            {
+                "id": f"{name}{i}",
+                "committed_date": second,
+                "parent_ids": [f"{name}{i + 1}"],
+            }
+            for i in range(count)
+        ]
+        for name in ("a", "b")
+    }
+    listed = [item for pair in zip(*branches.values()) for item in pair]
+    calls = []
+
+    class Commits(module.GlabProvider):
+        def api_page(self, endpoint):
+            assert "all=true" in endpoint
+            since, until = endpoint.split("&since=")[1].split("&until=")
+            return listed[:100] if since <= second <= until else []
+
+        def _run(self, args, *, endpoint):
+            calls.append(endpoint)
+            assert "all=true" not in endpoint
+            assert "author=dev" in endpoint
+            assert f"&since={second}&until={second}&" in endpoint
+            tip = endpoint.split("&ref_name=")[1].split("&")[0]
+            start = (int(endpoint.rsplit("=", 1)[1]) - 1) * 100
+            history = branches[tip[0]][int(tip[1:]) :]
+            return {}, history[start : start + 100]
+
+    provider = Commits(str(FAKE_GLAB), 5)
+    builder = module.UserReportBuilder(config, provider, quiet=True)
+    day = second[:10]
+    builder._fetch_commits_for_project(1, [day], "9999-12-31", "author=dev", tmp_path)
+    stored = json.loads((tmp_path / "commits" / "1" / f"{day}.json").read_text())
+    assert {item["id"] for item in stored} == {item["id"] for item in listed}
+    assert len(stored) == 2 * count
+    assert len(calls) == 2 * (count // 100 + 1)
+
+
+@pytest.mark.parametrize(
+    ("merge_sha", "message", "reverted"),
+    [
+        (None, "This reverts commit abcdef1234.", 1),
+        (None, "This reverts commit 9999999999.", 0),
+        # A merge commit is reverted itself, not the last commit of its branch.
+        ("1234567890", "This reverts commit abcdef1234.", 0),
+    ],
+)
+def test_revert_of_a_fast_forward_merge_is_found(
+    module, config, tmp_path, merge_sha, message, reverted
+):
+    day = "2026-02-09"
+    merged = {
+        "iid": 4,
+        "title": "Change",
+        "merged_at": f"{day}T10:00:00Z",
+        "sha": "abcdef1234" + "0" * 30,
+        "merge_commit_sha": merge_sha,
+        "squash_commit_sha": None,
+    }
+    static = tmp_path / "static"
+    module._dump_json(static / f"mrs_merged_by_date_1_{day}_1d.json", [merged])
+    builder = module.UserReportBuilder(config, None, quiet=True)
+    builder._fetch_default_branch_commits = lambda *_args: [{"message": message}]
+    builder._prefetch_mr_notes = lambda *_args, **_kwargs: None
+    builder._fetch_mr_notes = lambda *_args, **_kwargs: []
+    projects = [{"id": "1", "name": "project"}]
+    quality = builder._quality(projects, [day], day, day, 1, tmp_path, 0)
+    assert quality["reverted_mrs"] == reverted

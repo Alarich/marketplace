@@ -301,6 +301,14 @@ class DriveBackupTests(unittest.TestCase):
                     "args": ["--api-key", "abc123", "--fast"],
                 }
             ),
+            "tool/b.json": json.dumps(
+                {
+                    "tokens": ["hunter2abc", 7],
+                    "passwords": {"db": {"main": "hunter2abc"}, "port": 5432},
+                }
+            ),
+            "tool/c.conf": "password=2024!summer\npassword=2024,x\nmax_tokens=8192\n"
+            'token_limit: "4096",\nuse_token = true\n',
             "tool/ok.sh": "#!/bin/sh\ntoken=$(get-token)\n",
             "tool/bad.sh": "#!/bin/sh\nPASSWORD=hunter2\n",
         }
@@ -323,6 +331,14 @@ class DriveBackupTests(unittest.TestCase):
             json.loads((copies / "a.json").read_text()),
             {"maxTokens": 8192, "headers": {}, "args": ["--api-key", "--fast"]},
         )
+        self.assertEqual(
+            json.loads((copies / "b.json").read_text()),
+            {"tokens": [7], "passwords": {"db": {}, "port": 5432}},
+        )
+        self.assertEqual(
+            (copies / "c.conf").read_text(),
+            'max_tokens=8192\ntoken_limit: "4096",\nuse_token = true\n',
+        )
         self.assertEqual((copies / "ok.sh").read_text(), files["tool/ok.sh"])
         self.assertFalse((copies / "bad.sh").exists())
         self.assertEqual((self.drive / "recovery/setup.sh").read_text(), "echo mine\n")
@@ -334,6 +350,50 @@ class DriveBackupTests(unittest.TestCase):
             self.assertIn(str(self.drive), text)
             self.assertNotIn("@REMOTE@", text)
             self.assertNotIn("@FOLDER@", text)
+        # Turned off again: the copies leave Drive, the user's own script stays.
+        self.configure(recovery={"settings": []})
+        self.run_cmd(TOOL, "backup")
+        self.assertFalse((self.drive / "recovery/settings").exists())
+        self.assertTrue((self.drive / "recovery/setup.sh").exists())
+        self.assertFalse((self.root / "data/drive-backup/recovery-settings").exists())
+
+    def test_odd_folder_name_and_foreign_restic_settings(self):
+        self.drive = self.root / "R&D | my backup"
+        self.configure(remote=str(self.drive))
+        self.env["RESTIC_PASSWORD"] = "of another repository"
+        self.run_cmd(TOOL, "backup")
+        text = (self.drive / "RESTORE.md").read_text()
+        self.assertIn(f'--from "{self.drive}" ~/restored', text)
+        self.assertIn('for z in "R&D | my backup"-*.zip', text)
+        self.assertNotIn("@REMOTE@", text)
+
+        # A bundled restic for another processor gives way to the installed one.
+        (self.drive / "tools/restic").write_bytes(b"\x7fELF not for this computer")
+        self.restore(self.root / "out")
+
+        # A listing that fails keeps the previous list on Drive.
+        listed = (self.drive / "snapshots-repo.txt").read_text()
+        self.assertTrue(listed)
+        commands = self.root / "commands"
+        commands.mkdir()
+        fake = commands / "rclone"
+        fake.write_text(
+            '#!/bin/sh\ncase "$1 $2" in "lsf "*snapshots) exit 1 ;; esac\n'
+            f'exec "{shutil.which("rclone")}" "$@"\n'
+        )
+        fake.chmod(0o755)
+        self.env["PATH"] = f"{commands}{os.pathsep}{os.environ['PATH']}"
+        self.run_cmd(TOOL, "backup")
+        self.assertEqual((self.drive / "snapshots-repo.txt").read_text(), listed)
+
+    def test_doctor_needs_gitleaks_for_the_crontab_too(self):
+        self.configure(recovery={"crontab": True})
+        commands = self.root / "commands"
+        commands.mkdir()
+        for name in ("bash", "dirname", "readlink", "python3", "restic", "rclone"):
+            (commands / name).symlink_to(shutil.which(name))
+        self.env["PATH"] = str(commands)
+        self.assertIn("install gitleaks", self.run_cmd(TOOL, "doctor", ok=False).stdout)
 
     def test_password_is_never_backed_up(self):
         # The default place, inside a folder that both backups include.

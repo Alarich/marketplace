@@ -28,8 +28,8 @@ TOOL="$TS_TOOL"
 [[ -z "$TOOL" ]] && exit 0
 
 # --- Sub-repo detection ---
-# Source-path priority: tool_input.file_path → .path → .pattern → top-level cwd
-# (extracted by _tabstatus_hook_vars as TS_SOURCE). Used only to locate the
+# Source-path priority: tool_input.file_path → .notebook_path → .path → .pattern
+# (not for Grep) → top-level cwd (extracted by _tabstatus_hook_vars as TS_SOURCE). Used only to locate the
 # sub-repo; it is never shown.
 SOURCE_PATH="$TS_SOURCE"
 
