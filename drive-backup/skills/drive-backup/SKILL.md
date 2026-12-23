@@ -48,7 +48,7 @@ If you find no version, check three things: whether `exclude` leaves the file ou
 | Google sign-in expired (`invalid_grant` in the log) | the user runs `rclone config reconnect REMOTE:` in their own terminal |
 | Restore everything or set up a new computer | follow `RESTORE.md` in the Drive folder; one route needs no rclone |
 
-A failed run may still have saved most files. "MISSING, not backed up" in the log means a listed path is gone. After three failures in a row the user gets a desktop notification. Report a backup as healthy only after seeing a recent successful run.
+A failed run may still have saved most files. "Skipped, no longer exists" in the log names a listed path that is gone. That is not a failure, and older snapshots keep it. After three failures in a row the user gets a desktop notification. Report a backup as healthy only after seeing a recent successful run.
 
 ## Rules
 

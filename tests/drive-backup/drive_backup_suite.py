@@ -200,13 +200,26 @@ class DriveBackupTests(unittest.TestCase):
         self.run_cmd(TOOL, "get", "latest", target, self.root / "gone", ok=False)
         self.run_cmd(TOOL, "versions", self.src / "never", ok=False)
 
-    def test_missing_source_fails_but_saves_the_rest(self):
+    def test_deleted_source_is_skipped_and_stays_in_history(self):
         (self.root / "linked").symlink_to(self.src / "rootvenv")
         self.configure(
             sources=[f"{self.root}/gone", f"{self.root}/linked", f"{self.src}/app"]
         )
-        result = self.run_cmd(TOOL, "backup", ok=False)
-        self.assertIn(f"MISSING, not backed up: {self.root}/gone", result.stderr)
+        deleted = self.root / "gone"
+        deleted.mkdir()
+        (deleted / "note.txt").write_text("keep me\n")
+        self.run_cmd(TOOL, "backup")
+        shutil.rmtree(deleted)
+        result = self.run_cmd(TOOL, "backup")
+        self.assertIn(f"Skipped, no longer exists: {deleted}", result.stderr)
+        found = self.run_cmd(TOOL, "versions", "*note.txt*").stdout
+        self.assertIn("not in the latest backup; last seen", found)
+        snapshot = found.splitlines()[1].split()[0]
+        self.run_cmd(TOOL, "get", snapshot, deleted, self.root / "back")
+        self.assertEqual(
+            [p.read_text() for p in (self.root / "back").rglob("note.txt")],
+            ["keep me\n"],
+        )
         dest = self.root / "out"
         self.restore("--list", "--check")
         self.restore(
@@ -219,8 +232,8 @@ class DriveBackupTests(unittest.TestCase):
         self.assertFalse((dest / self.src.relative_to("/") / "app/main.py").exists())
         (self.root / "dangling").symlink_to(self.root / "gone")
         self.configure(sources=[f"{self.root}/link*", f"{self.root}/dangling"])
-        result = self.run_cmd(TOOL, "backup", ok=False)
-        self.assertIn(f"MISSING, not backed up: {self.root}/dangling", result.stderr)
+        result = self.run_cmd(TOOL, "backup")
+        self.assertIn(f"Skipped, no longer exists: {self.root}/dangling", result.stderr)
         self.restore("--include", self.src / "rootvenv/mine.py", self.root / "o4")
         self.restore("--include", self.src / "app/typo", self.root / "o3", ok=False)
 

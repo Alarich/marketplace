@@ -69,7 +69,6 @@ sed_text() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
 load_sources() {
   local line matches path
   source_args=()
-  missing=0
   while IFS= read -r line; do
     if [[ -e $line || -L $line ]]; then
       matches="$line"
@@ -78,8 +77,8 @@ load_sources() {
     fi
     while IFS= read -r path; do
       if [[ ! -e $path ]]; then # also a link to something that is gone
-        echo "MISSING, not backed up: $path" >&2
-        missing=1
+        # Deleted on purpose or not, older snapshots keep it; "versions" finds it.
+        echo "Skipped, no longer exists: $path" >&2
         continue
       fi
       source_args+=("$path")
@@ -142,8 +141,7 @@ backup_one() {
   *) r --no-lock cat config >/dev/null || return ;;
   esac
   r unlock || return # removes only stale locks left by an interrupted run
-  snapshot "$@" || return
-  ((missing == 0)) || { echo "Backup saved, but some sources are missing (see above)" >&2; return 1; }
+  snapshot "$@"
 }
 
 set_password() {
@@ -262,7 +260,6 @@ dry-run)
     r init >/dev/null
   fi
   snapshot --dry-run --no-lock "${@:2}"
-  ((missing == 0)) || exit 1
   ;;
 check) r check --read-data-subset "${2:-5%}" ;;
 snapshots) r snapshots ;;
