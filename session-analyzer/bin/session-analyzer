@@ -1220,6 +1220,36 @@ def _extract_text(record: dict[str, Any]) -> tuple[str | None, str | None]:
     return None, None
 
 
+# Text that Claude Code adds to a session as a user record, as in aiusage.
+INSERTED_PROMPT_PREFIXES = (
+    "<local-command-",
+    "<command-name>",
+    "<command-message>",
+    "<system-reminder>",
+    "<task-notification>",
+)
+
+
+def _is_typed_claude_prompt(record: dict[str, Any]) -> bool:
+    if record.get("isMeta") or record.get("isCompactSummary"):
+        return False
+    content = record["message"].get("content")
+    texts = (
+        [content]
+        if isinstance(content, str)
+        else [
+            block.get("text")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+    )
+    return any(
+        text.strip() and not text.strip().startswith(INSERTED_PROMPT_PREFIXES)
+        for text in texts
+        if isinstance(text, str)
+    )
+
+
 def _median_int(values: list[int]) -> int:
     if not values:
         return 0
@@ -1723,7 +1753,13 @@ def scan_claude_archive(
             if text:
                 meta.text_event_count += 1
             # The parent agent, not the user, writes a subagent's prompts.
-            if bucket is not None and where == "prompt" and text and not is_subagent:
+            if (
+                bucket is not None
+                and where == "prompt"
+                and text
+                and not is_subagent
+                and _is_typed_claude_prompt(rec)
+            ):
                 meta.user_prompt_count += 1
                 _count_prompt_text(bucket, text, profile)
 

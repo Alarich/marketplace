@@ -776,6 +776,40 @@ def test_claude_agent_prompts_are_not_user_prompts(tmp_path):
         ).fetchall() == [(1, 3)]
 
 
+def test_claude_inserted_text_is_not_a_user_prompt(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+
+    def prompt(content, **extra):
+        return {
+            "type": "user",
+            "sessionId": "s",
+            "timestamp": "2026-02-03T12:00:00Z",
+            "message": {"content": content},
+            **extra,
+        }
+
+    reminder = "<system-reminder>this is wrong</system-reminder>"
+    write_jsonl(
+        archive / "hosts/example/projects/-example/s.jsonl",
+        [
+            prompt("typed"),
+            prompt([{"type": "text", "text": t} for t in (reminder, "also typed")]),
+            prompt("this is wrong", isMeta=True),
+            prompt("this is wrong", isCompactSummary=True),
+            prompt(reminder),
+            prompt([{"type": "text", "text": reminder}]),
+            prompt("<task-notification>this is wrong</task-notification>"),
+            prompt("<command-name>/example</command-name>"),
+        ],
+    )
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        assert conn.execute("SELECT user_prompt_count FROM sessions").fetchall() == [
+            (2,)
+        ]
+
+
 def test_pi_overflow_message_timestamp_does_not_crash_sync(tmp_path):
     archive = tmp_path / "archive"
     data_dir = tmp_path / "data"
