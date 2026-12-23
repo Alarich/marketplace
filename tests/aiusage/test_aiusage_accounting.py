@@ -212,6 +212,38 @@ def test_claude_reader_counts_advisor_iterations_under_their_own_model(tmp_path)
     assert advisor["messages"] == 1
 
 
+def test_claude_reader_counts_a_fallback_request_once(tmp_path):
+    def tokens(written, one_hour, **extra):
+        return {
+            "input_tokens": 2,
+            "output_tokens": 158,
+            "cache_read_input_tokens": 7852,
+            "cache_creation_input_tokens": written,
+            "cache_creation": {"ephemeral_1h_input_tokens": one_hour},
+            **extra,
+        }
+
+    # The top level repeats the model that took over, not the first attempt.
+    usage = tokens(
+        2000,
+        500,
+        iterations=[
+            tokens(1500, 1500, type="message", model="claude-first-test"),
+            tokens(2000, 500, type="fallback_message", model="claude-opus-test"),
+        ],
+    )
+    root = tmp_path / "projects"
+    write_jsonl(root / "proj" / "s.jsonl", [assistant("r", "m", usage=usage, minute=1)])
+
+    by_model = daily_by_model(run_reader(CLAUDE_READER, root))
+
+    assert set(by_model) == {"claude-opus-test"}
+    row = by_model["claude-opus-test"]
+    assert (row["input_tokens"], row["output_tokens"], row["messages"]) == (2, 158, 1)
+    assert (row["cache_read_tokens"], row["cache_creation_tokens"]) == (7852, 2000)
+    assert row["cache_creation_1h_tokens"] == 500
+
+
 # --- 2. Cache-write TTL --------------------------------------------------------
 
 

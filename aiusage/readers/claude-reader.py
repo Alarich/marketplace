@@ -171,13 +171,16 @@ def request_usage_by_model(
 
     The top-level counts cover only the executor's `message` iterations, so they
     stay with the executor; every other iteration (advisor calls) is billed
-    under its own model. The top-level `cache_creation` split can describe only
+    under its own model. When another model took over the request, they repeat
+    its `fallback_message` iteration instead. The top-level `cache_creation` split can describe only
     the first iteration, so the 1-hour share is summed from the iterations.
     """
     if issues is None:
         issues = Counter()
     iterations = _iterations(usage)
-    executor_parts = [it for it in iterations if it.get("type") == "message"]
+    executor_parts = [it for it in iterations if it.get("type") == "fallback_message"]
+    if not executor_parts:
+        executor_parts = [it for it in iterations if it.get("type") == "message"]
     # The top-level and iteration summaries can overlap or be partial.
     one_hour = max(
         _one_hour_writes(usage, issues),
@@ -185,7 +188,7 @@ def request_usage_by_model(
     )
     parts = [(model, _usage_tokens(usage, issues, one_hour))]
     for it in iterations:
-        if it.get("type") == "message":
+        if it.get("type") in ("message", "fallback_message"):
             continue
         it_model = it.get("model")
         if not isinstance(it_model, str) or not it_model:

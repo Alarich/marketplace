@@ -470,6 +470,40 @@ def test_claude_splits_usage_by_billed_model(tmp_path):
     assert billed == [("claude-advisor", 7, 7), ("claude-main-fast", 100, 50)]
 
 
+def test_claude_bills_a_fallback_request_once(tmp_path):
+    def usage(tokens, one_hour, **extra):
+        return {
+            "output_tokens": tokens,
+            "cache_creation_input_tokens": tokens,
+            "cache_creation": {"ephemeral_1h_input_tokens": one_hour},
+            **extra,
+        }
+
+    iterations = [
+        usage(90, 90, type="message", model="claude-first"),
+        usage(100, 20, type="fallback_message", model="claude-main"),
+    ]
+    row = {
+        "type": "assistant",
+        "timestamp": "2026-02-03T10:00:00Z",
+        "requestId": "request",
+        "message": {
+            "id": "message",
+            "model": "claude-main",
+            "content": "reply",
+            "usage": usage(100, 20, iterations=iterations),
+        },
+    }
+    archive = tmp_path / "archive"
+    write_claude_session(archive, [row])
+    _, session = parse_only_session(archive, "claude-code")
+    assert [
+        (event.model, event.usage.output, event.usage.cache_creation_1h)
+        for event in session.events
+        if event.usage is not None
+    ] == [("claude-main", 100, 20)]
+
+
 def test_claude_bills_the_largest_usage_of_a_request(tmp_path):
     def row(output, advisor):
         iterations = [

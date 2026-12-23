@@ -660,7 +660,8 @@ def _usage_by_model(
 ) -> list[tuple[str | None, UsageBundle]]:
     """Split a request's usage by billed model, as aiusage does.
 
-    The top-level counts cover only the `message` iterations. Every other
+    The top-level counts cover only the `message` iterations, or repeat the
+    `fallback_message` one when another model took over the request. Every other
     iteration (an advisor call) is billed under its own model.
     """
     message = record.get("message")
@@ -673,14 +674,14 @@ def _usage_by_model(
         if isinstance(raw, list)
         else []
     )
+    counted = [it for it in iterations if it.get("type") == "fallback_message"]
+    if not counted:
+        counted = [it for it in iterations if it.get("type") == "message"]
     # The top-level 1-hour share can describe only the first iteration.
-    one_hour = max(
-        _one_hour_writes(usage),
-        sum(_one_hour_writes(it) for it in iterations if it.get("type") == "message"),
-    )
+    one_hour = max(_one_hour_writes(usage), sum(_one_hour_writes(it) for it in counted))
     parts = [(model, _usage_bundle(usage, one_hour))]
     for item in iterations:
-        if item.get("type") == "message":
+        if item.get("type") in ("message", "fallback_message"):
             continue
         item_model = item.get("model")
         if not isinstance(item_model, str) or not item_model:
