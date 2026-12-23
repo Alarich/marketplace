@@ -863,6 +863,7 @@ class UserReportBuilder:
         self.filtered_lines_incomplete = False
         self.raw_lines_incomplete = False
         self.incomplete = False
+        self.missing_projects: set[str] = set()
         self.refresh = False
         self.provider = provider
         self.quiet = quiet
@@ -1015,7 +1016,12 @@ class UserReportBuilder:
                     _validate_project_object,
                 )
             except ProviderUnavailableError as exc:
-                self.incomplete = True
+                # A project that is gone stays gone, so it must not keep every
+                # later run from using the cache. Anything else may recover.
+                if re.search(r"\b404\b", str(exc).rsplit(": ", 1)[-1]):
+                    self.missing_projects.add(pid)
+                else:
+                    self.incomplete = True
                 self._log(f"gitlab-report: project {pid} skipped: {exc}")
                 continue
             if isinstance(pdata, dict) and pdata.get("id"):
@@ -2295,6 +2301,7 @@ class UserReportBuilder:
                 "days": days,
                 "generated_at": _now_iso(),
                 "incomplete": self.incomplete,
+                "missing_projects": len(self.missing_projects),
                 "merged_by_date": True,
                 "filtered_lines_incomplete": self.filtered_lines_incomplete,
                 "raw_lines_incomplete": self.raw_lines_incomplete,
@@ -2688,6 +2695,13 @@ def render_report(
         for report in (current, prior)
     ):
         lines.append("*Some GitLab activity was unavailable. A later sync will retry.*")
+    if any(
+        (report or {}).get("metadata", {}).get("missing_projects")
+        for report in (current, prior)
+    ):
+        lines.append(
+            "*Projects that were deleted or that you can no longer see are left out.*"
+        )
     lines.append(
         "*Review and approval totals cover available merge-request activity and notes on merge requests identified through reviewer and approver filters or user events.*"
     )

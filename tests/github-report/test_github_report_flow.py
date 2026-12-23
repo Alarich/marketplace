@@ -1099,6 +1099,19 @@ def test_unavailable_repositories_are_skipped_with_a_note(tmp_path):
             f"(HTTP {status})" in result.stderr
         )
         assert report_json(config, "dev-one")["totals"]["active_repos"] == 1
+        # A deleted repository is final, so the next run can use the cache.
+        final = status != "403"
+        assert ("no longer see are left out" in result.stdout) is final
+        again = run_cli(
+            config,
+            "report",
+            "--user",
+            "dev-one",
+            "--days",
+            "7",
+            env={"FAKE_GH_GONE_STATUS": status},
+        )
+        assert ("skipping unavailable" not in again.stderr) is final
 
     config = write_config(tmp_path / "empty")
     result = run_cli(

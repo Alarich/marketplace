@@ -1554,7 +1554,10 @@ def test_nested_regex_and_bool_timeout_fail_config_validation(tmp_path):
     assert "provider.timeout_sec" in result.stderr
 
 
-def test_unavailable_project_does_not_block_others(tmp_path):
+@pytest.mark.parametrize(
+    ("error", "partial"), [("404 Project Not Found", False), ("403 Forbidden", True)]
+)
+def test_unavailable_project_does_not_block_others(tmp_path, error, partial):
     module = load_gitlab_report()
     config = module.load_config(str(write_config(tmp_path)))
     module._dump_json(
@@ -1564,13 +1567,17 @@ def test_unavailable_project_does_not_block_others(tmp_path):
     class Projects(module.GlabProvider):
         def api(self, endpoint):
             if endpoint == "projects/1":
-                raise module.ProviderUnavailableError("404 Project Not Found")
+                raise module.ProviderUnavailableError(
+                    f"provider failed for projects/1: glab: {error}"
+                )
             return {"id": 2, "name": "Example"}
 
     builder = module.UserReportBuilder(config, Projects(str(FAKE_GLAB), 5))
     _, projects = builder._aggregate_events(["2026-02-10"], tmp_path)
     assert [row["id"] for row in projects] == ["2"]
-    assert builder.incomplete
+    # A deleted project is final; it must not force every later run to refetch.
+    assert builder.incomplete is partial
+    assert builder.missing_projects == (set() if partial else {"1"})
 
 
 def test_malformed_mr_cache_refetches_and_merge_uses_merged_date(tmp_path):
