@@ -288,6 +288,7 @@ TOOL_PLUGINS = (
     "gitlab-report",
     "github-report",
     "mission-keeper",
+    "drive-backup",
 )
 
 
@@ -302,6 +303,8 @@ def test_plugin_runs_from_a_lone_copy(plugin, tmp_path):
     tool = copy / "bin" / plugin
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     env.pop("PYTHONPATH", None)
+    # Keep drive-backup's doctor away from a real Google Drive login.
+    env["RCLONE_CONFIG"] = str(tmp_path / "rclone.conf")
     provider = {"github-report": "gh", "gitlab-report": "glab"}.get(plugin)
     if provider:
         # Keep doctor on the fixture CLI even when a real login is available.
@@ -312,7 +315,7 @@ def test_plugin_runs_from_a_lone_copy(plugin, tmp_path):
         )
         env["PATH"] = str(commands) + os.pathsep + env["PATH"]
     setup_hook = copy / "hooks" / "setup-check"
-    if plugin == "mission-keeper":
+    if plugin in ("mission-keeper", "drive-backup"):
         before = subprocess.run(
             [str(setup_hook), plugin],
             capture_output=True,
@@ -372,6 +375,7 @@ RELATIVE_VALUE = {
     "gitlab-report": {"paths": {"data_dir": "../target"}},
     "github-report": {"paths": {"data_dir": "../target"}},
     "mission-keeper": {"data_dir": "../target"},
+    "drive-backup": {"password_file": "../target"},
 }
 
 

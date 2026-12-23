@@ -1,0 +1,492 @@
+"""End-to-end tests: a temporary folder plays Google Drive; no real location is touched."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parents[2] / "drive-backup"
+TOOL = PLUGIN / "bin/drive-backup"
+
+
+@unittest.skipUnless(
+    shutil.which("restic") and shutil.which("rclone"), "needs restic and rclone"
+)
+class DriveBackupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.src, self.drive = self.root / "src", self.root / "drive"
+        for name, text in {
+            "app/main.py": "print('hi')\n",
+            "app/.env": "A=1\n",
+            "app/node_modules/x/index.js": "x",
+            "app/env/pyvenv.cfg": "home = /usr\n",
+            "app/env/lib/python3.12/site-packages/big.py": "x",
+            "rootvenv/pyvenv.cfg": "home = /usr\n",
+            "rootvenv/mine.py": "mine\n",
+            "app/target/CACHEDIR.TAG": "Signature: 8a477f597d28d172789f06886806bc55\n",
+            "app/target/out.bin": "x",
+            "app/dist/notes äö.txt": "keep\n",
+        }.items():
+            path = self.src / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        (self.src / "app/main.py").chmod(0o755)
+        (self.src / "app/link").symlink_to("main.py")
+        self.secret = self.root / "home/.config/app/token"
+        self.secret.parent.mkdir(parents=True)
+        self.secret.write_text("s3cr3t-value\n")
+        self.password = self.root / "state/password"
+        self.password.parent.mkdir()
+        self.password.write_text("test-password\n")
+        self.password.chmod(0o600)
+        self.env = {
+            **os.environ,
+            "HOME": str(self.root / "home"),
+            "AI_DEV_TOOLS_CONFIG_HOME": str(self.root / "config"),
+            "AI_DEV_TOOLS_DATA_HOME": str(self.root / "data"),
+            "RESTIC_CACHE_DIR": str(self.root / "cache"),
+            "RCLONE_CONFIG": str(self.root / "rclone.conf"),
+        }
+        self.config = self.root / "config/drive-backup/config.json"
+        self.config.parent.mkdir(parents=True)
+        self.settings = {
+            "remote": str(self.drive),
+            "password_file": str(self.password),
+            "sources": [str(self.src)],
+            "private": {"sources": ["~/.conf*"]},
+        }
+        self.configure()
+
+    def configure(self, **changes):
+        self.settings.update(changes)
+        self.config.write_text(json.dumps(self.settings))
+
+    def run_cmd(self, *args, ok=True):
+        result = subprocess.run(
+            [str(a) for a in args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if ok:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def restore(self, *args, ok=True):
+        return self.run_cmd("bash", self.drive / "restore.sh", *args, ok=ok)
+
+    def test_restore_brings_back_latest_state_without_reinstallables(self):
+        self.run_cmd(TOOL, "backup")
+        (self.src / "app/main.py").write_text("print('v2')\n")
+        before = {p: p.read_bytes() for p in self.src.rglob("*") if p.is_file()}
+        self.run_cmd(TOOL, "backup")
+        # A browser download loses the executable bits.
+        for tool in (self.drive / "tools").iterdir():
+            tool.chmod(0o644)
+        repo_before = sorted(
+            (p, p.stat().st_mtime_ns) for p in (self.drive / "repo").rglob("*")
+        )
+        for index, extra in enumerate(([], ["--from", self.drive])):
+            dest = self.root / f"out{index}"
+            self.restore(*extra, dest)
+            app = dest / self.src.relative_to("/") / "app"
+            self.assertEqual((app / "main.py").read_text(), "print('v2')\n")
+            self.assertTrue(os.access(app / "main.py", os.X_OK))
+            self.assertEqual((app / ".env").read_text(), "A=1\n")
+            self.assertEqual((app.parent / "rootvenv/mine.py").read_text(), "mine\n")
+            self.assertEqual((app / "dist/notes äö.txt").read_text(), "keep\n")
+            self.assertEqual(os.readlink(app / "link"), "main.py")
+            for gone in (
+                "node_modules",
+                "env/lib/python3.12/site-packages",
+                "target/out.bin",
+            ):
+                self.assertFalse((app / gone).exists(), gone)
+        self.assertEqual(
+            {p: p.read_bytes() for p in self.src.rglob("*") if p.is_file()}, before
+        )
+        self.assertEqual(
+            sorted((p, p.stat().st_mtime_ns) for p in (self.drive / "repo").rglob("*")),
+            repo_before,
+        )
+
+    def test_restore_refuses_a_folder_with_files(self):
+        self.run_cmd(TOOL, "backup")
+        dest = self.root / "busy"
+        dest.mkdir()
+        (dest / "mine.txt").write_text("mine")
+        result = self.restore(dest, ok=False)
+        self.assertIn("Refusing", result.stderr)
+        self.assertEqual([p.name for p in dest.iterdir()], ["mine.txt"])
+        self.assertEqual((dest / "mine.txt").read_text(), "mine")
+
+    def test_browser_download_restores_without_rclone(self):
+        self.run_cmd(TOOL, "backup")
+        # Zip round trip: loses executable bits and empty folders, like a Drive download.
+        archive = shutil.make_archive(
+            str(self.root / "my-backup-1"), "zip", self.root, "drive"
+        )
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(
+                self.root / "download", [n for n in z.namelist() if not n.endswith("/")]
+            )
+        kit = self.root / "download/drive"
+        (kit / "tools/rclone").unlink()
+        bare = self.root / "bin"
+        bare.mkdir()
+        for name in ("bash", "dirname", "ls", "mktemp", "rm", "install", "sed"):
+            (bare / name).symlink_to(shutil.which(name))
+        self.env["PATH"] = str(bare)
+        self.assertIsNone(shutil.which("rclone", path=str(bare)))
+        self.run_cmd(bare / "bash", kit / "restore.sh", "--check")
+        dest = self.root / "out"
+        self.run_cmd(bare / "bash", kit / "restore.sh", dest)
+        self.assertEqual(
+            (dest / self.src.relative_to("/") / "app/main.py").read_text(),
+            "print('hi')\n",
+        )
+        result = self.run_cmd(
+            bare / "bash",
+            kit / "restore.sh",
+            "--from",
+            "x:y",
+            self.root / "o2",
+            ok=False,
+        )
+        self.assertIn("needs rclone", result.stderr)
+        # A file the download silently skipped must be noticed.
+        snapshot = next((kit / "repo/snapshots").iterdir())
+        moved = snapshot.rename(self.root / "snapshot")
+        result = self.run_cmd(bare / "bash", kit / "restore.sh", "--check", ok=False)
+        self.assertIn("Missing from this copy", result.stderr)
+        moved.rename(snapshot)
+        self.run_cmd(bare / "bash", kit / "restore.sh", "--check")
+        next(p for p in (kit / "repo/data").rglob("*") if p.is_file()).unlink()
+        self.run_cmd(bare / "bash", kit / "restore.sh", "--check", ok=False)
+
+    def test_old_versions_and_deleted_files_can_be_found_and_copied_out(self):
+        target = self.src / "app/[id] page.tsx"
+        target.write_text("one")
+        self.run_cmd(TOOL, "backup")
+        times = (target.stat().st_atime_ns, target.stat().st_mtime_ns)
+        target.write_text("two")  # same size and modification time
+        os.utime(target, ns=times)
+        self.run_cmd(TOOL, "backup")
+        target.unlink()
+        self.run_cmd(TOOL, "backup")
+        listing = self.run_cmd(TOOL, "versions", target).stdout
+        self.assertIn("not in the latest backup", listing)
+        ids = [line.split()[0] for line in listing.splitlines()[1:]]
+        self.assertEqual(len(ids), 2)
+        for index, text in enumerate(("two", "one")):
+            out = self.root / f"old{index}"
+            self.run_cmd(TOOL, "get", ids[index], target, out)
+            self.assertEqual([p.name for p in out.iterdir()], [target.name])
+            self.assertEqual((out / target.name).read_text(), text)
+        self.run_cmd(TOOL, "get", ids[0], target, self.root / "old0", ok=False)
+        self.assertFalse(target.exists())
+        self.run_cmd(TOOL, "get", ids[0], self.src / "app", self.root / "folder")
+        self.assertTrue((self.root / "folder/app/main.py").exists())
+        self.run_cmd(TOOL, "get", "latest", target, self.root / "gone", ok=False)
+        self.run_cmd(TOOL, "versions", self.src / "never", ok=False)
+
+    def test_missing_source_fails_but_saves_the_rest(self):
+        (self.root / "linked").symlink_to(self.src / "rootvenv")
+        self.configure(
+            sources=[f"{self.root}/gone", f"{self.root}/linked", f"{self.src}/app"]
+        )
+        result = self.run_cmd(TOOL, "backup", ok=False)
+        self.assertIn(f"MISSING, not backed up: {self.root}/gone", result.stderr)
+        dest = self.root / "out"
+        self.restore("--list", "--check")
+        self.restore(
+            "--include", self.src / "app/.env", "--include", self.src / "rootvenv", dest
+        )
+        self.assertTrue(
+            (dest / self.src.relative_to("/") / "rootvenv/mine.py").exists()
+        )
+        self.assertTrue((dest / self.src.relative_to("/") / "app/.env").exists())
+        self.assertFalse((dest / self.src.relative_to("/") / "app/main.py").exists())
+        (self.root / "dangling").symlink_to(self.root / "gone")
+        self.configure(sources=[f"{self.root}/link*", f"{self.root}/dangling"])
+        result = self.run_cmd(TOOL, "backup", ok=False)
+        self.assertIn(f"MISSING, not backed up: {self.root}/dangling", result.stderr)
+        self.restore("--include", self.src / "rootvenv/mine.py", self.root / "o4")
+        self.restore("--include", self.src / "app/typo", self.root / "o3", ok=False)
+
+    def test_private_backup_needs_only_the_password(self):
+        self.password.unlink()
+        # Without a password the ordinary backup is still saved, and the run fails.
+        self.assertIn("set-password", self.run_cmd(TOOL, "backup", ok=False).stderr)
+        self.restore("--list")
+        result = self.run_cmd(TOOL, "set-password")
+        password = self.password.read_text().strip()
+        self.assertNotIn(password, result.stdout + result.stderr)
+        self.assertEqual(self.password.stat().st_mode & 0o777, 0o600)
+        self.run_cmd(TOOL, "set-password", ok=False)
+        self.run_cmd(TOOL, "backup")
+        self.run_cmd(TOOL, "--private", "check", "100%")
+        self.assertIn(
+            "token", self.run_cmd(TOOL, "--private", "versions", "token").stdout
+        )
+        self.run_cmd(TOOL, "versions", "token", ok=False)
+        # A new computer: no password file and no rclone setup, only the downloaded folder.
+        self.password.unlink()
+        dest = self.root / "new-pc"
+        self.env["RESTIC_PASSWORD"] = "wrong"
+        self.restore("--private", dest, ok=False)
+        self.env["RESTIC_PASSWORD"] = password
+        self.restore("--private", dest)
+        self.assertEqual(
+            (dest / self.secret.relative_to("/")).read_text(), "s3cr3t-value\n"
+        )
+        self.restore(self.root / "plain")
+        self.assertFalse((self.root / "plain" / self.secret.relative_to("/")).exists())
+        # Entering the existing password there: a wrong one is refused, the right one is stored.
+        del self.env["RESTIC_PASSWORD"]
+        for typed, ok in (("wrong", False), (password, True)):
+            result = subprocess.run(
+                [TOOL, "set-password"],
+                env=self.env,
+                input=typed + "\n",
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+            self.assertEqual(self.password.exists(), ok)
+
+    def test_check_detects_corruption(self):
+        self.run_cmd(TOOL, "backup")
+        self.run_cmd(TOOL, "check", "100%")
+        pack = next(p for p in (self.drive / "repo/data").rglob("*") if p.is_file())
+        pack.chmod(0o644)
+        data = bytearray(pack.read_bytes())
+        data[10] ^= 0xFF
+        pack.write_bytes(data)
+        self.run_cmd(TOOL, "check", "100%", ok=False)
+
+    def test_deleting_the_drive_folder_starts_a_new_full_backup(self):
+        self.run_cmd(TOOL, "backup")
+        shutil.rmtree(self.drive)
+        self.run_cmd(TOOL, "backup")
+        self.restore(self.root / "out")
+        restored = self.root / "out" / self.src.relative_to("/")
+        self.assertEqual((restored / "app/main.py").read_text(), "print('hi')\n")
+        self.assertTrue((restored / "rootvenv/mine.py").exists())
+
+    def test_dry_run_uploads_nothing(self):
+        self.run_cmd(TOOL, "dry-run")
+        self.assertFalse(self.drive.exists())
+
+    def test_restore_kit_describes_this_backup_without_keys(self):
+        home = self.root / "home"
+        files = {
+            ".toolrc": "color=blue\napi_key=abc123\nrun --password hunter2\n",
+            "tool/a.json": json.dumps(
+                {
+                    "maxTokens": 8192,
+                    "token": "abc123",
+                    "headers": {"X": "Bearer abcdefgh1234"},
+                    "args": ["--api-key", "abc123", "--fast"],
+                }
+            ),
+            "tool/ok.sh": "#!/bin/sh\ntoken=$(get-token)\n",
+            "tool/bad.sh": "#!/bin/sh\nPASSWORD=hunter2\n",
+        }
+        for name, text in files.items():
+            (home / name).parent.mkdir(exist_ok=True)
+            (home / name).write_text(text)
+        script = self.config.parent / "recovery/setup.sh"
+        script.parent.mkdir()
+        script.write_text("echo mine\n")
+        self.configure(
+            exclude=["*.secretproject"],
+            recovery={"settings": [".toolrc", "~/tool", "~/.absent"]},
+        )
+        self.run_cmd(TOOL, "backup")
+        self.assertEqual(
+            (self.drive / "recovery/settings/.toolrc").read_text(), "color=blue\n"
+        )
+        copies = self.drive / "recovery/settings/tool"
+        self.assertEqual(
+            json.loads((copies / "a.json").read_text()),
+            {"maxTokens": 8192, "headers": {}, "args": ["--api-key", "--fast"]},
+        )
+        self.assertEqual((copies / "ok.sh").read_text(), files["tool/ok.sh"])
+        self.assertFalse((copies / "bad.sh").exists())
+        self.assertEqual((self.drive / "recovery/setup.sh").read_text(), "echo mine\n")
+        contents = (self.drive / "CONTENTS.md").read_text()
+        for text in (str(self.src), "~/.conf*", "*.secretproject", "node_modules"):
+            self.assertIn(text, contents)
+        for name in ("RESTORE.md", "AGENT-SKILL.md"):
+            text = (self.drive / name).read_text()
+            self.assertIn(str(self.drive), text)
+            self.assertNotIn("@REMOTE@", text)
+            self.assertNotIn("@FOLDER@", text)
+
+    def test_password_is_never_backed_up(self):
+        # The default place, inside a folder that both backups include.
+        del self.settings["password_file"]
+        data = self.root / "data/drive-backup"
+        self.configure(sources=[str(self.root / "data")])
+        self.settings["private"]["sources"].append(str(self.root / "data"))
+        self.configure()
+        data.mkdir(parents=True)
+        (data / "notes").write_text("x")
+        self.run_cmd(TOOL, "set-password")
+        self.assertTrue((data / "password").exists())
+        self.run_cmd(TOOL, "backup")
+        for which in ([], ["--private"]):
+            self.run_cmd(TOOL, *which, "versions", data / "notes")
+            self.run_cmd(TOOL, *which, "versions", data / "password", ok=False)
+
+    def test_default_password_place_is_left_out_when_another_is_used(self):
+        # A copy at the default place must stay out even before the config names it.
+        data = self.root / "data/drive-backup"
+        data.mkdir(parents=True)
+        (data / "password").write_text("test-password\n")
+        (data / "notes").write_text("x")
+        self.configure(sources=[str(self.root / "data")])
+        self.run_cmd(TOOL, "backup")
+        self.run_cmd(TOOL, "versions", data / "notes")
+        self.run_cmd(TOOL, "versions", data / "password", ok=False)
+
+    def test_config_commands(self):
+        self.run_cmd(TOOL, "doctor")
+        self.assertIn(str(self.config), self.run_cmd(TOOL, "paths").stdout)
+        self.run_cmd(TOOL, "init", ok=False)
+        self.configure(colour="blue")
+        self.assertIn(
+            "unknown key ignored: colour", self.run_cmd(TOOL, "doctor").stdout
+        )
+        self.configure(sources="not a list")
+        self.assertIn(
+            "sources must be a list", self.run_cmd(TOOL, "backup", ok=False).stderr
+        )
+        self.config.unlink()
+        self.assertIn(
+            "drive-backup init", self.run_cmd(TOOL, "backup", ok=False).stderr
+        )
+        self.assertFalse(self.drive.exists())
+        self.run_cmd(TOOL, "init")
+        self.assertIn(
+            "add at least one path", self.run_cmd(TOOL, "doctor", ok=False).stdout
+        )
+        self.run_cmd(TOOL, "backup", ok=False)
+        self.assertFalse(self.drive.exists())
+        # The documented example is valid and has no unknown keys.
+        reference = PLUGIN / "skills/drive-backup/references/configuration.md"
+        example = reference.read_text().split("```json\n")[1].split("```")[0]
+        self.config.write_text(example)
+        result = self.run_cmd(TOOL, "paths")
+        self.assertIn("gdrive:my-backup", result.stdout)
+        self.assertNotIn("unknown key", self.run_cmd(TOOL, "doctor", ok=False).stdout)
+
+
+class TimerTests(unittest.TestCase):
+    """The install-check hook and "schedule", with a systemctl that only records its calls."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home = self.root / "home"
+        self.units = self.home / ".config/systemd/user"
+        self.config = self.home / ".config/ai-dev-tools/drive-backup/config.json"
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("{}")
+        commands = self.root / "commands"
+        commands.mkdir()
+        systemctl = commands / "systemctl"
+        systemctl.write_text(f'#!/bin/sh\necho "$*" >>"{self.root}/calls"\n')
+        systemctl.chmod(0o755)
+        self.env = {
+            "HOME": str(self.home),
+            "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}",
+        }
+        self.plugin = self.copy("plugin")
+
+    def copy(self, name):
+        target = self.root / name
+        shutil.copytree(PLUGIN, target, ignore=shutil.ignore_patterns("__pycache__"))
+        return target
+
+    def run_in(self, plugin, script, *args):
+        result = subprocess.run(
+            [str(plugin / script), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def note(self, plugin):
+        out = self.run_in(plugin, "hooks/install-check")
+        if not out:
+            return ""
+        data = json.loads(out)
+        note = data["additionalContext"]
+        self.assertEqual(
+            data["hookSpecificOutput"],
+            {"hookEventName": "SessionStart", "additionalContext": note},
+        )
+        self.assertIn("without their consent", note)
+        self.assertIn(f"'{plugin}/bin/drive-backup' schedule", note)
+        return note
+
+    def test_hook_offers_the_timer_until_it_matches(self):
+        self.assertIn("is not installed", self.note(self.plugin))
+        self.assertFalse(self.units.exists())
+        self.run_in(self.plugin, "bin/drive-backup", "schedule")
+        self.assertIn(
+            f'ExecStart="{self.plugin}/bin/drive-backup" backup',
+            (self.units / "drive-backup.service").read_text(),
+        )
+        self.assertIn(
+            "enable --now drive-backup.timer", (self.root / "calls").read_text()
+        )
+        self.assertEqual(self.note(self.plugin), "")
+        # Running it again changes nothing and leaves no copies.
+        self.run_in(self.plugin, "bin/drive-backup", "schedule")
+        self.assertEqual(len(list(self.units.iterdir())), 3)
+
+        # An update that moves the plugin: offered, and the old units are kept.
+        before = (self.units / "drive-backup.service").read_text()
+        newer = self.copy("newer")
+        self.assertIn("differ from", self.note(newer))
+        self.run_in(newer, "bin/drive-backup", "schedule")
+        self.assertEqual(self.note(newer), "")
+        (kept,) = self.units.glob("drive-backup.service.bak-*")
+        self.assertEqual(kept.read_text(), before)
+        self.assertEqual(list(self.units.glob("*.new")), [])
+
+        (self.units / "drive-backup.timer").unlink()
+        self.assertIn("differ from", self.note(newer))
+
+    def test_hook_is_silent_when_it_cannot_or_need_not_help(self):
+        self.config.unlink()  # setup-check asks instead
+        self.assertEqual(self.note(self.plugin), "")
+        self.config.write_text("{}")
+        self.assertEqual(self.note(self.copy("it's & odd")), "")
+        self.units.mkdir(parents=True)
+        os.mkfifo(self.units / "drive-backup.service")
+        self.assertEqual(self.note(self.plugin), "")
+        del self.env["HOME"]
+        self.assertEqual(self.note(self.plugin), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

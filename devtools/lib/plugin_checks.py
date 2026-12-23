@@ -18,6 +18,7 @@ LICENSE = "MIT"
 # every key, and the setup-consent hook. Plugins that work from code defaults
 # do not need setup or a setup-check hook even if they have optional config.
 CONFIGURED_PLUGINS = {
+    "drive-backup",
     "mission-keeper",
     "skill-guard",
 }

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# drive-backup: paths, then doctor, which lists the top of the Drive remote (uploads nothing).
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+need_config drive-backup
+tool="$REPO/drive-backup/bin/drive-backup"
+step "paths" "$tool" paths
+step "doctor" "$tool" doctor

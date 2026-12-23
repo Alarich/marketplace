@@ -73,6 +73,11 @@
       "name": "ccc",
       "source": "./ccc",
       "description": "ccc launcher: resume or start an interactive Claude Code, Copilot CLI, Codex or pi session in the current folder. Offers to install itself to ~/.local/bin/ccc."
+    },
+    {
+      "name": "drive-backup",
+      "source": "./drive-backup",
+      "description": "Versioned one-way backup of local files to Google Drive with restic and rclone, with an optional encrypted part, recovery of old versions and a restore script stored beside the backup."
     }
   ]
 }

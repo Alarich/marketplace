@@ -1,0 +1,6 @@
+[Unit]
+Description=Tell me when the Google Drive backup keeps failing
+
+[Service]
+Type=oneshot
+ExecStart="@ROOT@/bin/drive-backup" alert

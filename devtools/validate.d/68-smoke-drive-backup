@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# drive-backup: init, paths and doctor without restic, rclone or a network.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: drive-backup"
+
+export RCLONE_CONFIG="$workdir/rclone.conf"
+tool="$ROOT/drive-backup/bin/drive-backup"
+
+"$tool" init >/dev/null
+expect test -f "$homes/config/drive-backup/config.json"
+expect test -d "$homes/share/drive-backup"
+
+"$tool" paths >"$workdir/paths.out"
+grep -Fxq "config: $homes/config/drive-backup/config.json" "$workdir/paths.out"
+grep -Fxq "password: $homes/share/drive-backup/password" "$workdir/paths.out"
+
+# The defaults back up nothing, so doctor names what is missing and fails.
+status=0
+"$tool" doctor >"$workdir/doctor.out" || status=$?
+expect test "$status" -eq 1
+grep -q '^needed: add at least one path' "$workdir/doctor.out"

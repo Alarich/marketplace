@@ -1,0 +1,12 @@
+{
+  "name": "drive-backup",
+  "version": "0.1.0",
+  "description": "Versioned one-way backup of local files to Google Drive with restic and rclone, with an optional encrypted part, recovery of old versions and a restore script stored beside the backup.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/drive-backup",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

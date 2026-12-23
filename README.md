@@ -35,7 +35,7 @@ aiusage/bin/aiusage report
 
 - AI Usage and Session Archive start with local sources. Run `session-archive/bin/session-archive sync` before using Session Analyzer or Topic Time. Run `session-analyzer/bin/session-analyzer sync` to build its index.
 - GitHub Report uses your signed-in `gh` account. GitLab Report uses `glab`. These two tools and the four above use built-in settings until you choose to run `init` or supply a config. Use `paths` to inspect storage and `doctor` to check readiness.
-- Mission Keeper and Skill Guard ask for setup before using your settings. The ccc launcher asks separately before installing into `~/.local/bin`. For Tab Status, disable the client's own title updates as described in its README.
+- Mission Keeper, Skill Guard and Drive Backup ask for setup before using your settings. Drive Backup asks separately before turning on its hourly timer. The ccc launcher asks separately before installing into `~/.local/bin`. For Tab Status, disable the client's own title updates as described in its README.
 
 See the [configuration and storage guide](docs/configuration.md) for all plugins, prerequisites and overrides.
 
@@ -50,6 +50,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [gitlab-report](gitlab-report/README.md) | GitLab productivity and quality reports for the user `glab` is signed in as. | yes | yes |
 | [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes |
 | [mission-keeper](mission-keeper/README.md) | Experimental checks for drift from the request and project plans using a second model. | yes | yes |
+| [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes |
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes |
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from versioned templates. | yes | no |
@@ -59,7 +60,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 
 ## Privacy
 
-Several tools read session logs locally or from configured SSH hosts. Archives stay local unless you configure a remote sink such as S3. Mission Keeper sends selected context to your chosen checker and keeps its local sessions.
+Several tools read session logs locally or from configured SSH hosts. Archives stay local unless you configure a remote sink such as S3. Drive Backup uploads the files you list to your Google Drive, unencrypted except for those under `private`. Mission Keeper sends selected context to your chosen checker and keeps its local sessions.
 
 Most plugins with settings use `~/.config/ai-dev-tools/<plugin>/config.json`. Most runtime data lives under `~/.local/share/ai-dev-tools/<plugin>/`. XDG variables and `AI_DEV_TOOLS_CONFIG_HOME` / `AI_DEV_TOOLS_DATA_HOME` override these paths. Some hooks keep session state in the client’s plugin data folder. See [docs/configuration.md](docs/configuration.md) and [docs/privacy.md](docs/privacy.md).
 

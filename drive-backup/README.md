@@ -1,0 +1,84 @@
+# drive-backup
+
+Hourly backup of local files to Google Drive that keeps every version and checks for corruption.
+
+## Why
+
+Drive's own sync copies deletions and damaged files to every computer. drive-backup only uploads. It keeps the old versions and never writes to the original files.
+
+## How it works
+
+restic splits files into chunks, stores a checksum for each one and uploads only new chunks through rclone. One run saves two backups in the Drive folder:
+
+- `repo/` is the ordinary backup. It has no password, so anyone who can open the Drive folder can read it.
+- `private/` is encrypted. Use it for settings, SSH keys and sign-ins.
+
+Each run also uploads `restore.sh`, instructions for people (`RESTORE.md`) and for agents (`AGENT-SKILL.md`), a list of what the backup holds (`CONTENTS.md`), restic and rclone. A new computer needs nothing else except the password. `restore.sh` writes only to a new or empty folder and also works on a browser download without rclone.
+
+## Install
+
+Claude Code
+
+```text
+/plugin marketplace add /absolute/path/to/clone
+/plugin install drive-backup@ai-dev-tools
+```
+
+GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin install drive-backup@ai-dev-tools
+```
+
+Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation. The agent asks whether to set the plugin up, and [docs/setup.md](docs/setup.md) covers the Google Drive connection, the files and the timer.
+
+Once configured, a second session hook compares the installed timer files with the plugin's. If they are missing or differ, for example because an update moved the plugin folder, the agent asks whether to run `drive-backup schedule`. If you decline, it recommends disabling the plugin.
+
+## Usage
+
+`drive-backup` below means `<plugin root>/bin/drive-backup`.
+
+```sh
+drive-backup doctor                           # check the setup
+drive-backup dry-run                          # show what would be uploaded
+drive-backup backup
+drive-backup check                            # download and verify 5%; "check 100%" does everything
+drive-backup snapshots
+drive-backup versions PATH                    # every saved version, including deleted files
+drive-backup get SNAPSHOT PATH [NEW_FOLDER]   # copy one version out
+```
+
+Put `--private` first to use the encrypted backup, for example `drive-backup --private versions ~/.bashrc`. To leave something out once, add a restic flag: `drive-backup backup --exclude '*.mp4'`.
+
+`drive-backup schedule` starts a systemd user timer. It runs a backup 3 minutes after the computer starts and then 1 hour after each run ends. A unit it changes is kept beside the new one as `.bak-XXXXXXXX`. `systemctl --user status drive-backup` shows the last result. If a listed path is missing, the run saves the rest and then fails. After three failures in a row you get a desktop notification, on Windows if you use WSL.
+
+## Configuration
+
+`drive-backup init` writes `~/.config/ai-dev-tools/drive-backup/config.json`. The tool does nothing until you list files there. `AI_DEV_TOOLS_CONFIG_HOME`, `AI_DEV_TOOLS_DATA_HOME` and the XDG variables change the folders. [configuration.md](skills/drive-backup/references/configuration.md) explains every key and has an example.
+
+A `recovery/` folder beside the config is uploaded too. Put your own setup script for a new computer there.
+
+## Data
+
+```text
+~/.config/ai-dev-tools/drive-backup/config.json
+~/.config/ai-dev-tools/drive-backup/recovery/                # optional, uploaded without encryption
+~/.local/share/ai-dev-tools/drive-backup/password            # mode 600, never uploaded
+~/.local/share/ai-dev-tools/drive-backup/recovery-settings/  # keyless copies of the listed settings
+~/.config/systemd/user/drive-backup*                         # written by schedule
+```
+
+Keep the password in a password manager as well. Nobody can open the encrypted backup without it.
+
+## Limits
+
+- It needs Linux or WSL with systemd. The uploaded copies of restic and rclone run only on the same processor type as the computer that made the backup.
+- The timer runs the plugin folder that `schedule` was run from. A hosted install gets a new folder with each version, so accept the update when the agent offers it. Before you uninstall the plugin, run `systemctl --user disable --now drive-backup.timer`.
+- It never deletes old versions, so the Drive folder keeps growing.
+- A file that changes during a backup, such as a SQLite database in use, may be saved half-written. Use an earlier version of it.
+- It does not follow mounts of other file systems inside a listed folder.
+
+## Development
+
+Run `devtools/validate --plugin drive-backup` from the marketplace root. The tests write only to temporary folders and use a local folder in place of Google Drive. The end-to-end ones are skipped without restic and rclone. With a local clone the timer runs the working tree, so finish an edit before the next run.

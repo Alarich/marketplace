@@ -1,0 +1,58 @@
+#!/bin/sh
+# SessionStart hook for the drive-backup plugin.
+# Silent until the plugin is configured, and while the installed systemd units match the
+# plugin's; otherwise has the agent ask whether to run "drive-backup schedule". The units
+# name the plugin folder, so they go stale when an update or a move changes it.
+
+main() {
+  case "${HOME:-}" in /*) ;; *) return 0 ;; esac
+  for tool in systemctl cmp sed; do
+    command -v "$tool" >/dev/null 2>&1 || return 0
+  done
+  # The timer reads only the default config; without one, setup-check speaks up instead.
+  [ -f "$HOME/.config/ai-dev-tools/drive-backup/config.json" ] || return 0
+
+  case "$0" in
+    */*) hook_dir="${0%/*}" ;;
+    *) hook_dir="." ;;
+  esac
+  root="$(cd "$hook_dir/.." 2>/dev/null && pwd -P)" || return 0
+  case "${XDG_CONFIG_HOME:-}" in
+    /*) units="$XDG_CONFIG_HOME/systemd/user" ;;
+    *) units="$HOME/.config/systemd/user" ;;
+  esac
+  # Refuse to build JSON, a quoted command or a sed replacement from values that
+  # would need escaping.
+  for value in "$root" "$units"; do
+    case "$value" in *[\"\\\'\|\&[:cntrl:]]*) return 0 ;; esac
+  done
+
+  found=no
+  differs=no
+  for file in "$root"/systemd/*; do
+    [ -f "$file" ] || return 0
+    target="$units/${file##*/}"
+    if [ -f "$target" ]; then
+      found=yes
+      sed "s|@ROOT@|$root|g" "$file" | cmp -s - "$target" || differs=yes
+    elif [ -e "$target" ]; then
+      return 0 # a FIFO can block cmp
+    else
+      differs=yes
+    fi
+  done
+  [ "$differs" = yes ] || return 0
+
+  if [ "$found" = yes ]; then
+    state="The drive-backup systemd units in $units differ from the ones this plugin ships ($root/systemd, where @ROOT@ stands for $root). They may still run an older or removed plugin folder, and then hourly backups stop without a warning. Before asking, compare them and summarise the difference for the user, and say whether the program named in ExecStart still exists. If the installed units run a newer copy of the plugin (this one may be a stale cached version), say so and do not offer to replace them."
+    question="whether to update them"
+  else
+    state="The drive-backup plugin is configured, but its hourly timer is not installed in $units, so nothing is backed up automatically."
+    question="whether to turn on hourly backups"
+  fi
+  note="$state Ask the user once, at the start of this session, $question. If they agree, run: '$root/bin/drive-backup' schedule (it keeps a copy of each unit it changes), then check: systemctl --user list-timers drive-backup.timer. If they decline, recommend disabling the plugin so it stops asking: /plugin disable drive-backup@ai-dev-tools (Copilot CLI: copilot plugin disable drive-backup@ai-dev-tools). Do not change the units without their consent."
+  printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" "$note"
+}
+
+main "$@" 2>/dev/null
+exit 0

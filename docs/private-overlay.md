@@ -14,6 +14,8 @@ Keep personal settings and runtime data in the config and data homes described i
   gitlab-report/config.json
   mission-keeper/config.json
   skill-guard/config.json
+  drive-backup/config.json
+  drive-backup/recovery/   # uploaded to Google Drive without encryption
   wrangler/config.json
   report/palette.css
 ~/.local/share/ai-dev-tools/
@@ -24,10 +26,11 @@ Keep personal settings and runtime data in the config and data homes described i
   github-report/       # cache, reports and sync metadata
   gitlab-report/       # cache, reports and sync metadata
   mission-keeper/      # raw extracts, model outputs and session state
+  drive-backup/        # backup password and cleaned copies of settings
   skill-guard/         # session events and state when client plugin data is unavailable
 ```
 
-AI Usage, Session Archive, Session Analyzer, Topic Time, GitHub Report and GitLab Report can leave their JSON files absent and run on defaults. A missing file explicitly chosen with `--config PATH` is an error when running a report or sync. Mission Keeper and Skill Guard use their user configuration to enable checks. Wrangler settings and the report palette are optional. Some tools can write optional logs under their data directories.
+AI Usage, Session Archive, Session Analyzer, Topic Time, GitHub Report and GitLab Report can leave their JSON files absent and run on defaults. A missing file explicitly chosen with `--config PATH` is an error when running a report or sync. Mission Keeper and Skill Guard use their user configuration to enable checks. Drive Backup does nothing without its own. Wrangler settings and the report palette are optional. Some tools can write optional logs under their data directories.
 
 Claude Code and Copilot CLI can store Skill Guard session events and Tab Status terminal state under client-managed plugin data. Skill Guard uses the marketplace data home as a fallback. Tab Status requires a recognized client plugin data directory for persistence. The ccc launcher can live in `~/.local/bin` and uses client-managed history. Review has no managed database, and Report writes to a destination you choose.
 

@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# One-way, versioned backup of local folders to Google Drive (restic over rclone).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+usage() {
+  cat <<'EOF'
+Usage: drive-backup [--config FILE] [--private] <command>
+  init        write a config file to fill in (--force replaces an existing one)
+  paths       show where the config, data and password are
+  doctor      check the config, the programs and the connection
+  set-password  create the password for the encrypted backup, or enter it on a new computer
+  schedule    back up hourly with a systemd user timer
+  backup      upload new snapshots of "sources" and, encrypted, of "private.sources"
+              (extra restic flags allowed, e.g. --exclude PATTERN)
+  dry-run     show what a backup would upload, without uploading (add -vv to list files)
+  check       verify the backup; downloads and re-checksums a random 5% (or: check 100%)
+  snapshots   list saved versions
+  versions    list the versions of a file or folder; also finds deleted ones
+              (versions PATH, or versions '*part-of-name*')
+  get         copy an old version out, never over the original
+              (get SNAPSHOT PATH [NEW_FOLDER], default ~/restored/<time>)
+--private makes dry-run, check, snapshots, versions and get use the encrypted backup.
+EOF
+}
+
+settings() { python3 "$HERE/config.py" ${config_args[@]+"${config_args[@]}"} "$@"; }
+
+# config.py checks the config and writes each value to its own file in $work.
+load_config() {
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  settings export "$work"
+  REMOTE="$(<"$work/remote")"
+  PASSWORD_FILE="$(<"$work/password_file")"
+  DATA="$(<"$work/data")"
+}
+
+# Two backups side by side: "repo" is readable by anyone with the Drive folder, "private" needs the password.
+r() {
+  local auth=(--insecure-no-password)
+  if [[ $repo == private ]]; then
+    [[ -s $PASSWORD_FILE ]] || { echo "No password for the encrypted backup; run: drive-backup set-password" >&2; return 1; }
+    auth=(--password-file "$PASSWORD_FILE")
+  fi
+  restic "${auth[@]}" --retry-lock 5m -r "rclone:$REMOTE/$repo" "$@"
+}
+
+# True only for a folder we can read and that holds nothing, hidden files included.
+is_empty_dir() {
+  local entries
+  [[ -d $1 && -r $1 && -x $1 ]] || return 1
+  shopt -s nullglob dotglob
+  entries=("$1"/*)
+  shopt -u nullglob dotglob
+  ((${#entries[@]} == 0))
+}
+
+# restic reads paths as patterns; escape them so [id].tsx means exactly that file.
+literal() { printf '%s' "$1" | sed 's/[][*?\\]/\\&/g'; }
+
+load_sources() {
+  local line matches path
+  source_args=()
+  missing=0
+  while IFS= read -r line; do
+    if [[ -e $line || -L $line ]]; then
+      matches="$line"
+    else
+      matches="$(compgen -G "$line")" || matches="$line"
+    fi
+    while IFS= read -r path; do
+      if [[ ! -e $path ]]; then # also a link to something that is gone
+        echo "MISSING, not backed up: $path" >&2
+        missing=1
+        continue
+      fi
+      source_args+=("$path")
+      # restic stores a symlink as just the link, so add what it points to.
+      [[ ! -L $path ]] || source_args+=("$(readlink -f -- "$path")")
+    done <<<"$matches"
+  done <"$work/sources.$repo"
+  ((${#source_args[@]})) || { echo "Nothing to back up; add paths to $([[ $repo == repo ]] || echo private.)sources in the config" >&2; exit 1; }
+}
+
+snapshot() {
+  r backup --one-file-system --exclude-file "$work/exclude.$repo" --exclude-caches --pack-size 64 "$@" -- "${source_args[@]}"
+}
+
+# Everything needed to restore lives next to the backup itself.
+upload_restore_kit() {
+  local kit="$work/kit" folder="${REMOTE##*[:/]}" file
+  mkdir -p "$kit"
+  cp "$HERE/kit/restore.sh" "$work/CONTENTS.md" "$kit/"
+  for file in RESTORE.md AGENT-SKILL.md; do
+    sed -e "s|@REMOTE@|$REMOTE|g" -e "s|@FOLDER@|$folder|g" "$HERE/kit/$file" >"$kit/$file"
+  done
+  # Lets "restore.sh --check" notice a download that skipped a snapshot.
+  for file in repo private; do
+    [[ ! -s $work/sources.$file ]] || rclone lsf "$REMOTE/$file/snapshots" >"$kit/snapshots-$file.txt" || true
+  done
+  rclone copy --checksum "$kit" "$REMOTE"
+  rclone copyto "$(readlink -f "$(command -v restic)")" "$REMOTE/tools/restic"
+  rclone copyto "$(readlink -f "$(command -v rclone)")" "$REMOTE/tools/rclone"
+  # The user's own setup script and the keyless copies of their settings, if there are any.
+  local recovery="$work/recovery-kit"
+  mkdir -p "$recovery"
+  [[ ! -d $(<"$work/recovery") ]] || cp -a "$(<"$work/recovery")/." "$recovery/"
+  [[ ! -d $DATA/recovery-settings ]] || cp -a "$DATA/recovery-settings" "$recovery/settings"
+  is_empty_dir "$recovery" || rclone sync --checksum "$recovery" "$REMOTE/recovery"
+}
+
+# Saves what it can and returns non-zero if anything was left out.
+backup_one() {
+  local status=0
+  load_sources
+  r --no-lock cat config >/dev/null 2>&1 || status=$?
+  # 10 is restic's "repository does not exist"; any other failure must not trigger an init.
+  case $status in
+  0) ;;
+  10) r init || return ;; # first run, or the folder was deleted from Drive: upload everything
+  *) r --no-lock cat config >/dev/null || return ;;
+  esac
+  r unlock || return # removes only stale locks left by an interrupted run
+  snapshot "$@" || return
+  ((missing == 0)) || { echo "Backup saved, but some sources are missing (see above)" >&2; return 1; }
+}
+
+set_password() {
+  local status=0 password
+  [[ ! -s $PASSWORD_FILE ]] || { echo "A password is already set in $PASSWORD_FILE" >&2; exit 1; }
+  mkdir -p "$(dirname "$PASSWORD_FILE")"
+  # An existing encrypted backup already has a password; a new one here could never open it.
+  restic --insecure-no-password --no-lock -r "rclone:$REMOTE/private" cat config >/dev/null 2>&1 || status=$?
+  case $status in
+  10) password="$(python3 -c 'import secrets; print("-".join("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(5)) for _ in range(6)))')" ;;
+  12) read -rsp "Password of the existing encrypted backup: " password; echo ;;
+  *) echo "Cannot reach $REMOTE" >&2; exit 1 ;;
+  esac
+  (umask 077; printf '%s\n' "$password" >"$PASSWORD_FILE.new")
+  if ((status == 12)) && ! restic --password-file "$PASSWORD_FILE.new" --no-lock -r "rclone:$REMOTE/private" cat config >/dev/null; then
+    rm -f "$PASSWORD_FILE.new"
+    exit 1
+  fi
+  mv "$PASSWORD_FILE.new" "$PASSWORD_FILE"
+  # Not printed: terminal output may be logged or archived.
+  echo "Saved in $PASSWORD_FILE. Copy it into your password manager: without it the encrypted backup cannot be opened."
+}
+
+versions() {
+  local pattern="$1"
+  # Names are matched anywhere; anything with a slash is a real path and may no longer exist.
+  [[ $pattern == */* ]] && pattern="$(literal "$(realpath -ms -- "$pattern")")"
+  # Snapshots first: one saved in between is then ignored.
+  r --no-lock snapshots --json >"$work/snapshots"
+  r --no-lock find --json -- "$pattern" >"$work/found"
+  python3 "$HERE/versions.py" "$work/found" "$work/snapshots"
+}
+
+get() {
+  local snapshot="$1" path dest
+  path="$(realpath -ms -- "$2")"
+  dest="${3:-$HOME/restored/$(date +%Y%m%d-%H%M%S)}"
+  if [[ -e $dest || -L $dest ]] && ! is_empty_dir "$dest"; then
+    echo "Refusing: $dest already exists and is not an empty folder" >&2
+    exit 1
+  fi
+  r --no-lock restore "$snapshot:$(dirname -- "$path")" --include "/$(literal "$(basename -- "$path")")" --target "$dest" --overwrite never --verify
+  [[ -e $dest/$(basename -- "$path") || -L $dest/$(basename -- "$path") ]] || {
+    echo "$path is not in version $snapshot; see: drive-backup versions" >&2
+    exit 1
+  }
+  echo "Saved to $dest/$(basename -- "$path")"
+  if [[ -L $dest/$(basename -- "$path") ]]; then
+    echo "This is only a link to $(readlink -- "$dest/$(basename -- "$path")"). To get the old contents, use that path."
+  fi
+}
+
+schedule() {
+  local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" file target backup
+  mkdir -p "$units"
+  for file in "$HERE"/systemd/*; do
+    target="$units/$(basename "$file")"
+    sed "s|@ROOT@|$HERE|g" "$file" >"$target.new"
+    if [[ -f $target ]] && ! cmp -s "$target.new" "$target"; then
+      backup="$(mktemp "$target.bak-XXXXXXXX")"
+      cp -p "$target" "$backup"
+      echo "Kept the previous unit as $backup"
+    fi
+    mv "$target.new" "$target"
+  done
+  systemctl --user daemon-reload
+  systemctl --user enable --now drive-backup.timer
+  systemctl --user list-timers drive-backup.timer --no-pager
+}
+
+repo=repo
+config_args=()
+while :; do
+  case "${1:-}" in
+  --private) repo=private; shift ;;
+  --config) config_args=(--config "${2:?--config needs a file}"); shift 2 ;;
+  *) break ;;
+  esac
+done
+
+command="${1:-}"
+case "$command" in
+init | paths | doctor) settings "$@"; exit ;;
+alert) exec "$HERE/scripts/alert" "$(settings data)" "${@:2}" ;; # run by systemd after a failure
+schedule) schedule; exit ;;
+backup | set-password | dry-run | check | snapshots | versions | get) load_config ;;
+-h | --help | help) usage; exit ;;
+*) usage >&2; exit 2 ;;
+esac
+
+case "$command" in
+backup)
+  # A problem here must not stop the backup; the previous copies are kept.
+  python3 "$HERE/collect_settings.py" "$work" || echo "Could not refresh the recovery settings" >&2
+  failed=0 ran=0
+  for repo in repo private; do
+    [[ -s $work/sources.$repo ]] || continue
+    ran=1
+    (backup_one "${@:2}") || failed=1
+  done
+  ((ran)) || { echo "Nothing to back up; add paths to sources in the config" >&2; exit 1; }
+  # Data first: a problem uploading the restore kit must not stop the snapshots.
+  upload_restore_kit
+  # Fail visibly after saving what we could, so the scheduled run does not look healthy.
+  ((failed == 0)) || { echo "Backup incomplete (see above)" >&2; exit 1; }
+  rm -f "$DATA/failures" # counted by scripts/alert
+  ;;
+set-password) set_password ;;
+dry-run)
+  load_sources
+  status=0
+  r --no-lock cat config >/dev/null 2>&1 || status=$?
+  if ((status == 10)); then # nothing backed up yet: compare with an empty repository
+    REMOTE="$work/empty"
+    r init >/dev/null
+  fi
+  snapshot --dry-run --no-lock "${@:2}"
+  ((missing == 0)) || exit 1
+  ;;
+check) r check --read-data-subset "${2:-5%}" ;;
+snapshots) r snapshots ;;
+versions) versions "${2:?Usage: drive-backup versions PATH}" ;;
+get) get "${2:?Usage: drive-backup get SNAPSHOT PATH [NEW_FOLDER]}" "${3:?Give the path of the file or folder}" "${4:-}" ;;
+esac

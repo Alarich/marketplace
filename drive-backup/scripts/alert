@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Run by systemd after a failed backup. Shows a desktop notification on the 3rd failure in a row, then about daily,
+# so a short network outage stays quiet.
+set -euo pipefail
+# Usage: alert DATA_FOLDER [--now]
+state="$1"
+test=0
+[[ ${2:-} != --now ]] || test=1
+if ((test)); then
+  text="Test: this is how a failed backup will look."
+else
+  count=$(($(cat "$state/failures" 2>/dev/null || echo 0) + 1))
+  # If the count cannot be saved, the disk may be full or read-only: warn every time.
+  if mkdir -p "$state" && echo "$count" >"$state/failures"; then
+    ((count == 3 || count % 24 == 0)) || exit 0
+    # Try again after the next failure if the notification cannot be shown.
+    trap 'status=$?; ((status == 0)) || echo $((count - 1)) >"$state/failures"' EXIT
+  fi
+  text="$count backups in a row have failed. Ask your agent to check the backups, or run: journalctl --user -u drive-backup"
+  run="$(systemctl --user show -p InvocationID --value drive-backup.service)"
+  log="$(journalctl --user "_SYSTEMD_INVOCATION_ID=$run" -o cat --no-pager || true)"
+  if grep -qE 'invalid_grant|token expired' <<<"$log"; then
+    text="The Google sign-in has expired, so nothing is being backed up. Run: rclone config reconnect, with the name of the remote"
+  fi
+fi
+powershell=/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe
+if [[ ! -x $powershell ]]; then # not WSL
+  notify-send -u critical "Drive backup is failing" "$text"
+  exit
+fi
+"$powershell" -NoProfile -NonInteractive -Command "
+\$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+\$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+\$t = \$x.GetElementsByTagName('text')
+\$null = \$t.Item(0).AppendChild(\$x.CreateTextNode('Drive backup is failing'))
+\$null = \$t.Item(1).AppendChild(\$x.CreateTextNode('$text'))
+\$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(\$app).Show([Windows.UI.Notifications.ToastNotification]::new(\$x))"

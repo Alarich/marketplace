@@ -9,6 +9,7 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
 <config home>/
   <tool>/config.json                 # real local config
   session-analyzer/profiles/default.json, projects.json   # optional
+  drive-backup/recovery/             # optional, uploaded unencrypted
 <data home>/
   aiusage/                           # aiusage.db, report/, cache/litellm_pricing.json and
                                      #   cache/litellm_pricing.last_error.json (no built-in prices)
@@ -17,6 +18,7 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
   topic-time/                        # report/, search-index/
   gitlab-report/, github-report/     # cache/, reports/, .lastsync
   mission-keeper/                    # runs/, sessions/, evals/ (raw session extracts)
+  drive-backup/                      # password, recovery-settings/, failures
   <tool>/logs/                       # optional logs, off by default
 ```
 
@@ -24,7 +26,7 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
 
 AI Usage, Session Archive, Session Analyzer, Topic Time, GitHub Report, and GitLab Report run with built-in defaults when the default JSON file is absent. Use `paths` to see the resolved locations and `doctor` to check prerequisites. Use `init` when you want an editable config file. For these six tools, a missing file explicitly selected with `--config PATH` is an error for reports, sync, and diagnostics that require reading it. `init` can create a file at its supported target. GitHub Report and GitLab Report also let `paths` show locations for a prospective config file.
 
-Mission Keeper and Skill Guard prompt for setup because their hooks need user configuration. With your consent, the agent reads the plugin's configuration reference, runs `init`, edits the config with your answers, and runs `doctor`. Mission Keeper uses a signed-in checker CLI and needs usable models for the enabled stages. Its config lookup order is `--config`, `MISSION_KEEPER_CONFIG`, then the default path. Skill Guard needs user rules to do work.
+Mission Keeper, Skill Guard and Drive Backup prompt for setup because they need user configuration. With your consent, the agent reads the plugin's configuration reference, runs `init`, edits the config with your answers, and runs `doctor`. Mission Keeper uses a signed-in checker CLI and needs usable models for the enabled stages. Its config lookup order is `--config`, `MISSION_KEEPER_CONFIG`, then the default path. Skill Guard needs user rules to do work. Drive Backup needs a Google Drive connection in rclone and a list of files. Its timer reads only `~/.config/ai-dev-tools/drive-backup/config.json`, because systemd does not see the shell's variables.
 
 `init --force` replaces an existing config on tools that support the flag, including Mission Keeper. Session Analyzer also resets `profiles/default.json` with that flag.
 
@@ -44,6 +46,7 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `gitlab-report` | Authenticate `glab`. JSON can customize provider, filters and quality settings. Use `--user LOGIN` to select another user. | Writes separate host- and configuration-scoped caches, reports and sync metadata. |
 | `mission-keeper` | Set up the checker and triage models as described above. | Sends selected session and project text to model providers. Retains prompts, verdicts and session state under its data directory. |
 | `skill-guard` | Configure user rules. Optional `.claude/skill-guards.json` can replace same-name rules. Enforcement is restricted to the user tier. | Claude Code and Copilot CLI record per-session events and state in client plugin data, with the normal data home as fallback. |
+| `drive-backup` | List files in `config.json`, connect Google Drive in rclone and run `schedule`. A session hook offers to install or update the timer with consent. | Uploads the listed files with restic and rclone. Keeps the backup password and cleaned copies of settings in its data directory, and three units in `~/.config/systemd/user/`. |
 | `tab-status` | Works without JSON. Let it control the terminal title with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` or `COPILOT_DISABLE_TERMINAL_TITLE=1` for the relevant client. | Claude Code and Copilot CLI store terminal mappings, permission alerts and repo tallies in recognized client plugin data directories. |
 | `ccc` | The session hook offers to install or update `~/.local/bin/ccc` with consent. The launcher uses the selected client's configuration. | Resumes from client history, including `COPILOT_HOME` and `CODEX_HOME` when set. |
 | `wrangler` | Optional `config.json` sets `enforce_in_auto`. The environment override is `WRANGLER_ENFORCE_IN_AUTO`. | Uses `jq` and has no separate state database. |

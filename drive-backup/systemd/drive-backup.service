@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up local files to Google Drive
+OnFailure=drive-backup-alert.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart="@ROOT@/bin/drive-backup" backup
+# A run that hangs must fail, or nobody hears about it and the timer stops.
+TimeoutStartSec=12h
+Nice=10
+IOSchedulingClass=idle

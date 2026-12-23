@@ -21,6 +21,7 @@ Current primary executables (paths relative to the clone):
 | skill-guard | `skill-guard/bin/skill-guard` |
 | gitlab-report | `gitlab-report/bin/gitlab-report` |
 | mission-keeper | `mission-keeper/bin/mission-keeper` |
+| drive-backup | `drive-backup/bin/drive-backup` |
 
 ## Future module boundaries
 

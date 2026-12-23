@@ -78,6 +78,24 @@ jobs:
           tar -xzf "$archive" -C scanner gitleaks
           echo "$RUNNER_TEMP/scanner" >> "$GITHUB_PATH"
 
+      - name: Install verified restic and rclone for the drive-backup tests
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o restic.bz2 \
+            https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2
+          curl -fsSL --retry 3 -o rclone.zip \
+            https://downloads.rclone.org/v1.71.2/rclone-v1.71.2-linux-amd64.zip
+          sha256sum -c - <<'EOF'
+          680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d  restic.bz2
+          ab9fa5877cee91c64fdfd61a27028a458cf618b39259e5c371dc2ec34a12e415  rclone.zip
+          EOF
+          mkdir -p backup-tools
+          bunzip2 -c restic.bz2 > backup-tools/restic
+          unzip -p rclone.zip '*/rclone' > backup-tools/rclone
+          chmod +x backup-tools/*
+          echo "$RUNNER_TEMP/backup-tools" >> "$GITHUB_PATH"
+
       - name: Git identity for tests that commit in temp repos
         run: |
           git config --global user.name "ci"
