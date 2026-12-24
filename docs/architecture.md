@@ -34,6 +34,7 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `shape`: aggregate usage-shape counters and efficiency driver classification.
 - `sync`: local/SSH reader orchestration and ingest logging.
 - `report`: report/trend queries and rendering.
+- `lib/archive_source.py`: which session-archive files a sync reads, matching their requests with the live logs, and comparing them with stored rows. It lists the mirror itself, since the shared layout helper checks every path several times and would slow each sync.
 - `readers/`: standalone remote-stream reader scripts.
 
 ### session-archive

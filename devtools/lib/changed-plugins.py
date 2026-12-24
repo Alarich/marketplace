@@ -17,7 +17,7 @@ from plugin_checks import ROOT, plugin_dirs, report
 # import it, or read what it writes.
 USED_BY = {
     "aiusage": {"session-analyzer", "topic-time"},
-    "session-archive": {"session-analyzer", "topic-time"},
+    "session-archive": {"aiusage", "session-analyzer", "topic-time"},
     "topic-time": {"aiusage"},
 }
 

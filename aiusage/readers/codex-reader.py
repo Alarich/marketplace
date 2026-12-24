@@ -28,6 +28,7 @@ On fatal error (root missing, bad argument) prints a JSON error envelope and exi
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -35,6 +36,7 @@ import os
 import re
 import stat
 import sys
+import zlib
 from collections import Counter, defaultdict
 from datetime import date, datetime
 
@@ -53,6 +55,10 @@ COMPRESSED_LOG = ".jsonl.zst"
 # apps/codex/src/data-loader.ts LEGACY_FALLBACK_MODEL.
 LEGACY_FALLBACK_MODEL = "gpt-5"
 SHAPE_COUNTERS = ["assistant_turns"]
+# The only records that --requests needs. Skipping the others is much faster.
+USAGE_LINE = re.compile(
+    rb'"(?:token_count|session_meta|turn_context|task_started)"', re.ASCII
+)
 # OpenAI charges for cache writes since GPT-5.6, on prompts of at least 1,024
 # tokens.
 CACHE_WRITE_MIN_VERSION = (5, 6)
@@ -200,11 +206,12 @@ def _session_lines(path: str, issues: Counter):
         issues["file open failures"] += 1
         return
     if not path.endswith(COMPRESSED_LOG):
+        archived = path.endswith(".gz")
         try:
             with stream:
-                yield from stream
-        except OSError:
-            issues["file read failures"] += 1
+                yield from _open_gzip(stream) if archived else stream
+        except (OSError, EOFError, zlib.error):
+            issues["damaged archived files" if archived else "file read failures"] += 1
         return
     with stream:
         if zstd_stream is None or zstd_stream.decoder() is None:
@@ -215,6 +222,31 @@ def _session_lines(path: str, issues: Counter):
                 yield from content
         except (OSError, zstd_stream.ZstdError):
             issues["damaged compressed sessions"] += 1
+
+
+def _open_gzip(raw):
+    """Stream an archived log; damage raises OSError, EOFError or zlib.error."""
+    return gzip.GzipFile(fileobj=raw, mode="rb")
+
+
+def _request_key(*parts) -> str:
+    """Identify one request in every copy of its log."""
+    text = "\0".join(map(str, parts)).encode("utf-8", errors="backslashreplace")
+    return hashlib.sha256(text).hexdigest()[:24]
+
+
+def _emit_request(key, date_iso, parts, *, alias=None, session=None, shape=None):
+    """Print one request for `--requests`: see docs/accounting.md, Session archive.
+
+    `parts` holds [provider, model, input, output, cache writes, 1-hour cache
+    writes, cache reads]; `alias` is a second key that a copy can have.
+    """
+    print(json.dumps([key, alias, date_iso, session, parts, shape or {}]))
+
+
+def _listed_files(list_path: str) -> list:
+    with open(list_path, encoding="utf-8", errors="surrogateescape") as handle:
+        return json.load(handle)
 
 
 class ReaderArgumentError(ValueError):
@@ -239,6 +271,14 @@ def main(argv: list | None = None) -> int:
     p.add_argument(
         "--root", default=DEFAULT_ROOT, help="root directory of Codex sessions"
     )
+    p.add_argument(
+        "--requests",
+        action="store_true",
+        help="print every request instead of daily totals",
+    )
+    p.add_argument(
+        "--files", help="with --requests, a JSON list of session files to read"
+    )
     try:
         args = p.parse_args(argv)
     except ReaderArgumentError as e:
@@ -256,7 +296,7 @@ def main(argv: list | None = None) -> int:
         return 2
 
     root = os.path.expanduser(args.root)
-    if not os.path.isdir(root):
+    if not args.files and not os.path.isdir(root):
         print(json.dumps({"error": f"root not found: {root}"}))
         return 3
 
@@ -285,7 +325,23 @@ def main(argv: list | None = None) -> int:
 
     real_root = os.path.realpath(root)
     anchors: list[str] = []
-    for path, inode in _session_files(root, until_dt.date(), issues):
+    # Nothing written before the first day can hold requests from it.
+    oldest = since_dt.timestamp() if args.requests and not args.files else 0
+    occurrences: Counter = Counter()
+    files = (
+        ((path, 0) for path in _listed_files(args.files))
+        if args.files
+        else _session_files(root, until_dt.date(), issues)
+    )
+    for path, inode in files:
+        if oldest:
+            try:
+                if os.stat(path).st_mtime < oldest:
+                    continue
+            except OSError:
+                continue
+        occurrences.clear()
+        session_name = os.path.basename(path).split(".jsonl")[0]
         if len(anchors) < 5:
             rel = os.path.relpath(path, root)
             digest = hashlib.sha256(
@@ -311,7 +367,7 @@ def main(argv: list | None = None) -> int:
                 nul_only_lines += 1
                 continue
             line = line.strip()
-            if not line:
+            if not line or args.requests and not USAGE_LINE.search(line):
                 continue
             try:
                 r = json.loads(line.decode("utf-8"))
@@ -452,6 +508,30 @@ def main(argv: list | None = None) -> int:
                 cache_write = estimated_write = input_tokens
             input_tokens = max(0, input_tokens - cache_write)
 
+            if args.requests:
+                identity = (r.get("timestamp"), *fingerprint)
+                occurrences[identity] += 1
+                _emit_request(
+                    _request_key(session_name, *identity, occurrences[identity]),
+                    date_iso,
+                    [
+                        [
+                            PROVIDER,
+                            model,
+                            input_tokens,
+                            output_tokens,
+                            cache_write,
+                            0,
+                            cache_read,
+                        ]
+                    ],
+                    shape={
+                        "assistant_turns": 1,
+                        "cache_creation_estimated_tokens": estimated_write,
+                    },
+                )
+                continue
+
             b = buckets[(date_iso, model)]
             for field, amount in (
                 ("input_tokens", input_tokens),
@@ -470,6 +550,10 @@ def main(argv: list | None = None) -> int:
         replayed += skipped_fork_usage
         if in_replay and fork_ts is not None and skipped_fork_usage:
             issues["forks without a recognized live start"] += 1
+
+    if args.requests:
+        print(json.dumps({"issues": issues, "shape_counters": SHAPE_COUNTERS}))
+        return 0
 
     warnings = [f"incomplete scan: {label}={n}" for label, n in sorted(issues.items())]
     bad_lines = unparseable_lines + unknown_model

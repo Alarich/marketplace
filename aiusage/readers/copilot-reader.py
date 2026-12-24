@@ -35,12 +35,14 @@ On fatal error (root missing, bad argument) prints a JSON error envelope and exi
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import re
 import stat
 import sys
+import zlib
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -241,11 +243,12 @@ def _session_lines(path: str, issues: Counter):
     except OSError:
         issues["file open failures"] += 1
         return
+    archived = path.endswith(".gz")
     try:
         with stream:
-            yield from stream
-    except OSError:
-        issues["file read failures"] += 1
+            yield from _open_gzip(stream) if archived else stream
+    except (OSError, EOFError, zlib.error):
+        issues["damaged archived files" if archived else "file read failures"] += 1
 
 
 def source_anchors(root: str, count: int = 5) -> list[str]:
@@ -275,6 +278,31 @@ def source_anchors(root: str, count: int = 5) -> list[str]:
     return anchors
 
 
+def _open_gzip(raw):
+    """Stream an archived log; damage raises OSError, EOFError or zlib.error."""
+    return gzip.GzipFile(fileobj=raw, mode="rb")
+
+
+def _request_key(*parts) -> str:
+    """Identify one request in every copy of its log."""
+    text = "\0".join(map(str, parts)).encode("utf-8", errors="backslashreplace")
+    return hashlib.sha256(text).hexdigest()[:24]
+
+
+def _emit_request(key, date_iso, parts, *, alias=None, session=None, shape=None):
+    """Print one request for `--requests`: see docs/accounting.md, Session archive.
+
+    `parts` holds [provider, model, input, output, cache writes, 1-hour cache
+    writes, cache reads]; `alias` is a second key that a copy can have.
+    """
+    print(json.dumps([key, alias, date_iso, session, parts, shape or {}]))
+
+
+def _listed_files(list_path: str) -> list:
+    with open(list_path, encoding="utf-8", errors="surrogateescape") as handle:
+        return json.load(handle)
+
+
 class ReaderArgumentError(ValueError):
     pass
 
@@ -297,6 +325,14 @@ def main(argv: list | None = None) -> int:
     p.add_argument(
         "--root", default=DEFAULT_ROOT, help="Copilot CLI session-state directory"
     )
+    p.add_argument(
+        "--requests",
+        action="store_true",
+        help="print every request instead of daily totals",
+    )
+    p.add_argument(
+        "--files", help="with --requests, a JSON list of session files to read"
+    )
     try:
         args = p.parse_args(argv)
     except ReaderArgumentError as e:
@@ -314,7 +350,7 @@ def main(argv: list | None = None) -> int:
         return 2
 
     root = os.path.expanduser(args.root)
-    if not os.path.isdir(root):
+    if not args.files and not os.path.isdir(root):
         print(json.dumps({"error": f"root not found: {root}"}))
         return 3
 
@@ -338,7 +374,41 @@ def main(argv: list | None = None) -> int:
     usage_events = 0
     compaction_events = 0
 
-    for path in _iter_event_files(root, issues):
+    # Nothing written before the first day can hold requests from it.
+    oldest = since_dt.timestamp() if args.requests and not args.files else 0
+    files = _listed_files(args.files) if args.files else _iter_event_files(root, issues)
+    for path in files:
+        if oldest:
+            try:
+                if os.stat(path).st_mtime < oldest:
+                    continue
+            except OSError:
+                continue
+        session_name = os.path.basename(os.path.dirname(path))
+        session_id = _request_key(session_name)
+        occurrences: Counter = Counter()
+        waiting: dict[str, list] = defaultdict(list)
+
+        def emit(event_key, date_iso, model, counts, shape_counts, session):
+            _emit_request(
+                event_key,
+                date_iso,
+                [[provider_for_model(model), model, *counts]],
+                session=session_id if session else None,
+                shape=shape_counts,
+            )
+
+        def emit_waiting(agent, model):
+            for event_key, date_iso, shape_counts in waiting.pop(agent, ()):
+                emit(
+                    event_key,
+                    date_iso,
+                    model,
+                    [0] * 5,
+                    shape_counts,
+                    "user_prompts" in shape_counts,
+                )
+
         current_model: str | None = None
         agent_models: dict[str, str] = {}
         pending_agent_shape: dict[str, dict[str, Counter]] = defaultdict(dict)
@@ -397,6 +467,7 @@ def main(argv: list | None = None) -> int:
                             model,
                             session_days,
                         )
+                        emit_waiting(agent_id, model)
                 continue
 
             usage = data.get(USAGE_FIELD[rtype]) if rtype in USAGE_FIELD else None
@@ -408,6 +479,7 @@ def main(argv: list | None = None) -> int:
                 _flush_agent_shape(
                     shape, pending_agent_shape.pop(agent_id, {}), model, session_days
                 )
+                emit_waiting(agent_id, model)
             fallback_model = (
                 current_model if agent_id is None else agent_models.get(agent_id)
             )
@@ -424,6 +496,11 @@ def main(argv: list | None = None) -> int:
                 continue
             if not since_iso <= date_iso <= until_iso:
                 continue
+            event_key = ""
+            if args.requests:
+                identity = r.get("id") or line
+                occurrences[identity] += 1
+                event_key = _request_key(session_name, identity, occurrences[identity])
 
             if rtype in USAGE_FIELD:
                 if not isinstance(usage, dict):
@@ -455,8 +532,19 @@ def main(argv: list | None = None) -> int:
                 if input_known and cache_write > raw_input - cache_read:
                     issues["cache writes exceeding uncached input tokens"] += 1
                     cache_write = raw_input - cache_read
-                b["input_tokens"] += max(0, raw_input - cache_read - cache_write)
-                b["output_tokens"] += _coerce_int(usage.get("outputTokens"), issues)
+                uncached = max(0, raw_input - cache_read - cache_write)
+                output = _coerce_int(usage.get("outputTokens"), issues)
+                if args.requests:
+                    emit(
+                        event_key,
+                        date_iso,
+                        model,
+                        [uncached, output, cache_write, 0, cache_read],
+                        {"assistant_turns": int(rtype == "session.usage_record")},
+                        True,
+                    )
+                b["input_tokens"] += uncached
+                b["output_tokens"] += output
                 b["cache_creation_tokens"] += cache_write
                 b["cache_read_tokens"] += cache_read
                 b["messages"] += 1
@@ -471,6 +559,20 @@ def main(argv: list | None = None) -> int:
             # Prompts and tool calls go to the model that served them; with
             # no model known yet there is no row to attribute them to.
             model = model or fallback_model
+            if args.requests:
+                event_shape: Counter = Counter()
+                _record_shape(event_shape, rtype, data)
+                if model is not None:
+                    emit(
+                        event_key,
+                        date_iso,
+                        model,
+                        [0] * 5,
+                        event_shape,
+                        rtype == "user.message",
+                    )
+                elif agent_id is not None:
+                    waiting[agent_id].append((event_key, date_iso, event_shape))
             if model is not None:
                 key = (date_iso, provider_for_model(model), model)
                 row = shape[key]
@@ -489,6 +591,10 @@ def main(argv: list | None = None) -> int:
                     + counters["tool_uses"]
                     + counters["tool_results"]
                 )
+
+    if args.requests:
+        print(json.dumps({"issues": issues, "shape_counters": SHAPE_COUNTERS}))
+        return 0
 
     warnings = [f"incomplete scan: {label}={n}" for label, n in sorted(issues.items())]
     bad_lines = unparseable_lines + unknown_model

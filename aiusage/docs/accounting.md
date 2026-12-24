@@ -14,9 +14,31 @@ A Codex line filled entirely with NUL bytes has no recoverable timestamp or usag
 
 A complete scan refreshes current usage. It also repairs historical rows when it replaces provisional totals, finds more billed tokens, or finds more 1-hour cache writes at the same token total. When it repairs a usage row, it refreshes the matching shape counters such as turns and tool counts. A later complete scan can also add shape observations when token totals stay the same and none of the established counters decrease. When a complete scan's totals for a date exactly match the stored totals but it names other models, it removes the provisional rows it relabeled. With any other total those rows stay and may overlap the new ones, because their logs could be gone. A historical legacy rollup stays in place until the new per-model breakdown covers its totals or a complete `--reingest` replaces it.
 
-Use `aiusage sync --reingest` for deliberate historical overwrites such as repricing. A complete scan with `--reingest` overwrites stored usage and shape counters using the logs available now. Historical rows can shrink if logs were deleted, except those of a [usage log](#usage-logs).
+Use `aiusage sync --reingest` for deliberate historical overwrites such as repricing. A complete scan with `--reingest` overwrites stored usage and shape counters using the logs available now. Historical rows can shrink if logs were deleted, except those of a [usage log](#usage-logs) and usage that the [session archive](#session-archive) still has.
 
 Every sync also reprices stored rows whose cost is 0 or NULL once their model has a LiteLLM price, for a model that LiteLLM listed late. Rows with a non-zero cost keep their ingest-time price.
+
+## Session archive
+
+[session-archive](https://github.com/alarich/marketplace/tree/main/session-archive) keeps copies of session logs, also of logs that were pruned and of machines that are gone. When its mirror exists, `sync` uses it as one more source for every built-in tool, so an empty database gets the full history with `aiusage sync --days N`. Nothing needs configuring. The mirror is only read. Its location comes from session-archive's own config.
+
+**When it is read.** After the live logs, sync lists the archived files, which takes about a second. It opens them only if one that can hold usage from the synced dates is new or changed since a sync covered those dates, and is not simply the copy of a log that sync has just read. The first sync over a long period therefore takes minutes, and later ones do not. Files are remembered in the `archive_files` table by size and time. `report` and `trend` sync first, so they can trigger this too. A log whose stored last-write time is older than the synced dates is not opened.
+
+**How duplicates are prevented.** The live and archived logs are read request by request and matched on the same ids that each reader uses for live logs, across files, hosts and forks. If copies differ, the one with the most tokens counts. A request in several places belongs to the live log's host first, and to a desktop app's copy of an SSH session (a project named `ssh-…`) last.
+
+The database holds daily totals, not requests, so these rules decide what is added to it:
+
+- A stored host and an archive folder are the same host when their names differ only in case or punctuation. A host that has no row yet gets the name from the config or database, or else the folder's name.
+- Rows are only added or raised, never lowered.
+- A stored total that equals all the usage a host has, or that of its live logs, shows which requests it counts. If a request can be in the rows of several hosts and no total shows where, it is not added.
+- If a stored row is higher than the logs explain, for example because its host has no archive folder, nothing is added for that tool on that day. The row could already count it under another name.
+- Rows from a host in another time zone can have usage on the day before or after. A day is not raised for usage that its neighbours have too much of.
+
+Sync prints how many tokens it left out for these reasons, and which hosts' rows caused it. It also says when stored rows already count the same requests under several hosts. If a configured host could not be read, sync uses the archive without its live logs, and compares them the first time that the host can be read again.
+
+A damaged archived file gives a warning and exit status 1 once. Its readable part and all other files still count. It is read again when it changes.
+
+`--reingest` also reads the archive, so usage from pruned logs is put back after the live logs overwrite the stored rows. If the archive cannot be read completely, the higher stored rows stay.
 
 ## Prices
 
@@ -79,7 +101,7 @@ Some clients also emit `token_usage_record` telemetry for the same calls. The re
 
 A fork can replay its parent's history. The reader prefers the fork header's payload timestamp and falls back to the outer timestamp. A numeric `task_started.started_at` at or after the fork's whole second ends replay. Within that second, the record's own timestamp must not be earlier than the fork. A missing cutoff or an unrecognized boundary can leave usage ambiguous. The reader warns and skips ambiguous usage to avoid double counting. The stats distinguish `replayed_fork_usage` from `repeated_usage`, consecutive identical usage records with usable timestamps. A record that repeats the last replayed one, or repeats the running total after a model switch, also counts as repeated.
 
-Rows stored by earlier versions may count reasoning twice and include fork replays, repeats and messages copied by OpenCode forks. A normal `sync` preserves established historical token totals against smaller rescans. Correcting them needs a deliberate `aiusage sync --reingest --days N` over the affected window.
+Rows stored by earlier versions may count reasoning twice and include fork replays, repeats and messages copied by OpenCode forks. A normal `sync` preserves established historical token totals against smaller rescans. Correcting them needs a deliberate `aiusage sync --reingest --days N` over the affected window. It corrects only hosts whose live logs are read; rows that come from the archive alone are never lowered.
 
 ## Pi
 

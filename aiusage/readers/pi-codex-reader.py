@@ -25,11 +25,13 @@ On fatal error (root missing, bad argument) prints a JSON error envelope and exi
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import stat
 import sys
+import zlib
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -130,6 +132,7 @@ def _open_regular(path: str):
 
 
 def _records(stream, stats: Counter, issues: Counter):
+    archived = isinstance(stream, gzip.GzipFile)
     try:
         for line in stream:
             stats["total_lines"] += 1
@@ -142,8 +145,8 @@ def _records(stream, stats: Counter, issues: Counter):
                 continue
             if isinstance(value, dict):
                 yield value
-    except OSError:
-        issues["file read failures"] += 1
+    except (OSError, EOFError, zlib.error):
+        issues["damaged archived files" if archived else "file read failures"] += 1
 
 
 def _parent_entry_ids(
@@ -187,9 +190,90 @@ def _parent_entry_ids(
     return ids
 
 
+def _open_gzip(raw):
+    """Stream an archived log; damage raises OSError, EOFError or zlib.error."""
+    return gzip.GzipFile(fileobj=raw, mode="rb")
+
+
+def _request_key(*parts) -> str:
+    """Identify one request in every copy of its log."""
+    text = "\0".join(map(str, parts)).encode("utf-8", errors="backslashreplace")
+    return hashlib.sha256(text).hexdigest()[:24]
+
+
+def _emit_request(key, date_iso, parts, *, alias=None, session=None, shape=None):
+    """Print one request for `--requests`: see docs/accounting.md, Session archive.
+
+    `parts` holds [provider, model, input, output, cache writes, 1-hour cache
+    writes, cache reads]; `alias` is a second key that a copy can have.
+    """
+    print(json.dumps([key, alias, date_iso, session, parts, shape or {}]))
+
+
+def _listed_files(list_path: str) -> list:
+    with open(list_path, encoding="utf-8", errors="surrogateescape") as handle:
+        return json.load(handle)
+
+
 def _source_anchor(root: str, path: str) -> str:
     relative = os.path.relpath(path, root)
     return hashlib.sha256(os.fsencode(f"{root}\n{relative}")).hexdigest()[:24]
+
+
+def print_requests(list_path, root, since_dt, until_iso, issues: Counter) -> None:
+    """Print every request, including those a fork copied from its parent.
+
+    A copy keeps its message id and time, so it gets its original's key.
+    """
+    since_iso = since_dt.date().isoformat()
+    # Nothing written before the first day can hold requests from it.
+    oldest = 0 if list_path else since_dt.timestamp()
+    stats: Counter = Counter()
+    for path in _listed_files(list_path) if list_path else _session_files(root, issues):
+        try:
+            if os.stat(path).st_mtime < oldest:
+                continue
+            raw = _open_regular(path)
+        except OSError:
+            issues["file open failures"] += 1
+            continue
+        with raw:
+            stream = _open_gzip(raw) if path.endswith(".gz") else raw
+            for record in _records(stream, stats, issues):
+                msg = record.get("message")
+                if (
+                    record.get("type") != "message"
+                    or not isinstance(msg, dict)
+                    or msg.get("role") != "assistant"
+                    or msg.get("provider") != PROVIDER_FILTER
+                    or not isinstance(msg.get("usage"), dict)
+                ):
+                    continue
+                timestamp = _message_timestamp(record, msg)
+                try:
+                    date_iso = timestamp.astimezone().date().isoformat()
+                except (AttributeError, OSError, OverflowError, ValueError):
+                    issues["usage records without usable timestamps"] += 1
+                    continue
+                if not since_iso <= date_iso <= until_iso:
+                    continue
+                usage = msg["usage"]
+                model = msg.get("model")
+                if not isinstance(model, str) or not model.strip():
+                    model = "unknown"
+                counts = [
+                    _coerce_int(usage.get(field), issues)
+                    for field in ("input", "output", "cacheWrite", "cacheRead")
+                ]
+                _emit_request(
+                    _request_key(record.get("id"), timestamp, model, counts),
+                    date_iso,
+                    [[EMIT_PROVIDER, model, *counts[:3], 0, counts[3]]],
+                    shape={"assistant_turns": 1},
+                )
+    if stats["unparseable_lines"]:
+        issues["malformed JSON lines"] += stats["unparseable_lines"]
+    print(json.dumps({"issues": issues, "shape_counters": SHAPE_COUNTERS}))
 
 
 def main(argv=None) -> int:
@@ -203,6 +287,14 @@ def main(argv=None) -> int:
         "--until", required=True, help="inclusive end date YYYYMMDD (local timezone)"
     )
     p.add_argument("--root", default=DEFAULT_ROOT, help="root directory of Pi sessions")
+    p.add_argument(
+        "--requests",
+        action="store_true",
+        help="print every request instead of daily totals",
+    )
+    p.add_argument(
+        "--files", help="with --requests, a JSON list of session files to read"
+    )
     args = p.parse_args(argv)
 
     try:
@@ -216,7 +308,7 @@ def main(argv=None) -> int:
         return 2
 
     root = os.path.expanduser(args.root)
-    if not os.path.isdir(root):
+    if not args.files and not os.path.isdir(root):
         print(json.dumps({"error": f"root not found: {root}"}))
         return 3
 
@@ -244,6 +336,10 @@ def main(argv=None) -> int:
     root = os.path.realpath(root)
     source_anchors: list[str] = []
     other_providers: Counter = Counter()
+
+    if args.requests:
+        print_requests(args.files, root, since_dt, until_iso, issues)
+        return 0
 
     for path in _session_files(root, issues):
         try:

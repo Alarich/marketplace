@@ -18,8 +18,10 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +30,7 @@ from typing import Callable
 CMD_TIMEOUT_SECS = 60
 # Scanning full session histories can take longer than command probes.
 READER_TIMEOUT_SECS = 180
+ARCHIVE_READER_TIMEOUT_SECS = 1800
 PING_TIMEOUT_SECS = 5
 PRICING_FRESHNESS_DAYS = 7
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -35,6 +38,7 @@ TOOL_ROOT = SCRIPT_DIR.parent
 TOOL_NAME = "aiusage"
 sys.path.insert(0, str(TOOL_ROOT / "lib"))
 import aidt_paths  # noqa: E402
+import archive_source  # noqa: E402
 
 CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
 
@@ -254,6 +258,14 @@ CREATE TABLE IF NOT EXISTS ingest_log (
   status        TEXT NOT NULL,
   rows_written  INTEGER NOT NULL DEFAULT 0,
   error         TEXT
+);
+CREATE TABLE IF NOT EXISTS archive_files (
+  tool          TEXT NOT NULL,
+  file          TEXT NOT NULL,
+  size          INTEGER NOT NULL,
+  mtime_ns      INTEGER NOT NULL,
+  since         TEXT NOT NULL,
+  PRIMARY KEY (tool, file)
 );
 CREATE TABLE IF NOT EXISTS sync_generation (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -2060,6 +2072,11 @@ def sync_run(
             )
         return pricing_cache
 
+    archived_tools = [
+        t for t in active_tools if canonical_tool_name(t.name) in ARCHIVED_TOOLS
+    ]
+    replaced = _stored_rows(conn, since, until) if reingest else {}
+    present: dict[str, list[HostCfg]] = {}
     collected_sources: dict[tuple[str, str], tuple[HostCfg, str, list]] = {}
     first_host_printed = False
     had_collection_failure = False
@@ -2118,6 +2135,8 @@ def sync_run(
                 quiet=quiet,
             )
             failed = outcome.status in (STATUS_INVALID_JSON, STATUS_EXEC_ERROR)
+            if not failed and outcome.status != STATUS_TOOL_ABSENT:
+                present.setdefault(outcome.tool, []).append(host)
             # Callers may discard stdout, and the host line with it.
             print(
                 _format_tool_line(outcome, tool_col)
@@ -2130,7 +2149,20 @@ def sync_run(
             elif failed or outcome.status == STATUS_PARTIAL:
                 had_collection_failure = True
 
-    if reachable_hosts:
+    archive_rows, archive_failed = _sync_archive(
+        conn,
+        [canonical_tool_name(t.name) for t in archived_tools],
+        [host for host in cfg.hosts if host.enabled],
+        present,
+        since,
+        until,
+        get_pricing,
+        replaced if reingest else None,
+        quiet,
+    )
+    had_collection_failure |= archive_failed
+
+    if reachable_hosts or archive_rows:
         pricing = get_pricing()
         unpriced = unpriced_models(conn, pricing)
         if (
@@ -2882,6 +2914,456 @@ def _sync_one(
         )
         conn.commit()
         return ToolOutcome(tool=storage_tool, status=STATUS_EXEC_ERROR, error=str(e))
+
+
+# --- Session archive ----------------------------------------------------------
+
+# Tools whose sessions session-archive keeps, see lib/archive_source.py.
+ARCHIVED_TOOLS = tuple(archive_source.SESSION_FOLDERS)
+DAILY_KEY = ("date", "host", "tool", "provider", "model")
+
+
+def _iso_day(yyyymmdd: str) -> str:
+    return f"{yyyymmdd[:4]}-{yyyymmdd[4:6]}-{yyyymmdd[6:]}"
+
+
+def _stored_rows(
+    conn: sqlite3.Connection, since: str, until: str
+) -> dict[tuple, dict[str, tuple]]:
+    """Whole stored rows by key, so that a reingest can put them back."""
+    rows: dict[tuple, dict[str, tuple]] = {}
+    for table in ("daily_usage", "daily_usage_shape"):
+        columns = _table_columns(conn, table)
+        for row in conn.execute(
+            f"SELECT {', '.join(columns)} FROM {table} WHERE date BETWEEN ? AND ?",
+            (_iso_day(since), _iso_day(until)),
+        ):
+            values = dict(zip(columns, row))
+            rows.setdefault(tuple(values[c] for c in DAILY_KEY), {})[table] = row
+    return rows
+
+
+def _row_tokens(conn: sqlite3.Connection, key: tuple) -> int:
+    where = " AND ".join(f"{column}=?" for column in DAILY_KEY)
+    row = conn.execute(
+        f"SELECT {' + '.join(ROLLUP_COUNTERS)} FROM daily_usage WHERE {where}", key
+    ).fetchone()
+    return row[0] if row else 0
+
+
+def _put_back(
+    conn: sqlite3.Connection, replaced: dict[tuple, dict[str, tuple]], tool: str
+) -> int:
+    """Undo what a reingest lowered, when the archive cannot make up for it."""
+    columns = _table_columns(conn, "daily_usage")
+    counters = [columns.index(counter) for counter in ROLLUP_COUNTERS]
+    restored = 0
+    for key, tables in replaced.items():
+        row = tables.get("daily_usage")
+        if key[2] != tool or row is None:
+            continue
+        if sum(row[i] for i in counters) <= _row_tokens(conn, key):
+            continue
+        for table, values in tables.items():
+            conn.execute(
+                f"INSERT OR REPLACE INTO {table} ({', '.join(_table_columns(conn, table))}) "
+                f"VALUES ({', '.join('?' for _ in values)})",
+                values,
+            )
+        restored += 1
+    return restored
+
+
+def _run_requests_reader(
+    host: HostCfg, tool: str, since: str, until: str, files: list, output: str
+) -> str:
+    """Write one reader's requests to a file. Returns an error message or ""."""
+    args = ["python3", "-I", "-", "--since", since, "--until", until, "--requests"]
+    if files:
+        listing = f"{output}.files"
+        Path(listing).write_text(json.dumps([f.path for f in files]), encoding="utf-8")
+        args += ["--files", listing]
+    command = f"{_ssh_command(host)} {_shell_quote(shlex.join(args))}"
+    try:
+        with open(output, "wb") as stdout:
+            done = subprocess.run(
+                command if host.ssh else args,
+                shell=bool(host.ssh),
+                input=_reader_program(READERS[tool]).encode("utf-8"),
+                stdout=stdout,
+                stderr=subprocess.PIPE,
+                # Readers unpack OpenCode snapshots, which can hold login tokens.
+                env={**os.environ, "TMPDIR": os.path.dirname(output)},
+                timeout=ARCHIVE_READER_TIMEOUT_SECS,
+            )
+    except subprocess.TimeoutExpired:
+        return f"timeout after {ARCHIVE_READER_TIMEOUT_SECS}s"
+    except OSError as exc:
+        return str(exc)
+    if done.returncode:
+        lines = done.stderr.decode("utf-8", errors="replace").strip().splitlines()
+        return lines[-1] if lines else f"exit {done.returncode}"
+    return ""
+
+
+def _collect_requests(
+    tool: str,
+    hosts: list[HostCfg],
+    files: list[archive_source.ArchivedFile],
+    since: str,
+    until: str,
+) -> tuple[archive_source.Requests, Counter, list[str]]:
+    """Read the live logs and the archived files, several at a time."""
+    requests = archive_source.Requests()
+    issues: Counter = Counter()
+    errors = []
+    local = HostCfg(name="")
+    # Live logs come first: their dates and host win.
+    jobs = [(host, (archive_source.host_slug(host.name), False), []) for host in hosts]
+    jobs += [
+        (local, (batch[0].host, batch[0].copy), batch)
+        for batch in archive_source.split_jobs(files)
+    ]
+    with tempfile.TemporaryDirectory(prefix="aiusage-") as folder:
+        with ThreadPoolExecutor(max(2, min(8, (os.cpu_count() or 2) // 2))) as pool:
+            runs = [
+                pool.submit(
+                    _run_requests_reader,
+                    host,
+                    tool,
+                    since,
+                    until,
+                    batch,
+                    f"{folder}/{number}",
+                )
+                for number, (host, _, batch) in enumerate(jobs)
+            ]
+            for number, (run, (_, source, batch)) in enumerate(zip(runs, jobs)):
+                error = run.result()
+                try:
+                    for item in archive_source.read_items(f"{folder}/{number}"):
+                        if error:
+                            break
+                        if isinstance(item, list):
+                            requests.add(source, not batch, item)
+                            continue
+                        requests.supported.update(item.get("shape_counters", ()))
+                        if batch:  # sync has already reported the live logs' issues
+                            issues.update(item["issues"])
+                except (OSError, ValueError, KeyError) as exc:
+                    error = error or f"unusable reader output: {exc}"
+                with contextlib.suppress(OSError):
+                    os.unlink(f"{folder}/{number}")
+                if error:
+                    errors.append(error)
+    return requests, issues, errors
+
+
+def _unseen_archive_files(
+    conn: sqlite3.Connection,
+    tool: str,
+    files: list[archive_source.ArchivedFile],
+    present: list[HostCfg],
+    since: str,
+    read_all: bool,
+) -> tuple[list[archive_source.ArchivedFile], list[archive_source.ArchivedFile], bool]:
+    """Pick the archived files that can matter for the synced dates.
+
+    Returns (files to read, files settled by this sync, whether to read any). A
+    file is settled once a sync from the same or an earlier date covered it.
+    """
+    known = {
+        file: rest
+        for file, *rest in conn.execute(
+            "SELECT file, size, mtime_ns, since FROM archive_files WHERE tool=?",
+            (tool,),
+        )
+    }
+    oldest = datetime.strptime(since, "%Y%m%d").timestamp() - 86400
+    recent = time.time() - archive_source.RECENT_SECS
+    slugs = {archive_source.host_slug(host.name): host for host in present}
+    readable, settled, unseen = [], [], False
+    for file in files:
+        if file.mtime_ns / 1e9 < oldest:
+            continue
+        size, mtime_ns, covered = known.get(file.key, (None, None, ""))
+        seen = (size, mtime_ns) == (file.size, file.mtime_ns) and covered <= since
+        written_at = file.written_at()
+        if not seen:
+            settled.append(file)
+        if written_at < oldest:
+            continue
+        live = file.has_live_original(tool)
+        host = slugs.get(file.host)
+        if live and host is not None and not host.ssh:
+            continue  # the live log has all of it
+        readable.append(file)
+        if seen or live:
+            continue
+        still_there = host is not None and (host.ssh or tool == "opencode")
+        kept = archive_source.KEPT_SNAPSHOT.search(file.path)
+        if not (still_there and written_at > recent and not kept):
+            unseen = True
+    return readable, settled, unseen or (read_all and bool(readable))
+
+
+def _sync_archive(
+    conn: sqlite3.Connection,
+    tools: list[str],
+    hosts: list[HostCfg],
+    present: dict[str, list[HostCfg]],
+    since: str,
+    until: str,
+    get_pricing: Callable[[], dict],
+    replaced: dict[tuple, dict[str, tuple]] | None,
+    quiet: bool,
+) -> tuple[int, bool]:
+    """Add usage that only the session-archive mirror still has.
+
+    Runs after the live logs were stored, and only reads the mirror when it has
+    files that no earlier sync has covered, or to restore what a reingest
+    lowered (`replaced`). Returns (rows written, whether anything went wrong).
+    """
+    root = archive_source.archive_root()
+    if not (root / "hosts").is_dir():
+        return 0, False
+    total = 0
+    failed = False
+    for tool in tools:
+        try:
+            written, problem = _sync_archived_tool(
+                conn,
+                root,
+                tool,
+                hosts,
+                present.get(tool, []),
+                since,
+                until,
+                get_pricing,
+                replaced,
+                quiet,
+            )
+        except Exception as exc:
+            conn.rollback()
+            written, problem = 0, f"not read: {exc}"
+        if problem:
+            failed = True
+            print(f"    ⚠ session archive, {tool}: {problem}", file=sys.stderr)
+            if replaced and (rows := _put_back(conn, replaced, tool)):
+                print(f"    {tool}: kept {rows} higher stored rows", file=sys.stderr)
+        conn.commit()
+        total += written
+    return total, failed
+
+
+def _missed_archive_read(conn: sqlite3.Connection, tool: str, host: str) -> bool:
+    """Whether the archive was last read in a sync that could not read this host."""
+    last = conn.execute(
+        "SELECT MAX(rowid) FROM ingest_log WHERE tool=? AND host=?",
+        (tool, archive_source.ARCHIVE_TOOL),
+    ).fetchone()[0]
+    if last is None:
+        return False
+    before = conn.execute(
+        "SELECT status FROM ingest_log WHERE tool=? AND host=? AND rowid<? "
+        "ORDER BY rowid DESC LIMIT 1",
+        (tool, host, last),
+    ).fetchone()
+    return before is None or before[0] in (
+        STATUS_UNREACHABLE,
+        STATUS_EXEC_ERROR,
+        STATUS_INVALID_JSON,
+    )
+
+
+def _sync_archived_tool(
+    conn: sqlite3.Connection,
+    root: Path,
+    tool: str,
+    hosts: list[HostCfg],
+    present: list[HostCfg],
+    since: str,
+    until: str,
+    get_pricing: Callable[[], dict],
+    replaced: dict[tuple, dict[str, tuple]] | None,
+    quiet: bool,
+) -> tuple[int, str]:
+    failures: Counter = Counter()
+    files = archive_source.list_files(root, tool, failures)
+    if any(_missed_archive_read(conn, tool, host.name) for host in present):
+        # Its live logs were never compared with the archive.
+        conn.execute("DELETE FROM archive_files WHERE tool=?", (tool,))
+    readable, settled, needed = _unseen_archive_files(
+        conn, tool, files, present, since, replaced is not None
+    )
+    written = 0
+    started = _now_iso()
+    if needed:
+        size = sum(file.size for file in readable) / 1e6
+        if not quiet:
+            print(
+                f"reading the session archive for {tool}: {len(readable)} files, "
+                f"{size:,.0f} MB",
+                file=sys.stderr,
+                flush=True,
+            )
+        requests, issues, errors = _collect_requests(
+            tool, present, readable, since, until
+        )
+        if errors:
+            return 0, f"not used: {errors[0]}"
+        failures.update(
+            {k: v for k, v in issues.items() if k == "damaged archived files"}
+        )
+        notes = {k: v for k, v in issues.items() if k != "damaged archived files"}
+        if notes and not quiet:
+            listed = ", ".join(f"{k}={v}" for k, v in sorted(notes.items()))
+            print(f"    note: session archive, {tool}: {listed}", file=sys.stderr)
+        pricing = get_pricing()  # may fetch, so before the first write
+        written = _store_archived_days(
+            conn, tool, hosts, requests, since, until, pricing, replaced, quiet
+        )
+        print(f"    ✓ {tool} from the session archive  —  {written} rows", flush=True)
+        log_ingest(
+            conn,
+            started,
+            archive_source.ARCHIVE_TOOL,
+            tool,
+            since,
+            until,
+            STATUS_PARTIAL if failures else STATUS_OK,
+            written,
+            None,
+        )
+    conn.executemany(
+        "INSERT OR REPLACE INTO archive_files (tool, file, size, mtime_ns, since) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [(tool, file.key, file.size, file.mtime_ns, since) for file in settled],
+    )
+    conn.commit()
+    if not failures:
+        return written, ""
+    listed = ", ".join(f"{k}={v}" for k, v in sorted(failures.items()))
+    return written, f"{listed}. Usage in them may be missing"
+
+
+def _store_archived_days(
+    conn: sqlite3.Connection,
+    tool: str,
+    hosts: list[HostCfg],
+    requests: archive_source.Requests,
+    since: str,
+    until: str,
+    pricing: dict,
+    replaced: dict[tuple, dict[str, tuple]] | None,
+    quiet: bool,
+) -> int:
+    """Raise or add daily rows, except on days that may already count them."""
+    stored: dict[str, dict[str, dict[tuple[str, str], int]]] = {}
+    names = {}
+    for date, host, provider, model, *counts in conn.execute(
+        f"SELECT date, host, provider, model, {', '.join(ROLLUP_COUNTERS)} "
+        "FROM daily_usage WHERE tool=? AND date BETWEEN ? AND ? "
+        "AND input_tokens + output_tokens + cache_create_tokens + cache_read_tokens > 0",
+        (tool, _iso_day(since), _iso_day(until)),
+    ):
+        day = stored.setdefault(date, {}).setdefault(host, {})
+        day[provider, model] = sum(counts)
+    # New rows use the name that the host has in the config or the database.
+    for (name,) in conn.execute(
+        "SELECT host FROM daily_usage GROUP BY host ORDER BY MAX(date), host"
+    ):
+        names[archive_source.host_slug(name)] = name
+    names.update({archive_source.host_slug(h.name): h.name for h in hosts})
+
+    now = _now_iso()
+    today = _today_utc().date().isoformat()
+    written = 0
+    unclear_days, unclear_tokens, repeated = 0, 0, 0
+    unclear_hosts: Counter = Counter()
+    days = sorted(requests.by_date().items())
+    totals = {}
+    found: dict[str, dict[str, Counter]] = {}
+    earlier: dict[str, dict[str, Counter]] = {}
+    for date, items in days:
+        for request in items:
+            for part in request["parts"]:
+                part[1] = canonical_model_name(part[1])
+                part[0] = canonical_provider_name(part[0], part[1])
+        totals[date] = archive_source.tally(items, requests.sources)
+        for slug, models in totals[date].everything.items():
+            found.setdefault(slug, {})[date] = models
+    for date, by_host in stored.items():
+        for host, models in by_host.items():
+            by_day = earlier.setdefault(archive_source.host_slug(host), {})
+            by_day.setdefault(date, Counter()).update(models)
+    for host in hosts:
+        if not host.ssh:  # its rows already use this machine's dates
+            earlier.pop(archive_source.host_slug(host.name), None)
+    moved = archive_source.moved_across_midnight(earlier, found, _iso_day(since))
+    for date, items in days:
+        old = stored.get(date, {})
+        plan = archive_source.plan_day(
+            date, items, requests.sources, totals[date], old, moved, names
+        )
+        rows = plan.rows
+        unclear = plan.unclear
+        repeated += plan.repeated
+        for (host, provider, model), row in plan.withheld.items():
+            # A reingest lowered this row, so raising it again repeats nothing.
+            key = (date, host, tool, provider, model)
+            before = (replaced or {}).get(key, {}).get("daily_usage")
+            if before is None:
+                continue
+            columns = _table_columns(conn, "daily_usage")
+            tokens = sum(before[columns.index(c)] for c in ROLLUP_COUNTERS)
+            now_stored = _row_tokens(conn, key)
+            if row.tokens <= tokens:
+                rows[host, provider, model] = row
+                unclear -= row.tokens - now_stored
+            elif tokens > now_stored:
+                _put_back(conn, {key: replaced[key]}, tool)
+                unclear -= tokens - now_stored
+        if unclear > 0:
+            unclear_days += 1
+            unclear_tokens += unclear
+            unclear_hosts.update(plan.unclear_hosts)
+        for (host, provider, model), row in sorted(rows.items()):
+            tokens = dict(zip(DUPLICATE_KEY_COLS, row.counts))
+            entry = resolve_model_pricing(pricing, provider, model, tool=tool)
+            estimated = row.shape.pop("cache_creation_estimated_tokens", 0)
+            origin = {"source": archive_source.ARCHIVE_TOOL}
+            if estimated:
+                origin["cache_creation_estimated_tokens"] = estimated
+            key = (date, host, tool, provider, model)
+            written += upsert_daily_row(
+                conn,
+                *key,
+                tokens,
+                compute_cost_from_pricing(tokens, entry),
+                json.dumps(origin, sort_keys=True, separators=(",", ":")),
+                now,
+                today,
+            )
+            upsert_shape_row(
+                conn, *key, row.shape, requests.supported, now, today, reingest=True
+            )
+    if repeated and not quiet:
+        print(
+            f"    note: session archive, {tool}: {repeated:,} stored tokens count the "
+            "same requests under more than one host",
+            file=sys.stderr,
+        )
+    if unclear_days and not quiet:
+        listed = ", ".join(name for name, _ in unclear_hosts.most_common(5))
+        more = ", …" if len(unclear_hosts) > 5 else ""
+        print(
+            f"    note: session archive, {tool}: {unclear_tokens:,} tokens on "
+            f"{unclear_days} days were not added, because the rows stored for "
+            f"{listed}{more} may already count them",
+            file=sys.stderr,
+        )
+    return written
 
 
 _STATUS_MARKER = {

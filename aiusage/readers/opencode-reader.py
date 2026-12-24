@@ -18,16 +18,23 @@ uniform reader envelope consumed by aiusage's central pricing path.
 A missing or unreadable database produces a JSON error and a nonzero exit.
 Malformed messages are skipped and counted in the warnings. Messages copied
 by a session fork are counted once.
+
+With `--requests` it prints every message instead, also from the gzipped
+snapshots that `--files` lists.
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
+import zlib
 from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import quote_from_bytes
@@ -98,11 +105,55 @@ def source_anchors(root: str, suffix: str = ".jsonl", count: int = 5) -> list[st
     return anchors
 
 
+def _request_key(*parts) -> str:
+    """Identify one message in every copy of its database."""
+    text = "\0".join(map(str, parts)).encode("utf-8", errors="backslashreplace")
+    return hashlib.sha256(text).hexdigest()[:24]
+
+
+def _message_query(conn: sqlite3.Connection) -> str:
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(message)")}
+    key = "id" if "id" in columns else "rowid"
+    return f"SELECT time_created, CAST(data AS BLOB), {key} FROM message"
+
+
+def _print_snapshots(list_path: str, since: str, until: str) -> int:
+    """Print the messages of gzipped snapshots, each unpacked in turn."""
+    with open(list_path, encoding="utf-8", errors="surrogateescape") as handle:
+        snapshots = json.load(handle)
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    damaged = 0
+    for snapshot in snapshots:
+        with tempfile.NamedTemporaryFile(suffix=".db") as copy:
+            try:
+                fd = os.open(snapshot, flags)
+                with open(fd, "rb") as raw, gzip.GzipFile(fileobj=raw) as source:
+                    shutil.copyfileobj(source, copy, 1024 * 1024)
+                copy.flush()
+            except (OSError, EOFError, zlib.error):
+                damaged += 1
+                continue
+            window = ["--since", since, "--until", until]
+            damaged += main([*window, "--requests", "--db", copy.name]) != 0
+    print(
+        json.dumps({"issues": {"damaged archived files": damaged} if damaged else {}})
+    )
+    return 0
+
+
 def main(argv: list | None = None) -> int:
     p = ReaderArgumentParser(description="Dump daily token totals from opencode.db")
     p.add_argument("--since", required=True, help="inclusive start date YYYYMMDD (UTC)")
     p.add_argument("--until", required=True, help="inclusive end date YYYYMMDD (UTC)")
     p.add_argument("--db", default=_default_db_path(), help="path to opencode.db")
+    p.add_argument(
+        "--requests",
+        action="store_true",
+        help="print every message instead of daily totals",
+    )
+    p.add_argument(
+        "--files", help="with --requests, a JSON list of gzipped databases to read"
+    )
     try:
         args = p.parse_args(argv)
     except ReaderArgumentError as e:
@@ -120,6 +171,9 @@ def main(argv: list | None = None) -> int:
     if since_ms > until_ms:
         print(json.dumps({"error": "since is after until"}))
         return 2
+
+    if args.files:
+        return _print_snapshots(args.files, args.since, args.until)
 
     db_path = os.path.expanduser(args.db)
     if not os.path.isfile(db_path):
@@ -160,8 +214,7 @@ def main(argv: list | None = None) -> int:
                 "ORDER BY time_created LIMIT 5"
             )
         ]
-        cursor = conn.execute("SELECT time_created, CAST(data AS BLOB) FROM message")
-        for time_created, data_json in cursor:
+        for time_created, data_json, message_id in conn.execute(_message_query(conn)):
             try:
                 row_ms = (
                     _coerce_int(time_created)
@@ -255,6 +308,7 @@ def main(argv: list | None = None) -> int:
             # A session fork copies messages under new ids and keeps their times
             # and tokens. Two requests never share both millisecond times.
             completed = t_raw.get("completed") if isinstance(t_raw, dict) else None
+            alias = None
             if type(created) is int and type(completed) is int:
                 copy_key = (
                     created,
@@ -271,6 +325,16 @@ def main(argv: list | None = None) -> int:
                     copied += 1
                     continue
                 seen.add(copy_key)
+                alias = _request_key("copy", *copy_key)
+
+            if args.requests:
+                output = output_tokens + reasoning_tokens
+                counts = [input_tokens, output, cache_write, 0, cache_read]
+                part = [provider, model, *counts]
+                shape = {"assistant_turns": 1}
+                key = _request_key("message", message_id)
+                print(json.dumps([key, alias, date, None, [part], shape]))
+                continue
 
             key = (date, provider, model)
             b = buckets[key]
@@ -288,6 +352,11 @@ def main(argv: list | None = None) -> int:
         return 5
     finally:
         conn.close()
+
+    if args.requests:
+        issues = {"skipped message rows": skipped} if skipped else {}
+        print(json.dumps({"issues": issues, "shape_counters": SHAPE_COUNTERS}))
+        return 0
 
     daily = []
     for (date, provider, model), b in sorted(buckets.items()):

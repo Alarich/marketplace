@@ -28,12 +28,14 @@ On fatal error (root missing, bad argument) prints a JSON error envelope and exi
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import re
 import stat
 import sys
+import zlib
 from collections import Counter, defaultdict
 from datetime import datetime
 
@@ -334,9 +336,39 @@ def _session_lines(path: str, issues: Counter):
         return
     try:
         with stream:
-            yield from stream
-    except OSError:
-        issues["file read failures"] += 1
+            if path.endswith(".gz"):
+                yield from _open_gzip(stream)
+            else:
+                yield from stream
+    except (OSError, EOFError, zlib.error):
+        issues[
+            "damaged archived files" if path.endswith(".gz") else "file read failures"
+        ] += 1
+
+
+def _open_gzip(raw):
+    """Stream an archived log; damage raises OSError, EOFError or zlib.error."""
+    return gzip.GzipFile(fileobj=raw, mode="rb")
+
+
+def _request_key(*parts) -> str:
+    """Identify one request in every copy of its log."""
+    text = "\0".join(map(str, parts)).encode("utf-8", errors="backslashreplace")
+    return hashlib.sha256(text).hexdigest()[:24]
+
+
+def _emit_request(key, date_iso, parts, *, alias=None, session=None, shape=None):
+    """Print one request for `--requests`: see docs/accounting.md, Session archive.
+
+    `parts` holds [provider, model, input, output, cache writes, 1-hour cache
+    writes, cache reads]; `alias` is a second key that a copy can have.
+    """
+    print(json.dumps([key, alias, date_iso, session, parts, shape or {}]))
+
+
+def _listed_files(list_path: str) -> list:
+    with open(list_path, encoding="utf-8", errors="surrogateescape") as handle:
+        return json.load(handle)
 
 
 class ReaderArgumentError(ValueError):
@@ -361,6 +393,14 @@ def main(argv: list | None = None) -> int:
     p.add_argument(
         "--root", default=DEFAULT_ROOT, help="root directory of Claude projects"
     )
+    p.add_argument(
+        "--requests",
+        action="store_true",
+        help="print every request instead of daily totals",
+    )
+    p.add_argument(
+        "--files", help="with --requests, a JSON list of session files to read"
+    )
     try:
         args = p.parse_args(argv)
     except ReaderArgumentError as e:
@@ -378,7 +418,7 @@ def main(argv: list | None = None) -> int:
         return 2
 
     root = os.path.expanduser(args.root)
-    if not os.path.isdir(root):
+    if not args.files and not os.path.isdir(root):
         print(json.dumps({"error": f"root not found: {root}"}))
         return 3
 
@@ -411,8 +451,55 @@ def main(argv: list | None = None) -> int:
                 target[label] += count
         undated.clear()
 
-    for path in _walk_jsonl(root, issues):
+    oldest = 0.0
+    if args.requests:
+        # Nothing written before the first day can hold requests from it.
+        oldest = datetime.combine(since_d, datetime.min.time()).timestamp()
+    unkeyed: Counter = Counter()
+
+    def emit_requests() -> None:
+        for request in requests:
+            parts = [
+                [PROVIDER, model, *(tokens[field] for field in USAGE_FIELDS)]
+                for model, tokens in request_usage_by_model(
+                    request["model"], request["usage"], issues
+                )
+            ]
+            _emit_request(
+                request["key"],
+                request["date"],
+                parts,
+                session=request["session"],
+                shape={"assistant_turns": 1, **request["shape"]},
+            )
+
+    for path in _listed_files(args.files) if args.files else _walk_jsonl(root, issues):
+        if args.files:
+            # Every file by itself; the caller compares their requests.
+            emit_requests()
+            requests.clear()
+            for seen in (
+                requests_by_key,
+                seen_tool_use_ids,
+                seen_tool_result_ids,
+                seen_prompt_ids,
+                unkeyed,
+            ):
+                seen.clear()
+        elif args.requests:
+            try:
+                if os.stat(path).st_mtime < oldest:
+                    continue
+            except OSError:
+                continue
         relative_paths.append(os.path.relpath(path, root))
+        session_id = _request_key(
+            os.path.basename(path)[: -len(".jsonl.gz" if args.files else ".jsonl")]
+        )
+        # What to add to the next request, and the request each tool call is in.
+        waiting: Counter = Counter()
+        tool_requests: dict[str, dict] = {}
+        last_request: dict | None = None
         is_subagent_file = _is_subagent_path(path)
         pending_user_shape: dict[str, dict] = defaultdict(_shape_bucket)
         pending_prompts: dict[str, list] = defaultdict(list)
@@ -468,6 +555,9 @@ def main(argv: list | None = None) -> int:
                             continue
                         if since_iso <= date_iso <= until_iso:
                             shape_buckets[(date_iso, err_model)]["tool_errors"] += 1
+                            (last_request["shape"] if last_request else waiting)[
+                                "tool_errors"
+                            ] += 1
                 continue
             msg = r.get("message")
             if not isinstance(msg, dict):
@@ -506,6 +596,8 @@ def main(argv: list | None = None) -> int:
                 # `<model>-fast` bucket; mirror that.
                 model = f"{model}-fast"
 
+            line_tools: Counter = Counter()
+            line_tool_ids = []
             if rtype == "assistant":
                 # Claude Code writes one line per content block, so each
                 # tool_use block usually sits on a line the dedup below drops.
@@ -518,14 +610,18 @@ def main(argv: list | None = None) -> int:
                         if tool_use_id in seen_tool_use_ids:
                             continue
                         seen_tool_use_ids.add(tool_use_id)
+                        line_tool_ids.append(tool_use_id)
                     if not in_window:
                         continue
                     sb = shape_buckets[(date_iso, model)]
                     sb["tool_uses"] += 1
                     sb[_bucket_tool_name(item.get("name"))] += 1
+                    line_tools["tool_uses"] += 1
+                    line_tools[_bucket_tool_name(item.get("name"))] += 1
 
             if rtype == "assistant" and not isinstance(usage, dict):
                 skipped_no_usage += 1
+                waiting.update(line_tools)
                 continue
 
             if rtype == "user":
@@ -557,8 +653,14 @@ def main(argv: list | None = None) -> int:
                         else pending
                     )
                     counts["tool_results"] += 1
+                    request = (
+                        tool_requests.get(tool_id) if isinstance(tool_id, str) else None
+                    ) or last_request
+                    request_shape = request["shape"] if request else waiting
+                    request_shape["tool_results"] += 1
                     if item.get("is_error"):
                         counts["tool_errors"] += 1
+                        request_shape["tool_errors"] += 1
                 if any(pending.values()):
                     _merge_shape_counts(pending_user_shape[date_iso], pending)
                 continue
@@ -584,6 +686,10 @@ def main(argv: list | None = None) -> int:
                         and usage_rank(usage) > usage_rank(request["usage"])
                     ):
                         request.update(model=model, usage=usage)
+                    if request is not None:
+                        request["shape"].update(line_tools)
+                        for tool_use_id in line_tool_ids:
+                            tool_requests[tool_use_id] = request
                     continue
                 requests_by_key[key] = None
 
@@ -597,6 +703,7 @@ def main(argv: list | None = None) -> int:
                                 continue
                             seen_prompt_ids.add(prompt_id)
                         shape_buckets[(prompt_day, model)]["user_prompts"] += 1
+                        waiting["user_prompts"] += 1
             for prompt_day in list(pending_user_shape):
                 if prompt_day <= date_iso:
                     _merge_shape_counts(
@@ -606,7 +713,24 @@ def main(argv: list | None = None) -> int:
             if not in_window:
                 continue
 
-            request = {"date": date_iso, "model": model, "usage": usage}
+            if key is None:
+                identity = _request_key("line", r.get("uuid") or line)
+                unkeyed[identity] += 1
+                request_key = _request_key(identity, unkeyed[identity])
+            else:
+                request_key = _request_key(*key)
+            request = {
+                "key": request_key,
+                "date": date_iso,
+                "model": model,
+                "usage": usage,
+                "session": session_id,
+                "shape": waiting + line_tools,
+            }
+            waiting.clear()
+            last_request = request
+            for tool_use_id in line_tool_ids:
+                tool_requests[tool_use_id] = request
             requests.append(request)
             if key is not None:
                 requests_by_key[key] = request
@@ -626,6 +750,11 @@ def main(argv: list | None = None) -> int:
             except (OverflowError, OSError, ValueError):
                 end = until_iso
             report_undated(undated, last_date, end)
+
+    if args.requests:
+        emit_requests()
+        print(json.dumps({"issues": issues, "shape_counters": SHAPE_COUNTERS}))
+        return 0
 
     for request in requests:
         for part_model, tokens in request_usage_by_model(

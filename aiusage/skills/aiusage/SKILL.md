@@ -61,7 +61,7 @@ aiusage report --no-sync        # render from the DB only: no SSH, readers or pr
 aiusage dedupe-hosts            # list rows stored twice under hosts that share one store
 aiusage dedupe-hosts --apply    # delete them; run after a sync so the right host is kept
 aiusage sync                    # default sync window
-aiusage sync --days 365         # one-time bootstrap on a fresh machine
+aiusage sync --days 365         # one-time bootstrap: live logs plus the session archive, can take minutes
 aiusage sync --reingest         # deliberate unconditional historical overwrite
 aiusage trend --family haiku --weeks 8
 aiusage trend --family opus --metric dollar_per_mtok
@@ -83,6 +83,10 @@ Comparison to the previous window is always on. There is no `--no-compare` flag.
 Some configured hosts will be unreachable on a given run, and not every host has every AI tool or reader. SSH, DNS or reader warnings, zero rows from a host or tool, stale per-host state, and partial sync messages are informational for normal reports. Continue with the report or trend using the available database rows. Mention them only as a possible undercount for usage that exists only on hosts that are unreachable or unreadable now.
 
 Still stop for hard `doctor` failures, local DB read or write problems, invalid config, migration failures, or report commands that cannot render any usable output.
+
+## Session archive
+
+When the session-archive plugin has a mirror, `sync` also adds usage that only the mirror still has, such as pruned sessions or old machines. It prints `reading the session archive for <tool>` when it opens the files, which can take minutes the first time. A note that tokens "were not added" means the rows of the named hosts may already count them. It is not an error. Mention it as a possible undercount if it falls in the reported period. Never add the numbers by hand. Rules: `<plugin root>/docs/accounting.md`, Session archive.
 
 ## When to use `trend` instead of `report`
 
@@ -112,7 +116,7 @@ aiusage trend --family gpt-5 --metric cost
 | `--days N` | Window in days for `sync` and `report`; `trend` uses `--weeks`. |
 | `--no-cache` | Bypass the sync TTL gate. Does not delete cached data. |
 | `--no-sync` | `report`/`trend` only: skip the auto-sync and render from the stored DB. Opening the DB still runs migrations. Cannot combine with `--no-cache`. |
-| `--reingest` | Sync-only: unconditionally overwrite historical rows. Use only for deliberate re-pricing or repair. |
+| `--reingest` | Sync-only: unconditionally overwrite historical rows from the live logs, then add back what only the session archive has. Use only for deliberate re-pricing or repair. |
 | `--debug` | Verbose stderr. |
 | `--quiet` | Suppress non-error stderr. |
 | `--output [PATH]` | Save report/trend to PATH or default report directory while also writing stdout. |
@@ -154,6 +158,8 @@ ingest_log (
   started_at, host, tool, since, until, status, rows_written, error
 )
 ```
+
+`archive_files` only remembers which archived files a sync has covered.
 
 Useful queries:
 
