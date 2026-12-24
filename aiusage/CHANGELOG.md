@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-- Counts the model calls that a workflow runner writes to its own usage log, and shows them per workflow with `report --by-workflow`.
+- Counts the model calls that a workflow runner writes to its own usage log, shows them per workflow with `report --by-workflow`, and counts the cache writes that OpenAI charges for in Codex usage.
 
 ## 0.1.0
 

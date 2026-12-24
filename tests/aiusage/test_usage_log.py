@@ -278,6 +278,7 @@ def test_one_missing_cost_prices_the_whole_group_from_the_list(synced, log):
         100 * rate["input_cost_per_token"]
         + 50 * rate["output_cost_per_token"]
         + 40 * rate["cache_read_input_token_cost"]
+        + 20 * rate["input_cost_per_token"]  # no 5-minute write rate listed
         + 10 * 2 * rate["input_cost_per_token"]
     )
     rows = dict(usage(synced, "model, cost_usd"))

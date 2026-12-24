@@ -1565,7 +1565,8 @@ ONE_HOUR_WRITE_INPUT_MULTIPLIER = 2.0
 
 def compute_cost_from_pricing(tokens: dict, entry: dict | None) -> float:
     """Price a token row. `cache_create_1h_tokens` is the 1-hour share of
-    `cache_create_tokens`; a model without a 1-hour rate pays 2x input for it."""
+    `cache_create_tokens`; a model without a 1-hour rate pays 2x input for it.
+    A model without a write rate pays the input rate."""
     if not entry:
         return 0.0
     in_tok = int(tokens.get("input_tokens", 0) or 0)
@@ -1582,7 +1583,7 @@ def compute_cost_from_pricing(tokens: dict, entry: dict | None) -> float:
         in_tok * input_rate
         + out_tok * float(entry.get("output_cost_per_token") or 0)
         + (cw_tok - cw_1h_tok)
-        * float(entry.get("cache_creation_input_token_cost") or 0)
+        * float(entry.get("cache_creation_input_token_cost") or input_rate)
         + cw_1h_tok * one_hour_rate
         + cr_tok * float(entry.get("cache_read_input_token_cost") or 0)
     )
@@ -4631,7 +4632,24 @@ def _print_coverage_notice(
             f"⚠ incomplete collection: {tool} ({span}), {usage} provisional usage rows "
             f"and {shape} provisional counter rows. {impact}"
         )
-    if rows:
+    condition = "date BETWEEN ? AND ?"
+    if prefixes:
+        condition += f" AND {_family_clause(prefixes, exact)}"
+    estimated = conn.execute(
+        f"""
+        SELECT DISTINCT tool FROM daily_usage
+        WHERE {condition}
+          AND instr(source_raw, '"cache_creation_estimated_tokens"')
+        ORDER BY tool
+        """,
+        params,
+    ).fetchall()
+    for (tool,) in estimated:
+        print(
+            f"note: {tool} did not report all cache writes. "
+            "They are estimated from uncached input, which can be slightly high."
+        )
+    if rows or estimated:
         print()
 
 

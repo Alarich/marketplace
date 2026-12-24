@@ -110,10 +110,10 @@ def test_partial_refresh_completes_a_partly_recovered_request(tmp_path):
     # A reading that lost any counter cannot replace a fuller one.
     assert refresh(input_tokens=9, output_tokens=6) == [(3, 7, 0, 0, 3, helper)]
     writes = {"input_tokens": 3, "output_tokens": 7, "cache_creation_input_tokens": 10}
-    assert refresh(**writes) == [(3, 7, 10, 0, 3, helper)]
+    assert refresh(**writes) == [(3, 7, 10, 0, 13, helper)]
     # The 1-hour share moves tokens between the two cache-write columns.
     split = {**writes, "cache_creation": {"ephemeral_1h_input_tokens": 4}}
-    assert refresh(**split) == [(3, 7, 6, 4, 11, helper)]
+    assert refresh(**split) == [(3, 7, 6, 4, 17, helper)]
 
 
 def test_partial_refresh_cannot_overwrite_a_different_request_without_ids(tmp_path):

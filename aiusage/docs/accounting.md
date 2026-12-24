@@ -49,7 +49,7 @@ Other fields are ignored. Failed calls count like any other.
 
 Each call is stored by its id in the `logged_calls` table, and the daily rows are sums of it. Stored calls are never removed, and change only when a later line with the same id differs. Deleting old log files, repeating a sync or `--reingest` therefore cannot shrink or double the history, and new calls are added even when another line is damaged. Only calls inside the synced dates are read, so sync a long enough period before deleting files.
 
-Cost uses the log's `cost_usd` when every call of a date, provider and model has one. aiusage's own calculation is too low for OpenAI models: it prices summed tokens, but long requests have a higher price, and their logs report no cache writes although these cost 1.25 times the input price. If one call has no cost, the whole group is priced from the LiteLLM list like any other row, so the two methods are never mixed in one row. Rows with the log's cost are marked `cost_from_log` in `daily_usage`, and neither repricing nor `--reingest` changes their cost. A logged cost of 0 counts as a known price.
+Cost uses the log's `cost_usd` when every call of a date, provider and model has one. aiusage's own calculation can be too low for OpenAI models: it prices summed tokens, but long requests have a higher price. If one call has no cost, the whole group is priced from the LiteLLM list like any other row, so the two methods are never mixed in one row. Rows with the log's cost are marked `cost_from_log` in `daily_usage`, and neither repricing nor `--reingest` changes their cost. A logged cost of 0 counts as a known price.
 
 ## Claude
 
@@ -70,6 +70,8 @@ The readers require inclusive `YYYYMMDD` dates. The JSONL readers group events b
 The reader uses event dates for accounting and reads earlier context to determine the model. A resumed session can live in an older directory. The reader includes those files even when their modification times were preserved during a restore. A narrow report can therefore still require reading a long history.
 
 The Codex reader counts each `token_count` record's `last_token_usage` once. `output_tokens` already include `reasoning_output_tokens`, so reasoning is not added again. A malformed usage record inside the requested dates makes the scan incomplete.
+
+OpenAI charges 1.25 times the input price for cache writes since GPT-5.6. The reader uses Codex's `cache_write_input_tokens` when it is above 0. Codex can log 0 for every request. Until a session reports a write, the reader therefore counts all uncached input of a GPT-5.6 or later request as cache writes, if its prompt has at least 1,024 tokens. This is slightly high, because OpenAI writes only up to the last cache breakpoint, which the log does not show. Reports print a note when they include such estimates. Rows stored before this rule keep their old split until a `--reingest`.
 
 Some clients also emit `token_usage_record` telemetry for the same calls. The reader ignores that stream to avoid double counting. Usage visible only in telemetry is therefore absent from the estimate.
 

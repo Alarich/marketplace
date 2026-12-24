@@ -305,6 +305,29 @@ def test_cost_prices_one_hour_writes_at_their_own_rate():
     )
 
 
+def test_cost_uses_the_input_rate_when_a_write_rate_is_missing():
+    aiusage = load_aiusage()
+    entry = {"input_cost_per_token": 2.0}
+    assert aiusage.compute_cost_from_pricing({"cache_create_tokens": 3}, entry) == 6.0
+
+
+@pytest.mark.parametrize("estimated", [False, True])
+def test_report_says_when_cache_writes_are_estimated(
+    tmp_path, monkeypatch, capsys, estimated
+):
+    aiusage = load_aiusage()
+    today = aiusage._today_utc().date().isoformat()
+    payload = fixture_payload(today)
+    if estimated:
+        payload["daily"][0]["cache_creation_estimated_tokens"] = 300
+    use_fixture(monkeypatch, tmp_path, payload)
+    conn = aiusage.open_db(tmp_path / "aiusage.db")
+    assert quiet_sync(aiusage, fixture_config(aiusage, "host-a"), conn, today) == 0
+    capsys.readouterr()
+    aiusage.report_run(conn, 7, by_host=False)
+    assert ("did not report all cache writes" in capsys.readouterr().out) is estimated
+
+
 def test_open_db_adds_one_hour_column_to_existing_db(tmp_path):
     aiusage = load_aiusage()
     db = tmp_path / "old.db"
@@ -941,7 +964,7 @@ def test_session_ledger_stores_one_row_per_request(tmp_path):
     assert main["advisor_calls"] == 1
     assert main["advisor_input_tokens"] == 220000
     assert main["advisor_output_tokens"] == 12000
-    assert main["cost_usd"] == 4 * 1.0 + 4000 * 2.0
+    assert main["cost_usd"] == (4 + 1600) * 1.0 + 4000 * 2.0
     assert main["advisor_cost_usd"] == 2200000.0
     sub = rows["sub1"]
     assert sub["parent_agent_id"] == "main"

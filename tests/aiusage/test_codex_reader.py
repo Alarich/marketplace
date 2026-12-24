@@ -416,3 +416,59 @@ def test_codex_fork_skips_a_repeat_of_the_last_replayed_usage(tmp_path, live_mod
     ]
     assert report["stats"]["replayed_fork_usage"] == 2
     assert report["stats"]["repeated_usage"] == 1
+
+
+def write_row(tmp_path, *counts, model="gpt-6.2-sol"):
+    """Daily row of one session with (input, cached, reported write) requests."""
+    rows = []
+    for number, (total, cached, write) in enumerate(counts):
+        row = token(model=model, input_tokens=total, cached=cached, output=number)
+        usage = row["payload"]["info"]["last_token_usage"]
+        usage["cache_write_input_tokens"] = write
+        rows.append(row)
+    session(tmp_path, *rows)
+    report = json.loads(run(tmp_path).stdout)
+    (row,) = report["daily"]
+    return row, report["warnings"]
+
+
+def split(row):
+    return (
+        row["input_tokens"],
+        row["cache_creation_tokens"],
+        row["cache_read_tokens"],
+        row.get("cache_creation_estimated_tokens"),
+    )
+
+
+@pytest.mark.parametrize(
+    "model", ["gpt-5.6", "gpt-6-astra", "openai/gpt-6.2-sol", "gpt-10"]
+)
+def test_codex_estimates_unreported_cache_writes(tmp_path, model):
+    row, warnings = write_row(tmp_path, (5000, 3000, 0), model=model)
+    assert split(row) == (0, 2000, 3000, 2000)
+    assert warnings == []
+
+
+@pytest.mark.parametrize(
+    "model", ["gpt-5", "gpt-5.5", "gpt-5.5-fast", "codex-auto-review", "gpt-oss-120b"]
+)
+def test_codex_estimates_no_writes_for_models_without_a_charge(tmp_path, model):
+    row, _ = write_row(tmp_path, (5000, 3000, 0), model=model)
+    assert split(row) == (2000, 0, 3000, None)
+
+
+def test_codex_estimates_no_writes_for_short_prompts(tmp_path):
+    row, _ = write_row(tmp_path, (1023, 0, 0), (1024, 0, 0))
+    assert split(row) == (1023, 1024, 0, 1024)
+
+
+def test_codex_prefers_reported_cache_writes(tmp_path):
+    row, _ = write_row(tmp_path, (5000, 3000, 1500), (5000, 4900, 0))
+    assert split(row) == (600, 1500, 7900, None)
+
+
+def test_codex_limits_cache_writes_to_uncached_input(tmp_path):
+    row, warnings = write_row(tmp_path, (5000, 3000, 2500))
+    assert split(row) == (0, 2000, 3000, None)
+    assert any("cache writes exceeding" in warning for warning in warnings)

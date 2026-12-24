@@ -9,11 +9,14 @@ Emits JSON to stdout:
     {"daily": [
         {"date": "2026-04-21", "provider": "openai", "model": "gpt-5.4",
          "input_tokens": ..., "output_tokens": ...,
-         "cache_creation_tokens": 0, "cache_read_tokens": ..., "messages": ...}
+         "cache_creation_tokens": ..., "cache_read_tokens": ..., "messages": ...}
      ],
      "nul_only_lines": ...,
      "warnings": [...]
     }
+
+A row also has `cache_creation_estimated_tokens` when part of its cache writes
+is uncached input counted as written, because Codex reported no writes.
 
 `nul_only_lines` counts nonempty lines consisting entirely of NUL bytes
 after removing trailing CR/LF. These lines indicate an integrity gap with
@@ -29,6 +32,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 import sys
 from collections import Counter, defaultdict
@@ -43,6 +47,18 @@ WARN_THRESHOLD = 0.05
 # apps/codex/src/data-loader.ts LEGACY_FALLBACK_MODEL.
 LEGACY_FALLBACK_MODEL = "gpt-5"
 SHAPE_COUNTERS = ["assistant_turns"]
+# OpenAI charges for cache writes since GPT-5.6, on prompts of at least 1,024
+# tokens.
+CACHE_WRITE_MIN_VERSION = (5, 6)
+CACHE_WRITE_MIN_PROMPT = 1024
+_GPT_VERSION = re.compile(r"(?:openai/)?gpt-(\d{1,3})(?:\.(\d{1,3}))?(?![\d.])", re.I)
+
+
+def _charges_cache_writes(model: str) -> bool:
+    match = _GPT_VERSION.match(model)
+    return bool(match) and (
+        (int(match[1]), int(match[2] or 0)) >= CACHE_WRITE_MIN_VERSION
+    )
 
 
 def _parse_yyyymmdd_local(s: str) -> datetime:
@@ -230,6 +246,7 @@ def main(argv: list | None = None) -> int:
             "input_tokens": 0,
             "output_tokens": 0,
             "cache_creation_tokens": 0,
+            "cache_creation_estimated_tokens": 0,
             "cache_read_tokens": 0,
             "messages": 0,
         }
@@ -264,6 +281,7 @@ def main(argv: list | None = None) -> int:
         fork_ts: datetime | None = None
         previous_info: tuple[str, str] | None = None
         skipped_fork_usage = 0
+        reports_writes = False
         for line in _session_lines(path, issues):
             total_lines += 1
             if line.startswith(b"\0") and not line.rstrip(b"\r\n").strip(b"\0"):
@@ -396,11 +414,27 @@ def main(argv: list | None = None) -> int:
                 cached_input = raw_input
             input_tokens = max(0, raw_input - cached_input)
             cache_read = cached_input
+            cache_write = _coerce_int(ltu.get("cache_write_input_tokens"), issues)
+            estimated_write = 0
+            if cache_write:
+                reports_writes = True
+                if input_known and cache_write > input_tokens:
+                    issues["cache writes exceeding uncached input tokens"] += 1
+                    cache_write = input_tokens
+            elif (
+                not reports_writes
+                and raw_input >= CACHE_WRITE_MIN_PROMPT
+                and _charges_cache_writes(model)
+            ):
+                cache_write = estimated_write = input_tokens
+            input_tokens = max(0, input_tokens - cache_write)
 
             b = buckets[(date_iso, model)]
             for field, amount in (
                 ("input_tokens", input_tokens),
                 ("output_tokens", output_tokens),
+                ("cache_creation_tokens", cache_write),
+                ("cache_creation_estimated_tokens", estimated_write),
                 ("cache_read_tokens", cache_read),
             ):
                 if amount <= MAX_SQLITE_INT - b[field]:
@@ -424,6 +458,8 @@ def main(argv: list | None = None) -> int:
 
     daily = []
     for (date_iso, model), b in sorted(buckets.items()):
+        if not b["cache_creation_estimated_tokens"]:
+            del b["cache_creation_estimated_tokens"]
         daily.append(
             {
                 "date": date_iso,
