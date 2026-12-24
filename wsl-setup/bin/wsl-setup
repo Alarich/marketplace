@@ -183,7 +183,11 @@ def check_release(env: Env) -> Result:
     if version not in lts:
         return Result(WARN, f"Ubuntu {version} is not an LTS release")
     if (lts[version].get("eol") or "9999") < env.today.isoformat():
-        return Result(FAIL, f"Ubuntu {version} no longer gets standard updates")
+        text = f"Ubuntu {version} no longer gets standard updates"
+        sources = env.root / "etc/apt/sources.list.d"
+        if any(sources.glob("ubuntu-esm-infra.*")):
+            return Result(WARN, text + ", only extended ones (Ubuntu Pro)")
+        return Result(FAIL, text)
     settled = (env.today - timedelta(days=LTS_SETTLE_DAYS)).isoformat()
     newest = max(
         (v for v, r in lts.items() if r["release"] <= settled),
@@ -218,7 +222,8 @@ def check_user(env: Env) -> Result:
 
 
 def check_sudo(env: Env) -> Result:
-    if env.run("sudo", "-n", "true").code == 0:
+    # -k ignores a password typed a moment ago, and leaves it remembered.
+    if env.run("sudo", "-k", "-n", "true").code == 0:
         return Result(OK, "works without a password")
     return Result(WARN, "asks for a password, so unattended tasks can't install")
 

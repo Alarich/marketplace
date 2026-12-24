@@ -95,6 +95,22 @@ def test_release(tool, env, version, today, status, text):
     assert text in result.text
 
 
+def test_an_old_release_with_extended_updates_is_a_warning(tool, env):
+    env.put("/etc/os-release", 'ID=ubuntu\nVERSION_ID="8.04"\n')
+    env.put("/usr/share/distro-info/ubuntu.csv", RELEASES)
+    env.put("/etc/apt/sources.list.d/ubuntu-esm-infra.sources", "")
+    result = tool.check_release(env)
+    assert result.status == "warn"
+    assert "extended" in result.text
+
+
+def test_sudo_ignores_a_remembered_password(tool, env):
+    env.answers["sudo -n true"] = (0, "")
+    assert tool.check_sudo(env).status == "warn"
+    env.answers["sudo -k -n true"] = (0, "")
+    assert tool.check_sudo(env).status == "ok"
+
+
 @pytest.mark.parametrize(
     ("release", "status"),
     [
