@@ -7,16 +7,36 @@
 - Claude Code legacy archive: `hosts/<host>/projects/**/*.jsonl[.gz]`. Records that a fork or resumed transcript copies from an earlier one count once per host, for the first transcript read. The copy still gets its own session row. A response written as several records counts once, with its largest token total. Subagent logs, including those of workflow runs in `<sid>/subagents/workflows/<run>/`, count toward the parent session. Their prompts come from the parent agent, so they do not count as user prompts. Neither does text that Claude Code inserts itself, such as meta records, compaction summaries, system reminders, task notifications and slash-command records.
 - Pi archive: `hosts/<host>/harnesses/pi/sessions/<pi-session-dir>/*.jsonl[.gz]`
 - Codex archive: `hosts/<host>/harnesses/codex/sessions/**/*.jsonl[.gz]`. Assistant-role messages and `agent_message` response items count as assistant events. Web searches and tool-discovery requests count as tool calls, and tool-discovery responses count as results. State snapshots and inter-agent turn metadata contribute no tool or token counters. Token counts come from `token_count` events, as in aiusage, and `output_tokens` already include reasoning. Cache writes are counted apart from input, and estimated like in aiusage when a log does not report them. Supplementary `token_usage_record` telemetry can overlap those events, so the analyzer does not add it. Usage present only in that telemetry is omitted. A forked thread's replay is skipped until a task start at or after the fork. Repeated identical `token_count` events are counted once. The provider comes from the session header's `model_provider`, or `openai` when it is absent. A call counts as a tool error when its output header reports a nonzero exit code or a failed call. Commands run inside a code-mode script count only through the script's own result.
-- OpenCode archive: `hosts/<host>/harnesses/opencode/latest/opencode.db.gz` is detected and reported as present but unsupported. Detailed SQLite indexing is out of scope on purpose.
+- GitHub Copilot CLI archive: `hosts/<host>/harnesses/copilot/sessions/<session>/events.jsonl[.gz]`. The session id is the folder name. An assistant turn is one model request (`session.usage_record`), because one reply can span several messages. Compaction adds tokens but no turn. Copilot's `inputTokens` include cache reads and writes, so both are taken out of input. Subagents share the log of their session and count toward it, but their prompts do not count as user prompts, and neither does text that Copilot inserts. Calls that Copilot makes itself to fetch background results, and commands that the user runs, are not tool calls. A call that a permission rule or a hook denied counts as a hook block.
+- OpenCode archive: `hosts/<host>/harnesses/opencode/latest/opencode.db.gz`. Only the latest snapshot is read. `sync` unpacks it to a private temporary file, which it deletes as soon as SQLite has it open, so it needs free space there for the whole database. Child sessions (subagents) count toward the session that started them, and their prompts do not count as user prompts. Each assistant message is a turn. Output includes reasoning tokens. A prompt that holds only inserted text does not count.
 
 In every indexed harness, a tool error counts on the day its call started, or on the day of the result when the call is unknown to the Pi or Codex reader.
 
-Copilot sessions (`hosts/<host>/harnesses/copilot/`) are archived for topic-time but not indexed here yet.
+In Copilot and OpenCode, a shell command that exits with a nonzero code is a tool error, as in Codex. `apply_patch` counts as one edit, or as one write when it only adds files. Listing a folder with the read tool counts as a read. An edit is blind when the read tool did not open that file earlier in the session, so a file read only through the shell counts as blind.
+
+## Forks and copies
+
+History that a fork repeats counts once per host, and the fork keeps its own session row with what happened after the fork.
+
+- Copilot copies the events with their ids and times, and changes only the session's own start. Events with a known id are skipped.
+- OpenCode copies the messages under new ids but keeps their times. A message is a copy when it is older than its own session and another session holds the same one. A finished reply with the same times, model and tokens is a copy as well.
+
+Sessions are read oldest first, so the original keeps the shared history. If the original is no longer in the archive, its oldest fork counts it.
+
+## Unsupported counters
+
+| Harness | Not supported | Why |
+| --- | --- | --- |
+| Pi | `edits_blind`, `thinking_blocks`, `redacted_blocks`, `hook_blocks` | Not indexed. |
+| Codex | The same, and `reads`, `edits`, `writes`, `agents` | Codex reads and edits files through its shell and patch tools. |
+| Copilot | `thinking_blocks`, `redacted_blocks` | Some replies used reasoning tokens but left no reasoning in the log. |
+| Copilot, OpenCode | `cache_creation_tokens` | Copilot logs zero for providers that do not report cache writes, and OpenCode logs zero for models that charge for them. Those tokens stay in `input_tokens`. A write that is reported is stored. |
+| OpenCode | `hook_blocks` | A call blocked by a plugin looks like a failed one. Blocked and rejected calls count as tool errors. |
 
 ## Identity and ratios
 
-Session identity is `(host, harness, session_id)`, so the same session id on the same host in two harnesses stays two sessions. Reports stay compact for Claude-only archives. They add a short `Harness coverage:` line when several harnesses or unsupported coverage contributed. Ratio columns such as Blind% and Hook% count only rows whose harness declares the underlying counters as supported, so an unsupported counter is not read as a measured zero.
+Session identity is `(host, harness, session_id)`, so the same session id on the same host in two harnesses stays two sessions. Reports stay compact for Claude-only archives. They add a short `Harness coverage:` line when several harnesses contributed. Ratio columns such as Blind% and Hook% count only rows whose harness declares the underlying counters as supported, so an unsupported counter is not read as a measured zero.
 
 ## Disabling a harness
 
-Set `harnesses.<id>.enabled` to `false` in the config. Supported ids are `claude-code`, `pi`, `codex` and `opencode`. The next `sync` skips that harness and deletes its existing rows and aggregate metrics, so reports and other SQLite readers never see stale data for it.
+Set `harnesses.<id>.enabled` to `false` in the config. Supported ids are `claude-code`, `pi`, `codex`, `copilot` and `opencode`. The next `sync` skips that harness and deletes its existing rows and aggregate metrics, so reports and other SQLite readers never see stale data for it.

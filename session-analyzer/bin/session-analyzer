@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Public-safe session-analyzer.
 
-Indexes mirrored AI session JSONL files and reports aggregate quality metrics.
+Indexes mirrored AI sessions and reports aggregate quality metrics.
 Raw prompts are not written to the public index; local profiles live in the
 plugin's config folder and the index in its data folder (see `paths`).
 """
@@ -12,8 +12,10 @@ import argparse
 import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -61,6 +63,7 @@ DEFAULT_CONFIG = {
         "claude-code": {"enabled": True},
         "pi": {"enabled": True},
         "codex": {"enabled": True},
+        "copilot": {"enabled": True},
         "opencode": {"enabled": True},
     },
     "logging": {
@@ -193,9 +196,15 @@ DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 CLAUDE_HARNESS = "claude-code"
 PI_HARNESS = "pi"
 CODEX_HARNESS = "codex"
+COPILOT_HARNESS = "copilot"
 OPENCODE_HARNESS = "opencode"
-SUPPORTED_HARNESSES = (CLAUDE_HARNESS, PI_HARNESS, CODEX_HARNESS, OPENCODE_HARNESS)
-JSONL_HARNESSES = (CLAUDE_HARNESS, PI_HARNESS, CODEX_HARNESS)
+SUPPORTED_HARNESSES = (
+    CLAUDE_HARNESS,
+    PI_HARNESS,
+    CODEX_HARNESS,
+    COPILOT_HARNESS,
+    OPENCODE_HARNESS,
+)
 
 DAILY_COUNTER_KEYS = (
     "tool_calls",
@@ -252,7 +261,20 @@ CODEX_SUPPORTED_COUNTERS = (
     "cache_creation_tokens",
     "cache_read_tokens",
 )
-OPENCODE_SUPPORTED_COUNTERS: tuple[str, ...] = ()
+# Copilot keeps no trace of some reasoning, and only some providers report cache
+# writes to it.
+COPILOT_SUPPORTED_COUNTERS = tuple(
+    key
+    for key in DAILY_COUNTER_KEYS
+    if key not in ("thinking_blocks", "redacted_blocks", "cache_creation_tokens")
+)
+# OpenCode does not tell a blocked call from a failed one, and logs zero cache
+# writes for models that charge for them.
+OPENCODE_SUPPORTED_COUNTERS = tuple(
+    key
+    for key in DAILY_COUNTER_KEYS
+    if key not in ("hook_blocks", "cache_creation_tokens")
+)
 
 
 class ConfigError(Exception):
@@ -1593,6 +1615,22 @@ def _error_rows(
     ]
 
 
+def _harness_coverage(
+    result: ScanResult, harness: str, hosts: set[str]
+) -> list[HarnessCoverage]:
+    return [
+        HarnessCoverage(
+            host=host,
+            harness=harness,
+            status="ok" if any(s.host == host for s in result.sessions) else "absent",
+            session_count=sum(1 for s in result.sessions if s.host == host),
+            file_count=sum(1 for src in result.sources if src.host == host),
+            warning_count=sum(1 for w in result.warnings if w.host == host),
+        )
+        for host in sorted(hosts)
+    ]
+
+
 def _claude_file_path(block: dict[str, Any]) -> object:
     args = block.get("input")
     if not isinstance(args, dict):
@@ -1877,25 +1915,7 @@ def scan_claude_archive(
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
     result.errors = _error_rows(errors)
-    result.coverage = [
-        HarnessCoverage(
-            host=host,
-            harness=CLAUDE_HARNESS,
-            status="ok" if any(s.host == host for s in result.sessions) else "absent",
-            session_count=sum(1 for s in result.sessions if s.host == host),
-            file_count=sum(
-                1
-                for src in result.sources
-                if src.host == host and src.harness == CLAUDE_HARNESS
-            ),
-            warning_count=sum(
-                1
-                for w in result.warnings
-                if w.host == host and w.harness == CLAUDE_HARNESS
-            ),
-        )
-        for host in sorted(hosts_seen)
-    ]
+    result.coverage = _harness_coverage(result, CLAUDE_HARNESS, hosts_seen)
     return result
 
 
@@ -2220,23 +2240,7 @@ def scan_pi_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.errors = _error_rows(errors)
-    result.coverage = [
-        HarnessCoverage(
-            host=host,
-            harness=PI_HARNESS,
-            status="ok" if any(s.host == host for s in result.sessions) else "absent",
-            session_count=sum(1 for s in result.sessions if s.host == host),
-            file_count=sum(
-                1
-                for src in result.sources
-                if src.host == host and src.harness == PI_HARNESS
-            ),
-            warning_count=sum(
-                1 for w in result.warnings if w.host == host and w.harness == PI_HARNESS
-            ),
-        )
-        for host in sorted(hosts_seen)
-    ]
+    result.coverage = _harness_coverage(result, PI_HARNESS, hosts_seen)
     return result
 
 
@@ -2668,57 +2672,604 @@ def scan_codex_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.errors = _error_rows(errors)
-    result.coverage = [
-        HarnessCoverage(
-            host=host,
-            harness=CODEX_HARNESS,
-            status="ok" if any(s.host == host for s in result.sessions) else "absent",
-            session_count=sum(1 for s in result.sessions if s.host == host),
-            file_count=sum(
-                1
-                for src in result.sources
-                if src.host == host and src.harness == CODEX_HARNESS
-            ),
-            warning_count=sum(
-                1
-                for w in result.warnings
-                if w.host == host and w.harness == CODEX_HARNESS
-            ),
-        )
-        for host in sorted(hosts_seen)
-    ]
+    result.coverage = _harness_coverage(result, CODEX_HARNESS, hosts_seen)
     return result
 
 
-def scan_opencode_coverage(
-    archive_root: Path, _profile: dict[str, Any], _projects_path: Path
+# Built-in tools of Copilot and OpenCode under their Claude Code names.
+AGENT_TOOL_NAMES = {
+    "bash": "Bash",
+    "create": "Write",
+    "edit": "Edit",
+    "glob": "Glob",
+    "grep": "Grep",
+    "list": "LS",
+    "powershell": "Bash",
+    "read": "Read",
+    "rg": "Grep",
+    "skill": "Skill",
+    "str_replace": "Edit",
+    "task": "Task",
+    "todowrite": "TodoWrite",
+    "update_todo": "TodoWrite",
+    "view": "Read",
+    "web_fetch": "WebFetch",
+    "web_search": "WebSearch",
+    "webfetch": "WebFetch",
+    "websearch": "WebSearch",
+    "write": "Write",
+}
+PATCHED_FILE = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+?)\s*$", re.M)
+
+
+@dataclass
+class AgentCall:
+    """A Copilot or OpenCode tool call, counted where and when it started."""
+
+    day: str
+    project: str
+    name: str
+    files: list[str]
+    target: str | None
+
+
+def _agent_call(
+    day: str, project: str, tool: object, args: object, cwd: str | None
+) -> AgentCall:
+    fields = args if isinstance(args, dict) else {}
+    name = AGENT_TOOL_NAMES.get(tool) if isinstance(tool, str) else None
+    target = None
+    if tool == "apply_patch":
+        # A patch that only adds files writes them; any other one is an edit.
+        patch = args if isinstance(args, str) else fields.get("patchText")
+        changes = PATCHED_FILE.findall(patch) if isinstance(patch, str) else []
+        name = "Write" if {kind for kind, _ in changes} == {"Add"} else "Edit"
+        files = [file for kind, file in changes if kind == "Update"]
+    else:
+        files = [fields.get("path") or fields.get("filePath")]
+    if name == "Skill":
+        target = _safe_target(name, fields.get("skill") or fields.get("name"))
+    elif name == "Task":
+        target = _safe_target(
+            name, fields.get("agent_type") or fields.get("subagent_type")
+        )
+    return AgentCall(
+        day,
+        project,
+        name or _tool_name(tool),
+        [
+            os.path.normpath(os.path.join(cwd or "", file))
+            for file in files
+            if isinstance(file, str) and file
+        ],
+        target,
+    )
+
+
+def _count_agent_call(
+    meta: SessionSummary,
+    call: AgentCall,
+    read_files: set[str],
+    daily: dict[tuple[str, str, str, str], dict[str, Any]],
+    skills: dict[tuple[str, str, str, str, str], dict[str, Any]],
+) -> None:
+    meta.tool_call_count += 1
+    unread = [file for file in call.files if file not in read_files]
+    _count_tool_call(
+        daily[(call.day, call.project, meta.host, meta.harness)],
+        call.name,
+        (unread or call.files or [None])[0],
+        read_files if call.name != "Read" else None,
+    )
+    if call.target:
+        skill = skills[(call.day, call.project, meta.host, meta.harness, call.target)]
+        skill["calls"] += 1
+        skill["sessions"].add(meta.session_id)
+
+
+def _count_agent_error(
+    meta: SessionSummary,
+    call: AgentCall,
+    kind: str,
+    text: object,
+    daily: dict[tuple[str, str, str, str], dict[str, Any]],
+    errors: dict[tuple[str, str, str, str, str, str, str], int],
+) -> None:
+    bucket = daily[(call.day, call.project, meta.host, meta.harness)]
+    if kind == "hook":
+        bucket["hook_blocks"] += 1
+    else:
+        bucket["tool_errors"] += 1
+        meta.tool_error_count += 1
+    signature = _error_signature(text if isinstance(text, str) else "")
+    errors[
+        (call.day, meta.host, meta.harness, call.project, call.name, kind, signature)
+    ] += 1
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+COPILOT_EFFORT_SUFFIX = re.compile(r"-(?:minimal|low|medium|high|xhigh)$")
+
+
+def _copilot_model(raw: object) -> tuple[str | None, str | None]:
+    """Provider and model, named as in aiusage's Copilot reader."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None, None
+    model = COPILOT_EFFORT_SUFFIX.sub("", raw.strip().rsplit("/", 1)[-1])
+    if model.startswith("claude-"):
+        return "anthropic", model.replace(".", "-")
+    return "gemini" if model.startswith("gemini-") else "openai", model
+
+
+def _copilot_start(path: Path) -> str:
+    """The time in a log's first event, which a fork sets to its own start."""
+    try:
+        with open_jsonl_binary(path) as handle:
+            timestamp = _as_dict(json.loads(handle.readline())).get("timestamp")
+    except (OSError, EOFError, ValueError, RecursionError, zlib.error):
+        return ""
+    return timestamp if isinstance(timestamp, str) else ""
+
+
+def scan_copilot_archive(
+    archive_root: Path, profile: dict[str, Any], projects_path: Path
 ) -> ScanResult:
+    rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
+    sessions: dict[tuple[str, str, str], SessionSummary] = {}
+    daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
+        _counter_bucket
+    )
+    skills: dict[tuple[str, str, str, str, str], dict[str, Any]] = defaultdict(
+        lambda: {"calls": 0, "sessions": set()}
+    )
+    errors: dict[tuple[str, str, str, str, str, str, str], int] = defaultdict(int)
+    # A fork repeats its original's events with their ids. Reading the oldest
+    # session first leaves them with the original.
+    seen_events: set[str] = set()
     hosts_seen: set[str] = set()
+    logs = sorted(
+        (raw_host, _copilot_start(path), raw_sid, path)
+        for raw_host, _, raw_sid, path in iter_harness_jsonl_files(
+            archive_root,
+            COPILOT_HARNESS,
+            recursive=False,
+            on_nonregular=result.unreadable_files.add,
+        )
+        if path.name in ("events.jsonl", "events.jsonl.gz")
+    )
+
+    for raw_host, _start, raw_sid, path in logs:
+        host = _index_identifier(raw_host, "host")
+        sid = _index_identifier(raw_sid, "session")
+        if host not in hosts_seen:
+            hosts_seen.add(host)
+            seen_events.clear()
+        _add_source(result, archive_root, host, COPILOT_HARNESS, path)
+        key = (host, COPILOT_HARNESS, sid)
+        read_files: set[str] = set()
+        calls: dict[object, AgentCall] = {}
+        for _line_no, rec in _iter_json_records(result, host, COPILOT_HARNESS, path):
+            meta = sessions.get(key)
+            if meta is None:
+                meta = sessions[key] = _new_session(
+                    COPILOT_HARNESS, host, sid, None, "", rules, default_project
+                )
+            event_id = rec.get("id")
+            copied = isinstance(event_id, str) and event_id in seen_events
+            if isinstance(event_id, str):
+                seen_events.add(event_id)
+            ts = _parse_ts(rec.get("timestamp"))
+            if not copied or not meta.event_count:
+                _touch_session(meta, ts)
+            day = _day(ts)
+            if day is None:
+                _record_warning(
+                    result,
+                    host,
+                    COPILOT_HARNESS,
+                    "invalid_timestamp",
+                    "event has no usable timestamp",
+                )
+                continue
+            rtype = rec.get("type")
+            data = _as_dict(rec.get("data"))
+            if rtype in ("session.start", "session.resume", "session.context_changed"):
+                cwd = _as_dict(data.get("context", data)).get("cwd")
+                if isinstance(cwd, str):
+                    _set_session_cwd(meta, cwd, "", rules, default_project)
+                continue
+            call_id = str(data.get("toolCallId"))
+            if rtype == "tool.execution_start":
+                # Copilot fetches the results of background work itself, in
+                # calls without a model or turn.
+                if data.get("model") is None and data.get("turnId") is None:
+                    continue
+                call = calls[call_id] = _agent_call(
+                    day,
+                    meta.project,
+                    data.get("toolName"),
+                    data.get("arguments"),
+                    meta.raw_cwd,
+                )
+                if not copied:
+                    _count_agent_call(meta, call, read_files, daily, skills)
+                continue
+            if rtype == "tool.execution_complete":
+                # Commands that the user runs have no start event.
+                call = calls.pop(call_id, None)
+                if call is None:
+                    continue
+                exit_code = _as_dict(data.get("shellExecution")).get("exitCode")
+                failed = data.get("success") is False
+                if call.name == "Read" and not failed:
+                    read_files.update(call.files)
+                if copied:
+                    continue
+                meta.tool_result_count += 1
+                error = _as_dict(data.get("error"))
+                text = error.get("message") or _as_dict(data.get("result")).get(
+                    "content"
+                )
+                if isinstance(text, str) and text:
+                    meta.text_event_count += 1
+                if failed or (type(exit_code) is int and exit_code != 0):
+                    kind = "hook" if error.get("code") == "denied" else "tool"
+                    _count_agent_error(meta, call, kind, text, daily, errors)
+                continue
+            if copied:
+                continue
+            bucket = daily[(day, meta.project, host, COPILOT_HARNESS)]
+            if rtype == "user.message":
+                # Subagent prompts carry an agent id, inserted text a source.
+                if (
+                    rec.get("agentId")
+                    or data.get("source")
+                    or data.get("isAutopilotContinuation")
+                ):
+                    continue
+                text = data.get("content")
+                meta.user_prompt_count += 1
+                meta.text_event_count += 1
+                _count_prompt_text(
+                    bucket, text if isinstance(text, str) else "", profile
+                )
+            elif rtype == "assistant.message":
+                if data.get("content"):
+                    meta.text_event_count += 1
+            elif rtype in ("session.usage_record", "session.compaction_complete"):
+                if rtype == "session.usage_record":
+                    # One per request; a reply can span several messages.
+                    meta.assistant_event_count += 1
+                    bucket["assistant_turns"] += 1
+                    usage = data.get("usage")
+                else:
+                    usage = data.get("compactionTokensUsed")
+                    if usage is None and data.get("success") is False:
+                        continue
+                if not isinstance(usage, dict):
+                    _record_warning(
+                        result,
+                        host,
+                        COPILOT_HARNESS,
+                        "malformed_usage",
+                        "usage is not an object",
+                    )
+                    continue
+                _add_model_provider(meta, *_copilot_model(usage.get("model")))
+                total, output, written, cached = (
+                    _token_count(result, host, COPILOT_HARNESS, usage.get(name))
+                    for name in (
+                        "inputTokens",
+                        "outputTokens",
+                        "cacheWriteTokens",
+                        "cacheReadTokens",
+                    )
+                )
+                # inputTokens include cache reads and writes, and
+                # outputTokens include reasoning.
+                _add_tokens(
+                    result,
+                    meta,
+                    bucket,
+                    input_tokens=max(0, total - cached - written),
+                    output_tokens=output,
+                    cache_creation_tokens=written,
+                    cache_read_tokens=cached,
+                )
+
+    result.sessions = _session_rows(sessions)
+    result.daily = _daily_rows(daily)
+    result.skills = _skill_rows(skills)
+    result.errors = _error_rows(errors)
+    result.coverage = _harness_coverage(result, COPILOT_HARNESS, hosts_seen)
+    return result
+
+
+def _exit_on_signal(signum: int, _frame: object) -> None:
+    sys.exit(128 + signum)
+
+
+def _open_opencode_copy(snapshot: Path) -> sqlite3.Connection:
+    """Open a private copy of a snapshot, deleted once SQLite holds it open."""
+    # Without a handler these signals would leave the copy behind.
+    handlers = {
+        signum: signal.signal(signum, _exit_on_signal)
+        for signum in (signal.SIGTERM, signal.SIGHUP)
+        if signal.getsignal(signum) != signal.SIG_IGN
+    }
+    try:
+        fd, name = tempfile.mkstemp(prefix="session-analyzer-", suffix=".db")
+        try:
+            with open(fd, "wb") as copy, open_jsonl_binary(snapshot) as source:
+                shutil.copyfileobj(source, copy)
+            # Immutable: no lock or journal files, even for a WAL database.
+            conn = sqlite3.connect(
+                f"{Path(name).as_uri()}?mode=ro&immutable=1", uri=True
+            )
+            try:
+                conn.text_factory = lambda raw: raw.decode("utf-8", "surrogateescape")
+                # Sorting must not spill session text into other files.
+                conn.execute("PRAGMA temp_store=MEMORY")
+                conn.execute("SELECT id FROM session LIMIT 1")
+            except BaseException:
+                conn.close()
+                raise
+            return conn
+        finally:
+            os.unlink(name)
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+
+
+def _ms_ts(value: object) -> datetime | None:
+    if type(value) not in (int, float):
+        return None
+    try:
+        return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def _opencode_sessions(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, str, bool, str | None, object]]:
+    """Id, root id, child flag, folder and start of each session, oldest first."""
+    columns = _table_cols(conn, "session")
+    fields = ", ".join(
+        name if name in columns else "NULL"
+        for name in ("id", "parent_id", "directory", "time_created")
+    )
+    rows = [
+        row
+        for row in conn.execute(f"SELECT {fields} FROM session")
+        if isinstance(row[0], str)
+    ]
+    parents = {sid: parent for sid, parent, *_ in rows}
+    out = []
+    for sid, parent, directory, created in rows:
+        root, visited = sid, {sid}
+        while parents[root] in parents and parents[root] not in visited:
+            root = parents[root]
+            visited.add(root)
+        cwd = directory if isinstance(directory, str) else None
+        out.append((sid, root, bool(parent), cwd, created))
+    return sorted(out, key=lambda s: (s[4] if type(s[4]) is int else 0, s[0]))
+
+
+def scan_opencode_archive(
+    archive_root: Path, profile: dict[str, Any], projects_path: Path
+) -> ScanResult:
+    rules, default_project = load_project_rules(projects_path)
+    result = ScanResult()
+    sessions: dict[tuple[str, str, str], SessionSummary] = {}
+    daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
+        _counter_bucket
+    )
+    skills: dict[tuple[str, str, str, str, str], dict[str, Any]] = defaultdict(
+        lambda: {"calls": 0, "sessions": set()}
+    )
+    errors: dict[tuple[str, str, str, str, str, str, str], int] = defaultdict(int)
+    hosts_seen: set[str] = set()
+
+    def warn(host: str, code: str, message: str) -> None:
+        _record_warning(result, host, OPENCODE_HARNESS, code, message)
+
+    def objects(
+        conn: sqlite3.Connection,
+        host: str,
+        path: Path,
+        table: str,
+        key: str,
+        value: str,
+    ) -> Iterator[tuple[object, object, dict[str, Any]]]:
+        """Id, row time and parsed data of a session's messages or a message's parts."""
+        if not _table_exists(conn, table):
+            return
+        for row_id, created, raw in conn.execute(
+            f"SELECT id, time_created, CAST(data AS BLOB) FROM {table} "
+            f"WHERE {key} = ? ORDER BY time_created, id",
+            (value,),
+        ):
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (AttributeError, ValueError, RecursionError):
+                data = None
+            if isinstance(data, dict):
+                yield row_id, created, data
+            else:
+                result.malformed_files.add(path)
+                warn(host, "malformed_json", f"{table} is not a JSON object")
+
+    def scan_snapshot(conn: sqlite3.Connection, host: str, path: Path) -> int:
+        count = 0
+        # Completion time and tokens of the messages seen, by role, model and
+        # creation time.
+        seen: dict[str, set[str]] = defaultdict(set)
+        read_files: dict[str, set[str]] = defaultdict(set)
+        if not _table_exists(conn, "message"):
+            warn(host, "unsupported_schema", "snapshot has no message table")
+        for sid, root, is_child, cwd, started in _opencode_sessions(conn):
+            # Subagent sessions count toward the session that started them.
+            root = _index_identifier(root, "session")
+            meta = sessions.setdefault(
+                (host, OPENCODE_HARNESS, root),
+                _new_session(
+                    OPENCODE_HARNESS, host, root, cwd, "", rules, default_project
+                ),
+            )
+            _touch_session(meta, _ms_ts(started))
+            for message_id, row_created, message in objects(
+                conn, host, path, "message", "session_id", sid
+            ):
+                count += 1
+                role = message.get("role")
+                times = _as_dict(message.get("time"))
+                created = times.get("created")
+                if type(created) is not int:
+                    created = row_created
+                # A fork copies messages under new ids but keeps their times,
+                # so they are older than the fork. An exact repeat of a finished
+                # reply is a copy too, whatever the session's own time says.
+                identity = json.dumps(
+                    [role, message.get("providerID"), message.get("modelID"), created]
+                )
+                finished = json.dumps(
+                    [times.get("completed"), message.get("tokens")], sort_keys=True
+                )
+                copied = bool(seen[identity]) and (
+                    (type(created) is type(started) is int and created < started)
+                    or (
+                        type(times.get("completed")) is int
+                        and finished in seen[identity]
+                    )
+                )
+                seen[identity].add(finished)
+                ts = _ms_ts(created)
+                if not copied:
+                    _touch_session(meta, ts)
+                day = _day(ts)
+                if day is None:
+                    warn(host, "invalid_timestamp", "message has no usable timestamp")
+                    continue
+                bucket = daily[(day, meta.project, host, OPENCODE_HARNESS)]
+                parts = (
+                    part
+                    for _, _, part in objects(
+                        conn, host, path, "part", "message_id", message_id
+                    )
+                )
+                if role == "user":
+                    if copied or is_child:
+                        continue
+                    typed = [
+                        part
+                        for part in parts
+                        if part.get("type") in ("text", "file")
+                        and not part.get("synthetic")
+                    ]
+                    if typed:
+                        meta.user_prompt_count += 1
+                        meta.text_event_count += 1
+                        texts = [part.get("text") for part in typed]
+                        text = "\n".join(t for t in texts if isinstance(t, str))
+                        _count_prompt_text(bucket, text, profile)
+                    continue
+                if role != "assistant":
+                    continue
+                if not copied:
+                    meta.assistant_event_count += 1
+                    bucket["assistant_turns"] += 1
+                    _add_model_provider(
+                        meta, message.get("providerID"), message.get("modelID")
+                    )
+                    tokens = message.get("tokens")
+                    if not isinstance(tokens, dict):
+                        if tokens is not None:
+                            warn(host, "malformed_usage", "tokens is not an object")
+                        tokens = {}
+                    cache = _as_dict(tokens.get("cache"))
+                    # input leaves out cached tokens, output leaves out reasoning.
+                    new, output, reasoning, written, cached = (
+                        _token_count(result, host, OPENCODE_HARNESS, value)
+                        for value in (
+                            tokens.get("input"),
+                            tokens.get("output"),
+                            tokens.get("reasoning"),
+                            cache.get("write"),
+                            cache.get("read"),
+                        )
+                    )
+                    _add_tokens(
+                        result,
+                        meta,
+                        bucket,
+                        input_tokens=new,
+                        output_tokens=output + reasoning,
+                        cache_creation_tokens=written,
+                        cache_read_tokens=cached,
+                    )
+                for part in parts:
+                    ptype = part.get("type")
+                    if ptype == "tool":
+                        state = _as_dict(part.get("state"))
+                        started_ms = _as_dict(state.get("time")).get("start")
+                        call = _agent_call(
+                            _day(_ms_ts(started_ms)) or day,
+                            meta.project,
+                            part.get("tool"),
+                            state.get("input"),
+                            cwd,
+                        )
+                        if not copied:
+                            _count_agent_call(
+                                meta, call, read_files[root], daily, skills
+                            )
+                        status = state.get("status")
+                        # Later edits in a fork still depend on the reads it copied.
+                        if call.name == "Read" and status == "completed":
+                            read_files[root].update(call.files)
+                        if copied or status not in ("completed", "error"):
+                            continue
+                        meta.tool_result_count += 1
+                        text = state.get("error") or state.get("output")
+                        if isinstance(text, str) and text:
+                            meta.text_event_count += 1
+                        exit_code = _as_dict(state.get("metadata")).get("exit")
+                        if status == "error" or (
+                            type(exit_code) is int and exit_code != 0
+                        ):
+                            _count_agent_error(meta, call, "tool", text, daily, errors)
+                    elif copied:
+                        continue
+                    elif ptype == "reasoning":
+                        bucket["thinking_blocks"] += 1
+                        if not part.get("text"):
+                            bucket["redacted_blocks"] += 1
+                    elif ptype == "text" and part.get("text"):
+                        meta.text_event_count += 1
+        return count
+
     for raw_host, path in iter_opencode_snapshots(archive_root):
         host = _index_identifier(raw_host, "host")
         hosts_seen.add(host)
         _add_source(result, archive_root, host, OPENCODE_HARNESS, path)
-        _record_warning(
-            result,
-            host,
-            OPENCODE_HARNESS,
-            "unsupported_harness",
-            "OpenCode snapshot present; detailed SQLite indexing is unsupported",
-        )
-        result.coverage.append(
-            HarnessCoverage(
-                host=host,
-                harness=OPENCODE_HARNESS,
-                status="unsupported",
-                session_count=0,
-                file_count=1,
-                warning_count=1,
-                detail="present; detailed indexing unsupported",
-            )
-        )
-    # If host dirs exist but no snapshot is present, absent coverage is added by scan_archive.
-    _ = hosts_seen
+        try:
+            with closing(_open_opencode_copy(path)) as conn:
+                result.record_counts[path] = scan_snapshot(conn, host, path)
+        except (OSError, EOFError, zlib.error, sqlite3.Error) as exc:
+            result.unreadable_files.add(path)
+            warn(host, "read_failed", _safe_exception_detail(exc))
+
+    result.sessions = _session_rows(sessions)
+    result.daily = _daily_rows(daily)
+    result.skills = _skill_rows(skills)
+    result.errors = _error_rows(errors)
+    result.coverage = _harness_coverage(result, OPENCODE_HARNESS, hosts_seen)
     return result
 
 
@@ -2730,8 +3281,11 @@ ADAPTER_REGISTRY: dict[str, AdapterDefinition] = {
     CODEX_HARNESS: AdapterDefinition(
         CODEX_HARNESS, CODEX_SUPPORTED_COUNTERS, scan_codex_archive
     ),
+    COPILOT_HARNESS: AdapterDefinition(
+        COPILOT_HARNESS, COPILOT_SUPPORTED_COUNTERS, scan_copilot_archive
+    ),
     OPENCODE_HARNESS: AdapterDefinition(
-        OPENCODE_HARNESS, OPENCODE_SUPPORTED_COUNTERS, scan_opencode_coverage
+        OPENCODE_HARNESS, OPENCODE_SUPPORTED_COUNTERS, scan_opencode_archive
     ),
 }
 
@@ -2942,7 +3496,7 @@ def _lost_sources(
     for key, harness, records in conn.execute(
         "SELECT file_path, harness, records FROM source_files"
     ):
-        if harness not in enabled_harnesses or harness not in JSONL_HARNESSES:
+        if harness not in enabled_harnesses:
             continue
         if key not in current:
             missing += 1
@@ -3413,7 +3967,7 @@ def _coverage_summary(conn: sqlite3.Connection) -> list[str]:
     try:
         rows = conn.execute(
             """
-            SELECT harness, status, SUM(session_count), SUM(file_count), SUM(warning_count)
+            SELECT harness, status, SUM(session_count), SUM(warning_count)
             FROM harness_coverage
             GROUP BY harness, status
             ORDER BY harness, status
@@ -3423,24 +3977,22 @@ def _coverage_summary(conn: sqlite3.Connection) -> list[str]:
         return []
     if not rows:
         return []
-    visible_rows = [row for row in rows if row[1] != "absent" or int(row[4] or 0)]
+    visible_rows = [row for row in rows if row[1] != "absent" or int(row[3] or 0)]
     only_claude_ok = (
         len(visible_rows) == 1
         and visible_rows[0][0] == CLAUDE_HARNESS
         and visible_rows[0][1] == "ok"
-        and int(visible_rows[0][4] or 0) == 0
+        and int(visible_rows[0][3] or 0) == 0
     )
     if not visible_rows or only_claude_ok:
         return []
     parts = []
-    for harness, status, sessions, files, warnings in visible_rows:
+    for harness, status, sessions, warnings in visible_rows:
         label = f"{harness}:{int(sessions or 0)}"
         if status != "ok":
             label += f"({status})"
         if int(warnings or 0):
             label += f"/{int(warnings or 0)}w"
-        if status == "unsupported" and int(files or 0):
-            label += f"/{int(files or 0)}file"
         parts.append(label)
     return ["Harness coverage: " + ", ".join(parts), ""]
 

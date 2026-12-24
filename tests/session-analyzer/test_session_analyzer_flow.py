@@ -5,9 +5,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +19,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SESSION_ANALYZER = ROOT / "session-analyzer" / "bin" / "session-analyzer"
+OPEN_MS = 1770120000000  # 2026-02-03T12:00:00Z
 
 
 @pytest.fixture(autouse=True)
@@ -54,6 +58,59 @@ def write_gzip_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     with gzip.open(path, "wt", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row) + "\n")
+
+
+def write_opencode(
+    snapshot: Path, sessions: list[dict[str, Any]], *, parts_table: bool = True
+) -> None:
+    """Write a snapshot; each session has `messages` of (data, parts)."""
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        db = Path(folder) / "opencode.db"
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, time_created INTEGER)"
+        )
+        conn.execute(
+            "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)"
+        )
+        if parts_table:
+            conn.execute(
+                "CREATE TABLE part (id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT)"
+            )
+        for session in sessions:
+            sid = session["id"]
+            conn.execute(
+                "INSERT INTO session VALUES (?, ?, ?, ?)",
+                (sid, session.get("parent"), "/private/open", session["created"]),
+            )
+            for index, (data, parts) in enumerate(session.get("messages", [])):
+                message_id = f"{sid}-{index}"
+                created = data["time"]["created"] if isinstance(data, dict) else 0
+                conn.execute(
+                    "INSERT INTO message VALUES (?, ?, ?, ?)",
+                    (
+                        message_id,
+                        sid,
+                        created,
+                        json.dumps(data) if isinstance(data, dict) else data,
+                    ),
+                )
+                for number, part in enumerate(parts if parts_table else []):
+                    conn.execute(
+                        "INSERT INTO part VALUES (?, ?, ?, ?, ?)",
+                        (
+                            f"{message_id}-{number}",
+                            message_id,
+                            sid,
+                            created,
+                            json.dumps(part),
+                        ),
+                    )
+        conn.commit()
+        conn.close()
+        with gzip.open(snapshot, "wb") as handle:
+            handle.write(db.read_bytes())
 
 
 def config_for(
@@ -365,8 +422,7 @@ def make_mixed_archive(archive: Path) -> None:
         / "latest"
         / "opencode.db.gz"
     )
-    opencode.parent.mkdir(parents=True, exist_ok=True)
-    opencode.write_bytes(b"synthetic compressed placeholder")
+    write_opencode(opencode, [{"id": "open-sid", "created": OPEN_MS}])
 
 
 def test_legacy_schema_migration_adds_harness_identity(tmp_path):
@@ -494,7 +550,6 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
     assert "malformed_usage" in result.stderr
     assert "invalid_session_header" in result.stderr
     assert "read_failed" in result.stderr
-    assert "unsupported_harness" in result.stderr
     conn = sqlite3.connect(data_dir / "sessions.db")
     try:
         sessions = conn.execute(
@@ -504,7 +559,7 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
         assert ("example-host", "claude-code", "shared-sid") in keys
         assert ("example-host", "pi", "shared-sid") in keys
         assert ("example-host", "codex", "codex-sid") in keys
-        assert ("example-host", "opencode", "opencode.db") not in keys
+        assert ("example-host", "opencode", "open-sid") in keys
         pi = next(row for row in sessions if row[1] == "pi" and row[2] == "shared-sid")
         assert pi[3].startswith("cwd:sha256:")
         assert pi[5] == 8
@@ -546,7 +601,8 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
         assert coverage["claude-code"] == "ok"
         assert coverage["pi"] == "ok"
         assert coverage["codex"] == "ok"
-        assert coverage["opencode"] == "unsupported"
+        assert coverage["copilot"] == "absent"
+        assert coverage["opencode"] == "ok"
 
         pi_counters = {
             row[0]
@@ -565,13 +621,6 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
         }
         assert "input_tokens" in codex_counters
         assert "reads" not in codex_counters
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM supported_counters WHERE harness='opencode'"
-            ).fetchone()[0]
-            == 0
-        )
-
         dump = "\n".join(conn.iterdump())
         forbidden = [
             "PRIVATE_PROMPT_SECRET",
@@ -592,7 +641,7 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
     assert "Harness coverage:" in report.stdout
     assert "pi:2" in report.stdout
     assert "codex:1" in report.stdout
-    assert "opencode:0(unsupported)" in report.stdout
+    assert "opencode:1" in report.stdout
     assert "PRIVATE_" not in report.stdout
 
 
@@ -2188,7 +2237,7 @@ def test_implicit_output_and_auto_save_refuse_checkout(tmp_path, monkeypatch, ca
     assert not checkout.exists()
 
 
-def test_opencode_coverage_does_not_replace_a_populated_index(tmp_path):
+def test_opencode_alone_does_not_replace_a_populated_index(tmp_path):
     archive = tmp_path / "archive"
     data = tmp_path / "data"
     make_mixed_archive(archive)
@@ -2207,13 +2256,12 @@ def test_opencode_coverage_does_not_replace_a_populated_index(tmp_path):
     assert result.returncode == 1
     assert "keeping the previous index" in result.stderr
     with sqlite3.connect(data / "sessions.db") as conn:
-        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] > 0
+        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] > 1
     run_analyzer(config, "sync", "--allow-empty")
     with sqlite3.connect(data / "sessions.db") as conn:
-        assert conn.execute("SELECT COUNT(*) FROM sessions").fetchone() == (0,)
-        assert conn.execute(
-            "SELECT status FROM harness_coverage WHERE harness='opencode'"
-        ).fetchone() == ("unsupported",)
+        assert conn.execute("SELECT harness FROM sessions").fetchall() == [
+            ("opencode",)
+        ]
 
 
 def test_fifo_replacement_leaves_healthy_index_unchanged(tmp_path):
@@ -3010,3 +3058,442 @@ def test_codex_cache_writes_are_separate_from_input():
     assert split() == (0, 0, 1500, 500, False)
     assert split(reports=True) == (1500, 0, 0, 500, True)
     assert split(model="gpt-5.5") == (1500, 0, 0, 500, False)
+
+
+def indexed(data: Path, sql: str) -> list[tuple[Any, ...]]:
+    with sqlite3.connect(data / "sessions.db") as conn:
+        return conn.execute(sql).fetchall()
+
+
+def daily_totals(data: Path, *counters: str) -> tuple[int, ...]:
+    sums = ", ".join(f"SUM({name})" for name in counters)
+    return indexed(data, f"SELECT {sums} FROM daily_metrics")[0]
+
+
+def copilot_log(archive: Path, sid: str) -> Path:
+    sessions = archive / "hosts" / "example" / "harnesses" / "copilot" / "sessions"
+    return sessions / sid / "events.jsonl.gz"
+
+
+def copilot_event(
+    number: int, rtype: str, data: dict[str, Any], **extra: Any
+) -> dict[str, Any]:
+    stamp = f"2026-02-03T12:{number // 60:02}:{number % 60:02}.000Z"
+    return {
+        "id": f"e{number}",
+        "timestamp": stamp,
+        "type": rtype,
+        "data": data,
+        **extra,
+    }
+
+
+def copilot_call(
+    number: int, tool: str, args: Any, **outcome: Any
+) -> list[dict[str, Any]]:
+    call_id = f"c{number}"
+    return [
+        copilot_event(
+            number,
+            "tool.execution_start",
+            {"toolCallId": call_id, "toolName": tool, "arguments": args, "model": "m"},
+        ),
+        copilot_event(
+            number + 1,
+            "tool.execution_complete",
+            {"toolCallId": call_id, "success": True, **outcome},
+        ),
+    ]
+
+
+def copilot_start(number: int = 0) -> dict[str, Any]:
+    event = copilot_event(
+        number, "session.start", {"context": {"cwd": "/private/repo"}}
+    )
+    return {**event, "id": "start"}
+
+
+def copilot_usage(number: int, **tokens: Any) -> dict[str, Any]:
+    usage = {"model": "claude-opus-5.5-high", **tokens}
+    return copilot_event(number, "session.usage_record", {"usage": usage})
+
+
+def test_copilot_counts_prompts_replies_tokens_and_tools(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    path = copilot_log(archive, "copilot-sid")
+    prompt = {"content": "PRIVATE_PROMPT"}
+    rows = [
+        copilot_start(),
+        copilot_event(1, "user.message", prompt),
+        copilot_event(2, "user.message", {**prompt, "source": "skill-example"}),
+        copilot_event(3, "user.message", prompt, agentId="agent"),
+        copilot_usage(
+            4, inputTokens=100, cacheReadTokens=60, cacheWriteTokens=30, outputTokens=5
+        ),
+        # One reply can span several messages.
+        copilot_event(5, "assistant.message", {"content": "one", "chunkIndex": 0}),
+        copilot_event(6, "assistant.message", {"content": "two", "chunkIndex": 1}),
+        copilot_event(
+            7,
+            "session.compaction_complete",
+            {
+                "success": True,
+                "compactionTokensUsed": {"inputTokens": 7, "outputTokens": 1},
+            },
+        ),
+        *copilot_call(10, "view", {"path": "/private/repo/read.py"}),
+        *copilot_call(12, "edit", {"path": "/private/repo/read.py"}),
+        *copilot_call(14, "edit", {"path": "/private/repo/blind.py"}),
+        *copilot_call(16, "apply_patch", "*** Update File: read.py\n+x"),
+        *copilot_call(18, "apply_patch", "*** Add File: new.py\n+x"),
+        *copilot_call(20, "bash", {}, shellExecution={"exitCode": 2}),
+        *copilot_call(
+            22,
+            "bash",
+            {},
+            success=False,
+            error={"code": "denied", "message": "PRIVATE_REASON"},
+        ),
+        *copilot_call(24, "task", {"agent_type": "PRIVATE_AGENT"}),
+        *copilot_call(26, "skill", {"skill": "PRIVATE_SKILL"}),
+        # Copilot itself fetches background results, without a model.
+        copilot_event(
+            28, "tool.execution_start", {"toolCallId": "x", "toolName": "read_agent"}
+        ),
+    ]
+    write_gzip_jsonl(path, rows)
+    write_jsonl(path.with_name("other.jsonl"), [copilot_usage(40, inputTokens=1000)])
+    with gzip.open(path, "at", encoding="utf-8") as handle:
+        handle.write("{not-json\n")
+    config = config_for(tmp_path, archive, data)
+
+    assert "copilot: malformed_json" in run_analyzer(config, "sync").stderr
+    assert daily_totals(data, "user_prompts", "assistant_turns") == (1, 1)
+    assert daily_totals(
+        data,
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_tokens",
+        "cache_read_tokens",
+    ) == (17, 6, 30, 60)
+    assert daily_totals(
+        data, "tool_calls", "reads", "edits", "writes", "bash_calls", "agents"
+    ) == (9, 1, 3, 1, 2, 1)
+    assert daily_totals(data, "edits_blind", "tool_errors", "hook_blocks") == (1, 1, 1)
+    assert indexed(
+        data,
+        "SELECT session_id, user_prompt_count, tool_call_count, tool_error_count, models, providers FROM sessions",
+    ) == [("copilot-sid", 1, 9, 1, '["claude-opus-5-5"]', '["anthropic"]')]
+    assert indexed(data, "SELECT SUM(calls) FROM daily_skill_metrics") == [(2,)]
+    counters = {
+        row[0]
+        for row in indexed(
+            data, "SELECT counter FROM supported_counters WHERE harness='copilot'"
+        )
+    }
+    assert {"edits_blind", "hook_blocks", "input_tokens"} <= counters
+    assert not counters & {
+        "thinking_blocks",
+        "redacted_blocks",
+        "cache_creation_tokens",
+    }
+    with sqlite3.connect(data / "sessions.db") as conn:
+        dump = "\n".join(conn.iterdump())
+    assert "PRIVATE_" not in dump and "/private/" not in dump
+
+
+def test_copilot_fork_leaves_shared_history_with_the_original(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    shared = [
+        copilot_event(1, "user.message", {"content": "shared"}),
+        copilot_usage(2, inputTokens=10),
+        *copilot_call(3, "view", {"path": "/private/repo/read.py"}),
+        *copilot_call(5, "bash", {}, success=False, error={"code": "failure"}),
+    ]
+    original = copilot_log(archive, "z-original")
+    write_gzip_jsonl(
+        original, [copilot_start(), *shared, copilot_usage(9, inputTokens=1)]
+    )
+    # A fork keeps every event and its id, and only restamps the first one.
+    write_gzip_jsonl(
+        copilot_log(archive, "a-fork"),
+        [
+            copilot_start(60),
+            *shared,
+            copilot_event(61, "user.message", {"content": "after"}),
+            copilot_usage(62, inputTokens=5),
+            *copilot_call(63, "edit", {"path": "/private/repo/read.py"}),
+        ],
+    )
+    config = config_for(tmp_path, archive, data)
+    run_analyzer(config, "sync")
+
+    rows = "SELECT session_id, user_prompt_count, input_tokens, tool_call_count, tool_error_count, event_count FROM sessions ORDER BY session_id"
+    assert indexed(data, rows) == [
+        ("a-fork", 1, 5, 1, 0, 5),
+        ("z-original", 1, 11, 2, 1, 8),
+    ]
+    assert daily_totals(
+        data, "user_prompts", "input_tokens", "tool_calls", "reads", "tool_errors"
+    ) == (2, 16, 3, 1, 1)
+    # The fork's edit follows a read that it copied.
+    assert daily_totals(data, "edits", "edits_blind") == (1, 0)
+
+    # A fork whose original is gone keeps the history.
+    shutil.rmtree(original.parent)
+    run_analyzer(config, "sync", "--allow-empty")
+    assert daily_totals(data, "user_prompts", "input_tokens") == (2, 15)
+
+
+def open_snapshot(archive: Path) -> Path:
+    harness = archive / "hosts" / "example" / "harnesses" / "opencode"
+    return harness / "latest" / "opencode.db.gz"
+
+
+def open_reply(at: int, *parts: dict[str, Any], **extra: Any) -> tuple[Any, list[Any]]:
+    data = {
+        "role": "assistant",
+        "providerID": "openai",
+        "modelID": "gpt-5.5",
+        "time": {"created": OPEN_MS + at, "completed": OPEN_MS + at + 1},
+        "tokens": {
+            "input": 10,
+            "output": 4,
+            "reasoning": 2,
+            "cache": {"read": 7, "write": 0},
+        },
+        **extra,
+    }
+    return data, list(parts)
+
+
+def open_prompt(at: int, *parts: dict[str, Any]) -> tuple[Any, list[Any]]:
+    return {"role": "user", "time": {"created": OPEN_MS + at}}, list(parts)
+
+
+def open_text(text: str = "PRIVATE_TEXT", **extra: Any) -> dict[str, Any]:
+    return {"type": "text", "text": text, **extra}
+
+
+def open_call(tool: str, status: str = "completed", **state: Any) -> dict[str, Any]:
+    return {"type": "tool", "tool": tool, "state": {"status": status, **state}}
+
+
+def test_opencode_counts_root_and_child_sessions(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    write_opencode(
+        open_snapshot(archive),
+        [
+            {
+                "id": "root",
+                "created": OPEN_MS,
+                "messages": [
+                    open_prompt(1, open_text()),
+                    open_prompt(2, open_text(synthetic=True)),
+                    open_prompt(3, {"type": "compaction"}),
+                    open_reply(
+                        4,
+                        {"type": "reasoning", "text": "PRIVATE_THOUGHT"},
+                        {"type": "reasoning", "text": ""},
+                        open_call("read", input={"filePath": "/private/open/a.py"}),
+                        open_call(
+                            "apply_patch", input={"patchText": "*** Update File: a.py"}
+                        ),
+                        open_call("edit", input={"filePath": "/private/open/b.py"}),
+                        open_call("bash", metadata={"exit": 1}, output="PRIVATE_OUT"),
+                        open_call("webfetch", "error", error="PRIVATE_ERROR"),
+                        open_call("task", input={"subagent_type": "PRIVATE_AGENT"}),
+                        open_call("bash", "running"),
+                    ),
+                    ("{not-json", []),
+                ],
+            },
+            {
+                "id": "child",
+                "parent": "root",
+                "created": OPEN_MS + 5,
+                "messages": [open_prompt(6, open_text()), open_reply(7)],
+            },
+        ],
+    )
+    config = config_for(tmp_path, archive, data)
+
+    assert "opencode: malformed_json" in run_analyzer(config, "sync").stderr
+    assert indexed(
+        data,
+        "SELECT session_id, user_prompt_count, assistant_event_count, tool_call_count, tool_result_count, input_tokens, output_tokens, cache_read_tokens, models FROM sessions",
+    ) == [("root", 1, 2, 7, 6, 20, 12, 14, '["gpt-5.5"]')]
+    assert daily_totals(
+        data, "user_prompts", "assistant_turns", "thinking_blocks", "redacted_blocks"
+    ) == (1, 2, 2, 1)
+    assert daily_totals(
+        data, "tool_calls", "reads", "edits", "edits_blind", "bash_calls", "tool_errors"
+    ) == (7, 1, 2, 1, 2, 2)
+    with sqlite3.connect(data / "sessions.db") as conn:
+        dump = "\n".join(conn.iterdump())
+    assert "PRIVATE_" not in dump and "/private/" not in dump
+
+    # A blocked call looks like a failed one, so there is no hook rate.
+    counters = {
+        row[0]
+        for row in indexed(
+            data, "SELECT counter FROM supported_counters WHERE harness='opencode'"
+        )
+    }
+    assert "thinking_blocks" in counters
+    assert not counters & {"hook_blocks", "cache_creation_tokens"}
+    report = run_analyzer(config, "report", "--days", "1", "--end-date", "2026-02-03")
+    row = next(line for line in report.stdout.splitlines() if line.startswith("Feb 03"))
+    assert row.split()[-2:] == ["—", "28.6%"]
+
+
+def test_opencode_fork_counts_copied_messages_once(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    read = open_call("read", input={"filePath": "/private/open/a.py"})
+    edit = open_call("edit", input={"filePath": "/private/open/a.py"})
+    unfinished, _ = open_reply(3)
+    unfinished = {**unfinished, "time": {"created": OPEN_MS + 3}, "tokens": None}
+    write_opencode(
+        open_snapshot(archive),
+        [
+            {
+                "id": "a-fork",
+                "created": OPEN_MS + 100,
+                "messages": [
+                    open_prompt(1, open_text()),
+                    open_reply(2, read),
+                    # Copied before the original had finished it.
+                    (unfinished, []),
+                    open_prompt(101, open_text()),
+                    open_reply(102, edit),
+                ],
+            },
+            {
+                "id": "z-original",
+                "created": OPEN_MS,
+                "messages": [
+                    open_prompt(1, open_text()),
+                    open_reply(2, read),
+                    open_reply(3),
+                ],
+            },
+        ],
+    )
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+
+    assert indexed(
+        data,
+        "SELECT session_id, user_prompt_count, assistant_event_count, input_tokens, tool_call_count FROM sessions ORDER BY session_id",
+    ) == [("a-fork", 1, 1, 10, 1), ("z-original", 1, 2, 20, 1)]
+    assert daily_totals(data, "input_tokens", "reads", "edits", "edits_blind") == (
+        30,
+        1,
+        1,
+        0,
+    )
+
+
+@pytest.mark.parametrize("damage", ["not gzip", "truncated", "not a database", "gone"])
+def test_damaged_opencode_snapshot_keeps_the_previous_index(
+    tmp_path, monkeypatch, damage
+):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    snapshot = open_snapshot(archive)
+    write_gzip_jsonl(copilot_log(archive, "sid"), [copilot_usage(1, inputTokens=1)])
+    write_opencode(
+        snapshot, [{"id": "root", "created": OPEN_MS, "messages": [open_reply(1)]}]
+    )
+    config = config_for(tmp_path, archive, data)
+    run_analyzer(config, "sync")
+    assert daily_totals(data, "input_tokens") == (11,)
+
+    healthy = snapshot.read_bytes()
+    if damage == "gone":
+        snapshot.unlink()
+    else:
+        snapshot.write_bytes(
+            {
+                "not gzip": b"bad",
+                "truncated": healthy[: len(healthy) // 2],
+                "not a database": gzip.compress(b"bad" * 1000),
+            }[damage]
+        )
+    result = run_analyzer(config, "sync", check=False)
+    assert result.returncode == 1
+    assert ("missing" if damage == "gone" else "are unreadable") in result.stderr
+    assert "keeping the previous index" in result.stderr
+    assert daily_totals(data, "input_tokens") == (11,)
+    assert list(scratch.iterdir()) == []
+
+
+def test_opencode_copy_is_private_and_removed_on_termination(tmp_path, monkeypatch):
+    analyzer = load_analyzer()
+    monkeypatch.setattr(analyzer.tempfile, "tempdir", str(tmp_path))
+    snapshot = open_snapshot(tmp_path / "archive")
+    write_opencode(snapshot, [])
+    modes = []
+
+    def terminate(_source, copy):
+        modes.append(os.fstat(copy.fileno()).st_mode & 0o777)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    before = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(analyzer.shutil, "copyfileobj", terminate)
+    with pytest.raises(SystemExit):
+        analyzer._open_opencode_copy(snapshot)
+    assert modes == [0o600]
+    assert [path.name for path in tmp_path.iterdir()] == ["archive"]
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
+def test_index_from_before_opencode_support_upgrades_on_sync(tmp_path):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    write_opencode(
+        open_snapshot(archive),
+        [{"id": "root", "created": OPEN_MS, "messages": [open_reply(1)]}],
+        parts_table=False,
+    )
+    config = config_for(tmp_path, archive, data)
+    run_analyzer(config, "sync")
+    with sqlite3.connect(data / "sessions.db") as conn:
+        for table in ("sessions", "daily_metrics", "supported_counters"):
+            conn.execute(f"DELETE FROM {table}")
+        conn.execute("UPDATE source_files SET records = 0")
+        conn.execute("UPDATE harness_coverage SET status = 'unsupported'")
+
+    run_analyzer(config, "report")
+    assert run_analyzer(config, "sync").stderr == ""
+    assert daily_totals(data, "input_tokens", "assistant_turns") == (10, 1)
+    assert ("opencode", "ok") in indexed(
+        data, "SELECT harness, status FROM harness_coverage"
+    )
+
+
+@pytest.mark.parametrize("harness", ["copilot", "opencode"])
+def test_disabling_copilot_or_opencode_deletes_its_rows(tmp_path, harness):
+    archive = tmp_path / "archive"
+    data = tmp_path / "data"
+    write_gzip_jsonl(copilot_log(archive, "sid"), [copilot_usage(1, inputTokens=1)])
+    write_opencode(
+        open_snapshot(archive),
+        [{"id": "root", "created": OPEN_MS, "messages": [open_reply(1)]}],
+    )
+    run_analyzer(config_for(tmp_path, archive, data), "sync")
+    tables = ("sessions", "daily_metrics", "source_files", "supported_counters")
+    for table in tables:
+        rows = indexed(data, f"SELECT DISTINCT harness FROM {table}")
+        assert (harness,) in rows
+    disabled = config_for(tmp_path, archive, data, {harness: {"enabled": False}})
+    run_analyzer(disabled, "sync")
+    for table in tables:
+        rows = indexed(data, f"SELECT DISTINCT harness FROM {table}")
+        assert rows and (harness,) not in rows

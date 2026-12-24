@@ -52,6 +52,6 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 
 By default, Session Analyzer and Topic Time read the mirror at `<data home>/session-archive`. Session Analyzer joins costs from `<data home>/aiusage/aiusage.db`. Topic Time can read analyzer data under `<data home>/session-analyzer` and pricing from `<data home>/aiusage/cache/litellm_pricing.json`. If you move a mirror or database independently, update the tools that read it. Changing a home override does not move your existing data.
 
-Session Analyzer supports optional `harnesses.<id>.enabled` controls for `claude-code`, `pi`, `codex`, and `opencode`. By default all built-in adapters are enabled. Unknown IDs and non-boolean flags are configuration errors.
+Session Analyzer supports optional `harnesses.<id>.enabled` controls for `claude-code`, `pi`, `codex`, `copilot`, and `opencode`. By default all built-in adapters are enabled. Unknown IDs and non-boolean flags are configuration errors.
 
 Keep credentials in provider CLI authentication or environment variables. Where a setting needs a secret from the environment, configure its variable name.

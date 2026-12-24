@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-- Indexes an existing archive without setup and protects prior data when a scan is incomplete.
+- Indexes archived Claude Code, Pi, Codex, Copilot CLI and OpenCode sessions without setup and protects prior data when a scan is incomplete.
