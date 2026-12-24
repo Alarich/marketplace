@@ -34,9 +34,9 @@ Some workflow runners start coding tools without saved sessions, so no other rea
 | Field | How it is used |
 | --- | --- |
 | `v` | Format number, `1`. Lines with another number are skipped with a warning. |
-| `id` | Unique per call. A repeated id counts once, also across files and hosts. |
+| `id` | Unique per call. A repeated id counts once, also across files and hosts. If its lines differ, the last one counts. |
 | `time` | End of the call, ISO 8601 with a time zone. The call counts on that moment's local date. |
-| `workflow` | Used by `report --by-workflow`. |
+| `workflow` | Used by `report --by-workflow`. Null, for a call outside a workflow, shows as `(none)`. |
 | `harness`, `provider`, `model` | Either of the last two can be null. For the harness `pi`, a `provider/model` name is split. A null model is stored as `unknown`. |
 | `session_logged` | `true` means the tool also saved a session, which its own reader counts. The call is left out, and `sync` reports how many were. |
 | `input`, `cache_read`, `cache_write_5m`, `cache_write_1h`, `output` | Token counts. `input` excludes cache tokens, and `output` includes reasoning. |
@@ -46,7 +46,7 @@ Some workflow runners start coding tools without saved sessions, so no other rea
 
 Other fields are ignored. Failed calls count like any other.
 
-Each call is stored by its id in the `logged_calls` table, and the daily rows are sums of it. Stored calls are never changed or removed. Deleting old log files, repeating a sync or `--reingest` therefore cannot shrink or double the history, and new calls are added even when another line is damaged. Only calls inside the synced dates are read, so sync a long enough period before deleting files.
+Each call is stored by its id in the `logged_calls` table, and the daily rows are sums of it. Stored calls are never removed, and change only when a later line with the same id differs. Deleting old log files, repeating a sync or `--reingest` therefore cannot shrink or double the history, and new calls are added even when another line is damaged. Only calls inside the synced dates are read, so sync a long enough period before deleting files.
 
 Cost uses the log's `cost_usd` when every call of a date, provider and model has one. aiusage's own calculation is too low for OpenAI models: it prices summed tokens, but long requests have a higher price, and their logs report no cache writes although these cost 1.25 times the input price. If one call has no cost, the whole group is priced from the LiteLLM list like any other row, so the two methods are never mixed in one row. Rows with the log's cost are marked `cost_from_log` in `daily_usage`, and neither repricing nor `--reingest` changes their cost. A logged cost of 0 counts as a known price.
 

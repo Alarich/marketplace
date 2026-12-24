@@ -2385,8 +2385,9 @@ def _store_logged_calls(
 ) -> ToolOutcome:
     """Store new calls by id and rebuild the daily rows they belong to.
 
-    A stored call is never changed or removed, so a repeated id, a second host
-    with the same log, a deleted file or `reingest` cannot change the totals.
+    A stored call is never removed, and changes only when a later line with its id
+    differs. A repeated id, a second host with the same log, a deleted file or
+    `reingest` therefore cannot shrink or double the totals.
     """
     status = STATUS_PARTIAL if partial else STATUS_OK
     if not calls:
@@ -2403,16 +2404,27 @@ def _store_logged_calls(
             f"VALUES ({', '.join('?' for _ in values)})",
             tuple(values.values()),
         ).rowcount
-        owner, *group = conn.execute(
-            "SELECT host, date, provider, model FROM logged_calls WHERE tool=? AND id=?",
+        stored = conn.execute(
+            f"SELECT host, {', '.join(call)} FROM logged_calls WHERE tool=? AND id=?",
             (tool, call["id"]),
         ).fetchone()
-        if owner != host:
-            other_hosts.add(owner)
+        if stored[0] != host:
+            other_hosts.add(stored[0])
             continue
-        scanned.add(tuple(group))
+        group = (call["date"], call["provider"], call["model"])
+        scanned.add(group)
         if added:
-            changed.add(tuple(group))
+            changed.add(group)
+        elif stored[1:] != tuple(call.values()):
+            old = dict(zip(call, stored[1:]))
+            conn.execute(
+                f"UPDATE logged_calls SET {', '.join(f'{key}=?' for key in call)} "
+                "WHERE tool=? AND id=?",
+                (*call.values(), tool, call["id"]),
+            )
+            for moved in (group, (old["date"], old["provider"], old["model"])):
+                scanned.add(moved)
+                changed.add(moved)
     if not scanned:
         return ToolOutcome(
             tool=tool,
@@ -2432,6 +2444,12 @@ def _store_logged_calls(
         if verified and not reingest and (date, provider, model) not in changed:
             continue
         cost, from_log, known = _price_logged_calls(conn, pricing, *group)
+        for table in ("daily_usage", "daily_usage_shape"):
+            conn.execute(f"DELETE FROM {table} WHERE {LOGGED_GROUP}", group)
+        if not conn.execute(
+            f"SELECT 1 FROM logged_calls WHERE {LOGGED_GROUP}", group
+        ).fetchone():
+            continue  # its only calls moved to another row
         if not known and model != "unknown":
             unpriced.add(f"{provider}/{model}")
         # A counter that some calls do not report is unsupported for the row.
@@ -2444,7 +2462,7 @@ def _store_logged_calls(
         ).fetchone()
         count, *tokens, turns, tool_uses = totals
         conn.execute(
-            f"INSERT OR REPLACE INTO daily_usage (date, host, tool, provider, model, "
+            f"INSERT INTO daily_usage (date, host, tool, provider, model, "
             f"{', '.join(DUPLICATE_KEY_COLS)}, cost_usd, cost_from_log, partial, "
             "last_ingested_at, source_raw) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2452,7 +2470,6 @@ def _store_logged_calls(
         )
         counters = {"assistant_turns": turns, "tool_uses": tool_uses}
         counters = {key: value for key, value in counters.items() if value is not None}
-        conn.execute(f"DELETE FROM daily_usage_shape WHERE {LOGGED_GROUP}", group)
         if counters:
             upsert_shape_row(
                 conn, *group, counters, set(counters), now, date, partial=partial

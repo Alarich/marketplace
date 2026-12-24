@@ -235,10 +235,14 @@ def main(argv: list | None = None) -> int:
             call = parse_call(record, date)
             if call is None:
                 issues["lines with invalid values"] += 1
-            elif record.get("session_logged") is True:
+                continue
+            # The last line with an id counts.
+            calls.pop(call["id"], None)
+            session_logged.discard(call["id"])
+            if record.get("session_logged") is True:
                 session_logged.add(call["id"])
             else:
-                calls.setdefault(call["id"], call)
+                calls[call["id"]] = call
         if previous <= until:
             issues.update(undated)
 

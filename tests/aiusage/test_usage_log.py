@@ -158,6 +158,17 @@ def test_reader_counts_a_repeated_id_once_even_in_two_files(log):
     assert [c["id"] for c in report["calls"]] == ["a", "b"]
 
 
+def test_the_last_line_with_an_id_counts(log):
+    write(
+        log,
+        *(line("a"), line("b"), line("c", session_logged=True)),
+        *(line("a", output=60), line("b", session_logged=True), line("c")),
+    )
+    report = read(log)
+    assert {c["id"]: c["output_tokens"] for c in report["calls"]} == {"a": 60, "c": 50}
+    assert report["notices"][0].startswith("left out 1 call(s)")
+
+
 def test_reader_keeps_good_lines_around_damage(log):
     write(
         log,
@@ -202,10 +213,9 @@ def test_reader_skips_unknown_formats_with_a_warning(log):
 
 
 def test_reader_reports_calls_that_have_a_session(log):
-    write(log, line("a"), line("b", session_logged=True), line("b", session_logged=1))
+    write(log, line("a"), line("b", session_logged=True))
     report = read(log)
-    # Only a literal true marks a saved session.
-    assert [c["id"] for c in report["calls"]] == ["a", "b"]
+    assert [c["id"] for c in report["calls"]] == ["a"]
     assert report["notices"][0].startswith("left out 1 call(s)")
 
 
@@ -301,6 +311,17 @@ def test_deleted_files_do_not_shrink_history(synced, log, monkeypatch, reingest)
     log.rmdir()
     assert synced.sync(day="2026-05-01", reingest=reingest) == 0
     assert usage(synced) == [(200, 0.5, 0)]
+
+
+def test_a_later_line_corrects_a_stored_call(synced, log):
+    write(log, line("a"))
+    assert synced.sync() == 0
+    write(log, line("a"), line("a", model="gpt-5.5", input=70, cost_usd=0.1))
+    assert synced.sync() == 0
+    columns = "model, input_tokens, cost_usd"
+    assert usage(synced, columns) == [("gpt-5.5", 70, 0.1)]
+    shape = synced.conn.execute("SELECT model FROM daily_usage_shape").fetchall()
+    assert shape == [("gpt-5.5",)]
 
 
 def test_new_calls_grow_a_past_day_despite_a_damaged_line(synced, log, capsys):
