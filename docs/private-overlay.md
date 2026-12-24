@@ -20,7 +20,7 @@ Keep personal settings and runtime data in the config and data homes described i
   aiusage/             # database, pricing cache and reports
   session-archive/     # raw session mirror, reports and sync metadata
   session-analyzer/    # metadata database and reports
-  topic-time/          # reports, search prefilter
+  topic-time/          # reports and logs
   github-report/       # cache, reports and sync metadata
   mission-keeper/      # raw extracts, model outputs and session state
   drive-backup/        # backup password and cleaned copies of settings

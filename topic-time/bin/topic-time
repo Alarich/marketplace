@@ -4,8 +4,7 @@ and aggregate active time across them.
 
 Subcommands:
   report --keywords K1,K2,... [--since DATE] [--cwd-match GLOB] [--density-threshold N] [--user-density-threshold N]
-         [--human-cutoff MINUTES] [--jira | --no-jira] [--no-index]
-  index
+         [--human-cutoff MINUTES] [--jira | --no-jira] [--workers N]
   candidates --keywords K1,K2,... [--since DATE] [--cwd-match GLOB]
   time <sid> [<sid>...]
   show <sid> [--sample N]
@@ -14,6 +13,7 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import stat
@@ -33,7 +33,7 @@ import aidt_paths  # noqa: E402
 import jira_worklogs  # noqa: E402
 import report  # noqa: E402
 from topic_time import jira as topic_jira  # noqa: E402
-from topic_time.search_index import INDEX_DIRECTORY, INDEX_FILENAME, SearchIndex  # noqa: E402
+from topic_time.parallel import DEFAULT_WORKERS  # noqa: E402
 
 MIN_KEYWORD_LEN = 2
 TOOL_NAME = "topic-time"
@@ -290,7 +290,6 @@ def cmd_paths(args: argparse.Namespace) -> int:
         return 2
     print(f"config: {_active_config_path(args)}")
     print(f"data:   {DATA_ROOT}")
-    print(f"index:  {DATA_ROOT / INDEX_DIRECTORY / INDEX_FILENAME}")
     print(f"report: {REPORT_DIR}")
     print(f"archive-root: {report.ARCHIVE_ROOT}")
     print(f"logs:   {log_dir} ({'enabled' if logging_enabled else 'off'})")
@@ -422,7 +421,11 @@ def cmd_candidates(args: argparse.Namespace) -> int:
     report.reset_parse_counters()
     t0 = time.perf_counter()
     out = report.run_candidates(
-        keywords, since_dt, args.cwd_match, before_raw=args.before
+        keywords,
+        since_dt,
+        args.cwd_match,
+        before_raw=args.before,
+        workers=args.workers,
     )
     if args.debug:
         print(
@@ -501,29 +504,6 @@ def _jira_enabled(cfg: dict) -> bool:
     if not isinstance(value, bool):
         raise ValueError("config field 'jira.expand' must be a boolean")
     return value
-
-
-def _search_index() -> SearchIndex:
-    return SearchIndex(
-        DATA_ROOT, report.ARCHIVE_ROOT, aidt_paths.source_checkout(TOOL_ROOT)
-    )
-
-
-def cmd_index(args: argparse.Namespace) -> int:
-    _archive_gate()
-    print("topic-time index: discovering archive sessions", file=sys.stderr, flush=True)
-    with _search_index() as index:
-        if not report.build_search_index(index, workers=args.workers):
-            print("topic-time index: prefilter unavailable", file=sys.stderr)
-            return 1
-        try:
-            print(
-                f"topic-time index: {index.path.stat().st_size:,} bytes",
-                file=sys.stderr,
-            )
-        except OSError:
-            pass
-    return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -606,11 +586,6 @@ def cmd_report(args: argparse.Namespace) -> int:
     _archive_gate()
     report.reset_parse_counters()
     t0 = time.perf_counter()
-    index = (
-        None
-        if args.no_index or any(len(keyword) < 3 for keyword in keywords)
-        else _search_index()
-    )
     out = report.run_report(
         keywords,
         since_dt,
@@ -623,7 +598,6 @@ def cmd_report(args: argparse.Namespace) -> int:
         human_cutoff_min=int(human_cutoff)
         if human_cutoff is not None and human_cutoff.is_integer()
         else human_cutoff,
-        search_index=index,
         workers=args.workers,
     )
     if args.debug:
@@ -681,6 +655,18 @@ def cmd_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_workers_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--workers",
+        type=int,
+        choices=range(1, 17),
+        default=DEFAULT_WORKERS,
+        metavar="N",
+        help="processes that read the archive, 1 to 16 (default 8, or the CPU "
+        "count if lower)",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="topic-time")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -700,19 +686,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     _add_common_flags(p_doctor)
     p_doctor.set_defaults(func=cmd_doctor)
-
-    p_index = sub.add_parser(
-        "index", help="Build or refresh the private search prefilter"
-    )
-    p_index.add_argument(
-        "--workers",
-        type=int,
-        choices=range(1, 5),
-        default=4,
-        help="maximum parsing processes (default 4, limited by CPU count)",
-    )
-    _add_common_flags(p_index)
-    p_index.set_defaults(func=cmd_index)
 
     p_cand = sub.add_parser(
         "candidates",
@@ -736,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         "--cwd-match",
         help="glob (fnmatch) applied to the resolved cwd path",
     )
+    _add_workers_flag(p_cand)
     _add_common_flags(p_cand)
     p_cand.set_defaults(func=cmd_candidates)
 
@@ -758,11 +732,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_report.add_argument(
         "--cwd-match", help="glob (fnmatch) applied to the resolved cwd path"
-    )
-    p_report.add_argument(
-        "--no-index",
-        action="store_true",
-        help="scan the archive without reading or updating the search prefilter",
     )
     p_report.add_argument(
         "--density-threshold",
@@ -823,13 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="emit the default markdown table explicitly. Mutually exclusive with --json.",
     )
-    p_report.add_argument(
-        "--workers",
-        type=int,
-        choices=range(1, 5),
-        default=4,
-        help="maximum parsing processes (default 4, limited by CPU count)",
-    )
+    _add_workers_flag(p_report)
     _add_common_flags(p_report)
     p_report.set_defaults(func=cmd_report)
 
@@ -894,4 +857,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A search builds millions of long-lived records with no cycles to collect.
+    gc.disable()
     raise SystemExit(main())

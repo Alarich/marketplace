@@ -44,6 +44,7 @@ from .model import (
     NormalizedSession,
     ParseCounters,
     SessionDescriptor,
+    SessionPart,
     UsageBundle,
     coerce_int,
     emit_warnings,
@@ -139,9 +140,33 @@ def parse_descriptor(
     *,
     counters: ParseCounters | None = None,
     debug: bool = False,
-) -> NormalizedSession | None:
+) -> NormalizedSession:
     if counters is not None:
         counters.sessions_parsed += 1
+    parts = [parse_part(descriptor, i, counters) for i in range(len(descriptor.paths))]
+    session = join_parts(descriptor, parts)
+    emit_warnings(session.warnings, debug=debug)
+    return session
+
+
+def parse_part(
+    descriptor: SessionDescriptor, index: int, counters: ParseCounters | None = None
+) -> SessionPart:
+    part = SessionPart()
+    root = _read_meta(descriptor.paths[0], [], None) if index else None
+    part.events = parse_thread_file(
+        descriptor.paths[index],
+        part.warnings,
+        parent_scope=index == 0,
+        asks_person=root is not None and _interactive(root[0]),
+        counters=counters,
+    )
+    return part
+
+
+def join_parts(
+    descriptor: SessionDescriptor, parts: list[SessionPart]
+) -> NormalizedSession:
     session = NormalizedSession(
         harness=HARNESS,
         host=descriptor.host,
@@ -151,19 +176,10 @@ def parse_descriptor(
         paths=descriptor.paths,
         header_ts=descriptor.header_ts,
     )
-    root = _read_meta(descriptor.paths[0], [], None) if descriptor.paths[1:] else None
-    for index, path in enumerate(descriptor.paths):
-        session.events.extend(
-            parse_thread_file(
-                path,
-                session.warnings,
-                parent_scope=index == 0,
-                asks_person=root is not None and _interactive(root[0]),
-                counters=counters,
-            )
-        )
+    for part in parts:
+        session.events.extend(part.events)
+        session.warnings.extend(part.warnings)
     session.events.sort(key=lambda e: (e.ts is None, e.ts, str(e.source_path), e.line))
-    emit_warnings(session.warnings, debug=debug)
     return session
 
 

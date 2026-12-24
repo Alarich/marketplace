@@ -11,6 +11,8 @@ from .model import NormalizedSession, ParseCounters, SessionDescriptor
 
 # Adapters other than Claude Code share one discover/parse signature.
 _ADAPTERS = {module.HARNESS: module for module in (pi, copilot, codex, opencode)}
+# Harnesses whose sessions are parsed one file at a time and then joined.
+_SPLIT = {module.HARNESS: module for module in (claude, codex)}
 SUPPORTED_HARNESSES = (claude.HARNESS, *_ADAPTERS)
 
 
@@ -55,6 +57,12 @@ def parse_session_descriptor(
     if adapter is None:
         return None
     return adapter.parse_descriptor(descriptor, counters=counters, debug=debug)
+
+
+def split_adapter(descriptor: SessionDescriptor):
+    """The adapter whose `parse_part` and `join_parts` handle the session's
+    files one at a time, or None when a session is parsed as a whole."""
+    return _SPLIT.get(descriptor.harness)
 
 
 def discover_sessions(

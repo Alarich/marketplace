@@ -4070,13 +4070,15 @@ def test_archive_read_warnings_and_invalid_records_preserve_healthy_sessions(tmp
         config, "report", "--keywords", "badbyte", "--json", "--debug"
     )
     assert json.loads(debug.stdout)["per_session"] == []
-    assert "malformed_json" not in debug.stderr
-    assert debug_counts(debug.stderr)["sessions_skipped_index"] == 1
-    full_debug = run_topic_time(
-        config, "report", "--keywords", "badbyte", "--json", "--debug", "--no-index"
+    # The bad bytes keep the line out of the report, not out of the raw search.
+    assert "malformed_json" in debug.stderr
+    assert debug_counts(debug.stderr)["sessions_skipped_search"] == 0
+    other = run_topic_time(
+        config, "report", "--keywords", "absent", "--json", "--debug"
     )
-    assert full_debug.stdout == debug.stdout
-    assert "malformed_json" in full_debug.stderr
+    assert "malformed_json" not in other.stderr
+    assert "read_failed" in other.stderr
+    assert debug_counts(other.stderr)["sessions_skipped_search"] == 1
 
 
 def test_codex_fork_uses_outer_timestamp_and_whole_second_start(tmp_path):

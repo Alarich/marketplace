@@ -17,7 +17,3 @@ Measured on Linux x86-64 on 2026-12-23, median of 31 runs with synthetic payload
 | Skill Guard Stop, unconfigured | 5.33 → 5.23 | 0 → 0 |
 
 Mission Keeper's idle hook went from 67 ms to 27 ms by skipping Python when no check is due and no report is waiting (median of 25 runs). Skill Guard's log append at 38 ms is now the slowest common hook.
-
-## topic-time
-
-- **Faster whole-archive searches for phrases of common words.** The search prefilter answers a term that is absent from an 8 GB compressed archive in about 10 seconds. A rare phrase whose fragments occur in many sessions still takes about 5½ minutes, because those sessions must be read in full to rule them out.

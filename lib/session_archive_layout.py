@@ -448,7 +448,7 @@ def iter_opencode_snapshots(archive_root: Path) -> Iterator[tuple[str, Path]]:
 
 
 @contextmanager
-def open_jsonl_binary(path: Path) -> Iterator[BinaryIO]:
+def open_regular_file(path: Path) -> Iterator[BinaryIO]:
     """Recheck the file at open time, even if discovery already validated it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -459,15 +459,22 @@ def open_jsonl_binary(path: Path) -> Iterator[BinaryIO]:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ArchiveSafetyError("unsafe session file: <archive-entry>")
-        # gzip does not close a caller-supplied file object.
         with os.fdopen(fd, "rb", closefd=False) as raw:
-            if path.name.endswith(".gz"):
-                with gzip.GzipFile(fileobj=raw, mode="rb") as stream:
-                    yield stream
-            else:
-                yield raw
+            yield raw
     finally:
         os.close(fd)
+
+
+@contextmanager
+def open_jsonl_binary(path: Path) -> Iterator[BinaryIO]:
+    """Stream a plain or gzip JSONL file as bytes."""
+    with open_regular_file(path) as raw:
+        if path.name.endswith(".gz"):
+            # gzip does not close a caller-supplied file object.
+            with gzip.GzipFile(fileobj=raw, mode="rb") as stream:
+                yield stream
+        else:
+            yield raw
 
 
 @contextmanager

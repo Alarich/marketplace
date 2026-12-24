@@ -7,7 +7,6 @@ Python stdlib only.
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import io
 import json
 import math
@@ -15,24 +14,22 @@ import re
 import sqlite3
 import sys
 import urllib.error
-from contextlib import closing, nullcontext, redirect_stderr
+from contextlib import redirect_stderr
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 from typing import Iterable, Iterator, Tuple
 
 from topic_time import human
-from topic_time.parallel import ordered_work
-from topic_time.search_index import (
-    SearchIndex,
-    make_bitset,
-    might_match,
-    query_positions,
-)
+from topic_time.parallel import Workers
+from topic_time.raw_search import RawSearch
 from topic_time.adapters import (
     SUPPORTED_HARNESSES,
     discover_session_descriptors,
+    opencode,
     parse_session_descriptor,
+    split_adapter,
 )
 from topic_time.adapters.claude import (
     _classify_record,
@@ -47,6 +44,7 @@ from topic_time.adapters.model import (  # noqa: E402
     ParseCounters,
     ASK_USER_QUESTION,
     USER_DECISION_TOOLS,
+    SearchedText,
     SessionDescriptor,
     emit_warnings,
     fmt_iso,
@@ -1094,9 +1092,12 @@ def _discover_descriptors(harness: str | None = None) -> list[SessionDescriptor]
 
 
 def _parse_descriptor(descriptor: SessionDescriptor) -> NormalizedSession | None:
-    session = parse_session_descriptor(
-        descriptor, counters=_PARSE_COUNTERS, debug=DEBUG
+    return _usable_session(
+        parse_session_descriptor(descriptor, counters=_PARSE_COUNTERS, debug=DEBUG)
     )
+
+
+def _usable_session(session: NormalizedSession | None) -> NormalizedSession | None:
     if (
         session is not None
         and not session.events
@@ -1152,8 +1153,7 @@ def _timeline(
     if all(e[3] == "tool_result" for e, flag in zip(events, flags) if flag):
         flags = [False] * len(flags)
     words = [
-        sum(len(surface.text.split()) for surface in event.text_surfaces)
-        - event.thinking_words
+        sum(surface.words for surface in event.text_surfaces) - event.thinking_words
         for _, event in pairs
     ]
     return events, flags, words
@@ -1308,176 +1308,205 @@ def _descriptor_can_skip(
     return False
 
 
-def _session_search_text(session: NormalizedSession) -> Iterator[str]:
-    # Include all branch strings. The exact matcher decides whether the
-    # keyword is a ticket and whether its boundaries qualify.
-    if session.cwd:
-        yield session.cwd
-    elif session.harness == "claude-code":
-        yield _cwd_from_metadata(None, session.cwd_slug) or session.cwd_slug
-    for event in session.events:
-        if event.git_branch:
-            yield event.git_branch
-        if event.ts is not None:
-            yield from (surface.text for surface in event.text_surfaces)
+# Files searched or parsed together in one job, to keep small ones cheap.
+_JOB_BYTES = 8 << 20
+_JOB_FILES = 200
+# Starting processes costs more than reading this much in the current one.
+_SERIAL_BYTES = 4 << 20
 
 
-def _session_filter(session: NormalizedSession):
-    if (
-        not session.prefilter_safe
-        or any(
-            w.code
-            in {
-                "read_failed",
-                "ambiguous_fork_entry",
-                "skipped_fork_unknown_boundary",
-                "skipped_fork_entry_unknown_boundary",
-            }
-            for w in session.warnings
-        )
-        # A Pi parent's presence and contents can change independently.
-        or (session.harness == "pi" and session.parent_session)
-    ):
-        return None
-    return make_bitset(_session_search_text(session)), _pricing_signature(session)
+def _search_job(
+    raw_search: RawSearch, logs: list[tuple[int, Path | SessionDescriptor]]
+) -> set[int]:
+    """The numbers of the sessions with a log that may hold a keyword."""
+    found: set[int] = set()
+    for number, log in logs:
+        if number in found:
+            continue
+        if isinstance(log, SessionDescriptor):
+            matched = _snapshot_may_match(raw_search, log)
+        else:
+            matched = raw_search.in_file(log)
+        if matched:
+            found.add(number)
+    return found
 
 
-def _store_filter(index, descriptor, stamp, fresh):
-    return (
-        fresh is not None
-        and index.stamp(descriptor) == stamp
-        and index.store(stamp, *fresh)
-    )
-
-
-def _run_session_job(descriptor, debug, settings=None, *, build=False):
-    global DEBUG, _PARSE_COUNTERS, _UNPRICED_MODELS
-    previous = DEBUG, _PARSE_COUNTERS, _UNPRICED_MODELS
-    DEBUG = debug
-    _PARSE_COUNTERS = ParseCounters()
-    _UNPRICED_MODELS = set()
-    output = io.StringIO()
+def _snapshot_may_match(raw_search: RawSearch, descriptor: SessionDescriptor) -> bool:
     try:
-        with redirect_stderr(output):
-            session = _parse_descriptor(descriptor)
-            candidate = None
-            signature = None
-            fresh = None
-            if session is not None:
-                if build:
-                    fresh = _session_filter(session)
-                if settings is not None:
-                    (
-                        meta,
-                        since,
-                        cwd_match,
-                        before,
-                        keywords,
-                        want_filter,
-                        query,
-                        metadata_hit,
-                    ) = settings
-                    if want_filter:
-                        fresh = _session_filter(session)
-                    cwd = _candidate_cwd(session, meta)
-                    if _candidate_scope(cwd, meta, since, cwd_match):
-                        if query is not None:
-                            signature = (
-                                fresh[1]
-                                if fresh is not None
-                                else _pricing_signature(session)
-                            )
-                        if (
-                            fresh is not None
-                            and not metadata_hit
-                            and not might_match(fresh[0], query)
-                        ):
-                            _check_session_pricing(session)
-                        else:
-                            candidate = _candidate_row(
-                                session,
-                                descriptor.sid,
-                                meta,
-                                cwd,
-                                since,
-                                before,
-                                keywords,
-                            )
-        return (
-            fresh,
-            candidate,
-            signature,
-            _UNPRICED_MODELS,
-            output.getvalue(),
-            _PARSE_COUNTERS,
-        )
-    finally:
-        DEBUG, _PARSE_COUNTERS, _UNPRICED_MODELS = previous
+        return any(map(raw_search.in_text, opencode.raw_texts(descriptor)))
+    except (OSError, sqlite3.Error):
+        return True
 
 
-def _build_job(descriptor, debug, stamp):
-    return _run_session_job(descriptor, debug, build=True)
+def _batches(files: Iterable[tuple[int, Path, int]]) -> Iterator[list]:
+    batch: list = []
+    size = 0
+    for number, item, weight in files:
+        batch.append((number, item))
+        size += weight
+        if size >= _JOB_BYTES or len(batch) >= _JOB_FILES:
+            yield batch
+            batch, size = [], 0
+    if batch:
+        yield batch
 
 
-def _candidate_job(descriptor, debug, stamp, settings):
-    return _run_session_job(descriptor, debug, settings)
-
-
-def _set_worker_pricing(pricing):
-    global _PRICING_CACHE
-    _PRICING_CACHE = pricing
-
-
-def _merge_job(messages, counts, unpriced):
-    if messages:
-        print(messages, end="", file=sys.stderr)
-    _PARSE_COUNTERS.sessions_parsed += counts.sessions_parsed
-    _PARSE_COUNTERS.files_opened += counts.files_opened
-    _UNPRICED_MODELS.update(unpriced)
-
-
-def build_search_index(index: SearchIndex, workers: int = 1) -> bool:
-    if index.connection is None:
-        return False
-    descriptors = _discover_descriptors()
-    total = len(descriptors)
-    reused = added = checked = 0
-    print(
-        f"topic-time index: checking {total} session groups",
-        file=sys.stderr,
-        flush=True,
-    )
-
-    def progress():
-        if checked % 100 == 0 or checked == total:
-            print(
-                f"topic-time index: {checked}/{total} checked, "
-                f"{added} added, {reused} current, "
-                f"{checked - added - reused} require scanning",
-                file=sys.stderr,
-                flush=True,
-            )
+def _sessions_to_parse(
+    found: list[tuple[SessionDescriptor, dict | None]],
+    keywords_lower: list[str],
+    sizes: dict[Path, int],
+    workers: Workers,
+) -> list[int]:
+    """Indexes in `found` of the sessions whose raw text may hold a keyword."""
+    raw_search = RawSearch(keywords_lower)
+    if not raw_search.usable:
+        return list(range(len(found)))
+    keep: set[int] = set()
+    files: list[tuple[int, Path, int]] = []
+    snapshots: dict[Path, list] = {}
+    for number, (descriptor, meta) in enumerate(found):
+        # These are matched too, but are not in the log as such.
+        elsewhere = [descriptor.cwd, _metadata_cwd(meta)]
+        if descriptor.harness == "claude-code":
+            slug = descriptor.cwd_slug
+            elsewhere += [slug, _cwd_from_metadata(None, slug)]
+        if any(t and _first_match(t.lower(), keywords_lower) for t in elsewhere):
+            keep.add(number)
+        elif descriptor.harness == "opencode":
+            snapshots.setdefault(descriptor.paths[0], []).append((number, descriptor))
+        else:
+            files.extend((number, path, sizes[path]) for path in descriptor.paths)
+    # Large logs first, so none is left running alone at the end.
+    files.sort(key=lambda item: -item[2])
 
     def jobs():
-        nonlocal reused, checked
-        for descriptor in descriptors:
-            stamp = index.stamp(descriptor)
-            if stamp is None or index.lookup(stamp) is not None:
-                reused += stamp is not None
-                checked += 1
-                progress()
-                continue
-            yield descriptor, DEBUG, stamp
+        # One process opens each OpenCode snapshot, for all its sessions.
+        for sessions in snapshots.values():
+            yield raw_search, sessions
+        # Read `keep` as each job starts: one hit settles a session.
+        for batch in _batches(item for item in files if item[0] not in keep):
+            yield raw_search, batch
 
-    with closing(ordered_work(jobs(), _build_job, workers)) as work:
-        for (descriptor, _, stamp), (fresh, _, _, unpriced, messages, counts) in work:
-            _merge_job(messages, counts, unpriced)
-            added += _store_filter(index, descriptor, stamp, fresh)
-            if index.connection is None:
-                return False
-            checked += 1
-            progress()
-    return index.flush()
+    for _, matched in workers.run(_search_job, jobs()):
+        keep |= matched
+    return sorted(keep)
+
+
+def _parse_job(
+    parts: list[tuple[tuple[int, int], SessionDescriptor]],
+    keywords_lower: list[str],
+    debug: bool,
+) -> tuple[dict, ParseCounters]:
+    """Parse session files, keeping only what a search needs of their text."""
+    counters = ParseCounters()
+    out = {}
+    for (number, index), descriptor in parts:
+        messages = io.StringIO()
+        with redirect_stderr(messages):
+            adapter = split_adapter(descriptor)
+            if adapter is not None:
+                parsed = adapter.parse_part(descriptor, index, counters)
+            else:
+                parsed = parse_session_descriptor(
+                    descriptor, counters=counters, debug=debug
+                )
+        if parsed is not None:
+            parsed.events = [_searched(e, keywords_lower) for e in parsed.events]
+        out[number, index] = parsed, messages.getvalue()
+    return out, counters
+
+
+def _searched(event: NormalizedEvent, keywords_lower: list[str]) -> NormalizedEvent:
+    if not event.text_surfaces:
+        return event
+    surfaces = []
+    for surface in event.text_surfaces:
+        text = surface.text
+        if not text:
+            continue
+        matched: tuple[str, ...] = ()
+        snippet = ""
+        # Text without a time cannot be placed on the timeline.
+        if event.ts is not None:
+            lowered = text.lower()
+            matched = tuple(
+                k for k in keywords_lower if _keyword_index(lowered, k) >= 0
+            )
+            if matched:
+                snippet = _build_snippet(text, _first_match(lowered, list(matched)))
+        prompt = surface.where == "prompt" and event.parent_scope
+        surfaces.append(
+            SearchedText(
+                surface.where,
+                surface.words,
+                matched,
+                snippet,
+                text[:PROMPT_TRUNC] if prompt else "",
+            )
+        )
+    return replace(event, text_surfaces=tuple(surfaces))
+
+
+def _parsed_sessions(
+    found: list[tuple[SessionDescriptor, dict | None]],
+    numbers: list[int],
+    keywords_lower: list[str],
+    sizes: dict[Path, int],
+    workers: Workers,
+) -> Iterator[tuple[int, NormalizedSession | None, str]]:
+    """Yield (index in `found`, session, stderr text) as sessions complete."""
+    parts: list[tuple[tuple[int, int], SessionDescriptor, int]] = []
+    snapshots: list[int] = []
+    remaining: dict[int, int] = {}
+    for number in sorted(
+        numbers, key=lambda n: -sum(sizes[path] for path in found[n][0].paths)
+    ):
+        descriptor = found[number][0]
+        if descriptor.harness == "opencode":
+            # This process already holds the snapshot open.
+            snapshots.append(number)
+            continue
+        weights = [sizes[path] for path in descriptor.paths]
+        if split_adapter(descriptor) is None:
+            weights = [sum(weights)]
+        remaining[number] = len(weights)
+        parts.extend(
+            ((number, index), descriptor, weight)
+            for index, weight in enumerate(weights)
+        )
+
+    def finish(number: int, results: list[tuple]):
+        descriptor = found[number][0]
+        adapter = split_adapter(descriptor)
+        messages = "".join(text for _, text in results)
+        session = results[0][0]
+        if adapter is not None:
+            _PARSE_COUNTERS.sessions_parsed += 1
+            session = adapter.join_parts(descriptor, [part for part, _ in results])
+            output = io.StringIO()
+            with redirect_stderr(output):
+                emit_warnings(session.warnings, debug=DEBUG)
+            messages += output.getvalue()
+        return number, _usable_session(session), messages
+
+    done: dict[int, dict[int, tuple]] = {}
+    jobs = ((batch, keywords_lower, DEBUG) for batch in _batches(parts))
+    for _, (results, counters) in workers.run(_parse_job, jobs):
+        _PARSE_COUNTERS.sessions_parsed += counters.sessions_parsed
+        _PARSE_COUNTERS.files_opened += counters.files_opened
+        for (number, index), result in results.items():
+            done.setdefault(number, {})[index] = result
+            if len(done[number]) == remaining[number]:
+                by_index = done.pop(number)
+                yield finish(number, [by_index[i] for i in sorted(by_index)])
+    for number in snapshots:
+        results, counters = _parse_job(
+            [((number, 0), found[number][0])], keywords_lower, DEBUG
+        )
+        _PARSE_COUNTERS.sessions_parsed += counters.sessions_parsed
+        _PARSE_COUNTERS.files_opened += counters.files_opened
+        yield finish(number, [results[number, 0]])
 
 
 def _candidate_cwd(session: NormalizedSession, meta: dict | None) -> str | None:
@@ -1524,56 +1553,6 @@ def _event_cost_usd(event: NormalizedEvent, harness: str) -> float | None:
     )
 
 
-def _pricing_signature(session: NormalizedSession) -> bytes:
-    # These are the only inputs that decide whether billed tokens lack a
-    # price. A digest lets another session reuse that pricing check without
-    # storing provider or model labels in the index.
-    models = {
-        (event.model or "", event.provider or "")
-        for event in session.events
-        if event.usage is not None
-        and event.usage.cost_usd is None
-        and (
-            event.usage.input
-            or event.usage.output
-            or event.usage.cache_creation
-            or event.usage.cache_read
-        )
-    }
-    return hashlib.sha256(
-        repr((session.harness, sorted(models))).encode("utf-8", "surrogatepass")
-    ).digest()
-
-
-def _collect_skipped_pricing(
-    skipped: list[tuple[SessionDescriptor, dict | None, bytes]],
-    checked: set[bytes],
-    since_dt: datetime | None,
-    cwd_match: str | None,
-) -> None:
-    # The named pricing notice historically includes all unpriced models
-    # encountered before keyword matching. Preserve it when it is emitted.
-    for descriptor, meta, signature in skipped:
-        if signature in checked:
-            continue
-        session = _parse_descriptor(descriptor)
-        if session is None or not _candidate_scope(
-            _candidate_cwd(session, meta), meta, since_dt, cwd_match
-        ):
-            continue
-        _check_session_pricing(session)
-        checked.add(_pricing_signature(session))
-
-
-def _check_session_pricing(session: NormalizedSession) -> None:
-    for event in session.events:
-        if (
-            event.usage is not None
-            and (event.model or "(unknown model)") not in _UNPRICED_MODELS
-        ):
-            _event_cost_usd(event, session.harness)
-
-
 def run_candidates(
     keywords: list[str],
     since_dt: datetime | None,
@@ -1581,73 +1560,43 @@ def run_candidates(
     event_cache: dict[tuple[str, str, str], list[Event]] | None = None,
     human_cache: dict[tuple[str, str, str], tuple[list[bool], list[int]]] | None = None,
     before_raw: str | None = None,
-    search_index: SearchIndex | None = None,
-    skipped_for_pricing: list[tuple[SessionDescriptor, dict | None, bytes]]
-    | None = None,
-    checked_pricing: set[bytes] | None = None,
     workers: int = 1,
 ) -> list[dict]:
     """Return JSON-serializable list of matching session objects."""
     before_dt = _parse_since(before_raw) if before_raw else None
     keywords_lower = [k.lower() for k in keywords]
-    query = query_positions(keywords) if search_index is not None else None
     db_index = load_sessions_db_index()
+    found: list[tuple[SessionDescriptor, dict | None]] = []
+    for descriptor in _discover_descriptors():
+        meta = _sessions_db_meta(db_index, *descriptor.key)
+        if _descriptor_can_skip(descriptor, meta, since_dt, cwd_match, before_dt):
+            _skip_descriptor()
+        else:
+            found.append((descriptor, meta))
+    sizes = {
+        path: _file_size(path) for descriptor, _ in found for path in descriptor.paths
+    }
+    if sum(sizes.values()) <= _SERIAL_BYTES:
+        workers = 1
+
     results: list[dict] = []
-
-    pricing = _load_pricing()
-
-    def jobs():
-        for descriptor in _discover_descriptors():
-            meta = _sessions_db_meta(db_index, *descriptor.key)
-            if _descriptor_can_skip(descriptor, meta, since_dt, cwd_match, before_dt):
-                _skip_descriptor()
+    messages: dict[int, str] = {}
+    with Workers(workers) as pool:
+        numbers = _sessions_to_parse(found, keywords_lower, sizes, pool)
+        _PARSE_COUNTERS.sessions_skipped_search += len(found) - len(numbers)
+        for number, session, text in _parsed_sessions(
+            found, numbers, keywords_lower, sizes, pool
+        ):
+            messages[number] = text
+            if session is None:
                 continue
-            stamp = search_index.stamp(descriptor) if query is not None else None
-            entry = None
-            metadata_hit = False
-            if stamp is not None:
-                entry = search_index.lookup(stamp)
-                external_cwd = _metadata_cwd(meta)
-                metadata_hit = bool(
-                    external_cwd and _first_match(external_cwd.lower(), keywords_lower)
-                )
-                if (
-                    entry is not None
-                    and not metadata_hit
-                    and not might_match(entry[0], query)
-                ):
-                    _PARSE_COUNTERS.sessions_skipped_index += 1
-                    if skipped_for_pricing is not None:
-                        skipped_for_pricing.append((descriptor, meta, entry[1]))
-                    continue
-            settings = (
-                meta,
-                since_dt,
-                cwd_match,
-                before_dt,
-                keywords_lower,
-                stamp is not None and entry is None,
-                query,
-                metadata_hit,
+            descriptor, meta = found[number]
+            cwd = _candidate_cwd(session, meta)
+            if not _candidate_scope(cwd, meta, since_dt, cwd_match):
+                continue
+            candidate = _candidate_row(
+                session, descriptor.sid, meta, cwd, since_dt, before_dt, keywords_lower
             )
-            yield descriptor, DEBUG, stamp, settings
-
-    with closing(
-        ordered_work(jobs(), _candidate_job, workers, _set_worker_pricing, pricing)
-    ) as work:
-        for (descriptor, _, stamp, _), (
-            fresh,
-            candidate,
-            signature,
-            unpriced,
-            messages,
-            counts,
-        ) in work:
-            _merge_job(messages, counts, unpriced)
-            if stamp is not None and fresh is not None:
-                _store_filter(search_index, descriptor, stamp, fresh)
-            if signature is not None and checked_pricing is not None:
-                checked_pricing.add(signature)
             if candidate is None:
                 continue
             row, events, flags, words = candidate
@@ -1657,10 +1606,19 @@ def run_candidates(
             if human_cache is not None:
                 human_cache[cache_key] = (flags, words)
             results.append(row)
+    for number in sorted(messages):
+        print(messages[number], end="", file=sys.stderr)
     results.sort(
         key=lambda r: (r["started_at"] or "", r["host"], r["harness"], r["sid"])
     )
     return results
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower):
@@ -1686,30 +1644,25 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
     models_seen: set[str] = set()
     providers_seen: set[str] = set()
     last_model_seen: str | None = None
-    direct_cost = 0.0
-    direct_unpriced = False
+    billed: list[NormalizedEvent] = []
 
     for event in session.events:
         if event.git_branch:
             git_branches.add(event.git_branch)
         if event.usage is not None:
             usage = event.usage
+            billed.append(event)
             tok_input += usage.input
             tok_output += usage.output
             tok_cache_creation += usage.cache_creation
             tok_cache_read += usage.cache_read
-            event_cost = _event_cost_usd(event, harness)
-            if event_cost is None:
-                direct_unpriced = True
-            else:
-                direct_cost += event_cost
         if event.provider:
             providers_seen.add(event.provider)
         if event.model and event.model != "<synthetic>":
             models_seen.add(event.model)
             last_model_seen = event.model
 
-        searchable = [surface for surface in event.text_surfaces if surface.text]
+        searchable = event.text_surfaces
         if not searchable:
             continue
         text_event_count += 1
@@ -1721,20 +1674,19 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
             continue
         for surface in searchable:
             if surface.where == "prompt" and event.parent_scope:
-                prompts_with_ts.append((event.ts, surface.text))
-            text_lower = surface.text.lower()
-            kw = _first_match(text_lower, keywords_lower)
-            if not kw:
+                prompts_with_ts.append((event.ts, surface.start))
+            if not surface.keywords:
                 continue
-            hits_by_where.setdefault(surface.where, []).append((event.ts, surface.text))
+            hits_by_where.setdefault(surface.where, []).append(
+                (event.ts, surface.snippet)
+            )
             if surface.where == "prompt" and event.parent_scope:
                 user_prompt_match_count += 1
-            for keyword in keywords_lower:
-                if _keyword_index(text_lower, keyword) >= 0:
-                    matched_keywords.add(keyword)
-                    matched_keyword_counts[keyword] = (
-                        matched_keyword_counts.get(keyword, 0) + 1
-                    )
+            for keyword in surface.keywords:
+                matched_keywords.add(keyword)
+                matched_keyword_counts[keyword] = (
+                    matched_keyword_counts.get(keyword, 0) + 1
+                )
 
     cwd_text = cwd or (session.cwd_slug if harness == "claude-code" else "")
     cwd_kw = _first_match(cwd_text.lower(), keywords_lower) if cwd_text else None
@@ -1798,15 +1750,8 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
     if cwd_kw:
         hits.append({"ts": None, "where": "cwd", "snippet": cwd or session.cwd_slug})
 
-    def _push(ts: datetime, text: str, where: str) -> None:
-        kw = _first_match(text.lower(), keywords_lower) or ""
-        hits.append(
-            {
-                "ts": _fmt_iso(ts),
-                "where": where,
-                "snippet": _build_snippet(text, kw),
-            }
-        )
+    def _push(ts: datetime, snippet: str, where: str) -> None:
+        hits.append({"ts": _fmt_iso(ts), "where": where, "snippet": snippet})
 
     for category in (
         "prompt",
@@ -1824,20 +1769,30 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
     hits = hits[:MAX_HITS]
 
     prompts_with_ts.sort(key=lambda item: item[0])
-    first_prompt = prompts_with_ts[0][1][:PROMPT_TRUNC] if prompts_with_ts else None
-    last_prompt = prompts_with_ts[-1][1][:PROMPT_TRUNC] if prompts_with_ts else None
+    first_prompt = prompts_with_ts[0][1] if prompts_with_ts else None
+    last_prompt = prompts_with_ts[-1][1] if prompts_with_ts else None
 
     active_min = active_seconds(events) // 60
     all_match_ts = sorted(
         ts
         for category, category_hits in hits_by_where.items()
         if category != "session_name"
-        for ts, _text in category_hits
+        for ts, _snippet in category_hits
     )
     match_count = sum(map(len, hits_by_where.values())) + (1 if cwd_kw else 0)
     first_match_ts = all_match_ts[0] if all_match_ts else None
     last_match_ts = all_match_ts[-1] if all_match_ts else None
     last_event_ts = events[-1][0] if events else None
+
+    # Priced last, so models of sessions that did not match go unnamed.
+    direct_cost = 0.0
+    direct_unpriced = False
+    for event in billed:
+        event_cost = _event_cost_usd(event, harness)
+        if event_cost is None:
+            direct_unpriced = True
+        else:
+            direct_cost += event_cost
 
     row = {
         "sid": sid,
@@ -2106,7 +2061,6 @@ def run_report(
     jira: bool = False,
     human_cutoff_min: float | None = None,
     before_raw: str | None = None,
-    search_index: SearchIndex | None = None,
     workers: int = 1,
 ) -> dict:
     """Run candidates → bracket per session → density-gate → rich joined output.
@@ -2134,21 +2088,15 @@ def run_report(
         human_cutoff_min = human.HANDS_ON_CUTOFF_MIN
     event_cache: dict[tuple[str, str, str], list[Event]] = {}
     human_cache: dict[tuple[str, str, str], tuple[list[bool], list[int]]] = {}
-    skipped_for_pricing: list[tuple[SessionDescriptor, dict | None, bytes]] = []
-    checked_pricing: set[bytes] = set()
-    with search_index if search_index is not None else nullcontext() as index:
-        cands = run_candidates(
-            keywords,
-            since_dt,
-            cwd_match,
-            event_cache=event_cache,
-            human_cache=human_cache,
-            before_raw=before_raw,
-            search_index=index,
-            skipped_for_pricing=skipped_for_pricing,
-            checked_pricing=checked_pricing if index is not None else None,
-            workers=workers,
-        )
+    cands = run_candidates(
+        keywords,
+        since_dt,
+        cwd_match,
+        event_cache=event_cache,
+        human_cache=human_cache,
+        before_raw=before_raw,
+        workers=workers,
+    )
     kept_segments: list[human.Segment] = []
 
     per_session: list[dict] = []
@@ -2462,10 +2410,6 @@ def run_report(
         ),
     }
     total_cost_unpriced = any(r.get("cost_unpriced") for r in kept_for_tokens)
-    if total_cost_unpriced and skipped_for_pricing and _load_pricing():
-        _collect_skipped_pricing(
-            skipped_for_pricing, checked_pricing, since_dt, cwd_match
-        )
 
     total_cost_usd = _display_cost(
         math.fsum(r["cost_usd"] for r in kept_for_tokens), total_cost_unpriced

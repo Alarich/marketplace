@@ -1,0 +1,158 @@
+"""Rule out sessions by searching their raw log text, before any parsing.
+
+A log line is JSON, so a keyword the matcher would find in the parsed text is
+also in the raw line, give or take JSON escapes. `RawSearch` may report a log
+that parsing then rejects. It never misses one that parsing would accept.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import zlib
+from functools import lru_cache
+from pathlib import Path
+from typing import Iterable, Iterator
+
+from session_archive_layout import ArchiveSafetyError, open_regular_file
+
+_READ_BYTES = 1 << 18
+# Text built while parsing, so the raw line can spell it differently: joined
+# prompt blocks, and tool arguments printed again as JSON.
+_REBUILT = re.compile(r'[\n\r{}",]|^:')
+
+
+def _escape(char: str) -> str:
+    """The char as JSON's \\uXXXX, lowercased, with a pair for astral ones."""
+    units = char.encode("utf-16-be").hex()
+    return "".join(f"\\u{units[i : i + 4]}" for i in range(0, len(units), 4))
+
+
+def _spellings(char: str) -> bytes:
+    """A pattern for each way a raw, ASCII-lowercased line can hold the char."""
+    if char == "\\":
+        return rb"\\+"
+    if char == "/":
+        return rb"\\*/"
+    if char == "\t":
+        return rb"(?:\t|\\+t|\\+u0009)"
+    if char.isascii():
+        return re.escape(char.encode())
+    options = set()
+    for original in _originals(char):
+        options.add(re.escape(original.encode()))
+        # Arguments that are JSON inside JSON double the backslash.
+        options.add(re.escape(_escape(original).encode()).replace(rb"\\", rb"\\+"))
+    return b"(?:" + b"|".join(sorted(options)) + b")"
+
+
+@lru_cache(maxsize=None)
+def _lowered_from() -> dict[str, set[str]]:
+    # A capital sigma ends a word as a final sigma, which depends on context.
+    originals = {"\u03c2": {"\u03a3"}}
+    for original in map(chr, range(sys.maxunicode + 1)):
+        lowered = original.lower()
+        if lowered != original:
+            for part in lowered:
+                originals.setdefault(part, set()).add(original)
+    return originals
+
+
+def _originals(char: str) -> set[str]:
+    """The char and every character whose lowercase form contains it."""
+    return {char, *_lowered_from().get(char, ())}
+
+
+class RawSearch:
+    """Whether raw log text may hold one of the lowercased keywords."""
+
+    def __init__(self, keywords: Iterable[str]) -> None:
+        keywords = list(keywords)
+        # False: some keyword cannot be ruled out from the raw text.
+        self.usable = not any(_REBUILT.search(k) or not _encodable(k) for k in keywords)
+        self._words: list[bytes] = []
+        self._patterns: list[re.Pattern] = []
+        self._escaped: re.Pattern | None = None
+        self._folded: tuple[bytes, ...] = ()
+        self._overlap = 256
+        if not self.usable:
+            return
+        patterns = []
+        for keyword in keywords:
+            if keyword.isascii() and not set(keyword) & set("\\/\t"):
+                self._words.append(keyword.encode())
+            else:
+                patterns.append(b"".join(map(_spellings, keyword)))
+            # "/name args" is a slash command, logged as two tagged fields.
+            for i, char in enumerate(keyword):
+                if char == " " and i:
+                    patterns.append(
+                        b"".join(map(_spellings, keyword[:i]))
+                        + rb"(?:\s|\\+[nrt])*</command-name>"
+                    )
+            self._overlap = max(self._overlap, 16 * len(keyword) + 64)
+        self._patterns = [re.compile(p) for p in patterns]
+        # Loggers rarely escape plain letters, but JSON allows it. Such a log
+        # counts as a match if the escaped letter is one the keywords use.
+        letters = {
+            original
+            for char in set("".join(keywords))
+            if char.isascii()
+            for original in _originals(char)
+        }
+        self._escaped = re.compile(
+            b"|".join(sorted(re.escape(_escape(c).encode()) for c in letters))
+        )
+        # The Kelvin sign and the dotted capital I become ASCII letters.
+        self._folded = tuple(sorted(c.encode() for c in letters if not c.isascii()))
+
+    def in_text(self, text: bytes) -> bool:
+        text = text.lower()
+        return (
+            any(word in text for word in self._words)
+            or any(pattern.search(text) for pattern in self._patterns)
+            or (b"\\u" in text and self._escaped.search(text) is not None)
+            or (not text.isascii() and any(char in text for char in self._folded))
+        )
+
+    def in_file(self, path: Path) -> bool:
+        """An unreadable or damaged log counts as a match, so parsing reports it."""
+        tail = b""
+        try:
+            for chunk in _chunks(path):
+                if self.in_text(tail + chunk):
+                    return True
+                tail = (tail + chunk)[-self._overlap :]
+        except (ArchiveSafetyError, OSError, EOFError, ValueError, zlib.error):
+            return True
+        return False
+
+
+def _encodable(keyword: str) -> bool:
+    try:
+        keyword.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _chunks(path: Path) -> Iterator[bytes]:
+    with open_regular_file(path) as raw:
+        if not path.name.endswith(".gz"):
+            yield from iter(lambda: raw.read(_READ_BYTES), b"")
+            return
+        stream = None
+        for data in iter(lambda: raw.read(_READ_BYTES), b""):
+            while data:
+                if stream is None:
+                    # Zero padding may follow a gzip member.
+                    data = data.lstrip(b"\0")
+                    if not data:
+                        break
+                    stream = zlib.decompressobj(31)
+                yield stream.decompress(data)
+                data = stream.unused_data
+                if stream.eof:
+                    stream = None
+        if stream is not None:
+            raise EOFError("truncated gzip log")

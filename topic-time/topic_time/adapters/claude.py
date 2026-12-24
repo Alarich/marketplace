@@ -15,6 +15,7 @@ from .model import (
     NormalizedSession,
     ParseCounters,
     SessionDescriptor,
+    SessionPart,
     USER_DECISION_TOOLS,
     TextSurface,
     UsageBundle,
@@ -83,9 +84,18 @@ def parse_descriptor(
     *,
     counters: ParseCounters | None = None,
     debug: bool = False,
-) -> NormalizedSession | None:
+) -> NormalizedSession:
     if counters is not None:
         counters.sessions_parsed += 1
+    parts = [parse_part(descriptor, i, counters) for i in range(len(descriptor.paths))]
+    session = join_parts(descriptor, parts)
+    emit_warnings(session.warnings, debug=debug)
+    return session
+
+
+def join_parts(
+    descriptor: SessionDescriptor, parts: list[SessionPart]
+) -> NormalizedSession:
     session = NormalizedSession(
         harness=HARNESS,
         host=descriptor.host,
@@ -96,10 +106,20 @@ def parse_descriptor(
         header_ts=descriptor.header_ts,
     )
     decision_calls: dict[str, str] = {}
-    decision_results: dict[tuple[Path, int], dict] = {}
+    decision_results: dict[tuple[Path, int], tuple] = {}
     billed: _Billed = {}
-    for path in descriptor.paths:
-        _parse_path(session, path, counters, decision_calls, decision_results, billed)
+    for path, part in zip(descriptor.paths, parts):
+        if session.cwd is None:
+            session.cwd = part.cwd
+        offset = len(session.events)
+        session.events.extend(part.events)
+        session.warnings.extend(part.warnings)
+        decision_calls.update(part.decision_calls)
+        for line, answers in part.decision_results.items():
+            decision_results[(path, line)] = answers
+        for request, (rank, index, usage) in part.billed.items():
+            if request not in billed or rank > billed[request][0]:
+                billed[request] = rank, offset + index, usage
     for _, index, ((_, usage), *others) in billed.values():
         event = replace(session.events[index], usage=usage)
         session.events[index] = event
@@ -121,15 +141,14 @@ def parse_descriptor(
         key=lambda e: (e.ts is not None, e.ts, str(e.source_path), e.line)
     )
     for index, event in enumerate(session.events):
-        record = decision_results.get((event.source_path, event.line))
-        if record is None:
+        answers = decision_results.get((event.source_path, event.line))
+        if answers is None:
             continue
-        answered = _answered_decision(record, decision_calls)
+        answered = _answered_decision(answers, decision_calls)
         if answered:
             session.events[index] = replace(
                 event, human_input=True, tool_name=event.tool_name or answered
             )
-    emit_warnings(session.warnings, debug=debug)
     return session
 
 
@@ -168,30 +187,28 @@ def _session_dir(subagent_log: Path) -> str:
     return folder.parent.name
 
 
-def _parse_path(
-    session: NormalizedSession,
-    path: Path,
-    counters: ParseCounters | None,
-    decision_calls: dict[str, str],
-    decision_results: dict[tuple[Path, int], dict],
-    billed: _Billed,
-) -> None:
+def parse_part(
+    descriptor: SessionDescriptor, index: int, counters: ParseCounters | None = None
+) -> SessionPart:
+    path = descriptor.paths[index]
+    part = SessionPart()
+    billed: _Billed = part.billed
     # A descriptor can also name a worker's log as a session of its own.
-    parent_scope = not (is_subagent_log(path) and _session_dir(path) == session.sid)
-    for line_no, record in read_jsonl(path, session.warnings, counters=counters):
-        if session.cwd is None:
-            session.cwd = _cwd(record)
+    parent_scope = not (is_subagent_log(path) and _session_dir(path) == descriptor.sid)
+    for line_no, record in read_jsonl(path, part.warnings, counters=counters):
+        if part.cwd is None:
+            part.cwd = _cwd(record)
         ts = parse_ts(record.get("timestamp"))
         kind = _classify_record(record)
         if kind == "assistant_tool":
-            decision_calls.update(
+            part.decision_calls.update(
                 (call, name)
                 for call, name in _decision_calls(record).items()
                 # The main agent, not the person, approves a subagent's plan.
                 if parent_scope or name == ASK_USER_QUESTION
             )
         if kind == "tool_result":
-            decision_results[(path, line_no)] = record
+            part.decision_results[line_no] = _decision_answers(record)
         model = _model(record)
         usage = _usage_by_model(record, model)
         if usage:
@@ -204,7 +221,7 @@ def _parse_path(
                 sum(part.cache_creation_1h for _, part in usage),
             )
             if request not in billed or rank > billed[request][0]:
-                billed[request] = rank, len(session.events), usage
+                billed[request] = rank, len(part.events), usage
         event = NormalizedEvent(
             ts=ts,
             source_path=path,
@@ -226,7 +243,8 @@ def _parse_path(
             tool_calls=_tool_calls(record) if kind == "assistant_tool" else (),
             tool_results=_tool_results(record) if kind == "tool_result" else (),
         )
-        session.events.append(event)
+        part.events.append(event)
+    return part
 
 
 _LOCAL_COMMAND_PREFIX = "<local-command-"
@@ -281,23 +299,30 @@ def _decision_calls(record: dict) -> dict[str, str]:
     }
 
 
-def _answered_decision(record: dict, decision_calls: dict[str, str]) -> str:
+def _decision_answers(record: dict) -> tuple[tuple[str, bool], ...]:
+    """Each result's call id, and whether it could be a person's answer."""
+    return tuple(
+        (
+            block["tool_use_id"],
+            not block.get("is_error")
+            or _content_text(block.get("content")).startswith(_USER_REJECTION_PREFIX),
+        )
+        for block in record["message"]["content"]
+        if isinstance(block, dict)
+        and block.get("type") == "tool_result"
+        and isinstance(block.get("tool_use_id"), str)
+    )
+
+
+def _answered_decision(
+    answers: tuple[tuple[str, bool], ...], decision_calls: dict[str, str]
+) -> str:
     """Name the decision identified by a person's tool result."""
     answered = ""
-    for block in record["message"]["content"]:
-        if (
-            isinstance(block, dict)
-            and block.get("type") == "tool_result"
-            and isinstance(block.get("tool_use_id"), str)
-        ):
-            name = decision_calls.pop(block["tool_use_id"], "")
-            if name and (
-                not block.get("is_error")
-                or _content_text(block.get("content")).startswith(
-                    _USER_REJECTION_PREFIX
-                )
-            ):
-                answered = name
+    for call_id, by_person in answers:
+        name = decision_calls.pop(call_id, "")
+        if name and by_person:
+            answered = name
     return answered
 
 

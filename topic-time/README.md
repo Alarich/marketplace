@@ -45,8 +45,7 @@ topic-time report --keywords pricing,usage
 ```
 
 - `report` renders a readable Markdown table report by default in every context, including pipes and agent command runners. Use `--json` for machine-readable output.
-- Reports build a private search prefilter sized to each session group. Run `topic-time index` to prebuild it, pass `report --no-index` to bypass it, or use `--workers 1` for serial parsing.
-- On an 8 GB compressed mirror, the prefilter used about 117 MiB and took about 34 minutes to build across two invocations. See [the archive benchmark](docs/archives.md#search-prefilter).
+- `report` and `candidates` search the raw logs with up to 8 processes and parse only the sessions that may match. Pass `--workers N` (1 to 16) to change that. See [how the search works](docs/archives.md#search).
 - `candidates` lists matching sessions, `time` adds up active time for given session ids, and `show <sid>` prints one session's metadata and sampled prompts.
 - Use `--since YYYY-MM-DD` and `--before YYYY-MM-DD` with `report` or `candidates` to select sessions by start date. The `--before` date is excluded.
 - `worklogs` fetches Jira and Tempo worklogs, including native Jira entries in day mode. See [docs/jira.md](docs/jira.md).
@@ -71,10 +70,9 @@ Local-only files:
 ~/.config/ai-dev-tools/topic-time/config.json
 ~/.local/share/ai-dev-tools/topic-time/report/
 ~/.local/share/ai-dev-tools/topic-time/logs/
-~/.local/share/ai-dev-tools/topic-time/search-index/prefilter.sqlite3
 ```
 
-Topic-time only reads the archive. The private prefilter stores hashes and bitsets of searchable text, and reports scan normally when it is unavailable. For OpenCode, topic-time decompresses the database snapshot to a private temporary file and deletes it once opened. See [archive and index details](docs/archives.md).
+Topic-time only reads the archive. It keeps no index or copy of it. For OpenCode, topic-time decompresses the database snapshot to a private temporary file and deletes it once opened. See [archive details](docs/archives.md).
 
 ## Limits
 

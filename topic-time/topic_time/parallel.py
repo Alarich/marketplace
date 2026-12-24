@@ -1,88 +1,85 @@
-"""Ordered process work with a conservative compressed-input budget."""
+"""Spread independent jobs over worker processes."""
 
 from __future__ import annotations
 
+import gc
 import multiprocessing
 import os
 import signal
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
+from typing import Callable, Iterable, Iterator
 
-_BATCH_BYTES = 48 << 20
-_SINGLE_BYTES = 24 << 20
+DEFAULT_WORKERS = min(8, os.cpu_count() or 1)
 
 
-def _initialize(setup, settings) -> None:
+def _initialize() -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    if setup is not None:
-        setup(settings)
+    # Parsed records hold no cycles, and scanning millions of them is slow.
+    gc.disable()
 
 
-def _weight(descriptor) -> int:
-    # OpenCode reuses a local snapshot connection. Pi parents are extra input
-    # not listed in the descriptor and can be much larger than their forks.
-    if descriptor.harness in {"opencode", "pi"}:
-        return _BATCH_BYTES
-    try:
-        return sum(path.stat().st_size for path in descriptor.paths)
-    except OSError:
-        return _BATCH_BYTES
+class Workers:
+    """Runs jobs in processes, or in this one if there are none to use."""
 
-
-def ordered_work(tasks, work, workers, setup=None, settings=None):
-    workers = min(workers, os.cpu_count() or 1, 4)
-    if workers < 2:
-        for task in tasks:
-            yield task, work(*task)
-        return
-    try:
-        pool = ProcessPoolExecutor(
-            workers,
-            mp_context=multiprocessing.get_context("spawn"),
-            initializer=_initialize,
-            initargs=(setup, settings),
-        )
-    except (OSError, RuntimeError, ValueError):
-        pool = None
-
-    def finish(batch):
-        nonlocal pool
-        if pool is None or len(batch) == 1:
-            return [(task, work(*task)) for task in batch]
+    def __init__(self, count: int) -> None:
+        self._count = min(count, os.cpu_count() or 1)
+        self._pool: ProcessPoolExecutor | None = None
+        if self._count < 2:
+            return
         try:
-            futures = [pool.submit(work, *task) for task in batch]
-            return [(task, future.result()) for task, future in zip(batch, futures)]
-        except (BrokenProcessPool, OSError):
-            pool.shutdown(wait=True)
-            pool = None
-            return [(task, work(*task)) for task in batch]
+            self._pool = ProcessPoolExecutor(
+                self._count,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_initialize,
+            )
+        except (OSError, RuntimeError, ValueError):
+            pass
 
-    batch = []
-    size = 0
-    try:
-        for task in tasks:
-            weight = _weight(task[0])
-            if batch and (
-                len(batch) >= workers
-                or size + weight > _BATCH_BYTES
-                or weight >= _SINGLE_BYTES
-            ):
-                yield from finish(batch)
-                batch = []
-                size = 0
-            if weight >= _SINGLE_BYTES:
-                yield task, work(*task)
-            else:
-                batch.append(task)
-                size += weight
-        if batch:
-            yield from finish(batch)
-    except KeyboardInterrupt:
-        if pool is not None:
+    def __enter__(self) -> Workers:
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        if self._pool is None:
+            return
+        if exc_type is not None and issubclass(exc_type, KeyboardInterrupt):
             # Python 3.8 has no public executor termination method.
-            for process in pool._processes.values():
+            for process in self._pool._processes.values():
                 process.terminate()
-        raise
-    finally:
-        if pool is not None:
-            pool.shutdown(wait=True)
+        self._pool.shutdown(wait=True)
+
+    def run(self, work: Callable, jobs: Iterable[tuple]) -> Iterator[tuple]:
+        """Yield (job, result) as jobs finish, in any order.
+
+        Jobs are drawn only as workers free up, so a generator of jobs can
+        react to earlier results.
+        """
+        pending: dict = {}
+        jobs = iter(jobs)
+        while True:
+            while self._pool is not None and len(pending) < 2 * self._count:
+                job = next(jobs, None)
+                if job is None:
+                    break
+                try:
+                    pending[self._pool.submit(work, *job)] = job
+                except (BrokenProcessPool, OSError):
+                    self._abandon()
+                    yield job, work(*job)
+            if not pending:
+                break
+            for future in wait(pending, return_when=FIRST_COMPLETED).done:
+                job = pending.pop(future)
+                try:
+                    result = future.result()
+                except (BrokenProcessPool, OSError):
+                    self._abandon()
+                    result = work(*job)
+                yield job, result
+        for job in jobs:
+            yield job, work(*job)
+
+    def _abandon(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
+            self._pool = None

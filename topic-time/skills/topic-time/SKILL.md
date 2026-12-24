@@ -12,7 +12,7 @@ argument-hint: "<free-text topic or Jira key>"
 
 ## Setup and configuration
 
-Config lives at `<config home>/topic-time/config.json` (default `~/.config/ai-dev-tools/topic-time/config.json`; `topic-time paths` prints it). The private search prefilter lives under `~/.local/share/ai-dev-tools/topic-time/search-index/` by default. See [references/configuration.md](references/configuration.md) for every key, defaults, what to ask at setup, and a worked example. Topic-time works from built-in defaults. If the user wants overrides, run `topic-time init` and edit the file with their consent.
+Config lives at `<config home>/topic-time/config.json` (default `~/.config/ai-dev-tools/topic-time/config.json`; `topic-time paths` prints it). See [references/configuration.md](references/configuration.md) for every key, defaults, what to ask at setup, and a worked example. Topic-time works from built-in defaults. If the user wants overrides, run `topic-time init` and edit the file with their consent.
 
 ## Readiness check
 
@@ -62,9 +62,9 @@ topic-time report --keywords K1,K2,...
 
 If the user names a period ("this sprint", "last month", "since March"), or the topic has a known start date, pass `--since YYYY-MM-DD` to match. For a closed period such as last month, also pass `--before YYYY-MM-DD` with the first day after the requested period. Both bounds filter by session start. `--cwd-match GLOB` narrows the search further when the work is in one repo.
 
-Reports build a private prefilter as they run. A whole-archive benchmark took about 10 seconds warm for a no-hit phrase and 5½ minutes for a rare phrase. Use `topic-time index` to prebuild the cache and use the user's date bounds when available. `--no-index` forces a scan. Pass `--workers 1` for serial parsing.
+A whole-archive search of 9 GB of compressed logs takes under a minute, or about 3 minutes when a common word matches many sessions. Use the user's date bounds when available. `--workers N` sets the number of processes (default 8, or the CPU count if lower).
 
-Optional flags: `--since YYYY-MM-DD`, `--before YYYY-MM-DD`, `--cwd-match GLOB`, `--jira` / `--no-jira`, `--no-index`, `--json`, `--markdown`, `--density-threshold N`, `--user-density-threshold N`, `--human-cutoff MINUTES`.
+Optional flags: `--since YYYY-MM-DD`, `--before YYYY-MM-DD`, `--cwd-match GLOB`, `--jira` / `--no-jira`, `--workers N`, `--json`, `--markdown`, `--density-threshold N`, `--user-density-threshold N`, `--human-cutoff MINUTES`.
 
 Default output is the human-readable markdown table report in every command context, including pipes and agent command runners. Use `--json` only for tooling.
 

@@ -29,7 +29,9 @@ __all__ = [
     "NormalizedEvent",
     "NormalizedSession",
     "ParseCounters",
+    "SearchedText",
     "SessionDescriptor",
+    "SessionPart",
     "TextSurface",
     "USER_DECISION_TOOLS",
     "UsageBundle",
@@ -61,6 +63,21 @@ class TextSurface:
     text: str
     where: str
 
+    @property
+    def words(self) -> int:
+        return len(self.text.split())
+
+
+@dataclass(frozen=True)
+class SearchedText:
+    """What a search keeps of a text surface, so the text can be dropped."""
+
+    where: str
+    words: int
+    keywords: tuple[str, ...] = ()
+    snippet: str = ""
+    start: str = ""
+
 
 @dataclass(frozen=True)
 class UsageBundle:
@@ -81,7 +98,7 @@ class NormalizedEvent:
     # user_command is a shell command the person ran; its log entry is written
     # when the command ends, so the gap before it is never tool work.
     kind: str
-    text_surfaces: tuple[TextSurface, ...] = ()
+    text_surfaces: tuple[TextSurface | SearchedText, ...] = ()
     duration_ms: int = 0
     tool_name: str = ""
     provider: str | None = None
@@ -127,11 +144,23 @@ class NormalizedSession:
     header_ts: datetime | None = None
     events: list[NormalizedEvent] = field(default_factory=list)
     warnings: list[AdapterWarning] = field(default_factory=list)
-    prefilter_safe: bool = True
 
     @property
     def key(self) -> tuple[str, str, str]:
         return (self.host, self.harness, self.sid)
+
+
+@dataclass
+class SessionPart:
+    """One log file of a session, parsed on its own."""
+
+    events: list[NormalizedEvent] = field(default_factory=list)
+    warnings: list[AdapterWarning] = field(default_factory=list)
+    cwd: str | None = None
+    # Claude Code only: what `claude.join_parts` settles across files.
+    decision_calls: dict[str, str] = field(default_factory=dict)
+    decision_results: dict[int, tuple] = field(default_factory=dict)
+    billed: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -157,14 +186,14 @@ class ParseCounters:
     descriptors_discovered: int = 0
     sessions_parsed: int = 0
     sessions_skipped_descriptor: int = 0
-    sessions_skipped_index: int = 0
+    sessions_skipped_search: int = 0
     files_opened: int = 0
 
     def reset(self) -> None:
         self.descriptors_discovered = 0
         self.sessions_parsed = 0
         self.sessions_skipped_descriptor = 0
-        self.sessions_skipped_index = 0
+        self.sessions_skipped_search = 0
         self.files_opened = 0
 
     def lines(self) -> list[str]:
@@ -172,7 +201,7 @@ class ParseCounters:
             f"descriptors_discovered={self.descriptors_discovered}",
             f"sessions_parsed={self.sessions_parsed}",
             f"sessions_skipped_descriptor={self.sessions_skipped_descriptor}",
-            f"sessions_skipped_index={self.sessions_skipped_index}",
+            f"sessions_skipped_search={self.sessions_skipped_search}",
             f"files_opened={self.files_opened}",
         ]
 

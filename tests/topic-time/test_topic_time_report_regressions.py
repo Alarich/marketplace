@@ -55,7 +55,18 @@ def _set_sessions(monkeypatch, sessions):
         if events is not None
     }
     monkeypatch.setattr(report, "_discover_descriptors", lambda: descriptors)
-    monkeypatch.setattr(report, "_parse_descriptor", lambda desc: parsed.get(desc.sid))
+    # SOURCE does not exist, so skip the raw search and per-file parsing.
+    monkeypatch.setattr(
+        report, "_sessions_to_parse", lambda found, *_: list(range(len(found)))
+    )
+    monkeypatch.setattr(report, "split_adapter", lambda desc: None)
+
+    def parse(desc, **_):
+        session = parsed.get(desc.sid)
+        # A search drops the text of the session it is given.
+        return session and replace(session)
+
+    monkeypatch.setattr(report, "parse_session_descriptor", parse)
     monkeypatch.setattr(report, "load_sessions_db_index", dict)
 
 
@@ -646,6 +657,7 @@ def test_prompts_to_subagents_are_not_the_persons_prompts():
             _normalized(40, "user_prompt", "pricing next"),
         ],
     )
+    session.events = [report._searched(e, ["pricing"]) for e in session.events]
     row, *_ = report._candidate_row(
         session, "session", None, "", None, None, ["pricing"]
     )

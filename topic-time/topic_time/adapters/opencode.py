@@ -40,6 +40,7 @@ import sys
 import tempfile
 import time
 import zlib
+from typing import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -178,11 +179,9 @@ def parse_descriptor(
     return session
 
 
-def _session_events(
-    conn: sqlite3.Connection, snapshot: Path, root_id: str
-) -> list[NormalizedEvent]:
-    # The root plus every descendant session (subagents of subagents too).
-    tree = [
+def _session_tree(conn: sqlite3.Connection, root_id: str) -> list[str]:
+    """The root plus every descendant session (subagents of subagents too)."""
+    return [
         row[0]
         for row in conn.execute(
             "WITH RECURSIVE tree(id) AS (SELECT ? UNION "
@@ -191,6 +190,25 @@ def _session_events(
             (root_id,),
         )
     ]
+
+
+def raw_texts(descriptor: SessionDescriptor) -> Iterator[bytes]:
+    """The JSON of every record `parse_descriptor` would read text from."""
+    conn = _connect(descriptor.paths[0], [], None)
+    if conn is None:
+        raise OSError("unreadable OpenCode snapshot")
+    for session_id in _session_tree(conn, descriptor.sid):
+        for table in ("message", "part"):
+            for (data,) in conn.execute(
+                f"SELECT data FROM {table} WHERE session_id = ?", (session_id,)
+            ):
+                yield data if isinstance(data, bytes) else str(data).encode()
+
+
+def _session_events(
+    conn: sqlite3.Connection, snapshot: Path, root_id: str
+) -> list[NormalizedEvent]:
+    tree = _session_tree(conn, root_id)
     copied = _copied_messages(conn, snapshot)
     events: list[NormalizedEvent] = []
     line = 0

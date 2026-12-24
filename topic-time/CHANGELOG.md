@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-- Speeds up archive searches with a private chunked prefilter and bounded parallel parsing.
+- Searches the whole archive in under a minute by scanning the raw logs in parallel and parsing only sessions that may match.

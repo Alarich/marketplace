@@ -176,8 +176,6 @@ def parse_descriptor(
         if fallback is None or len(session.events) > len(fallback.events):
             fallback = session
     emit_warnings(warnings, debug=debug)
-    if fallback is not None:
-        fallback.prefilter_safe = not any(w.code == "read_failed" for w in warnings)
     return fallback
 
 
