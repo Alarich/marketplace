@@ -2445,7 +2445,8 @@ def test_codex_usage_skips_replay_repeats_and_reasoning(tmp_path, monkeypatch):
         "cache_read": 400,
     }
     assert row["cost_usd"] == round(800 * 1e-3 + 120 * 2e-3 + 400 * 1e-4, 4)
-    assert row["user_prompt_count"] == 2
+    # The prompt that started the subagent is not the person's.
+    assert row["user_prompt_count"] == 1
 
 
 def test_codex_request_user_input_wait_is_not_active_time(tmp_path):

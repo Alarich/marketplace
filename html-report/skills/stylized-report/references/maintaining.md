@@ -17,7 +17,7 @@ Every change to `SKILL.md` or its references bumps the skill `version` (patch) a
 
 ## Shared components
 
-`scripts/report_components.py` and `references/components.css` are byte-identical copies of the files in structured-report, and both templates embed `components.css` between the `/* components.css start */` and `/* components.css end */` markers. A change to either file is made in both plugins, copied into both active templates (each as a new template version), and bumps both skills.
+`scripts/report_components.py` and `references/components.css` are byte-identical copies of the files in structured-report, and both templates embed `components.css` between the `/* components.css start */` and `/* components.css end */` markers. A change to either file is made in both skills, copied into both active templates (each as a new template version), and bumps both skills.
 
 ## Palette
 

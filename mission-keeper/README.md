@@ -49,7 +49,7 @@ The hooks run on their own in every session where the plugin is enabled. The `mi
 - `check --transcript FILE [--session ID]` runs one check now and prints the verdict, then on stderr the run directory, time and prompt size.
 - `stats [--since YYYY-MM-DD] [--json]` summarizes retained checks, durations, alerts and later verdicts. `assess ALERT_ID --relevance relevant --correction corrected` records your judgment for a delivered alert listed by `stats`.
 - `eval [--cases DIR] [--repeat N] [--only NAME,...]` runs the synthetic eval cases through the configured models. It calls real models, so it is not part of `devtools/validate`. Details: [docs/evals.md](docs/evals.md).
-- `hook` and `hook-worker` are what the plugin's hooks call.
+- `hook`, `hook-notice` and `hook-worker` are what the plugin's hooks call.
 
 ## Configuration
 
@@ -57,7 +57,7 @@ The hooks require a config and stay off while `checker.model` is the `example-mo
 
 ```sh
 mission-keeper init      # config from built-in defaults, data folder (0700); --force overwrites
-mission-keeper doctor    # config path, keys set, tool, models, prompts, what is still needed
+mission-keeper doctor    # config path, keys set, tool, model, prompt, what is still needed
 ```
 
 Config lookup uses `--config`, then `MISSION_KEEPER_CONFIG`, then `<config home>/mission-keeper/config.json`. By default the config home is `~/.config/ai-dev-tools`. `paths` shows the resolved config and data locations. `init` sets `tool` to the first of `copilot`, `claude` and `codex` it finds and `checker.model` to the placeholder `example-model-id`; replace that. Every key, budgets, `argv` overrides, models behind a local proxy and a worked example: [skills/mission-keeper/references/configuration.md](skills/mission-keeper/references/configuration.md).

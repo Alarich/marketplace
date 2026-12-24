@@ -584,5 +584,6 @@ def _usage(
         output=_usage_int(usage, "output", path, line_no, session),
         cache_creation=_usage_int(usage, "cacheWrite", path, line_no, session),
         cache_read=_usage_int(usage, "cacheRead", path, line_no, session),
-        cost_usd=cost_total,
+        # Pi writes 0 for a model it has no price for.
+        cost_usd=cost_total or None,
     )

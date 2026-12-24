@@ -1,6 +1,6 @@
 # Your time: hands-on and supervised
 
-Assistant(A) is agent-active time. It excludes the person's reading and typing. Time before a shell command you ran yourself, and between it and your next input, is also excluded. Reports also estimate the person's own time, following the open-source agent-hours tool (`topic_time/human.py`). Both figures are inferred from log timestamps, not measured.
+Assistant(A) is agent-active time. It excludes the person's reading and typing. Time before a shell command you ran yourself, and between it and your next input, is also excluded. After a tool result, up to 75 seconds before your input still counts as agent time. Reports also estimate the person's own time, following the open-source agent-hours tool (`topic_time/human.py`). Both figures are inferred from log timestamps, not measured.
 
 ## Human input
 

@@ -264,6 +264,7 @@ def main(argv: list | None = None) -> int:
             {
                 "daily": [],
                 "calls": list(calls.values()),
+                "session_logged": sorted(session_logged),
                 "warnings": [
                     f"incomplete scan: {name}={count}"
                     for name, count in sorted(issues.items())

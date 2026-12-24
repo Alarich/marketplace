@@ -291,12 +291,6 @@ CREATE TABLE IF NOT EXISTS sync_generation (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   token TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS host_tool_state (
-  host                   TEXT NOT NULL,
-  tool                   TEXT NOT NULL,
-  last_fresh_pricing_at  TEXT NOT NULL,
-  PRIMARY KEY (host, tool)
-);
 CREATE INDEX IF NOT EXISTS idx_daily_usage_date ON daily_usage(date);
 CREATE INDEX IF NOT EXISTS idx_logged_calls_date ON logged_calls(date, tool, host);
 CREATE INDEX IF NOT EXISTS idx_daily_usage_shape_date ON daily_usage_shape(date);
@@ -2379,6 +2373,7 @@ def _store_logged_calls(
     host: str,
     tool: str,
     calls: list[dict],
+    session_logged: list[str],
     partial: bool,
     reingest: bool,
     get_pricing: Callable[[], dict],
@@ -2386,18 +2381,29 @@ def _store_logged_calls(
 ) -> ToolOutcome:
     """Store new calls by id and rebuild the daily rows they belong to.
 
-    A stored call is never removed, and changes only when a later line with its id
-    differs. A repeated id, a second host with the same log, a deleted file or
+    A stored call changes only when a later line with its id differs, and is removed
+    only when that line says a saved session counts it (`session_logged`). A repeated id, a second host with the same log, a deleted file or
     `reingest` therefore cannot shrink or double the totals.
     """
     status = STATUS_PARTIAL if partial else STATUS_OK
-    if not calls:
+    stale = []
+    for call_id in session_logged:
+        stale += conn.execute(
+            "SELECT id, date, provider, model FROM logged_calls "
+            "WHERE tool=? AND id=? AND host=?",
+            (tool, call_id, host),
+        ).fetchall()
+    if not calls and not stale:
         return ToolOutcome(tool=tool, status=status if partial else STATUS_NO_DATA)
     pricing = get_pricing()  # may fetch, so before the first write
 
     scanned: set[tuple[str, str, str]] = set()
     changed: set[tuple[str, str, str]] = set()
     other_hosts: set[str] = set()
+    for call_id, *group in stale:
+        conn.execute("DELETE FROM logged_calls WHERE tool=? AND id=?", (tool, call_id))
+        scanned.add(tuple(group))
+        changed.add(tuple(group))
     for call in calls:
         values = {"tool": tool, "host": host, **call}
         added = conn.execute(
@@ -2450,7 +2456,7 @@ def _store_logged_calls(
         if not conn.execute(
             f"SELECT 1 FROM logged_calls WHERE {LOGGED_GROUP}", group
         ).fetchone():
-            continue  # its only calls moved to another row
+            continue  # its only calls moved to another row or were removed
         if not known and model != "unknown":
             unpriced.add(f"{provider}/{model}")
         # A counter that some calls do not report is unsupported for the row.
@@ -2620,8 +2626,11 @@ def _sync_one(
                 shape.append(parsed)
         invalid_rows = len(rows) - len(daily) + len(shape_rows) - len(shape)
         calls = []
+        session_logged = []
         if tool.reader:
-            raw_calls = json.loads(stdout).get("calls") or []
+            envelope = json.loads(stdout)
+            raw_calls = envelope.get("calls") or []
+            session_logged = envelope.get("session_logged") or []
             calls = [c for c in map(_parse_logged_call, raw_calls) if c is not None]
             invalid_rows += len(raw_calls) - len(calls)
         if invalid_rows:
@@ -2650,6 +2659,7 @@ def _sync_one(
                 host.name,
                 storage_tool,
                 calls,
+                session_logged,
                 partial,
                 reingest,
                 get_pricing,

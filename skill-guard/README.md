@@ -47,7 +47,7 @@ Skill Guard uses one `jq` call per configured append to select events and uses `
 
 ## Usage
 
-Write your guards in `config.json` (see Configuration), or ask the agent: the `skill-guard` skill explains the format and edits `config.json` directly after running `skill-guard init` and `skill-guard doctor`.
+Write your guards in `config.json` (see Configuration), or ask the agent: the `skill-guard` skill explains the format and runs `skill-guard init`, edits `config.json` directly and checks it with `skill-guard doctor`.
 
 Run `/guard-status` to see tiers, loaded, shadowed, skipped and disabled guards, ignored `enforce`, requirements not available here, dropped phases, and each open phase's requirement state as of the last turn end.
 

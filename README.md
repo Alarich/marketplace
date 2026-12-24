@@ -37,7 +37,7 @@ aiusage/bin/aiusage report
 
 - AI Usage and Session Archive start with local sources. Run `session-archive/bin/session-archive sync` before using Session Analyzer or Topic Time. Run `session-analyzer/bin/session-analyzer sync` to build its index.
 - GitHub Report uses your signed-in `gh` account. GitLab Report uses `glab`. These two tools and the four above use built-in settings until you choose to run `init` or supply a config. Use `paths` to inspect storage and `doctor` to check readiness.
-- Mission Keeper, Skill Guard and Drive Backup ask for setup before using your settings. Drive Backup asks separately before turning on its hourly timer. The ccc launcher asks separately before installing into `~/.local/bin`. For Tab Status, disable the client's own title updates as described in its README.
+- Mission Keeper, Skill Guard and Drive Backup ask for setup before using your settings. Drive Backup asks separately before turning on its hourly timer. The ccc launcher asks separately before installing into `~/.local/bin`.
 
 See the [configuration and storage guide](docs/configuration.md) for all plugins, prerequisites and overrides.
 
@@ -57,7 +57,6 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from versioned templates. | yes | no |
 | [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes |
-| [tab-status](tab-status/README.md) | Terminal tab title shows whether the agent is working or waiting for you. | yes | yes |
 
 ## Privacy
 

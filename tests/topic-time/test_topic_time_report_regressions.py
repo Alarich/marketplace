@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
@@ -629,3 +630,25 @@ def test_resumed_session_ends_at_its_last_event_not_the_indexed_one():
     assert report._ended_at({"ended_at": newer}, events, None) == newer
     assert report._ended_at({"ended_at": stale}, [], None) == stale
     assert report._ended_at(None, [], first) == report._fmt_iso(first)
+
+
+def test_prompts_to_subagents_are_not_the_persons_prompts():
+    agent_prompt = _normalized(20, "user_prompt", "check pricing again")
+    session = NormalizedSession(
+        "claude-code",
+        "host",
+        "session",
+        "",
+        (SOURCE,),
+        events=[
+            _normalized(0, "user_prompt", "fix the login page"),
+            replace(agent_prompt, parent_scope=False),
+            _normalized(40, "user_prompt", "pricing next"),
+        ],
+    )
+    row, *_ = report._candidate_row(
+        session, "session", None, "", None, None, ["pricing"]
+    )
+    assert (row["user_prompt_match_count"], row["user_prompt_count"]) == (1, 2)
+    assert row["match_count"] == 2
+    assert row["last_prompt"] == "pricing next"

@@ -2,7 +2,7 @@
 
 To have an AI agent do the restore, give it `AGENT-SKILL.md` from this folder.
 
-You need Linux or WSL on x86-64. This folder holds two backups:
+You need Linux or WSL. The programs in `tools/` run only on the same processor type as the computer that made the backup. This folder holds two backups:
 
 - `repo/` is the ordinary backup. It has no password.
 - `private/`, if it exists, is encrypted. You need the password from your password manager, and nothing from the old computer.

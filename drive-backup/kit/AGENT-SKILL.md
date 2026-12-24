@@ -30,7 +30,7 @@ You are helping the owner of this backup. If they have not said what they want, 
 
 ## 1. Reach the backup
 
-You need Linux or WSL on x86-64. Check free space first with `df -h ~ /tmp`. On WSL, also check `/mnt/c`, because WSL's disk file grows there. `restore.sh` uses some space in `/tmp` and removes it afterwards.
+You need Linux or WSL. The programs in `tools/` run only on the same processor type as the computer that made the backup. Check free space first with `df -h ~ /tmp`. On WSL, also check `/mnt/c`, because WSL's disk file grows there. `restore.sh` uses some space in `/tmp` and removes it afterwards.
 
 Check whether rclone is connected: `rclone lsf gdrive:` lists `@FOLDER@/` if it is. Then choose one of these.
 

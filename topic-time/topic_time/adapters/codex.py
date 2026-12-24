@@ -32,6 +32,7 @@ counted as tool time.
 from __future__ import annotations
 
 import json
+import re
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -254,6 +255,7 @@ def parse_thread_file(
     fork_ts = None
     model: str | None = None
     previous_usage: tuple[str, str] | None = None
+    reports_writes = False
     has_legacy_usage = False
     ask_call_ids: set[str] = set()
     human_thread = False
@@ -303,7 +305,11 @@ def parse_thread_file(
 
         if rtype == "token_usage_record":
             if not has_legacy_usage:
-                usage = _usage_bundle(payload.get("usage"))
+                usage = _usage_bundle(
+                    payload.get("usage"),
+                    _model_name(payload.get("model")) or model or "",
+                    reports_writes,
+                )
                 if usage is not None:
                     fallback_usage.append(
                         NormalizedEvent(
@@ -337,7 +343,12 @@ def parse_thread_file(
             if fingerprint == previous_usage:
                 continue
             previous_usage = fingerprint
-            usage = _usage_bundle(info.get("last_token_usage"))
+            last = info.get("last_token_usage")
+            if isinstance(last, dict) and coerce_int(
+                last.get("cache_write_input_tokens")
+            ):
+                reports_writes = True
+            usage = _usage_bundle(last, model or LEGACY_FALLBACK_MODEL, reports_writes)
             if usage is not None:
                 has_legacy_usage = True
                 fallback_usage.clear()
@@ -422,7 +433,24 @@ def _epoch_ts(value: object):
         return None
 
 
-def _usage_bundle(last: object) -> UsageBundle | None:
+# OpenAI charges for cache writes since GPT-5.6, on prompts of at least 1,024
+# tokens. As in aiusage's Codex reader, a file that never reports them gets the
+# uncached input of such requests counted as writes.
+CACHE_WRITE_MIN_VERSION = (5, 6)
+CACHE_WRITE_MIN_PROMPT = 1024
+GPT_VERSION = re.compile(r"(?:openai/)?gpt-(\d{1,3})(?:\.(\d{1,3}))?(?![\d.])", re.I)
+
+
+def _charges_cache_writes(model: str) -> bool:
+    match = GPT_VERSION.match(model)
+    return bool(match) and (
+        (int(match[1]), int(match[2] or 0)) >= CACHE_WRITE_MIN_VERSION
+    )
+
+
+def _usage_bundle(
+    last: object, model: str = "", reports_writes: bool = False
+) -> UsageBundle | None:
     if not isinstance(last, dict):
         return None
     raw_input = coerce_int(last.get("input_tokens"))
@@ -431,10 +459,20 @@ def _usage_bundle(last: object) -> UsageBundle | None:
     if not raw_input and not output:
         # An empty record must not displace the thread's fallback usage.
         return None
+    uncached = raw_input - cached
+    written = min(uncached, coerce_int(last.get("cache_write_input_tokens")))
+    if (
+        not written
+        and not reports_writes
+        and raw_input >= CACHE_WRITE_MIN_PROMPT
+        and _charges_cache_writes(model)
+    ):
+        written = uncached
     return UsageBundle(
-        # Input includes cached input; output already includes reasoning.
-        input=raw_input - cached,
+        # Input includes cached and written input; output already includes reasoning.
+        input=uncached - written,
         output=output,
+        cache_creation=written,
         cache_read=cached,
     )
 

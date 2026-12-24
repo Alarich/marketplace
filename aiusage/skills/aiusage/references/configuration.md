@@ -20,7 +20,7 @@ The defaults enable all six built-in readers on this machine. If the user wants 
 | `tools` | non-empty array of objects | All 6 built-in tools (`claude`, `codex`, `copilot`, `opencode`, `pi`, `pi-codex`) | Readers to run on each host. Each object has `name` (one of the built-in tool names) and `detect` (shell test command run before invoking the reader). Trim the list only if you want to skip an installed tool. |
 | `tools[].reader` | string | none | Reads a folder instead of a built-in tool. The only value is `"usage-log"`, for a workflow runner that logs its own model calls ([format](../../../docs/accounting.md#usage-logs)). `name` is then free, but not a built-in tool's name, and becomes the tool name in reports. If every entry in `tools` has a `reader`, the default tools run too. |
 | `tools[].path` | string | none | The log folder, required with `reader`. Starts with `/` or `~`, which each host expands to its own home folder. |
-| `pricing.source` | string | `"litellm"` | Must be `"litellm"`. Prices come only from the fetched LiteLLM price list; there are no built-in rates. |
+| `pricing.source` | string | `"litellm"` | Must be `"litellm"`. Prices come only from the fetched LiteLLM price list; there are no built-in rates. A usage log's own `cost_usd` is used as it is. |
 | `pricing.refresh_days` | integer >= 1 | `7` | Days before `sync` refreshes the cached LiteLLM price list. Raise or lower to control fetch frequency. |
 | `logging.enabled` | boolean | `false` | Appends internal sync/command log lines to `aiusage.log`. Turn on when debugging sync runs. |
 | `logging.path` | path string | `<data home>/aiusage/logs` | Directory for `aiusage.log` when logging is enabled. Relative paths resolve against the config file's folder. |

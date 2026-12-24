@@ -1,6 +1,6 @@
 # How aiusage counts tokens and cost
 
-Cost is a notional figure at LiteLLM API rates for every tool. It is not what any vendor billed.
+Cost is a notional figure at LiteLLM API rates for every tool, except where a [usage log](#usage-logs) states its own. It is not what any vendor billed.
 
 ## Sync, re-sync and repricing
 
@@ -20,10 +20,10 @@ Every sync also reprices stored rows whose cost is 0 or NULL once their model ha
 
 ## Prices
 
-Prices come only from the LiteLLM price list, fetched into `cache/litellm_pricing.json` in the data folder and reused for `pricing.refresh_days`. aiusage has no built-in rates. A few labels with no LiteLLM entry of their own are aliased to a listed model: `gpt-5.3-codex-spark` to `gpt-5.3-codex`, `codex-auto-review` to `gpt-5.5`, and `gpt-5.5-fast` to the priority-tier rates of `gpt-5.5`. Fast mode stays unpriced when the cached list lacks priority input or output rates. Reingest affected dates to correct old fast-mode charges that used standard prices. Other aliases borrow their fetched rates.
+Apart from the costs in [usage logs](#usage-logs), prices come only from the LiteLLM price list, fetched into `cache/litellm_pricing.json` in the data folder and reused for `pricing.refresh_days`. aiusage has no built-in rates. A few labels with no LiteLLM entry of their own are aliased to a listed model: `gpt-5.3-codex-spark` to `gpt-5.3-codex`, `codex-auto-review` to `gpt-5.5`, and `gpt-5.5-fast` to the priority-tier rates of `gpt-5.5`. Fast mode stays unpriced when the cached list lacks priority input or output rates. Reingest affected dates to correct old fast-mode charges that used standard prices. Other aliases borrow their fetched rates.
 
 - A fetch failure falls back to the cached list, whatever its age, and the report says the list may be stale.
-- With no cached list, sync still stores the tokens, with a cost of 0. The report's first line says the prices are unknown, gives the fetch error, and tells you to check network access and rerun `aiusage sync --refresh-pricing`. The next successful sync reprices those rows.
+- With no cached list, sync still stores the tokens, with a cost of 0. The top of the report says the prices are unknown, gives the fetch error, and tells you to check network access and rerun `aiusage sync --refresh-pricing`. The next successful sync reprices those rows.
 - A row with tokens and a cost of 0 counts as unpriced. Its cost shows as `?`, ratios that need a cost (`Out/$`, `$/Mtok`, `Δ$ %`) show `?` or `—`, and a total that includes unpriced rows shows as a lower bound, `≥$X`. The unpriced models are listed once at the top of the report with their token counts.
 - The last fetch error is kept in `cache/litellm_pricing.last_error.json` until a fetch succeeds. `aiusage doctor` prints it with the age of the cached list.
 
@@ -34,11 +34,11 @@ Some workflow runners start coding tools without saved sessions, so no other rea
 | Field | How it is used |
 | --- | --- |
 | `v` | Format number, `1`. Lines with another number are skipped with a warning. |
-| `id` | Unique per call. A repeated id counts once, also across files and hosts. If its lines differ, the last one counts. |
+| `id` | Unique per call. A repeated id counts once, also across files and hosts. If its lines differ, the last one counts, but another host cannot change a call that is already stored. |
 | `time` | End of the call, ISO 8601 with a time zone. The call counts on that moment's local date. |
 | `workflow` | Used by `report --by-workflow`. Null, for a call outside a workflow, shows as `(none)`. |
 | `harness`, `provider`, `model` | Either of the last two can be null. For the harness `pi`, a `provider/model` name is split. A null model is stored as `unknown`. |
-| `session_logged` | `true` means the tool also saved a session, which its own reader counts. The call is left out, and `sync` reports how many were. |
+| `session_logged` | `true` means the tool also saved a session, which its own reader counts. The call is left out, also when an earlier line had it stored, and `sync` reports how many were. |
 | `input`, `cache_read`, `cache_write_5m`, `cache_write_1h`, `output` | Token counts. `input` excludes cache tokens, and `output` includes reasoning. |
 | `requests`, `tool_calls` | Stored as assistant turns and tool uses, for days on which every call has them. |
 | `tokens_estimated` | `true` when the counts are estimates. `report --by-workflow` says how many calls that is. |
@@ -47,7 +47,7 @@ Some workflow runners start coding tools without saved sessions, so no other rea
 
 Other fields are ignored. Failed calls count like any other.
 
-Each call is stored by its id in the `logged_calls` table, and the daily rows are sums of it. Stored calls are never removed, and change only when a later line with the same id differs. Deleting old log files, repeating a sync or `--reingest` therefore cannot shrink or double the history, and new calls are added even when another line is damaged. Only calls inside the synced dates are read, so sync a long enough period before deleting files.
+Each call is stored by its id in the `logged_calls` table, and the daily rows are sums of it. A stored call changes only when a later line with the same id differs, and is removed only when that line has `session_logged`. Deleting old log files, repeating a sync or `--reingest` therefore cannot shrink or double the history, and new calls are added even when another line is damaged. Only calls inside the synced dates are read, so sync a long enough period before deleting files.
 
 Cost uses the log's `cost_usd` when every call of a date, provider and model has one. aiusage's own calculation can be too low for OpenAI models: it prices summed tokens, but long requests have a higher price. If one call has no cost, the whole group is priced from the LiteLLM list like any other row, so the two methods are never mixed in one row. Rows with the log's cost are marked `cost_from_log` in `daily_usage`, and neither repricing nor `--reingest` changes their cost. A logged cost of 0 counts as a known price.
 
@@ -56,10 +56,10 @@ Cost uses the log's `cost_usd` when every call of a date, provider and model has
 The Claude reader deduplicates streamed lines on `(requestId, message.id)`. Older Claude Code versions logged a placeholder count first and the final count on a later line, so the reader keeps the copy with the most tokens, on the date of the first copy. A complete sync raises stored days that counted the placeholder, while their logs exist. The reader then:
 
 - Bills the top-level `usage` numbers to the executor model. Claude Code nests advisor calls in `usage.iterations`. Each iteration whose type is not `message` or `fallback_message` is billed under its own `model`, so advisor tokens are counted once, under the advisor model. When another model takes over a request, the top-level numbers repeat its `fallback_message` iteration. The first model's attempt is not counted.
-- Emits `cache_creation_1h_tokens`, the 1-hour-TTL share of `cache_creation_tokens`, summed from the `message` iterations, or from `usage.cache_creation` when there are none. It is stored as `daily_usage.cache_create_1h_tokens`, a subset of `cache_create_tokens`. It is priced with LiteLLM's `cache_creation_input_token_cost_above_1hr`, or 2x the input rate when that field is missing. The rest is priced at the 5-minute rate.
+- Emits `cache_creation_1h_tokens`, the 1-hour-TTL share of `cache_creation_tokens`, summed from the `message` iterations, or from `usage.cache_creation` when that is larger. It is stored as `daily_usage.cache_create_1h_tokens`, a subset of `cache_create_tokens`. It is priced with LiteLLM's `cache_creation_input_token_cost_above_1hr`, or 2x the input rate when that field is missing. The rest is priced at the 5-minute rate.
 - Counts each `tool_use` block once by its id, including blocks on repeated lines. `Agent`, `Task` and `subagent` count as `agent_calls`.
 - Counts each tool result once by its tool-use id, including results in copied transcripts.
-- Counts as `user_prompts` only typed prompts, once each when a transcript is copied. It skips tool results, meta records, compaction summaries, `<...>`-tagged records such as task notifications, and anything in a subagent transcript, including those a workflow started, whose user records are the parent's brief.
+- Counts as `user_prompts` only typed prompts, once each when a transcript is copied. It skips tool results, meta records, compaction summaries, tagged command, system-reminder and task-notification records, and anything in a subagent transcript, including those a workflow started, whose user records are the parent's brief.
 
 ## Reader warnings
 
@@ -75,7 +75,7 @@ OpenAI charges 1.25 times the input price for cache writes since GPT-5.6. The re
 
 Some clients also emit `token_usage_record` telemetry for the same calls. The reader ignores that stream to avoid double counting. Usage visible only in telemetry is therefore absent from the estimate.
 
-A fork can replay its parent's history. The reader prefers the fork header's payload timestamp and falls back to the outer timestamp. A numeric `task_started.started_at` at or after the fork's whole second ends replay. A missing cutoff or an unrecognized boundary can leave usage ambiguous. The reader warns and skips ambiguous usage to avoid double counting. The stats distinguish `replayed_fork_usage` from `repeated_usage`, consecutive identical usage records with usable timestamps. A record that repeats the last replayed one, or repeats the running total after a model switch, also counts as repeated.
+A fork can replay its parent's history. The reader prefers the fork header's payload timestamp and falls back to the outer timestamp. A numeric `task_started.started_at` at or after the fork's whole second ends replay. Within that second, the record's own timestamp must not be earlier than the fork. A missing cutoff or an unrecognized boundary can leave usage ambiguous. The reader warns and skips ambiguous usage to avoid double counting. The stats distinguish `replayed_fork_usage` from `repeated_usage`, consecutive identical usage records with usable timestamps. A record that repeats the last replayed one, or repeats the running total after a model switch, also counts as repeated.
 
 Rows stored by earlier versions may count reasoning twice and include fork replays, repeats and messages copied by OpenCode forks. A normal `sync` preserves established historical token totals against smaller rescans. Correcting them needs a deliberate `aiusage sync --reingest --days N` over the affected window.
 

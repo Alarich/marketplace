@@ -13,11 +13,11 @@ See the [release checklist](release-checklist.md) for clean installation and fir
 
 Expected behavior:
 
-- Bundled stdlib reader scripts for Claude Code, Codex, Copilot CLI, OpenCode, Pi, and Pi-Codex.
+- Bundled stdlib reader scripts for Claude Code, Codex, Copilot CLI, OpenCode, Pi, and Pi-Codex, plus usage logs of workflow runners.
 - Local and SSH host collection with detect commands.
 - Idempotent SQLite upserts by date/host/tool/provider/model.
 - Sync status summary and ingest log statuses.
-- Cost calculation only from the fetched LiteLLM price list or its cache (`cache/litellm_pricing.json`, with the last fetch error in `cache/litellm_pricing.last_error.json`); no built-in prices, and a cost with no known price shows as `?`.
+- Cost calculation only from the fetched LiteLLM price list or its cache (`cache/litellm_pricing.json`, with the last fetch error in `cache/litellm_pricing.last_error.json`), except costs a usage log states itself; no built-in prices, and a cost with no known price shows as `?`.
 - Report, trend, `--by-host`, `--output`, `--db`, `--config`, `--days`, and `--tool` behavior.
 
 Public-safe layout:
@@ -86,7 +86,7 @@ Public-safe layout:
 
 Expected behavior:
 
-- `report`, `candidates`, `time`, and `show` subcommands.
+- `report`, `candidates`, `time`, `show`, and `index` subcommands.
 - Archive walk over Claude Code, Pi, Copilot, and Codex JSONL/JSONL.GZ sessions (subagent files and threads folded into their root) and OpenCode SQLite snapshots (child sessions folded into their root).
 - Keyword matching across prompts, assistant text, tool use, tool results, cwd, and ticket-shaped branch names.
 - Active-time and API-time gap math, idle dropping, tool-result credit, and model-think threshold.

@@ -1676,7 +1676,9 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
     }
     text_event_count = 0
     parent_text_event_count = 0
-    user_prompt_count = 0
+    # Prompts the main agent sent to its subagents say nothing about what the
+    # person kept coming back to.
+    user_prompt_count = user_prompt_match_count = 0
     git_branches: set[str] = set()
     matched_keywords: set[str] = set()
     matched_keyword_counts: dict[str, int] = {}
@@ -1713,18 +1715,20 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
         text_event_count += 1
         if event.parent_scope:
             parent_text_event_count += 1
-        if any(surface.where == "prompt" for surface in searchable):
-            user_prompt_count += 1
+            if any(surface.where == "prompt" for surface in searchable):
+                user_prompt_count += 1
         if event.ts is None:
             continue
         for surface in searchable:
-            if surface.where == "prompt":
+            if surface.where == "prompt" and event.parent_scope:
                 prompts_with_ts.append((event.ts, surface.text))
             text_lower = surface.text.lower()
             kw = _first_match(text_lower, keywords_lower)
             if not kw:
                 continue
             hits_by_where.setdefault(surface.where, []).append((event.ts, surface.text))
+            if surface.where == "prompt" and event.parent_scope:
+                user_prompt_match_count += 1
             for keyword in keywords_lower:
                 if _keyword_index(text_lower, keyword) >= 0:
                     matched_keywords.add(keyword)
@@ -1833,7 +1837,6 @@ def _candidate_row(session, sid, meta, cwd, since_dt, before_dt, keywords_lower)
     match_count = sum(map(len, hits_by_where.values())) + (1 if cwd_kw else 0)
     first_match_ts = all_match_ts[0] if all_match_ts else None
     last_match_ts = all_match_ts[-1] if all_match_ts else None
-    user_prompt_match_count = len(hits_by_where["prompt"])
     last_event_ts = events[-1][0] if events else None
 
     row = {

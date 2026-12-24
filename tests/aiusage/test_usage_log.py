@@ -332,6 +332,23 @@ def test_a_later_line_corrects_a_stored_call(synced, log):
     assert shape == [("gpt-5.5",)]
 
 
+def test_a_stored_call_leaves_once_a_later_line_says_a_session_counts_it(synced, log):
+    write(log, line("a"), line("b"), line("c", model="gpt-5.5"))
+    assert synced.sync() == 0
+    assert sorted(usage(synced, "model, input_tokens")) == [
+        ("gpt-5", 200),
+        ("gpt-5.5", 100),
+    ]
+    saved = [line("a", session_logged=True), line("c", session_logged=True)]
+    write(log, line("a"), line("b"), line("c", model="gpt-5.5"), *saved)
+    for _ in range(2):
+        assert synced.sync() == 0
+        assert usage(synced, "model, input_tokens") == [("gpt-5", 100)]
+    write(log, *(line(x, session_logged=True) for x in "abc"))
+    assert synced.sync() == 0
+    assert usage(synced) == []
+
+
 def test_new_calls_grow_a_past_day_despite_a_damaged_line(synced, log, capsys):
     write(log, line("a"))
     assert synced.sync() == 0

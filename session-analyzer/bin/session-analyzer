@@ -2290,9 +2290,31 @@ def _codex_call_failed(payload: dict[str, Any], text: str) -> bool:
     return False
 
 
+# OpenAI charges for cache writes since GPT-5.6, on prompts of at least 1,024
+# tokens. As in aiusage's Codex reader, a file that never reports them gets the
+# uncached input of such requests counted as writes.
+CODEX_CACHE_WRITE_MIN_VERSION = (5, 6)
+CODEX_CACHE_WRITE_MIN_PROMPT = 1024
+CODEX_GPT_VERSION = re.compile(
+    r"(?:openai/)?gpt-(\d{1,3})(?:\.(\d{1,3}))?(?![\d.])", re.I
+)
+
+
+def _codex_charges_cache_writes(model: str) -> bool:
+    match = CODEX_GPT_VERSION.match(model)
+    return bool(match) and (
+        (int(match[1]), int(match[2] or 0)) >= CODEX_CACHE_WRITE_MIN_VERSION
+    )
+
+
 def _codex_usage(
-    result: ScanResult, host: str, payload: dict[str, Any]
-) -> tuple[int, int, int, int]:
+    result: ScanResult,
+    host: str,
+    payload: dict[str, Any],
+    model: str,
+    reports_writes: bool,
+) -> tuple[int, int, int, int, bool]:
+    """Input, output, cache writes and reads, and whether the file reports writes."""
     info = payload.get("info") if isinstance(payload.get("info"), dict) else payload
     ltu = (
         info.get("last_token_usage")
@@ -2305,10 +2327,20 @@ def _codex_usage(
     raw_input = _token_count(result, host, CODEX_HARNESS, ltu.get("input_tokens"))
     # output_tokens already include reasoning_output_tokens.
     output = _token_count(result, host, CODEX_HARNESS, ltu.get("output_tokens"))
-    cache_creation = _token_count(
-        result, host, CODEX_HARNESS, ltu.get("cache_creation_input_tokens")
+    written = _token_count(
+        result, host, CODEX_HARNESS, ltu.get("cache_write_input_tokens")
     )
-    return max(0, raw_input - cached_input), output, cache_creation, cached_input
+    uncached = max(0, raw_input - cached_input)
+    if written:
+        reports_writes = True
+        written = min(written, uncached)
+    elif (
+        not reports_writes
+        and raw_input >= CODEX_CACHE_WRITE_MIN_PROMPT
+        and _codex_charges_cache_writes(model)
+    ):
+        written = uncached
+    return uncached - written, output, written, cached_input, reports_writes
 
 
 def _codex_fork_boundary(
@@ -2362,6 +2394,7 @@ def scan_codex_archive(
         in_replay = False
         fork_ts: datetime | None = None
         previous_info: str | None = None
+        reports_writes = False
         # Tool name, day and project of each call; errors count where it started.
         calls: dict[str, tuple[str, str | None, str]] = {}
         for _line_no, rec in _iter_json_records(result, host, CODEX_HARNESS, path):
@@ -2502,7 +2535,13 @@ def scan_codex_archive(
                 continue
             if ptype == "token_count":
                 if bucket is not None:
-                    tin, tout, tcc, tcr = _codex_usage(result, host, payload)
+                    tin, tout, tcc, tcr, reports_writes = _codex_usage(
+                        result,
+                        host,
+                        payload,
+                        current_model or session_model or "",
+                        reports_writes,
+                    )
                     _add_tokens(
                         result,
                         meta,

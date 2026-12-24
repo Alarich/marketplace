@@ -14,7 +14,7 @@ Text that Claude Code adds to a session is not searchable: hook feedback, system
 
 ## Pi
 
-Pi sessions are read from `hosts/<host>/harnesses/pi/sessions/<pi-session-dir>/`. Session-archive multi-harness sync owns producing that namespace. When the parent archive is readable, topic-time skips entries whose IDs are in that parent. An unmatched entry at or before the fork time could be copied history missing from a stale parent or genuine work recorded with a skewed clock. Topic-time retains the entry and warns once per affected fork. Refresh the parent archive and rerun before relying on those totals. When parent IDs are unavailable, topic-time uses the fork timestamp as a cutoff. Pi session names are searchable metadata. They do not attribute the whole session to a topic.
+Pi sessions are read from `hosts/<host>/harnesses/pi/sessions/<pi-session-dir>/`. Session-archive multi-harness sync owns producing that namespace. When the parent archive is readable, topic-time skips entries whose IDs are in that parent. An unmatched entry at or before the fork time could be copied history missing from a stale parent or genuine work recorded with a skewed clock. Topic-time retains the entry and warns once per affected fork. Refresh the parent archive and rerun before relying on those totals. When parent IDs are unavailable, topic-time uses the fork timestamp as a cutoff. Pi session names are searchable metadata. They do not attribute the whole session to a topic. A cost that Pi records on a reply is used as it is, unless it is 0.
 
 ## GitHub Copilot CLI
 
@@ -28,7 +28,7 @@ Copilot sessions are read from `hosts/<host>/harnesses/copilot/sessions/<session
 
 Codex sessions are read from `hosts/<host>/harnesses/codex/sessions/YYYY/MM/DD/rollout-*.jsonl[.gz]`, one file per thread. Id, start time, and cwd come from the opening `session_meta` record.
 
-- A subagent thread is one whose `session_meta` names another archived thread as its root `session_id` or, failing that, its `parent_thread_id`. It is folded into the outermost archived thread like a Claude Code subagent file, so it adds time and tokens but not keyword density. A thread whose linked threads are not archived is reported as its own session.
+- A subagent thread is one whose `session_meta` names another archived thread as its root `session_id` or, failing that, its `parent_thread_id`. It is folded into the outermost archived thread like a Claude Code subagent file, so it adds time, tokens and keyword matches, but not to the text-event and prompt counts that keyword density is divided by. A thread whose linked threads are not archived is reported as its own session.
 - A forked thread first replays its parent's history. Topic-time skips that replay up to the first `task_started` at or after the fork.
 - Searchable text is typed prompts, assistant replies (including `response_item/agent_message`), tool calls, and tool output. Injected user-role and developer-role context is ignored.
 - Usage comes from `token_count` records, with `token_usage_record` used for threads without usable legacy usage. Codex often writes both formats for the same request. A `token_count` record that is empty or identical to the previous one is skipped, also when the previous one is the last a fork replayed. Codex `output_tokens` already include reasoning tokens.
@@ -48,7 +48,7 @@ OpenCode sessions are read from the `hosts/<host>/harnesses/opencode/latest/open
 
 ## Session discovery
 
-Discovery reads metadata first. The JSONL adapters classify entries with `scandir` relative to a validated directory and reject symlinks before opening candidate logs. Headers and OpenCode snapshot metadata are read live. Commands scoped to a session id parse only matching session files. Reports and candidates stream sessions one at a time and apply safe descriptor filters before full parsing. The `--since` and `--before` dates filter by session start, with an inclusive lower bound and exclusive upper bound. Pass `--debug` to print stderr counters such as `descriptors_discovered`, `sessions_parsed`, `sessions_skipped_descriptor`, and `files_opened`. Stdout stays valid for the selected output mode.
+Discovery reads metadata first. The JSONL adapters classify entries with `scandir` relative to a validated directory and reject symlinks before opening candidate logs. Headers and OpenCode snapshot metadata are read live. Commands scoped to a session id parse only matching session files. Reports and candidates stream sessions and apply safe descriptor filters before full parsing. The `--since` and `--before` dates filter by session start, with an inclusive lower bound and exclusive upper bound. Pass `--debug` to print stderr counters such as `descriptors_discovered`, `sessions_parsed`, `sessions_skipped_descriptor`, and `files_opened`. Stdout stays valid for the selected output mode.
 
 ## Search prefilter
 

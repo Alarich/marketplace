@@ -52,14 +52,14 @@ Copilot sends `transcript_path` on Stop only, so on other events the log is `$CO
 
 ## Hook commands
 
-- `hook` reads a hook event on stdin: `session_id`, `transcript_path`, `cwd`, `hook_event_name`. In Claude Code, when a check ends in an alert, it prints it on stderr and exits 2. Otherwise it exits 0 silently. In Copilot CLI it exits 0 and prints JSON on stdout only when it delivers a waiting verdict.
+- `hook` reads a hook event on stdin: `session_id`, `transcript_path`, `cwd`, `hook_event_name`. In Claude Code, when a check ends in an alert, it prints it on stderr and exits 2. Otherwise it exits 0 silently. In Copilot CLI it exits 0 and prints JSON on stdout only when it delivers a waiting verdict or the health notice.
 - `hook-worker` is internal: the detached check a Copilot CLI hook starts. Its output goes to `worker.log` in the session folder, replaced on each check.
 
 For idle post-tool events the launcher can exit before starting Python. Python leaves an `idle-gate-v1` marker with a fingerprint of the loaded configuration and a conservative interval in whole seconds. The launcher checks the current config, clock, lock and queued output. Saved error files are diagnostic history. Prompt and stop events run Python. The gate uses Perl with core modules when available and hands ambiguous events to Python with their stdin bytes intact.
 
 ## Other commands
 
-`check --transcript FILE [--session ID]` runs one check now on a Claude Code or Copilot CLI log and prints the verdict. It exits 1 when nothing the person asked is readable in the log. Then, on stderr, it prints the run directory, the checker's time, the prompt size and the number of model calls.
+`check --transcript FILE [--session ID]` runs one check now on a Claude Code or Copilot CLI log and prints the verdict. Then, on stderr, it prints the run directory, the checker's time, the prompt size and the number of model calls. It exits 1 when nothing the person asked is readable in the log.
 
 ## Effectiveness metrics
 

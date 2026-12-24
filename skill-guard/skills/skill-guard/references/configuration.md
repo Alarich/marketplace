@@ -19,7 +19,7 @@ An optional second tier, `<project>/.claude/skill-guards.json`, uses the same fo
 | Key | Type | Default | What it does and when to change it |
 | --- | --- | --- | --- |
 | `guards` | object, name -> guard object | `{}` | Map of guard names (`^[a-z0-9][a-z0-9-]{0,39}$`) to guard definitions. Add one entry per workflow to guard. |
-| `guards.<name>.start` | non-empty string array | (required per guard) | Slash commands or skills with a leading `/` that open the phase. `/plugin:skill` also matches `/skill`. |
+| `guards.<name>.start` | non-empty string array | (required per guard) | Slash commands or skills with a leading `/` that open the phase. A model-invoked `plugin:skill` also matches `/skill`. |
 | `guards.<name>.require_after_change` | array of `{"bash": "..."}` or `{"skill": "[plugin:]name"}` | (required per guard) | Steps that must be called after `start`. |
 | `guards.<name>.block_until_required` | array of `/cmd` or `{"bash": "..."}` | (required per guard) | Transitions that close the phase when clean, or are named in reminders when run before required steps. Use `[]` for none. |
 | `guards.<name>.enabled` | boolean | `true` | Set to `false` (or `{"enabled": false}` on its own in a project file) to disable a guard. |

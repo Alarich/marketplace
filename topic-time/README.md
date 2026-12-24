@@ -11,7 +11,7 @@ Answer "how long did I spend on X?" for a feature, ticket or area of the code. A
 - It searches the archived sessions for your keywords, case-insensitive, and keeps sessions where the keywords are dense enough. A ticket key such as `DEMO-1` does not match `DEMO-10`.
 - For each kept session it adds up assistant-active time, Assistant(A), plus an estimate of your own hands-on and supervised time.
 - It reads only the archive mirror that the `session-archive` plugin writes. It never reads live harness folders. Session-analyzer's metadata is used when present.
-- Costs are API-retail estimates priced only from aiusage's cached LiteLLM list. A model without a price shows `?`, and a total that leaves one out shows `≥$X`, with one notice line naming the cache path and `aiusage sync --refresh-pricing`.
+- Costs are API-retail estimates priced from aiusage's cached LiteLLM list, except where a Pi or OpenCode log states its own cost. A model without a price shows `?`, and a total that leaves one out shows `≥$X`, with one notice line naming the cache path and `aiusage sync --refresh-pricing`.
 - With Jira turned on, it expands Jira-shaped keywords to subtasks and adds issue metadata. `worklogs` fetches Jira and Tempo worklogs.
 - A skill, `topic-time`, lets the agent run it for you. It works from code defaults; optional setup is available with `init`.
 
@@ -84,4 +84,4 @@ Topic-time only reads the archive. The private prefilter stores hashes and bitse
 
 ## Development
 
-Run `devtools/validate --plugin topic-time` from the marketplace root. Tests live in the repo's `tests/topic-time/` folder (`test_topic_time_flow.py`, `test_topic_time_human.py`, `test_topic_time_jira_worklogs.py`). Run `devtools/validate` from the repo root before handing off changes.
+Run `devtools/validate --plugin topic-time` from the marketplace root. Tests live in the repo's `tests/topic-time/` folder. Run `devtools/validate` from the repo root before handing off changes.

@@ -2993,3 +2993,20 @@ def test_calibrate_reports_a_failing_index_query(tmp_path):
     assert result.returncode == 1
     assert "calibrate: cannot read index" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_codex_cache_writes_are_separate_from_input():
+    analyzer = load_analyzer()
+
+    def split(model="gpt-5.6", reports=False, **counts):
+        last = {"input_tokens": 2000, "cached_input_tokens": 500, **counts}
+        payload = {"info": {"last_token_usage": last}}
+        result = analyzer.ScanResult()
+        return analyzer._codex_usage(result, "host", payload, model, reports)
+
+    assert split(cache_write_input_tokens=600) == (900, 0, 600, 500, True)
+    assert split(cache_write_input_tokens=9000) == (0, 0, 1500, 500, True)
+    # A log that never reports writes gets an estimate for models that charge.
+    assert split() == (0, 0, 1500, 500, False)
+    assert split(reports=True) == (1500, 0, 0, 500, True)
+    assert split(model="gpt-5.5") == (1500, 0, 0, 500, False)

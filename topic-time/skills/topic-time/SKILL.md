@@ -78,7 +78,7 @@ The script emits the canonical report:
   - Jira topics: Subtask × Status × User × Assistant(A) × API × API$, grouped by Jira parent key.
   - Free-text topics: per-session fallback table sorted by active time, with Hands-on and Supervised columns.
 - "Your time (uncalibrated estimate)" line: hands-on and supervised totals, and hands-on at cutoffs from 1 to 15 minutes plus the one in use, marked `*`.
-- A pricing notice when some cost is unknown: prices come only from aiusage's cached LiteLLM list, `?` means no price, `≥$X` is a total that leaves unpriced models out, and `aiusage sync --refresh-pricing` fills the list.
+- A pricing notice when some cost is unknown: prices come from aiusage's cached LiteLLM list (a Pi or OpenCode log's own cost is used where stated), `?` means no price, `≥$X` is a total that leaves unpriced models out, and `aiusage sync --refresh-pricing` fills the list.
 - AI-coverage and API-ratio notes.
 - Daily cadence table for Jira topics.
 - Inflated-session warning block when multi-day sessions are likely upper bounds.

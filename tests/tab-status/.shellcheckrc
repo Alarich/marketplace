@@ -1,7 +1,0 @@
-# The tests build env strings that a sourced harness evals (SC2089/SC2090),
-# set variables that the hook scripts they source read (SC2034), use variables
-# the harness assigns before calling (SC2154), and clean up with
-# `cond && kill ... || true`, where running the `|| true` is intended (SC2015).
-disable=SC2089,SC2090,SC2034,SC2154,SC2015
-external-sources=true
-source-path=SCRIPTDIR

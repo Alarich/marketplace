@@ -19,7 +19,7 @@ The built-in defaults give a working free-text setup whenever `session-archive` 
 | `archive_root` | path string | `<data home>/session-archive` | Path to the `session-archive` mirror. Relative paths resolve against the config file's folder. |
 | `session_analyzer_data` | path string | `<data home>/session-analyzer` | Optional metadata index folder from `session-analyzer`. |
 | `harnesses.<id>.enabled` | boolean | `true` | Enables or disables reading archived sessions for one harness (`claude-code`, `pi`, `copilot`, `codex`, `opencode`). |
-| `issue_providers` | array of objects | `[]` | Optional issue and worklog provider entries. Leave empty for free-text topic reports. |
+| `issue_providers` | array of objects | `[]` | Accepted but not used yet. Leave it empty. |
 | `jira.expand` | boolean | `false` | When `true`, Jira-shaped keywords are expanded to subtasks automatically (like `--jira`). `--no-jira` overrides it. |
 | `classifier_rules` | array of objects | `[]` | Optional private activity classification rules (`{"label": "...", "pattern": "..."}`). |
 | `defaults.density_threshold` | number | `0.03` | Minimum overall keyword match density for keeping a session. |

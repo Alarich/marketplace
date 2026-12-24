@@ -45,7 +45,7 @@ session-archive doctor
 session-archive report
 ```
 
-For sync requests, run `doctor` first, then the requested `sync` command. Reproduce stdout verbatim and add one or two short observations. Offline or unresolvable optional hosts and absent harnesses are normal and informational, not blockers.
+For sync requests, run `doctor` first, then the requested `sync` command. Reproduce its output, which `sync` writes to stderr, verbatim and add one or two short observations. Offline or unresolvable optional hosts and absent harnesses are normal and informational, not blockers.
 
 ## Subcommands
 
@@ -128,7 +128,7 @@ Read the local sync metadata only when the user asks for detail or when the summ
 
 ## Rendering rule
 
-For sync and report requests, reproduce stdout verbatim, then add one or two short factual observations about freshness, S3 status, host deltas, or informational partial availability. Show tables as tables, not summarized into prose.
+For sync and report requests, reproduce the output verbatim (stderr for `sync`, stdout for `report`), then add one or two short factual observations about freshness, S3 status, host deltas, or informational partial availability. Show tables as tables, not summarized into prose.
 
 ## When not to use this tool
 

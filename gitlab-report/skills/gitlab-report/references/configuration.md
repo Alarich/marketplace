@@ -31,7 +31,7 @@ Nothing is required. `init` plus a signed-in `glab` gives a working setup. Ask o
 | `paths.reports_dir` | path string | `<data_dir>/reports` | Where `--output` saves reports. |
 | `paths.log_dir` | path string | `<data_dir>/logs` | Log folder when logging is on. |
 | `paths.lastsync_path` | path string | `<data_dir>/.lastsync` | Sync freshness ledger. |
-| `logging.enabled` | boolean | `false` | Appends one line per command to `gitlab-report.log`. |
+| `logging.enabled` | boolean | `false` | Appends one line per `sync` or `report` run to `gitlab-report.log`. |
 
 Relative paths resolve against the config file's folder. Paths, and the config file itself, inside the plugin's source checkout are refused so private data cannot be committed.
 

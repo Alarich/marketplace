@@ -230,6 +230,34 @@ def test_codex_cache_count_cannot_exceed_input():
     assert usage.cache_read == 10
 
 
+def test_codex_cache_writes_are_separate_from_input():
+    from topic_time.adapters import codex
+
+    def split(model="gpt-5.6", reports=False, **counts):
+        last = {"input_tokens": 2000, "cached_input_tokens": 500, **counts}
+        usage = codex._usage_bundle(last, model, reports)
+        return usage.input, usage.cache_creation, usage.cache_read
+
+    assert split(cache_write_input_tokens=600) == (900, 600, 500)
+    assert split(cache_write_input_tokens=9000) == (0, 1500, 500)
+    # A log that never reports writes gets an estimate for models that charge.
+    assert split() == (0, 1500, 500)
+    assert split(reports=True) == (1500, 0, 500)
+    assert split(model="gpt-5.5") == (1500, 0, 500)
+    assert split(input_tokens=1000) == (500, 0, 500)
+
+
+def test_a_pi_cost_of_zero_is_not_a_price(tmp_path):
+    from topic_time.adapters import pi
+
+    def cost(total):
+        message = {"usage": {"input": 10, "output": 5, "cost": {"total": total}}}
+        return pi._usage(message, tmp_path, 1, None).cost_usd
+
+    assert cost(0) is None
+    assert cost(0.02) == 0.02
+
+
 def test_copilot_subagent_model_and_aborted_usage(tmp_path):
     import json
 

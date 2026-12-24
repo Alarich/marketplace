@@ -8,7 +8,7 @@ You get back into your work in any folder with one short command and your usual 
 
 ## How it works
 
-The plugin ships the script at `bin/ccc`. Its SessionStart hook compares it with `~/.local/bin/ccc`. While that file is missing or different, the hook has the agent ask whether to install it there, showing the difference first when a copy exists. If you agree, it installs the script with `install -m 755` and keeps the previous regular file at a unique `.bak-XXXXXXXX` path. When the contents match and the regular file lacks execute permission, the hook offers to add it. A symlinked `~/.local/bin/ccc` is left alone. Directories and special files at that path are skipped. If you decline, it recommends `/plugin disable ccc@ai-dev-tools` (Copilot CLI: `copilot plugin disable ccc@ai-dev-tools`).
+The plugin ships the script at `bin/ccc`. Its SessionStart hook compares it with `~/.local/bin/ccc`. While that file is missing or different, the hook has the agent ask whether to install it there, showing the difference first when a copy exists. If you agree, it installs the script with `install -m 755` and keeps the previous regular file at a unique `.bak-XXXXXXXX` path. When the contents match and the regular file lacks execute permission, the hook offers to add it. A symlinked `~/.local/bin/ccc` is left alone, except that for a broken link the hook asks whether to restore its target or replace the link. Directories and special files at that path are skipped. If you decline, it recommends `/plugin disable ccc@ai-dev-tools` (Copilot CLI: `copilot plugin disable ccc@ai-dev-tools`).
 
 ## Install
 

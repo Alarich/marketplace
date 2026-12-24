@@ -15,8 +15,7 @@ Use this checklist on the exact candidate you intend to distribute. Keep local v
 - [ ] Repeat in separate profiles using a reserved HTTPS marketplace URL and a temporary Git `url.<file URL>.insteadOf` rule pointing to the disposable repository. Block network access. Verify the source, version and enabled status with each client's plugin list. Move the origin and any marketplace clone aside, compare the installed files to the candidate, then run each shipped CLI's help and available doctor, plus every declared hook with synthetic input from another directory. Use fake providers and keep checkers idle.
 - [ ] Start a fresh session in another directory. Check `paths` and `doctor` where available. Confirm that the six [default CLI tools](configuration.md#first-run) work before `init`, report missing prerequisites clearly, and leave user configuration untouched. Test alternate config and data roots together.
 - [ ] Sync a synthetic local archive before running the analyzer and topic report. Check that the archive needs explicit configuration for SSH and S3. Use fake or authenticated read-only providers for GitHub and GitLab.
-- [ ] Verify consent prompts for Mission Keeper, Skill Guard, Drive Backup and its timer, and the ccc launcher. Confirm no personal rules ship, title changes work in a supported terminal and generated reports stay in the intended location.
-- [ ] Capture Tab Status hook output on a Linux PTY with `TERM` set to `xterm-256color`, `tmux-256color` and `screen-256color`. For both client payloads, detach the hook process and check that it finds the ancestor's terminal and writes an OSC 0 title to it. Check visible tab titles separately in real terminal emulators.
+- [ ] Verify consent prompts for Mission Keeper, Skill Guard, Drive Backup and its timer, and the ccc launcher. Confirm no personal rules ship, generated reports stay in the intended location.
 - [ ] Run `devtools/smoke` with an appropriate local setup. Inspect diagnostics even on success. A skipped plugin or unavailable source needs a separate coverage note. Avoid remote writes and preserve session history.
 
 ## Local upgrade
@@ -27,9 +26,11 @@ Use this checklist on the exact candidate you intend to distribute. Keep local v
 
 Last rehearsed on 24 December 2026 with Claude Code 2.1.357 and Copilot CLI 1.0.129. They installed all 14 and 11 supported plugins, respectively, from the hosted repository, and again from a Git URL backed by a local repository. Catalog refresh left cached installs on `0.1.0` until an explicit plugin update. Both clients then activated `0.1.1` for every plugin and left all 70 hashed synthetic config and state files unchanged. An earlier rehearsal without Drive Backup also covered a synthetic AI Usage `0.9.0` install updated to catalog version `0.1.0`, which kept its config.
 
+That rehearsal predates the removal of two plugins, so the counts are higher than today's 12 and 10. A later hosted install check on 24 December 2026 at commit `24e9c6a` installed all 13 plugins of that commit from the GitHub URL in fresh Claude Code and Copilot CLI profiles, and Claude's installed files matched the repository. Copilot also accepted Review and Report, which are listed as Claude Code only. The update rehearsal was not repeated.
+
 With absolute-path registration, Claude Code reported the live folder's new version alongside the old cached version, then refreshed its cache on plugin update. With the source moved aside it still listed the cache. Copilot CLI reported the live version immediately, treated plugin update as a no-op, and stopped listing the live entries while the source was absent.
 
-The Linux PTY captured the expected OSC 0 title for all six client and `TERM` combinations. The rehearsal sandbox denied the Unix sockets needed by tmux and GNU Screen. The hosted macOS job covers native terminal discovery and an OSC write to a real PTY, and last passed on 23 December 2026 at `b1d6b6c`. Rendering in graphical terminals still needs a look by eye.
+The hosted macOS job last passed on 23 December 2026 at `b1d6b6c`.
 
 ## Privacy and publication
 

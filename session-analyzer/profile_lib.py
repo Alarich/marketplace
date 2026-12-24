@@ -195,24 +195,3 @@ def count_sentiment(text: str, profile: dict) -> tuple[int, int]:
         for w in profile["sentiment"].get("negative_words", [])
     )
     return pos, neg
-
-
-def band_label(value: float | None, kind: str, profile: dict) -> str:
-    if value is None:
-        return "—"
-    bands = profile.get("bands", {}).get(kind)
-    if not isinstance(bands, dict):
-        return "—"
-    good = float(bands.get("good", 0))
-    mid = float(bands.get("mid", 0))
-    if bands.get("direction", "higher_better") == "higher_better":
-        if value >= good:
-            return "above-norm"
-        if value >= mid:
-            return "in-norm"
-        return "below-norm"
-    if value <= good:
-        return "below-norm"
-    if value <= mid:
-        return "in-norm"
-    return "above-norm"

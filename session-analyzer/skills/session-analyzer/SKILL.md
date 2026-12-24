@@ -122,7 +122,7 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 - **Cost**: joined API-rate estimate from aiusage when available. `?` means that no usage that day has a known price, `≥` that some of it has none, so the real cost is higher.
 - **Harness coverage**: short coverage note when multiple or unsupported harnesses contributed. Single-harness reports stay compact.
 
-Bands are direction checks against the configured profile or history. They are not a standalone quality verdict.
+Band thresholds live in the profile, where `calibrate` updates them. Reports do not display them.
 
 ## When not to use this tool
 

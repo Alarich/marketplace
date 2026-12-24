@@ -53,7 +53,7 @@ aiusage report
 - `session SESSION_ID` prints per-agent cost and time for one local Claude Code session. Run `session` without an ID to list stored sessions: [docs/session-ledger.md](docs/session-ledger.md).
 - `dedupe-hosts` lists rows stored twice under hosts that share a home directory, and `--apply` deletes the copies: [docs/hosts.md](docs/hosts.md).
 
-`report` ends with an efficiency-driver table:
+`report` also prints an efficiency-driver table:
 
 - `Out/$`: output tokens per dollar.
 - `Ctx/Out`: input plus cache tokens per output token.
@@ -85,8 +85,8 @@ Local-only files:
 
 - Codex and Copilot include resumed sessions based on event dates. Readers warn about incomplete scans and retain usable records from damaged logs. A sync that finds usable Codex usage with only NUL-filled gaps exits 3 and leaves the freshness marker unchanged. Check [accounting](docs/accounting.md) before interpreting missing fork activity or reingesting historical rows.
 - Not every configured host is reachable on every run, and not every host has every supported AI tool. Unreachable hosts, failed probes, and incomplete reads leave the collection eligible for retry. `report` and `trend` still render from available SQLite rows and disclose provisional totals.
-- Cost is a notional figure at LiteLLM API rates, not what any vendor billed.
-- A model missing from the LiteLLM list shows its cost as `?`, and a sum that leaves such models out is shown as a lower bound (`≥$12.34`). Reports list unpriced models with the price list fetch time when known. Collection warnings identify the affected tool and dates separately. When no price list could be fetched and none is cached, the first line of the report says so, with the fetch error and how to retry; `doctor` shows the cache age and the last fetch error.
+- Cost is a notional figure at LiteLLM API rates, or a usage log's own list price, not what any vendor billed.
+- A model missing from the LiteLLM list shows its cost as `?`, and a sum that leaves such models out is shown as a lower bound (`≥$12.34`). Reports list unpriced models with the price list fetch time when known. Collection warnings identify the affected tool and dates separately. When no price list could be fetched and none is cached, the top of the report says so, with the fetch error and how to retry; `doctor` shows the cache age and the last fetch error.
 
 ## Development
 

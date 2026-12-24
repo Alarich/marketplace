@@ -4,7 +4,7 @@
 
 Sync lists each host's objects once and uses that listing for both the push and the S3→local pass. `s3-ledger/` in the data folder remembers, per bucket and host, the ETag, size and modification time of each object that a HEAD verified, with its uncompressed size and SHA-256. File names hold a hash of the endpoint and bucket. The entries name session paths, so keep the folder private.
 
-Sync skips an object's HEAD only when the listing still matches its entry and the mirrored file has the recorded size and digest. Anything else is checked with a HEAD, including a missing or damaged ledger, a failed listing and a provider that omits ETags. OpenCode snapshots are always checked. An object missing from the listing also gets a HEAD before its upload, because another machine may have uploaded it since.
+Sync skips an object's HEAD only when the listing still matches its entry and the mirrored file has the recorded size and digest. Anything else is checked with a HEAD, including a missing or damaged ledger, a failed listing and a provider that omits ETags. The latest OpenCode snapshot is always checked. An object missing from the listing also gets a HEAD before its upload, because another machine may have uploaded it since.
 
 To check every object again, delete `s3-ledger/`. That costs one HEAD per object and nothing else.
 

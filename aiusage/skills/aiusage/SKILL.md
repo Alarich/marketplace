@@ -34,7 +34,7 @@ If `doctor` fails, stop and show its output. Offer to fix the reported config is
 - Optional logs: `logs/` in the data folder, disabled by default
 - Reader scripts: `<plugin root>/readers/`
 
-Costs are API-rate estimates from the fetched (or cached) LiteLLM price list, not subscription spend. There are no built-in prices. A cost of `?` means the model has no price, and `≥$X` is a lower bound that leaves unpriced models out; never present either as `$0` or as an exact total. If the report starts with `⚠ prices unknown`, tell the user that costs are unavailable, quote the reason from that line, and suggest checking network access and running `aiusage sync --refresh-pricing`. Token counts are still valid.
+Costs are API-rate estimates from the fetched (or cached) LiteLLM price list, or a usage log's own `cost_usd`, not subscription spend. There are no built-in prices. A cost of `?` means the model has no price, and `≥$X` is a lower bound that leaves unpriced models out; never present either as `$0` or as an exact total. If the top of the report says `⚠ prices unknown`, tell the user that costs are unavailable, quote the reason from that line, and suggest checking network access and running `aiusage sync --refresh-pricing`. Token counts are still valid.
 
 ## Default behavior on bare `/aiusage` invocation
 
@@ -69,7 +69,7 @@ aiusage trend --family haiku --weeks 8
 aiusage trend --family opus --metric dollar_per_mtok
 ```
 
-For short windows, `report` leads with a daily table with per-day cost, the cost on the same weekday of the prior window, delta and percent, trailing average, and trend. The **Out/$** column is output tokens per dollar. Higher means more visible output per dollar.
+For short windows, `report` leads with a daily table with per-day cost, the cost on the same weekday a week earlier, delta and percent, trailing average, and trend. The **Out/$** column is output tokens per dollar. Higher means more visible output per dollar.
 
 Pick `--days N` to match the user's timeframe:
 
@@ -98,7 +98,7 @@ aiusage trend --family opus --metric dollar_per_mtok
 aiusage trend --family gpt-5 --metric cost
 ```
 
-`--family` accepts aliases (`opus`, `haiku`, `sonnet`, `fable`, `claude`, `codex`, `gpt-5`) or a model-name prefix. Each row is one ISO week.
+`--family` accepts aliases (`opus`, `haiku`, `sonnet`, `fable`, `claude`, `codex`, `gpt-5`) or a model-name prefix. Each row is one ISO week; a `usage-log` tool also gets its own row under each week.
 
 `--metric` choices:
 
@@ -131,7 +131,8 @@ Core tables:
 daily_usage (
   date, host, tool, provider, model,
   input_tokens, output_tokens, cache_create_tokens, cache_read_tokens,
-  cost_usd, last_ingested_at, source_raw,
+  cache_create_1h_tokens, cost_usd, last_ingested_at, source_raw,
+  partial,                    -- 1 when the row comes from an incomplete scan
   cost_from_log               -- 1 when cost_usd comes from a usage log
 )
 
@@ -153,10 +154,6 @@ daily_usage_shape (
 
 ingest_log (
   started_at, host, tool, since, until, status, rows_written, error
-)
-
-host_tool_state (
-  host, tool, last_fresh_pricing_at
 )
 ```
 
