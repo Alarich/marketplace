@@ -1,6 +1,6 @@
 # Marketplace release checklist
 
-Use this checklist on the exact candidate you intend to distribute. Keep local verification separate from checks that need a hosted repository.
+Use this checklist on the exact candidate you intend to distribute. Keep local verification separate from checks that use the hosted repository.
 
 ## Versions and documentation
 
@@ -29,10 +29,10 @@ Last rehearsed on 24 December 2026 with Claude Code 2.1.357 and Copilot CLI 1.0.
 
 With absolute-path registration, Claude Code reported the live folder's new version alongside the old cached version, then refreshed its cache on plugin update. With the source moved aside it still listed the cache. Copilot CLI reported the live version immediately, treated plugin update as a no-op, and stopped listing the live entries while the source was absent.
 
-The Linux PTY captured the expected OSC 0 title for all six client and `TERM` combinations. The rehearsal sandbox denied the Unix sockets needed by tmux and GNU Screen. Native macOS discovery and rendering in graphical terminals still need direct coverage.
+The Linux PTY captured the expected OSC 0 title for all six client and `TERM` combinations. The rehearsal sandbox denied the Unix sockets needed by tmux and GNU Screen. The hosted macOS job covers native terminal discovery and an OSC write to a real PTY, and last passed on 23 December 2026 at `b1d6b6c`. Rendering in graphical terminals still needs a look by eye.
 
 ## Privacy and publication
 
-- [ ] Inspect `git status --short --untracked-files=all` and the disposable commit with `git ls-tree -r HEAD`. Check paths, symlink targets, commit identity, manifests, docs, tests and fixture contents for private data. Run `devtools/validate --keep-going --only 10-public-audit --only 12-gitleaks` in the disposable checkout and scan the commit with Gitleaks (`gitleaks detect --source . --redact` on 8.18). Where authorized, run `devtools/pi-pii-review` on staged public text. It sends text to a model.
-- [ ] When the hosted repository exists, verify its destination, visibility and branch. The workflow runs only by hand. Start it on the candidate commit if runner minutes allow. A result is not required for release: `devtools/validate` on Linux is the gate. State in the release notes when a commit has not run on macOS. Standard runners are free once the repository is public, so start it right after publishing.
+- [ ] Inspect `git status --short --untracked-files=all` and the disposable commit with `git ls-tree -r HEAD`. Check paths, symlink targets, commit identity, manifests, docs, tests and fixture contents for private data. Run `devtools/validate --keep-going --only 10-public-audit --only 12-gitleaks` in the disposable checkout and scan the whole history with Gitleaks in the real checkout (`gitleaks detect --source . --redact` on 8.18). Check the logs of earlier workflow runs too, because they become public with the repository. Where authorized, run `devtools/pi-pii-review` on staged public text. It sends text to a model.
+- [ ] Verify the hosted repository's destination, visibility and branch. The workflow runs only by hand. Start it on the candidate commit if runner minutes allow. A result is not required for release: `devtools/validate` on Linux is the gate. State in the release notes when a commit has not run on macOS. Standard runners are free once the repository is public, so start it right after publishing.
 - [ ] Test a fresh hosted install using `alarich/marketplace` and, for subsequent releases, update a previously installed version. Verify the client uses the intended version and preserves the user's configuration and data.
