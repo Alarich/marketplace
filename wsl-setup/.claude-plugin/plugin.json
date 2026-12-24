@@ -1,0 +1,12 @@
+{
+  "name": "wsl-setup",
+  "version": "0.1.0",
+  "description": "Target layout, setup steps and a read-only checker for a Windows PC whose development happens in WSL, including always-on remote access, Docker, sign-ins and updates.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/wsl-setup",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}
