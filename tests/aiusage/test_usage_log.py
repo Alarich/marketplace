@@ -132,6 +132,13 @@ def test_reader_maps_tokens_and_counts_failed_calls(log):
     assert report["warnings"] == report["notices"] == []
 
 
+def test_reader_shows_unreported_cache_writes_as_cache_writes(log):
+    write(log, line("a", cost_source="derived", cache_write_5m=0, cache_write_1h=0))
+    (call,) = read(log)["calls"]
+    assert (call["input_tokens"], call["cache_creation_tokens"]) == (0, 100)
+    assert call["cache_creation_1h_tokens"] == 0
+
+
 def test_reader_uses_the_local_date_across_a_month_change(log):
     # Local 1 May in Tokyo, but written to April's file; and the reverse in May's.
     write(log, line("late", time="2026-04-30T20:00:00Z"))

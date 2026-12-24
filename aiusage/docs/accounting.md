@@ -43,6 +43,7 @@ Some workflow runners start coding tools without saved sessions, so no other rea
 | `requests`, `tool_calls` | Stored as assistant turns and tool uses, for days on which every call has them. |
 | `tokens_estimated` | `true` when the counts are estimates. `report --by-workflow` says how many calls that is. |
 | `cost_usd` | API list price calculated by the runner, or null. |
+| `cost_source` | `derived` means the runner priced `input` as cache writes, because the provider charges them and the tool does not report them. Those tokens are then stored as cache writes instead of input. |
 
 Other fields are ignored. Failed calls count like any other.
 

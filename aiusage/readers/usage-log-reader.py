@@ -99,6 +99,11 @@ def parse_call(record: dict, date: str) -> dict | None:
         counts[key] = 0 if value is None else value
         if not _is_count(counts[key]):
             return None
+    if record.get("cost_source") == "derived":
+        # The provider wrote this input to its cache and charged for that, but
+        # the tool did not report it.
+        counts["cache_write_5m"] += counts["input"]
+        counts["input"] = 0
     if not _text(record.get("id")):
         return None
     cost = record.get("cost_usd")
