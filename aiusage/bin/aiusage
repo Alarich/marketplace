@@ -1266,6 +1266,21 @@ def detect_tool(host: HostCfg, tool: ToolCfg) -> bool:
     return code == 0
 
 
+def _reader_program(path: Path) -> str:
+    """A reader's source, preceded by the shared helper it imports, if any."""
+    script = path.read_text(encoding="utf-8")
+    if "import zstd_stream" not in script:
+        return script
+    helper = (TOOL_ROOT / "lib" / "zstd_stream.py").read_text(encoding="utf-8")
+    return (
+        "import sys, types\n"
+        "module = types.ModuleType('zstd_stream')\n"
+        "sys.modules['zstd_stream'] = module\n"
+        f"exec(compile({helper!r}, 'zstd_stream.py', 'exec'), module.__dict__)\n"
+        f"exec(compile({script!r}, {path.name!r}, 'exec'))\n"
+    )
+
+
 def run_local_reader(
     host: HostCfg, reader_path: Path, since: str, until: str, root: str = ""
 ) -> dict:
@@ -1277,7 +1292,7 @@ def run_local_reader(
     `root` names the folder to read; the reader expands its `~` on that host.
     """
     try:
-        script = reader_path.read_text(encoding="utf-8")
+        script = _reader_program(reader_path)
     except OSError as e:
         return {
             "exit_code": 127,

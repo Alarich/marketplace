@@ -16,7 +16,7 @@ Each tool is a self-contained plugin folder listed in `.claude-plugin/marketplac
 <tool>/skills/<tool>/references/configuration.md  # every config key, "Ask at setup" list, worked example
 <tool>/hooks/hooks.json                # setup-required plugins only
 <tool>/hooks/setup-check               # setup-required plugins only, copied by devtools/build
-<tool>/lib/aidt_paths.py               # copied from lib/ by devtools/build (plus session_archive_layout.py where used)
+<tool>/lib/aidt_paths.py               # copied from lib/ by devtools/build (plus session_archive_layout.py and zstd_stream.py where used)
 tests/<tool>/                          # required suite, named after the source folder
 ```
 

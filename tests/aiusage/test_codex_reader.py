@@ -472,3 +472,65 @@ def test_codex_limits_cache_writes_to_uncached_input(tmp_path):
     row, warnings = write_row(tmp_path, (5000, 3000, 2500))
     assert split(row) == (0, 2000, 3000, None)
     assert any("cache writes exceeding" in warning for warning in warnings)
+
+
+def compress(path):
+    """Replace a log with a valid zstd frame of one uncompressed block."""
+    content = path.read_bytes()
+    assert len(content) < 128 * 1024
+    packed = path.with_name(path.name + ".zst")
+    packed.write_bytes(
+        b"\x28\xb5\x2f\xfd\xa0"
+        + len(content).to_bytes(4, "little")
+        + (len(content) << 3 | 1).to_bytes(3, "little")
+        + content
+    )
+    return packed
+
+
+def run_through_aiusage(root):
+    loader = importlib.machinery.SourceFileLoader(
+        "aiusage_compressed", str(READER.parents[1] / "bin" / "aiusage")
+    )
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    aiusage = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = aiusage
+    loader.exec_module(aiusage)
+    host = aiusage.HostCfg(name="here")
+    result = aiusage.run_local_reader(host, READER, DAY, DAY, str(root))
+    assert result["exit_code"] == 0, result["stderr"]
+    return json.loads(result["stdout"])
+
+
+def test_compressed_sessions_count_once(tmp_path):
+    compress(session(tmp_path, token(model="gpt-5.5"), name="old.jsonl")).with_name(
+        "old.jsonl"
+    ).unlink()
+    # Both forms exist while Codex is compressing.
+    compress(
+        session(tmp_path, token(model="gpt-5.5", input_tokens=30), name="both.jsonl")
+    )
+
+    report = run_through_aiusage(tmp_path)
+
+    if (
+        "incomplete scan: compressed sessions without a zstd decoder=1"
+        in (report["warnings"])
+    ):
+        pytest.skip("no zstd decoder on this machine")
+    assert report["warnings"] == []
+    assert [(r["messages"], r["input_tokens"]) for r in report["daily"]] == [(2, 33)]
+
+
+def test_unreadable_compressed_session_makes_the_scan_incomplete(tmp_path):
+    packed = compress(session(tmp_path, token()))
+    packed.with_name("session.jsonl").unlink()
+    packed.write_bytes(packed.read_bytes()[:-4])
+
+    warnings = run_through_aiusage(tmp_path)["warnings"]
+
+    assert len(warnings) == 1
+    assert "compressed sessions" in warnings[0]
+    # The reader alone, without the helper that aiusage sends, says so too.
+    alone = json.loads(run(tmp_path).stdout)["warnings"]
+    assert alone == ["incomplete scan: compressed sessions without a zstd decoder=1"]

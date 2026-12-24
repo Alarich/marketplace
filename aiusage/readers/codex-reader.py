@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Walk Codex CLI's session JSONL files and emit daily per-model token totals as JSON.
+"""Walk Codex CLI's session JSONL files, plain or zstd-compressed, and emit daily per-model token totals as JSON.
 
 Self-contained so it can be streamed over SSH stdin:
 
@@ -38,10 +38,16 @@ import sys
 from collections import Counter, defaultdict
 from datetime import date, datetime
 
+try:
+    import zstd_stream  # aiusage sends this helper along with the reader
+except ImportError:
+    zstd_stream = None
+
 DEFAULT_ROOT = os.path.expanduser("~/.codex/sessions")
 PROVIDER = "openai"
 MAX_SQLITE_INT = (1 << 63) - 1
 WARN_THRESHOLD = 0.05
+COMPRESSED_LOG = ".jsonl.zst"
 # Token_count events that fire before the first turn_context get attributed
 # to this model name with isFallback=true. Matches ccusage's behavior — see
 # apps/codex/src/data-loader.ts LEGACY_FALLBACK_MODEL.
@@ -155,8 +161,14 @@ def _session_files(root: str, until: date, issues: Counter):
             date(*map(int, parts))
         except ValueError:
             continue
+        listed = set(names)
         for name in sorted(names):
-            if not name.endswith(".jsonl"):
+            # Codex compresses older logs in place. While both forms exist,
+            # the plain one counts.
+            if name.endswith(COMPRESSED_LOG):
+                if name[: -len(".zst")] in listed:
+                    continue
+            elif not name.endswith(".jsonl"):
                 continue
             path = os.path.join(directory, name)
             try:
@@ -187,11 +199,22 @@ def _session_lines(path: str, issues: Counter):
     except OSError:
         issues["file open failures"] += 1
         return
-    try:
-        with stream:
-            yield from stream
-    except OSError:
-        issues["file read failures"] += 1
+    if not path.endswith(COMPRESSED_LOG):
+        try:
+            with stream:
+                yield from stream
+        except OSError:
+            issues["file read failures"] += 1
+        return
+    with stream:
+        if zstd_stream is None or zstd_stream.decoder() is None:
+            issues["compressed sessions without a zstd decoder"] += 1
+            return
+        try:
+            with zstd_stream.open_zstd(stream) as content:
+                yield from content
+        except (OSError, zstd_stream.ZstdError):
+            issues["damaged compressed sessions"] += 1
 
 
 class ReaderArgumentError(ValueError):

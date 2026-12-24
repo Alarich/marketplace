@@ -12,8 +12,8 @@ comes from two event kinds:
 - `session.compaction_complete` — `compactionTokensUsed` for the summarizer
   request, which has no `session.usage_record` of its own.
 
-Copilot's `inputTokens` includes cached input (cache reads never exceed it),
-so cache reads are subtracted to get uncached input. `outputTokens` already
+Copilot's `inputTokens` includes cache reads and cache writes, so both are
+subtracted to get uncached input. `outputTokens` already
 includes reasoning tokens. Copilot's own `cost` field is not used: BYOK
 requests always report 0; cost is priced from LiteLLM rates downstream.
 
@@ -451,11 +451,13 @@ def main(argv: list | None = None) -> int:
                 if input_known and cache_read > raw_input:
                     issues["cache reads exceeding input tokens"] += 1
                     cache_read = raw_input
-                b["input_tokens"] += max(0, raw_input - cache_read)
+                cache_write = _coerce_int(usage.get("cacheWriteTokens"), issues)
+                if input_known and cache_write > raw_input - cache_read:
+                    issues["cache writes exceeding uncached input tokens"] += 1
+                    cache_write = raw_input - cache_read
+                b["input_tokens"] += max(0, raw_input - cache_read - cache_write)
                 b["output_tokens"] += _coerce_int(usage.get("outputTokens"), issues)
-                b["cache_creation_tokens"] += _coerce_int(
-                    usage.get("cacheWriteTokens"), issues
-                )
+                b["cache_creation_tokens"] += cache_write
                 b["cache_read_tokens"] += cache_read
                 b["messages"] += 1
                 sb = shape[key]

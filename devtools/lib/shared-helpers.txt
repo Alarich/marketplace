@@ -18,5 +18,8 @@ lib/setup-check -> mission-keeper/hooks/setup-check
 lib/setup-check -> skill-guard/hooks/setup-check
 lib/setup-check -> drive-backup/hooks/setup-check
 
+lib/zstd_stream.py -> aiusage/lib/zstd_stream.py
+lib/zstd_stream.py -> session-archive/lib/zstd_stream.py
+
 lib/session_archive_layout.py -> session-analyzer/lib/session_archive_layout.py
 lib/session_archive_layout.py -> topic-time/lib/session_archive_layout.py

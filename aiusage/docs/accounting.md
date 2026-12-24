@@ -67,6 +67,8 @@ The readers require inclusive `YYYYMMDD` dates. The JSONL readers group events b
 
 ## Codex
 
+Codex compresses older logs in place, from `.jsonl` to `.jsonl.zst`. The reader reads both and counts a session once while both forms exist. Reading compressed logs needs Python 3.14, the zstd library or the `zstd` command on the machine that holds them. Without one, or when a compressed log is damaged, the scan is incomplete.
+
 The reader uses event dates for accounting and reads earlier context to determine the model. A resumed session can live in an older directory. The reader includes those files even when their modification times were preserved during a restore. A narrow report can therefore still require reading a long history.
 
 The Codex reader counts each `token_count` record's `last_token_usage` once. `output_tokens` already include `reasoning_output_tokens`, so reasoning is not added again. A malformed usage record inside the requested dates makes the scan incomplete.
@@ -98,5 +100,6 @@ Copilot uses LiteLLM’s `github_copilot/` namespace when ordinary model and pro
 The reader checks event dates even when the file has an older modification time, as can happen after restoring a backup. It takes token counts from Copilot CLI session logs (`session-state/<session>/events.jsonl` in `COPILOT_HOME`, by default `~/.copilot`): one `session.usage_record` per model request, plus compaction usage. The cost is not what GitHub billed, whether the requests went through a Copilot subscription or BYOK. BYOK means bring your own key: your own provider key. Copilot logs a cost of 0 for it, and aiusage ignores that field.
 
 - Model ids lose Copilot's reasoning-effort suffix (`-minimal`, `-low`, `-medium`, `-high`, `-xhigh`), so `gemini-4-neon-xhigh` is priced as `gemini-4-neon`. `-max` is kept, because it is part of real model ids.
+- Copilot's `inputTokens` include cache reads and cache writes. Both are taken out of input, so each token is priced once.
 - Copilot labels BYOK traffic by transport rather than vendor, so the provider is inferred from the model name: `claude-*` is `anthropic`, `gemini-*` is `gemini`, and everything else is recorded as `openai`.
 - A model with no LiteLLM price shows its cost as `?`, and `sync` warns once per tool: `no price for <provider>/<model>`.

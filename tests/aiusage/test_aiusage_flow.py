@@ -1137,10 +1137,10 @@ def test_copilot_reader_counts_requests_and_compactions():
     rows = {(r["provider"], r["model"]): r for r in out["daily"]}
     assert set(rows) == {("openai", "gpt-5.5"), ("gemini", "gemini-3-pro")}
     main = rows[("openai", "gpt-5.5")]
-    # Two requests plus one compaction; cached input is subtracted from input
-    # and reasoning is already inside output.
+    # Two requests plus one compaction; cache reads and writes are subtracted
+    # from input, and reasoning is already inside output.
     assert main["messages"] == 3
-    assert main["input_tokens"] == (1000 - 400) + (500 - 100) + 300
+    assert main["input_tokens"] == (1000 - 400) + (500 - 100) + (300 - 7)
     assert main["cache_read_tokens"] == 500
     assert main["output_tokens"] == 100 + 50 + 30
     assert main["cache_creation_tokens"] == 7

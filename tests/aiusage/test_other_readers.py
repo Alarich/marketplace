@@ -273,6 +273,34 @@ def test_copilot_keeps_prompt_only_session_and_bounds_cache_reads(tmp_path):
     assert "incomplete scan: cache reads exceeding input tokens=1" in report["warnings"]
 
 
+def test_copilot_input_excludes_cache_writes(tmp_path):
+    def usage(**tokens):
+        return {
+            "type": "session.usage_record",
+            "timestamp": "2026-04-20T12:00:00Z",
+            "data": {"usage": {"model": "claude-opus-5-5", **tokens}},
+        }
+
+    write_records(
+        tmp_path / "session" / "events.jsonl",
+        [
+            usage(inputTokens=100, cacheReadTokens=60, cacheWriteTokens=30),
+            # More writes than the input holds are cut to what is left.
+            usage(inputTokens=50, cacheReadTokens=40, cacheWriteTokens=15),
+        ],
+    )
+    report = json.loads(run_reader("copilot", "--root", str(tmp_path)).stdout)
+    row = report["daily"][0]
+    assert (
+        row["input_tokens"],
+        row["cache_creation_tokens"],
+        row["cache_read_tokens"],
+    ) == (10, 40, 100)
+    assert report["warnings"] == [
+        "incomplete scan: cache writes exceeding uncached input tokens=1"
+    ]
+
+
 def test_copilot_reports_unsearchable_session_root(tmp_path, monkeypatch):
     import runpy
     from collections import Counter

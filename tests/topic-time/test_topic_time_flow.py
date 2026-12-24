@@ -1722,7 +1722,7 @@ def test_copilot_report_counts_conversation_not_injected_text(tmp_path):
     ]
     assert row["providers"] == ["gemini", "openai"]
     tokens = report["total_tokens"]
-    assert tokens["input"] == (1000 - 400) + 200 + (500 - 100) + 300
+    assert tokens["input"] == (1000 - 400) + 200 + (500 - 100) + (300 - 7)
     assert tokens["output"] == 100 + 20 + 50 + 30
     assert tokens["cache_read"] == 500
     assert tokens["cache_creation"] == 7
@@ -1810,7 +1810,7 @@ def test_copilot_usage_is_priced_per_request_model(tmp_path, monkeypatch):
     # request at gemini rates. Pricing every token at one model would differ.
     # Rates are scaled up so every component, cache included, moves the
     # rounded total.
-    gpt = 1300 * 1e-3 + 180 * 2e-3 + 500 * 1e-4 + 7 * 3e-3
+    gpt = 1293 * 1e-3 + 180 * 2e-3 + 500 * 1e-4 + 7 * 3e-3
     gemini = 200 * 10e-3 + 20 * 20e-3
     assert report["per_session"][0]["cost_usd"] == round(gpt + gemini, 4)
 
@@ -2142,6 +2142,14 @@ def test_copilot_adapter_tracks_session_model_and_survives_bad_counts(tmp_path):
             cacheReadTokens=float("inf"),
         ),
         usage("2026-02-03T11:00:02Z", agent="sub2", inputTokens=3, cacheReadTokens=9),
+        # Cache writes are part of the input count too.
+        usage(
+            "2026-02-03T11:00:03Z",
+            agent="sub3",
+            inputTokens=100,
+            cacheReadTokens=60,
+            cacheWriteTokens=30,
+        ),
     ]
     log = tmp_path / "no-session-id" / "events.jsonl"
     log.parent.mkdir()
@@ -2157,11 +2165,15 @@ def test_copilot_adapter_tracks_session_model_and_survives_bad_counts(tmp_path):
         ("model-b", 100),
     ]
     untimed = sorted(
-        (e.model, e.usage.input, e.usage.cache_read)
+        (e.model, e.usage.input, e.usage.cache_read, e.usage.cache_creation)
         for e in session.events
         if e.ts is None
     )
-    assert untimed == [("model-d", 0, 0), ("model-d", 0, 9)]
+    assert untimed == [
+        ("model-d", 0, 0, 0),
+        ("model-d", 0, 9, 0),
+        ("model-d", 10, 60, 30),
+    ]
 
 
 # ---------------------------------------------------------------------------

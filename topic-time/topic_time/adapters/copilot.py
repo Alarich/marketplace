@@ -416,6 +416,7 @@ def _usage_event(
     model = normalize_model(usage.get("model")) or fallback_model
     raw_input = coerce_int(usage.get("inputTokens"))
     cache_read = coerce_int(usage.get("cacheReadTokens"))
+    cache_write = coerce_int(usage.get("cacheWriteTokens"))
     return NormalizedEvent(
         ts=None,
         source_path=path,
@@ -424,12 +425,12 @@ def _usage_event(
         provider=provider_for_model(model),
         model=model,
         usage=UsageBundle(
-            # Copilot input includes cached input; outputTokens already
+            # Copilot input includes cache reads and writes; outputTokens already
             # includes reasoning. Copilot's own `cost` is 0 for BYOK, so cost
             # is left to the shared pricing table.
-            input=max(0, raw_input - cache_read),
+            input=max(0, raw_input - cache_read - cache_write),
             output=coerce_int(usage.get("outputTokens")),
-            cache_creation=coerce_int(usage.get("cacheWriteTokens")),
+            cache_creation=cache_write,
             cache_read=cache_read,
         ),
     )
