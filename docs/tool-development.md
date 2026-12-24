@@ -20,7 +20,7 @@ Each tool is a self-contained plugin folder listed in `.claude-plugin/marketplac
 tests/<tool>/                          # required suite, named after the source folder
 ```
 
-`.agents/skills/<tool>` is a symlink to `../../<tool>/skills/<tool>`, so Codex and Pi (through `.codex/skills` and `.pi/skills`) see the same skill.
+`.agents/skills/<tool>` is a symlink to `../../<tool>/skills/<tool>`, so Codex and Pi (through `.codex/skills` and `.pi/skills`) see the same skill. A command meant only for people, like ccc, has no skill; list it in `NO_SKILL_PLUGINS` in `devtools/lib/plugin_checks.py`.
 
 A plugin ships no `examples/` folder and no config file: defaults live in its code (see [Configuration](#configuration)). Keep public code, docs, worked examples, and fixtures synthetic. Never commit real hostnames, SSH aliases, credentials, people names, customer/project names, ticket prefixes, raw archives, databases, reports, or generated state.
 

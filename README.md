@@ -4,31 +4,33 @@
 
 ## Install
 
-Choose a plugin from the table. Register the marketplace once per client and install each plugin by its public name. The example uses AI Usage. Replace `/absolute/path/to/clone` with a local checkout, or use `alarich/marketplace` once the repository is published.
+Choose a plugin from the table. Register the marketplace once per client and install each plugin by its public name. The example uses AI Usage.
 
 Claude Code, inside a session
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install aiusage@ai-dev-tools
 ```
 
 GitHub Copilot CLI, in a shell
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install aiusage@ai-dev-tools
 ```
 
-Start a new session. Check installed plugins with `claude plugin list` or `copilot plugin list`. Both clients read a local marketplace live, so keep the checkout in place. In Claude Code, `/reload-plugins` picks up local changes. Hosted installs use cached versions. In Claude Code run `/plugin marketplace update ai-dev-tools` followed by `/plugin update aiusage@ai-dev-tools` for the example plugin. In a shell, Copilot CLI uses `copilot plugin marketplace update ai-dev-tools` and `copilot plugin update aiusage@ai-dev-tools`.
+Start a new session. Check installed plugins with `claude plugin list` or `copilot plugin list`. Installed plugins stay on their version until you update them. In Claude Code run `/plugin marketplace update ai-dev-tools` followed by `/plugin update aiusage@ai-dev-tools` for the example plugin. In a shell, Copilot CLI uses `copilot plugin marketplace update ai-dev-tools` and `copilot plugin update aiusage@ai-dev-tools`.
 
 Use Linux or macOS with Python 3.8+ for the Python tools. Check each plugin's README for additional programs such as Node, jq or a signed-in provider CLI.
 
 ## First run
 
-Ask the agent to run the installed skill. For direct CLI use, the examples below assume the marketplace checkout is your working directory. Installation normally leaves your shell PATH unchanged.
+Ask the agent to run the installed skill. Installation leaves your shell PATH unchanged, so to run a tool yourself, clone the repository and call it from there.
 
 ```sh
+git clone https://github.com/alarich/marketplace
+cd marketplace
 aiusage/bin/aiusage doctor
 aiusage/bin/aiusage report
 ```
@@ -66,7 +68,7 @@ Most plugins with settings use `~/.config/ai-dev-tools/<plugin>/config.json`. Mo
 
 ## Development
 
-Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate and runs in CI on every push.
+Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL: both clients read it live.
 
 ## License
 

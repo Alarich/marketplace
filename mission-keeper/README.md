@@ -29,18 +29,18 @@ It works in Claude Code (a background hook wakes the agent with the verdict) and
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install mission-keeper@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install mission-keeper@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 The checks need one model CLI, `copilot`, `claude` or `codex`, installed and signed in. `mission-keeper` below means `<plugin root>/bin/mission-keeper`.
 

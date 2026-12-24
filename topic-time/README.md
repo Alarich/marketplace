@@ -20,20 +20,20 @@ Answer "how long did I spend on X?" for a feature, ticket or area of the code. A
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install topic-time@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install topic-time@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
-It needs the archive mirror that the `session-archive` plugin writes. Jira features need Jira credentials (see Configuration), and optionally Tempo credentials. `topic-time` below means the executable `<plugin root>/bin/topic-time`. With a local clone that is `<clone>/topic-time/bin/topic-time`.
+It needs the archive mirror that the `session-archive` plugin writes. Jira features need Jira credentials (see Configuration), and optionally Tempo credentials. `topic-time` below means the executable `<plugin root>/bin/topic-time`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/topic-time/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/topic-time/`.
 
 ## Usage
 

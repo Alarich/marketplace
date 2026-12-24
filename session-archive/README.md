@@ -29,22 +29,22 @@ If the archive volume treats different names as identical (for example, `Work` a
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install session-archive@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install session-archive@ai-dev-tools
 ```
 
-Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`session-archive` below means the executable `<plugin root>/bin/session-archive`. With a local clone that is `<clone>/session-archive/bin/session-archive`.
+`session-archive` below means the executable `<plugin root>/bin/session-archive`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/session-archive/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/session-archive/`.
 
 ```sh
 session-archive doctor
@@ -57,7 +57,7 @@ Without a config file, `doctor` and `sync` use local-only defaults. Run `session
 
 `sync --limit N` is a smoke-test pull. It limits local mirror downloads, skips S3 and leaves the completion timestamp unset.
 
-The plugin ships no scheduler. To sync on a schedule, have cron call the clone's executable directly, for example `<clone>/session-archive/bin/session-archive sync --quiet`.
+The plugin ships no scheduler. To sync on a schedule, clone the repository and have cron call `<clone>/session-archive/bin/session-archive sync --quiet`. An installed plugin's folder changes with each version.
 
 S3 is optional. With no enabled S3 sink, sync says nothing about S3. A sink that is enabled but has missing or invalid S3 env is skipped with an `S3 push and S3→local backstop skipped` warning, printed even under `--quiet`, and the local mirror still runs. Each host's `.meta/last-sync.json` records the S3 outcome under `s3`. `--require-s3` fails the run after the local mirror when S3 can't run. It can't be combined with `--limit`.
 

@@ -31,18 +31,18 @@ Title structure: `<icon>  <parent>/<basename>  Â·  <branch-or-subrepo>[(+N)]  [Â
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install tab-status@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install tab-status@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 In GitHub Copilot CLI, start the next session with `COPILOT_DISABLE_TERMINAL_TITLE=1 copilot` or set `"updateTerminalTitle": false` in Copilot settings to let the plugin control the title.
 

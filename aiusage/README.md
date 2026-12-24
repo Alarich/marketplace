@@ -21,20 +21,20 @@ Counting rules per tool: [docs/accounting.md](docs/accounting.md).
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install aiusage@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install aiusage@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
-`aiusage` below means the executable `<plugin root>/bin/aiusage`. With a local clone that is `<clone>/aiusage/bin/aiusage`.
+`aiusage` below means the executable `<plugin root>/bin/aiusage`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/aiusage/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/aiusage/`.
 
 ## Usage
 

@@ -18,22 +18,22 @@ It shows how your agent sessions go, such as blind edits, frustration and blocke
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install session-analyzer@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install session-analyzer@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`session-analyzer` below means the executable `<plugin root>/bin/session-analyzer`. With a local clone that is `<clone>/session-analyzer/bin/session-analyzer`.
+`session-analyzer` below means the executable `<plugin root>/bin/session-analyzer`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/session-analyzer/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/session-analyzer/`.
 
 ```sh
 session-analyzer doctor
@@ -46,7 +46,7 @@ session-analyzer calibrate --profile ~/.config/ai-dev-tools/session-analyzer/pro
 
 `session-analyzer paths` prints the resolved locations. Rendered reports are saved under `<data_dir>/report` unless `--output PATH` is used. Choose an output path outside the repo checkout and away from the session index.
 
-The plugin ships no scheduler. A weekly cron entry that indexes and then reports can call the clone directly:
+The plugin ships no scheduler. A weekly cron entry that indexes and then reports can call a clone of the repository, whose path stays the same across versions:
 
 ```cron
 7 22 * * 0  { <clone>/session-analyzer/bin/session-analyzer sync --quiet && <clone>/session-analyzer/bin/session-analyzer report --days 7; } >> <log> 2>&1

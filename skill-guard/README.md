@@ -30,18 +30,18 @@ At each turn end the hook also checks that every required skill and script exist
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install skill-guard@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install skill-guard@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 Skill Guard uses one `jq` call per configured append to select events and uses `flock` for session locking, with Perl as a fallback on systems such as macOS. Stop evaluation also requires `node`. `SessionStart` reports missing tools.
 

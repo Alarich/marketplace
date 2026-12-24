@@ -46,11 +46,11 @@ Agents run on the models above, whatever model your session uses.
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install review@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 Claude Code only: the skills spawn plugin agents by `subagent_type` and ask questions with `AskUserQuestion`. For requests, install and log in to `gh` (GitHub) or `glab` (GitLab).
 

@@ -147,7 +147,7 @@ def test_heading_after_a_comment_does_not_count(prefix):
 
 
 def test_install_commands_inside_a_comment_do_not_count():
-    commands = "/plugin marketplace add /absolute/path/to/clone\n/plugin install report@ai-dev-tools"
+    commands = "/plugin marketplace add https://github.com/alarich/marketplace\n/plugin install report@ai-dev-tools"
     fence = "```sh\n# not a heading\n## not a section\n```"
     text = GOOD.replace(fence, f"<!--\n{commands}\n-->")
     assert CHECK.check_install(text, "report", False)
@@ -155,8 +155,8 @@ def test_install_commands_inside_a_comment_do_not_count():
 
 
 def test_install_uses_public_name_and_support_matrix():
-    claude = "/plugin marketplace add /absolute/path/to/clone\n/plugin install report@ai-dev-tools"
-    copilot = "copilot plugin marketplace add /absolute/path/to/clone\ncopilot plugin install report@ai-dev-tools"
+    claude = "/plugin marketplace add https://github.com/alarich/marketplace\n/plugin install report@ai-dev-tools"
+    copilot = "copilot plugin marketplace add https://github.com/alarich/marketplace\ncopilot plugin install report@ai-dev-tools"
     example = GOOD.replace("# not a heading", claude)
     assert CHECK.check_install(example, "report", False) == []
     assert CHECK.check_install(example, "html-report", False)

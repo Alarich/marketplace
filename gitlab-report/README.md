@@ -18,22 +18,22 @@ You get one view of your GitLab output and review quality, without dashboards or
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install gitlab-report@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install gitlab-report@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`gitlab-report` below means the executable `<plugin root>/bin/gitlab-report`. With a local clone that is `<clone>/gitlab-report/bin/gitlab-report`.
+`gitlab-report` below means the executable `<plugin root>/bin/gitlab-report`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/gitlab-report/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/gitlab-report/`.
 
 ```sh
 gitlab-report init

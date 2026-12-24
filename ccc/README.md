@@ -15,29 +15,38 @@ The plugin ships the script at `bin/ccc`. Its SessionStart hook compares it with
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install ccc@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install ccc@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 To install the script by hand:
 
 ```sh
 mkdir -p ~/.local/bin
-install -m 755 <clone>/ccc/bin/ccc ~/.local/bin/ccc
+git clone https://github.com/alarich/marketplace
+install -m 755 marketplace/ccc/bin/ccc ~/.local/bin/ccc
 ```
 
 ## Usage
 
-`ccc`, `ccc -n`, `ccc -w`, `ccc --copilot`, `ccc --codex`, `ccc --pi`. See `skills/ccc/SKILL.md` for the flags and how each tool behaves. Codex tests `-w` in the directory selected by `-C` or `--cd`.
+```sh
+ccc                 # resume the latest Claude Code session in this folder, or start one
+ccc -n              # always start a new session
+ccc -w              # new session in a fresh git worktree (ignored outside a repo, and for pi)
+ccc --copilot       # Copilot CLI; also --codex and --pi
+ccc --codex login   # harness subcommands pass straight through
+```
+
+ccc reads its own flags anywhere before `--` and passes the rest to the harness. Codex tests `-w` in the directory selected by `-C` or `--cd`. Give Copilot a starting prompt with `-i "<prompt>"`, since it rejects a bare one. ccc only starts interactive sessions: it refuses `-p`, `--print`, `--prompt`, `codex exec` and `codex review` with exit code 2. Codex's `-p` means `--profile` and passes through.
 
 ## Configuration
 

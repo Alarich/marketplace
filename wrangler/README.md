@@ -25,11 +25,11 @@ The rules:
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install wrangler@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 wrangler requires `jq` to parse each hook payload. If `jq` is missing, the hook allows the call and reports the missing dependency to stderr, visible in Claude Code's debug log. Malformed payloads are allowed silently.
 

@@ -33,6 +33,8 @@ DEFAULT_CLI_PLUGINS = {
 }
 JSON_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS | {"wrangler"}
 CLI_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS | {"ccc"}
+# Commands for people only, which an agent does not need explained.
+NO_SKILL_PLUGINS = {"ccc"}
 
 # Plugins whose tool also takes its config from an environment variable; the
 # hook must name it, or it would ask people who configured that way to set up.

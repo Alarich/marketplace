@@ -20,18 +20,18 @@ Each run also uploads `restore.sh`, instructions for people (`RESTORE.md`) and f
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install drive-backup@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install drive-backup@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation. The agent asks whether to set the plugin up, and [docs/setup.md](docs/setup.md) covers the Google Drive connection, the files and the timer.
+Register the marketplace once per client. Start a new session after installation. The agent asks whether to set the plugin up, and [docs/setup.md](docs/setup.md) covers the Google Drive connection, the files and the timer.
 
 Once configured, a second session hook compares the installed timer files with the plugin's. If they are missing or differ, for example because an update moved the plugin folder, the agent asks whether to run `drive-backup schedule`. If you decline, it recommends disabling the plugin.
 

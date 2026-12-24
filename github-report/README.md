@@ -18,22 +18,22 @@ It gives one view of your GitHub output and review quality, with the same comman
 Claude Code
 
 ```text
-/plugin marketplace add /absolute/path/to/clone
+/plugin marketplace add https://github.com/alarich/marketplace
 /plugin install github-report@ai-dev-tools
 ```
 
 GitHub Copilot CLI
 
 ```sh
-copilot plugin marketplace add /absolute/path/to/clone
+copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install github-report@ai-dev-tools
 ```
 
-Register once per client. Replace the path with your local clone or, after publication, `alarich/marketplace`. Start a new session after installation.
+Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`github-report` below means the executable `<plugin root>/bin/github-report`. With a local clone that is `<clone>/github-report/bin/github-report`.
+`github-report` below means the executable `<plugin root>/bin/github-report`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/github-report/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/github-report/`.
 
 ```sh
 github-report init
