@@ -47,6 +47,7 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `skill-guard` | Configure user rules. Optional `.claude/skill-guards.json` can replace same-name rules. Enforcement is restricted to the user tier. | Claude Code and Copilot CLI record per-session events and state in client plugin data, with the normal data home as fallback. |
 | `drive-backup` | List files in `config.json`, connect Google Drive in rclone and run `schedule`. A session hook offers to install or update the timer with consent. | Uploads the listed files with restic and rclone. Keeps the backup password and cleaned copies of settings in its data directory, and three units in `~/.config/systemd/user/`. |
 | `ccc` | The session hook offers to install or update `~/.local/bin/ccc` with consent. The launcher uses the selected client's configuration. | Resumes from client history, including `COPILOT_HOME` and `CODEX_HOME` when set. |
+| `agent-defaults` | No plugin setup file. `install` adds the rules to the user-level instructions of the clients you name. Claude Code keeps the optional `deny_permission_prompts` in its own settings. | Writes only those instruction files. |
 | `review` | No plugin setup file. Remote reviews need the appropriate authenticated provider CLI. | Reads Git and provider data. Repair can edit the working tree. |
 | `report` | The `html-report/` plugin accepts an optional `<config home>/report/palette.css`. | Writes standalone files to the chosen destination. |
 

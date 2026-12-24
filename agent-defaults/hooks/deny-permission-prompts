@@ -1,0 +1,6 @@
+#!/bin/sh
+# PermissionRequest hook: refuse the prompt when the user turned that option on.
+[ "${CLAUDE_PLUGIN_OPTION_DENY_PERMISSION_PROMPTS:-}" = true ] || exit 0
+cat <<'JSON'
+{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied automatically: the user does not answer permission prompts. Find a way that needs no approval, such as a single plain command or the built-in file tools. If there is none, stop and report what you needed."}}}
+JSON

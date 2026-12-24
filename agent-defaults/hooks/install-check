@@ -1,0 +1,5 @@
+#!/bin/sh
+# SessionStart hook: say so when installed rules are older than the plugin's.
+# Silent when the rules are current, edited by the user or not installed.
+python3 "${0%/*}/../bin/agent-defaults" check-session 2>/dev/null
+exit 0

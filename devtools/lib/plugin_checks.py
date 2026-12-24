@@ -31,7 +31,7 @@ DEFAULT_CLI_PLUGINS = {
     "github-report",
 }
 JSON_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS
-CLI_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS | {"ccc"}
+CLI_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS | {"agent-defaults", "ccc"}
 # Commands for people only, which an agent does not need explained.
 NO_SKILL_PLUGINS = {"ccc"}
 

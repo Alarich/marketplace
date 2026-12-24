@@ -55,6 +55,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes |
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | no |
+| [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, and a guard that blocks commands that only wait out a clock. Also for Codex and Pi. | yes | yes |
 | [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes |
 
 ## Privacy

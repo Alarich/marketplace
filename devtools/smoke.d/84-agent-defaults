@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# agent-defaults: the guard answers, and status reads the real instruction files.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+command -v python3 >/dev/null || skip "python3 not installed"
+
+plugin="$REPO/agent-defaults"
+blocks() {
+  echo '{"tool_name":"Bash","tool_input":{"command":"sleep 60"}}' | "$plugin/hooks/timer-guard" | grep -q '"deny"'
+}
+step "timer guard blocks sleep 60" blocks
+step "status" "$plugin/bin/agent-defaults" status

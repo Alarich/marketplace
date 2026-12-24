@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Install or remove the general rules in each harness's user-level instructions.
+
+The rules sit between two marker comments. Text outside the markers is never
+changed, and a block that someone edited is left alone.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+RULES = Path(__file__).resolve().parents[1] / "rules.md"
+BLOCK = re.compile(
+    r"<!-- agent-defaults ([0-9a-f]{12}): .*? -->\n(.*?)<!-- /agent-defaults -->\n",
+    re.S,
+)
+START = "<!-- agent-defaults {}: managed block, change it with the agent-defaults command -->\n"
+END = "<!-- /agent-defaults -->\n"
+# Home variable, default home, instruction files. The first file that exists is used,
+# else the first name. Claude Code and Copilot CLI read a folder, so they get their own file.
+HARNESSES = {
+    "claude": ("CLAUDE_CONFIG_DIR", ".claude", ["rules/agent-defaults.md"]),
+    "copilot": (
+        "COPILOT_HOME",
+        ".copilot",
+        ["instructions/agent-defaults.instructions.md"],
+    ),
+    "codex": ("CODEX_HOME", ".codex", ["AGENTS.md"]),
+    "pi": (
+        "PI_CODING_AGENT_DIR",
+        ".pi/agent",
+        ["AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
+    ),
+}
+
+
+def home_of(harness):
+    variable, default, _ = HARNESSES[harness]
+    return Path(os.environ.get(variable) or Path.home() / default).expanduser()
+
+
+def target_of(harness):
+    files = [home_of(harness) / name for name in HARNESSES[harness][2]]
+    return next((f for f in files if f.exists() or f.is_symlink()), files[0])
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def read(path):
+    """Return the file's text and its state: absent, current, outdated, edited or a problem."""
+    if path.is_symlink():
+        return "", f"a symlink to {os.readlink(path)}"
+    if not path.exists():
+        return "", "absent"
+    try:
+        # Keep the user's line endings.
+        text = path.read_bytes().decode()
+    except (OSError, UnicodeDecodeError) as error:
+        return "", f"unreadable ({error})"
+    blocks = BLOCK.findall(text)
+    if text.count("agent-defaults -->") != len(blocks) or len(blocks) > 1:
+        return text, "edited"
+    if not blocks:
+        return text, "absent"
+    if digest(blocks[0][1]) != blocks[0][0]:
+        return text, "edited"
+    return text, "current" if blocks[0][1] == RULES.read_text() else "outdated"
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    handle, name = tempfile.mkstemp(dir=str(path.parent), prefix=".agent-defaults-")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(text.encode())
+        os.chmod(name, mode)
+        os.replace(name, path)
+    except BaseException:
+        os.unlink(name)
+        raise
+
+
+def install(path, text, state):
+    rules = RULES.read_text()
+    block = START.format(digest(rules)) + rules + END
+    if state == "current":
+        return "already installed"
+    if state == "outdated":
+        write(path, BLOCK.sub(lambda _: block, text))
+        return "updated"
+    if text:
+        text += "\n" if text.endswith("\n") else "\n\n"
+    write(path, text + block)
+    return "installed"
+
+
+def uninstall(path, text, state):
+    if state == "absent":
+        return "not installed"
+    match = BLOCK.search(text)
+    before = text[: match.start()]
+    # Drop the blank line that install put in front of the block.
+    rest = (before[:-1] if before.endswith("\n\n") else before) + text[match.end() :]
+    if rest:
+        write(path, rest)
+    else:
+        path.unlink()
+    return "removed"
+
+
+def check_session():
+    """Print a SessionStart note when installed rules are older than the plugin's."""
+    old = [name for name in HARNESSES if read(target_of(name))[1] == "outdated"]
+    if not old:
+        return
+    note = (
+        f"The agent-defaults plugin has newer general rules than the ones installed for "
+        f"{', '.join(old)}. Ask the user once whether to update them. If they agree, run: "
+        f"'{Path(__file__).resolve()}' install {' '.join(old)}"
+    )
+    output = {"hookEventName": "SessionStart", "additionalContext": note}
+    print(json.dumps({"additionalContext": note, "hookSpecificOutput": output}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "command", choices=["install", "uninstall", "status", "check-session"]
+    )
+    parser.add_argument(
+        "harness",
+        nargs="*",
+        help=f"{', '.join(HARNESSES)} (default: each one set up on this machine)",
+    )
+    args = parser.parse_args()
+    for name in args.harness:
+        if name not in HARNESSES:
+            parser.error(f"unknown harness: {name}")
+    if args.command == "check-session":
+        check_session()
+        return 0
+    failed = False
+    for name in args.harness or [n for n in HARNESSES if home_of(n).is_dir()]:
+        path = target_of(name)
+        text, state = read(path)
+        if args.command == "status":
+            print(f"{name}: {state} ({path})")
+        elif state not in ("absent", "current", "outdated"):
+            failed = True
+            print(f"{name}: left alone, {path} is {state}", file=sys.stderr)
+        else:
+            action = install if args.command == "install" else uninstall
+            print(f"{name}: {action(path, text, state)} ({path})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
