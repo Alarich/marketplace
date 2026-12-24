@@ -34,4 +34,4 @@ The dry run judges by size and time. `--delete` first decompresses the archived 
 
 - `sync` never deletes archived sessions, so session-analyzer and topic-time still see them. A `.pruned` file beside the archived copy records the deletion. If a new log appears under the same name, for example when a pruned Copilot session is opened again, sync replaces the archived copy only when the new log starts with the archived content. Otherwise it keeps the archived copy and reports an error.
 - Codex no longer lists a pruned session, and resuming one fails with "no rollout found".
-- aiusage counts from the live logs. Run `aiusage sync` before pruning, and do not use `aiusage sync --reingest` for older days afterwards, since that lowers their totals.
+- aiusage still counts pruned sessions, because `aiusage sync` also reads the archive. Running it before you prune keeps later syncs fast. aiusage before 0.2.0 reads only live logs: with it, sync first and do not use `--reingest` for older days.

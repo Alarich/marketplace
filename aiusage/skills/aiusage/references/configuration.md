@@ -25,6 +25,8 @@ The defaults enable all six built-in readers on this machine. If the user wants 
 | `logging.enabled` | boolean | `false` | Appends internal sync/command log lines to `aiusage.log`. Turn on when debugging sync runs. |
 | `logging.path` | path string | `<data home>/aiusage/logs` | Directory for `aiusage.log` when logging is enabled. Relative paths resolve against the config file's folder. |
 
+The session-archive mirror needs no key here. If it exists, `sync` uses it, at the location that session-archive's own config gives ([details](../../../docs/accounting.md#session-archive)). Use the same host names in both plugins.
+
 `init` writes the built-in defaults to `config.json` and creates `<data home>/aiusage` with mode `0700`. `--force` overwrites an existing config.
 
 ## Worked example

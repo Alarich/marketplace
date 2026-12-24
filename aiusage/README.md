@@ -9,6 +9,7 @@ See what your AI coding tools cost, at API prices, across all your machines. Eac
 ## How it works
 
 - `sync` runs a reader per tool over its local usage logs, and over SSH on configured hosts. Readers exist for `claude`, `codex`, `copilot`, `opencode`, `pi` and `pi-codex`. A `usage-log` reader covers workflow runners that keep their own log of model calls.
+- If the session-archive plugin has a mirror, `sync` also counts sessions that only exist there, each request once. An empty database can be rebuilt with `sync --days 365`. See [when it is read](docs/accounting.md#session-archive).
 - Rows go into a local SQLite database, `aiusage.db`, priced from a cached LiteLLM price list. Copilot also checks the `github_copilot/` model namespace.
 - `report` and `trend` print daily, weekly and per-model views from that database.
 - A skill, `aiusage`, lets the agent run reports and custom queries. It works from code defaults; optional setup is available with `init`.
