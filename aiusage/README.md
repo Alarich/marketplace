@@ -8,7 +8,7 @@ See what your AI coding tools cost, at API prices, across all your machines. Eac
 
 ## How it works
 
-- `sync` runs a reader per tool over its local usage logs, and over SSH on configured hosts. Readers exist for `claude`, `codex`, `copilot`, `opencode`, `pi` and `pi-codex`.
+- `sync` runs a reader per tool over its local usage logs, and over SSH on configured hosts. Readers exist for `claude`, `codex`, `copilot`, `opencode`, `pi` and `pi-codex`. A `usage-log` reader covers workflow runners that keep their own log of model calls.
 - Rows go into a local SQLite database, `aiusage.db`, priced from a cached LiteLLM price list. Copilot also checks the `github_copilot/` model namespace.
 - `report` and `trend` print daily, weekly and per-model views from that database.
 - A skill, `aiusage`, lets the agent run reports and custom queries. It works from code defaults; optional setup is available with `init`.
@@ -48,6 +48,7 @@ aiusage report
 
 - `report` and `trend` auto-sync unless a successful sync from the last two hours covers the requested dates and configured sources in the current database. They SSH to every enabled host, write rows and may refresh the LiteLLM price cache. Pass `--no-sync` to render from the local database only, with no SSH, no readers and no price fetch. It is not strictly read-only: opening the database still applies schema migrations. `--no-sync` and `--no-cache` cannot be combined.
 - `trend` prints a per-model multi-week table for one model family, by default the family with the most tokens in the displayed ISO weeks. `report` ends with the same table for that family.
+- `report --by-workflow` prints calls, tokens and cost per workflow and model, for tools read with `usage-log`. In `report` such a tool has its own rows, and in `trend` its own row under each week.
 - `sync --reingest` allows a complete scan to overwrite stored history. Use it only on purpose, see [docs/accounting.md](docs/accounting.md).
 - `session SESSION_ID` prints per-agent cost and time for one local Claude Code session. Run `session` without an ID to list stored sessions: [docs/session-ledger.md](docs/session-ledger.md).
 - `dedupe-hosts` lists rows stored twice under hosts that share a home directory, and `--apply` deletes the copies: [docs/hosts.md](docs/hosts.md).
@@ -65,7 +66,7 @@ These metrics explain the shape of cost and process. They are not task-success o
 ## Configuration
 
 
-Config is `~/.config/ai-dev-tools/aiusage/config.json` and data is `~/.local/share/ai-dev-tools/aiusage/` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. When the default config file is absent, aiusage uses built-in defaults without creating it. Override only the keys you need. An explicit `--config` path must exist, and unknown keys warn. `init --force` overwrites an existing config. The tool reads only this machine unless SSH hosts are configured. See [skills/aiusage/references/configuration.md](skills/aiusage/references/configuration.md) for every key and a worked example.
+Config is `~/.config/ai-dev-tools/aiusage/config.json` and data is `~/.local/share/ai-dev-tools/aiusage/` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. When the default config file is absent, aiusage uses built-in defaults without creating it. Override only the keys you need. To add a usage log, give a `tools` entry a `reader` and a `path`; the default tools stay on. An explicit `--config` path must exist, and unknown keys warn. `init --force` overwrites an existing config. The tool reads only this machine unless SSH hosts are configured. See [skills/aiusage/references/configuration.md](skills/aiusage/references/configuration.md) for every key and a worked example.
 
 ## Data
 

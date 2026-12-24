@@ -14,7 +14,7 @@ A Codex line filled entirely with NUL bytes has no recoverable timestamp or usag
 
 A complete scan refreshes current usage. It also repairs historical rows when it replaces provisional totals, finds more billed tokens, or finds more 1-hour cache writes at the same token total. When it repairs a usage row, it refreshes the matching shape counters such as turns and tool counts. A later complete scan can also add shape observations when token totals stay the same and none of the established counters decrease. When a complete scan's totals for a date exactly match the stored totals but it names other models, it removes the provisional rows it relabeled. With any other total those rows stay and may overlap the new ones, because their logs could be gone. A historical legacy rollup stays in place until the new per-model breakdown covers its totals or a complete `--reingest` replaces it.
 
-Use `aiusage sync --reingest` for deliberate historical overwrites such as repricing. A complete scan with `--reingest` overwrites stored usage and shape counters using the logs available now. Historical rows can shrink if logs were deleted.
+Use `aiusage sync --reingest` for deliberate historical overwrites such as repricing. A complete scan with `--reingest` overwrites stored usage and shape counters using the logs available now. Historical rows can shrink if logs were deleted, except those of a [usage log](#usage-logs).
 
 Every sync also reprices stored rows whose cost is 0 or NULL once their model has a LiteLLM price, for a model that LiteLLM listed late. Rows with a non-zero cost keep their ingest-time price.
 
@@ -26,6 +26,29 @@ Prices come only from the LiteLLM price list, fetched into `cache/litellm_pricin
 - With no cached list, sync still stores the tokens, with a cost of 0. The report's first line says the prices are unknown, gives the fetch error, and tells you to check network access and rerun `aiusage sync --refresh-pricing`. The next successful sync reprices those rows.
 - A row with tokens and a cost of 0 counts as unpriced. Its cost shows as `?`, ratios that need a cost (`Out/$`, `$/Mtok`, `Δ$ %`) show `?` or `—`, and a total that includes unpriced rows shows as a lower bound, `≥$X`. The unpriced models are listed once at the top of the report with their token counts.
 - The last fetch error is kept in `cache/litellm_pricing.last_error.json` until a fetch succeeds. `aiusage doctor` prints it with the age of the cached list.
+
+## Usage logs
+
+Some workflow runners start coding tools without saved sessions, so no other reader sees those calls. The `usage-log` reader reads the log such a runner writes itself: files named `usage-YYYY-MM.jsonl`, append-only, one JSON object per model call, in the file of the month in its `time`. Set one up with a `tools` entry that has a `reader` and a `path`, see [configuration](../skills/aiusage/references/configuration.md).
+
+| Field | How it is used |
+| --- | --- |
+| `v` | Format number, `1`. Lines with another number are skipped with a warning. |
+| `id` | Unique per call. A repeated id counts once, also across files and hosts. |
+| `time` | End of the call, ISO 8601 with a time zone. The call counts on that moment's local date. |
+| `workflow` | Used by `report --by-workflow`. |
+| `harness`, `provider`, `model` | Either of the last two can be null. For the harness `pi`, a `provider/model` name is split. A null model is stored as `unknown`. |
+| `session_logged` | `true` means the tool also saved a session, which its own reader counts. The call is left out, and `sync` reports how many were. |
+| `input`, `cache_read`, `cache_write_5m`, `cache_write_1h`, `output` | Token counts. `input` excludes cache tokens, and `output` includes reasoning. |
+| `requests`, `tool_calls` | Stored as assistant turns and tool uses, for days on which every call has them. |
+| `tokens_estimated` | `true` when the counts are estimates. `report --by-workflow` says how many calls that is. |
+| `cost_usd` | API list price calculated by the runner, or null. |
+
+Other fields are ignored. Failed calls count like any other.
+
+Each call is stored by its id in the `logged_calls` table, and the daily rows are sums of it. Stored calls are never changed or removed. Deleting old log files, repeating a sync or `--reingest` therefore cannot shrink or double the history, and new calls are added even when another line is damaged. Only calls inside the synced dates are read, so sync a long enough period before deleting files.
+
+Cost uses the log's `cost_usd` when every call of a date, provider and model has one. aiusage's own calculation is too low for OpenAI models: it prices summed tokens, but long requests have a higher price, and their logs report no cache writes although these cost 1.25 times the input price. If one call has no cost, the whole group is priced from the LiteLLM list like any other row, so the two methods are never mixed in one row. Rows with the log's cost are marked `cost_from_log` in `daily_usage`, and neither repricing nor `--reingest` changes their cost. A logged cost of 0 counts as a known price.
 
 ## Claude
 

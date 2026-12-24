@@ -18,6 +18,8 @@ The defaults enable all six built-in readers on this machine. If the user wants 
 | `local` | boolean | `true` | Collect AI tool usage on this machine. Set to `false` only if this machine only aggregates remote SSH hosts. |
 | `hosts` | array of objects | `[]` | Remote SSH hosts to collect from. Each object has `name` (non-empty string, unique), `ssh` (string starting with `ssh`, e.g. `"ssh example-workstation"`; `StrictHostKeyChecking=accept-new` and `ConnectTimeout=5` are added unless the command sets them), and optional `enabled` (boolean, default `true`). |
 | `tools` | non-empty array of objects | All 6 built-in tools (`claude`, `codex`, `copilot`, `opencode`, `pi`, `pi-codex`) | Readers to run on each host. Each object has `name` (one of the built-in tool names) and `detect` (shell test command run before invoking the reader). Trim the list only if you want to skip an installed tool. |
+| `tools[].reader` | string | none | Reads a folder instead of a built-in tool. The only value is `"usage-log"`, for a workflow runner that logs its own model calls ([format](../../../docs/accounting.md#usage-logs)). `name` is then free, but not a built-in tool's name, and becomes the tool name in reports. If every entry in `tools` has a `reader`, the default tools run too. |
+| `tools[].path` | string | none | The log folder, required with `reader`. Starts with `/` or `~`, which each host expands to its own home folder. |
 | `pricing.source` | string | `"litellm"` | Must be `"litellm"`. Prices come only from the fetched LiteLLM price list; there are no built-in rates. |
 | `pricing.refresh_days` | integer >= 1 | `7` | Days before `sync` refreshes the cached LiteLLM price list. Raise or lower to control fetch frequency. |
 | `logging.enabled` | boolean | `false` | Appends internal sync/command log lines to `aiusage.log`. Turn on when debugging sync runs. |
@@ -62,6 +64,23 @@ Synthetic values for collecting this machine plus one SSH host, with logging ena
   }
 }
 ```
+
+To count a runner's usage log beside the default tools, this is the whole file:
+
+```json
+{
+  "tools": [
+    {
+      "name": "example-runner",
+      "reader": "usage-log",
+      "path": "~/.local/state/example-runner-usage",
+      "detect": "test -d ~/.local/state/example-runner-usage"
+    }
+  ]
+}
+```
+
+If `tools` already lists built-in tools, append the entry to that list.
 
 ## Environment
 

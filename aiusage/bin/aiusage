@@ -137,6 +137,8 @@ READERS = {
     "pi": READERS_DIR / "pi-reader.py",
     "pi-codex": READERS_DIR / "pi-codex-reader.py",
 }
+# Readers of a log folder that a tools entry names with `reader` and `path`.
+FOLDER_READERS = {"usage-log": READERS_DIR / "usage-log-reader.py"}
 LITELLM_PRICING_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 LITELLM_PRICING_CACHE = DATA_ROOT / "cache" / "litellm_pricing.json"
 LITELLM_PRICING_ERROR = DATA_ROOT / "cache" / "litellm_pricing.last_error.json"
@@ -190,7 +192,28 @@ CREATE TABLE IF NOT EXISTS daily_usage (
   source_raw          TEXT,
   cache_create_1h_tokens INTEGER NOT NULL DEFAULT 0,
   partial             INTEGER NOT NULL DEFAULT 0,
+  cost_from_log       INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (date, host, tool, provider, model)
+);
+CREATE TABLE IF NOT EXISTS logged_calls (
+  tool                TEXT    NOT NULL,
+  id                  TEXT    NOT NULL,
+  host                TEXT    NOT NULL,
+  date                TEXT    NOT NULL,
+  workflow            TEXT    NOT NULL DEFAULT '',
+  provider            TEXT    NOT NULL DEFAULT '',
+  model               TEXT    NOT NULL,
+  input_tokens        INTEGER NOT NULL DEFAULT 0,
+  output_tokens       INTEGER NOT NULL DEFAULT 0,
+  cache_create_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_create_1h_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+  requests            INTEGER,
+  tool_calls          INTEGER,
+  tokens_estimated    INTEGER NOT NULL DEFAULT 0,
+  logged_cost_usd     REAL,
+  counted_cost_usd    REAL,
+  PRIMARY KEY (tool, id)
 );
 CREATE TABLE IF NOT EXISTS request_usage (
   session_id              TEXT    NOT NULL,
@@ -275,6 +298,7 @@ CREATE TABLE IF NOT EXISTS host_tool_state (
   PRIMARY KEY (host, tool)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_usage_date ON daily_usage(date);
+CREATE INDEX IF NOT EXISTS idx_logged_calls_date ON logged_calls(date, tool, host);
 CREATE INDEX IF NOT EXISTS idx_daily_usage_shape_date ON daily_usage_shape(date);
 CREATE INDEX IF NOT EXISTS idx_ingest_log_started ON ingest_log(started_at);
 """
@@ -302,6 +326,8 @@ class HostCfg:
 class ToolCfg:
     name: str
     detect: str
+    reader: str = ""  # a FOLDER_READERS key, "" for a built-in tool
+    path: str = ""  # the folder it reads, on each host
 
 
 @dataclass
@@ -384,6 +410,9 @@ def load_config(path: Path | None = None) -> Config:
         raise ConfigError("Config 'hosts' must be an array (may be empty)")
     if not isinstance(tools_data, list) or not tools_data:
         raise ConfigError("Config 'tools' must be a non-empty array")
+    if all(isinstance(t, dict) and "reader" in t for t in tools_data):
+        # Naming only log folders adds them to the default tools.
+        tools_data = [*tools_data, *DEFAULT_TOOLS]
 
     hosts: list[HostCfg] = []
     seen_host: set[str] = set()
@@ -419,16 +448,23 @@ def load_config(path: Path | None = None) -> Config:
     for i, t in enumerate(tools_data):
         if not isinstance(t, dict):
             raise ConfigError(f"tools[{i}] must be an object")
-        _warn_unknown_keys(
-            t, {"name", "detect", "provider", "bin", "offline_flag"}, f"tools[{i}]"
-        )
+        allowed = {"name", "detect", "provider", "bin", "offline_flag"}
+        if "reader" in t:
+            allowed |= {"reader", "path"}
+        _warn_unknown_keys(t, allowed, f"tools[{i}]")
         name = t.get("name")
         if not isinstance(name, str) or not name.strip():
             raise ConfigError(f"tools[{i}].name must be a non-empty string")
         if name in seen_tool:
             raise ConfigError(f"tools[{i}].name '{name}' is a duplicate")
         canonical_name = canonical_tool_name(name)
-        if canonical_name not in known_canonical_tools:
+        reader, folder = _load_folder_reader(t, f"tools[{i}]")
+        if reader and canonical_name in known_canonical_tools:
+            raise ConfigError(
+                f"tools[{i}].name '{name}' is a built-in tool; "
+                "give an entry with 'reader' another name"
+            )
+        if not reader and canonical_name not in known_canonical_tools:
             raise ConfigError(
                 f"tools[{i}].name '{name}' is unknown (known: {sorted(known_canonical_tools)})"
             )
@@ -441,7 +477,7 @@ def load_config(path: Path | None = None) -> Config:
         detect = t.get("detect")
         if not isinstance(detect, str) or not detect.strip():
             raise ConfigError(f"tools[{i}].detect must be a non-empty string")
-        tools.append(ToolCfg(name=name, detect=detect))
+        tools.append(ToolCfg(name=name, detect=detect, reader=reader, path=folder))
 
     pricing = _load_pricing_config(data)
     logging_enabled, log_dir = _load_logging_config(data, path.parent)
@@ -467,6 +503,18 @@ def load_config(path: Path | None = None) -> Config:
         log_dir=log_dir,
         overrides=tuple(overrides),
     )
+
+
+def _load_folder_reader(tool: dict, label: str) -> tuple[str, str]:
+    """The reader and folder of a tools entry, both "" for a built-in tool."""
+    if "reader" not in tool:
+        return "", ""
+    reader, folder = tool["reader"], tool.get("path")
+    if not isinstance(reader, str) or reader not in FOLDER_READERS:
+        raise ConfigError(f"{label}.reader must be one of {sorted(FOLDER_READERS)}")
+    if not isinstance(folder, str) or not folder.startswith(("/", "~")):
+        raise ConfigError(f"{label}.path must be a folder starting with / or ~")
+    return reader, folder
 
 
 def _load_pricing_config(data: dict) -> PricingCfg:
@@ -833,6 +881,11 @@ def _add_missing_usage_columns(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE daily_usage ADD COLUMN "
             "cache_create_1h_tokens INTEGER NOT NULL DEFAULT 0"
+        )
+    if "cost_from_log" not in _table_columns(conn, "daily_usage"):
+        conn.execute(
+            "ALTER TABLE daily_usage ADD COLUMN "
+            "cost_from_log INTEGER NOT NULL DEFAULT 0"
         )
 
 
@@ -1260,12 +1313,15 @@ def detect_tool(host: HostCfg, tool: ToolCfg) -> bool:
     return code == 0
 
 
-def run_local_reader(host: HostCfg, reader_path: Path, since: str, until: str) -> dict:
+def run_local_reader(
+    host: HostCfg, reader_path: Path, since: str, until: str, root: str = ""
+) -> dict:
     """Ship an in-repo reader script over SSH stdin (or run locally) and capture its JSON output.
 
     The reader is streamed to `python3 -I -` on the executing host, so nothing is
     installed remotely and no network registry is consulted at runtime. Without
     -I, a module in the current or login folder would replace a standard one.
+    `root` names the folder to read; the reader expands its `~` on that host.
     """
     try:
         script = reader_path.read_text(encoding="utf-8")
@@ -1276,12 +1332,11 @@ def run_local_reader(host: HostCfg, reader_path: Path, since: str, until: str) -
             "stderr": f"{reader_path.name} missing: {e}",
         }
 
-    args = f"--since {since} --until {until}"
+    cmd = ["python3", "-I", "-", "--since", since, "--until", until]
+    if root:
+        cmd += ["--root", root]
     if host.ssh:
-        inner = f"python3 -I - {args}"
-        cmd = f"{_ssh_command(host)} {_shell_quote(inner)}"
-    else:
-        cmd = ["python3", "-I", "-", "--since", since, "--until", until]
+        cmd = f"{_ssh_command(host)} {_shell_quote(shlex.join(cmd))}"
 
     try:
         p = subprocess.run(
@@ -1550,7 +1605,7 @@ def unpriced_models(conn: sqlite3.Connection, pricing: dict) -> list[str]:
     rows = conn.execute(
         """
         SELECT DISTINCT provider, model, tool FROM daily_usage
-        WHERE COALESCE(cost_usd, 0) = 0 AND model != ?
+        WHERE COALESCE(cost_usd, 0) = 0 AND NOT cost_from_log AND model != ?
           AND input_tokens + output_tokens + cache_create_tokens + cache_read_tokens > 0
         """,
         (MODEL_ALL,),
@@ -1571,11 +1626,12 @@ def heal_zero_cost_rows(conn: sqlite3.Connection, pricing: dict) -> int:
         SELECT rowid, provider, model, tool, input_tokens, output_tokens,
                cache_create_tokens, cache_create_1h_tokens, cache_read_tokens
         FROM daily_usage
-        WHERE COALESCE(cost_usd, 0) = 0 AND model != ?
+        WHERE COALESCE(cost_usd, 0) = 0 AND NOT cost_from_log AND model != ?
         """,
         (MODEL_ALL,),
     ).fetchall()
     healed = 0
+    logged_tools = set(_logged_tools(conn))
     for rowid, provider, model, tool, *counts in rows:
         tokens = dict(
             zip(
@@ -1596,8 +1652,59 @@ def heal_zero_cost_rows(conn: sqlite3.Connection, pricing: dict) -> int:
             conn.execute(
                 "UPDATE daily_usage SET cost_usd=? WHERE rowid=?", (cost, rowid)
             )
+            if tool in logged_tools:
+                date, host = conn.execute(
+                    "SELECT date, host FROM daily_usage WHERE rowid=?", (rowid,)
+                ).fetchone()
+                _price_logged_calls(conn, pricing, date, host, tool, provider, model)
             healed += 1
     return healed
+
+
+def _logged_tools(conn: sqlite3.Connection) -> list[str]:
+    """Tools whose usage comes from a usage log."""
+    rows = conn.execute("SELECT DISTINCT tool FROM logged_calls ORDER BY tool")
+    return [tool for (tool,) in rows]
+
+
+LOGGED_GROUP = "date=? AND host=? AND tool=? AND provider=? AND model=?"
+
+
+def _price_logged_calls(
+    conn: sqlite3.Connection,
+    pricing: dict,
+    date: str,
+    host: str,
+    tool: str,
+    provider: str,
+    model: str,
+) -> tuple[float, bool, bool]:
+    """Set the counted cost of every call in one daily row.
+
+    The log's own costs count only when every call has one. Otherwise all of the
+    row's calls use the price list, and an unknown price leaves the cost NULL.
+    Returns the row's cost, whether it came from the log, and whether it is known.
+    """
+    group = (date, host, tool, provider, model)
+    rows = conn.execute(
+        f"SELECT id, logged_cost_usd, {', '.join(DUPLICATE_KEY_COLS)} "
+        f"FROM logged_calls WHERE {LOGGED_GROUP}",
+        group,
+    ).fetchall()
+    costs = {call_id: logged for call_id, logged, *_ in rows}
+    from_log = None not in costs.values()
+    known = from_log
+    if not from_log:
+        entry = resolve_model_pricing(pricing, provider, model)
+        known = entry is not None
+        for call_id, _, *counts in rows:
+            tokens = dict(zip(DUPLICATE_KEY_COLS, counts))
+            costs[call_id] = compute_cost_from_pricing(tokens, entry) if entry else None
+    conn.executemany(
+        "UPDATE logged_calls SET counted_cost_usd=? WHERE tool=? AND id=?",
+        [(cost, tool, call_id) for call_id, cost in costs.items()],
+    )
+    return sum(costs.values()) if known else 0.0, from_log, known
 
 
 def canonical_host_for_source(
@@ -1871,6 +1978,34 @@ def parse_shape_row(row: dict) -> tuple[str, str, str, dict, set[str]] | None:
     if not supported:
         return None
     return date, provider, model, counters, supported
+
+
+def _parse_logged_call(row) -> dict | None:
+    """One entry of a folder reader's `calls` list, with aiusage's column names."""
+    parsed = _parse_daily_row(row)
+    if parsed is None:
+        return None
+    date, provider, model, tokens, _ = parsed
+    cost = row.get("cost_usd")
+    if (
+        not isinstance(row.get("id"), str)
+        or not row["id"]
+        or not isinstance(row.get("workflow"), str)
+        or type(cost) not in (int, float, type(None))
+    ):
+        return None
+    return {
+        "id": row["id"],
+        "date": date,
+        "workflow": row["workflow"],
+        "provider": provider,
+        "model": model,
+        **tokens,
+        "requests": _coerce_counter(row.get("requests")),
+        "tool_calls": _coerce_counter(row.get("tool_calls")),
+        "tokens_estimated": row.get("tokens_estimated") is True,
+        "logged_cost_usd": cost,
+    }
 
 
 # --- Sync ---------------------------------------------------------------------
@@ -2238,6 +2373,100 @@ def _discard_provisional_alias_rows(
             )
 
 
+def _store_logged_calls(
+    conn: sqlite3.Connection,
+    host: str,
+    tool: str,
+    calls: list[dict],
+    partial: bool,
+    reingest: bool,
+    get_pricing: Callable[[], dict],
+    quiet: bool,
+) -> ToolOutcome:
+    """Store new calls by id and rebuild the daily rows they belong to.
+
+    A stored call is never changed or removed, so a repeated id, a second host
+    with the same log, a deleted file or `reingest` cannot change the totals.
+    """
+    status = STATUS_PARTIAL if partial else STATUS_OK
+    if not calls:
+        return ToolOutcome(tool=tool, status=status if partial else STATUS_NO_DATA)
+    pricing = get_pricing()  # may fetch, so before the first write
+
+    scanned: set[tuple[str, str, str]] = set()
+    changed: set[tuple[str, str, str]] = set()
+    other_hosts: set[str] = set()
+    for call in calls:
+        values = {"tool": tool, "host": host, **call}
+        added = conn.execute(
+            f"INSERT OR IGNORE INTO logged_calls ({', '.join(values)}) "
+            f"VALUES ({', '.join('?' for _ in values)})",
+            tuple(values.values()),
+        ).rowcount
+        owner, *group = conn.execute(
+            "SELECT host, date, provider, model FROM logged_calls WHERE tool=? AND id=?",
+            (tool, call["id"]),
+        ).fetchone()
+        if owner != host:
+            other_hosts.add(owner)
+            continue
+        scanned.add(tuple(group))
+        if added:
+            changed.add(tuple(group))
+    if not scanned:
+        return ToolOutcome(
+            tool=tool,
+            status=STATUS_PARTIAL if partial else STATUS_DUPLICATE_SOURCE,
+            error=f"already collected from {', '.join(sorted(other_hosts))}",
+        )
+
+    written = 0
+    unpriced = set()
+    now = _now_iso()
+    for date, provider, model in sorted(scanned):
+        group = (date, host, tool, provider, model)
+        stored = conn.execute(
+            f"SELECT partial FROM daily_usage WHERE {LOGGED_GROUP}", group
+        ).fetchone()
+        verified = stored is not None and (partial or not stored[0])
+        if verified and not reingest and (date, provider, model) not in changed:
+            continue
+        cost, from_log, known = _price_logged_calls(conn, pricing, *group)
+        if not known and model != "unknown":
+            unpriced.add(f"{provider}/{model}")
+        # A counter that some calls do not report is unsupported for the row.
+        totals = conn.execute(
+            f"SELECT COUNT(*), {', '.join(f'SUM({c})' for c in DUPLICATE_KEY_COLS)}, "
+            "CASE WHEN COUNT(requests)=COUNT(*) THEN SUM(requests) END, "
+            "CASE WHEN COUNT(tool_calls)=COUNT(*) THEN SUM(tool_calls) END "
+            f"FROM logged_calls WHERE {LOGGED_GROUP}",
+            group,
+        ).fetchone()
+        count, *tokens, turns, tool_uses = totals
+        conn.execute(
+            f"INSERT OR REPLACE INTO daily_usage (date, host, tool, provider, model, "
+            f"{', '.join(DUPLICATE_KEY_COLS)}, cost_usd, cost_from_log, partial, "
+            "last_ingested_at, source_raw) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*group, *tokens, cost, from_log, partial, now, f'{{"calls":{count}}}'),
+        )
+        counters = {"assistant_turns": turns, "tool_uses": tool_uses}
+        counters = {key: value for key, value in counters.items() if value is not None}
+        conn.execute(f"DELETE FROM daily_usage_shape WHERE {LOGGED_GROUP}", group)
+        if counters:
+            upsert_shape_row(
+                conn, *group, counters, set(counters), now, date, partial=partial
+            )
+        written += 1
+    if unpriced and pricing and not quiet:
+        print(
+            f"    ⚠ {tool}: no price for {', '.join(sorted(unpriced))}", file=sys.stderr
+        )
+    return ToolOutcome(
+        tool=tool, status=status, rows=written, skipped=len(scanned) - written
+    )
+
+
 def _sync_one(
     conn: sqlite3.Connection,
     host: HostCfg,
@@ -2259,7 +2488,9 @@ def _sync_one(
     """
     started = _now_iso()
     storage_tool = canonical_tool_name(tool.name)
-    reader_path = READERS.get(tool.name)
+    reader_path = (
+        FOLDER_READERS.get(tool.reader) if tool.reader else READERS.get(tool.name)
+    )
     if reader_path is None:
         msg = f"no in-repo reader for tool {tool.name!r} (known: {sorted(READERS)})"
         log_ingest(
@@ -2292,7 +2523,8 @@ def _sync_one(
             conn.commit()
             return ToolOutcome(tool=storage_tool, status=STATUS_TOOL_ABSENT)
 
-        r = run_local_reader(host, reader_path, since, until)
+        folder = (tool.path,) if tool.path else ()
+        r = run_local_reader(host, reader_path, since, until, *folder)
         code, stdout, stderr = r["exit_code"], r["stdout"], r["stderr"]
 
         if code == 124:
@@ -2369,6 +2601,11 @@ def _sync_one(
             if parsed is not None:
                 shape.append(parsed)
         invalid_rows = len(rows) - len(daily) + len(shape_rows) - len(shape)
+        calls = []
+        if tool.reader:
+            raw_calls = json.loads(stdout).get("calls") or []
+            calls = [c for c in map(_parse_logged_call, raw_calls) if c is not None]
+            invalid_rows += len(raw_calls) - len(calls)
         if invalid_rows:
             reader_warnings.append(
                 f"incomplete scan: malformed usage rows={invalid_rows}"
@@ -2388,6 +2625,31 @@ def _sync_one(
                 print(f"    ⚠ {tool.name}: {warning}", file=sys.stderr)
             for notice in notices:
                 print(f"    note: {tool.name}: {notice}", file=sys.stderr)
+
+        if tool.reader:
+            outcome = _store_logged_calls(
+                conn,
+                host.name,
+                storage_tool,
+                calls,
+                partial,
+                reingest,
+                get_pricing,
+                quiet,
+            )
+            log_ingest(
+                conn,
+                started,
+                host.name,
+                storage_tool,
+                since,
+                until,
+                outcome.status,
+                outcome.rows,
+                outcome.error or None,
+            )
+            conn.commit()
+            return outcome
 
         storage_host = host.name
         source_key = None
@@ -3472,7 +3734,7 @@ def _unpriced_expr(prefix: str = "") -> str:
     """SQL truth value: a usage row with tokens but no cost (its model has no price)."""
     p = prefix
     return (
-        f"(COALESCE({p}cost_usd, 0) = 0 AND {p}input_tokens + {p}output_tokens"
+        f"(COALESCE({p}cost_usd, 0) = 0 AND NOT {p}cost_from_log AND {p}input_tokens + {p}output_tokens"
         f" + {p}cache_create_tokens + {p}cache_read_tokens > 0)"
     )
 
@@ -3899,8 +4161,11 @@ def query_weekly(
     weeks: int,
     family_prefixes: tuple[str, ...],
     exact: bool = False,
+    tool: str = "",
 ) -> list:
     """Aggregate daily_usage by ISO week for models matching family_prefixes.
+
+    `tool` limits it to one tool.
 
     With `exact`, the values are whole model names instead of prefixes.
 
@@ -3919,12 +4184,14 @@ def query_weekly(
                SUM(cost_usd), SUM({_unpriced_expr()})
         FROM daily_usage
         WHERE date >= ? AND date <= ? AND {_family_clause(family_prefixes, exact)}
+          AND ? IN ('', tool)
         GROUP BY date, model
         """,
         (
             earliest_monday.strftime("%Y-%m-%d"),
             latest_sunday.strftime("%Y-%m-%d"),
             *family_prefixes,
+            tool,
         ),
     ).fetchall()
 
@@ -4452,6 +4719,66 @@ def report_run(
     return 0
 
 
+def workflow_run(conn: sqlite3.Connection, days: int) -> int:
+    """Calls, tokens and cost per workflow and model, from the logged calls."""
+    end = _report_today()
+    window = tuple(d.date().isoformat() for d in (end - timedelta(days=days - 1), end))
+    total = f"{' + '.join(ROLLUP_COUNTERS)}"
+    rows = conn.execute(
+        f"""
+        SELECT tool, workflow, model, COUNT(*),
+               {", ".join(f"SUM({key})" for key in ROLLUP_COUNTERS)},
+               COALESCE(SUM(counted_cost_usd), 0),
+               SUM(counted_cost_usd IS NULL AND {total} > 0), SUM(tokens_estimated)
+        FROM logged_calls WHERE date BETWEEN ? AND ?
+        GROUP BY tool, workflow, model
+        """,
+        window,
+    ).fetchall()
+    if not rows:
+        print(
+            f"no logged calls from {window[0]} to {window[1]}; this view needs a "
+            "tool with the usage-log reader"
+        )
+        return 0
+    incomplete = conn.execute(
+        "SELECT DISTINCT tool FROM daily_usage WHERE partial AND date BETWEEN ? AND ? "
+        "AND tool IN (SELECT tool FROM logged_calls) ORDER BY tool",
+        window,
+    ).fetchall()
+    for (tool,) in incomplete:
+        print(f"⚠ incomplete collection: {tool}. Totals may be understated.")
+    workflow_cost: Counter = Counter()
+    for tool, workflow, *_, cost, _unpriced, _estimated in rows:
+        workflow_cost[tool, workflow] += cost
+    rows.sort(key=lambda r: (-workflow_cost[r[0], r[1]], r[0], r[1], -r[8], r[2]))
+    sums = [sum(column) for column in zip(*(row[3:] for row in rows))]
+    print(f"=== aiusage {days}-day workflows: {window[0]} .. {window[1]} ===")
+    _print_table(
+        ["Tool", "Workflow", "Model", "Calls"]
+        + ["Input", "Output", "CacheWrite", "CacheRead", "Cost USD"],
+        [
+            [
+                tool,
+                workflow or "(none)",
+                model,
+                *map(_fmt_int, numbers[:5]),
+                _fmt_cost(numbers[5], bool(numbers[6])),
+            ]
+            for tool, workflow, model, *numbers in [
+                *rows,
+                ("Total", " ", "", *sums),
+            ]
+        ],
+    )
+    unpriced = sorted({row[2] for row in rows if row[9]})
+    if unpriced:
+        print(f"No price for {', '.join(unpriced)}; totals marked ≥ leave them out.")
+    if sums[7]:
+        print(f"Token counts are estimates for {_fmt_int(sums[7])} call(s).")
+    return 0
+
+
 def _render_per_host_efficiency(
     conn: sqlite3.Connection,
     start_date: str,
@@ -4560,9 +4887,10 @@ def trend_run(
     # later versions (claude-opus-4-7 > 4-6) sit to the right of earlier ones.
     versions = sorted({r["model"] for r in rows})
 
-    # Index rows by (iso_year, iso_week, model) for quick lookup.
-    by_key: dict[tuple, dict] = {
-        (r["iso_year"], r["iso_week"], r["model"]): r for r in rows
+    # A usage-log tool gets its own row under each week, which includes it.
+    logged = {
+        tool: query_weekly(conn, weeks, family_prefixes, exact, tool)
+        for tool in _logged_tools(conn)
     }
 
     # Build the ordered week list (oldest first).
@@ -4607,44 +4935,40 @@ def trend_run(
     print(f"=== aiusage trend: {family_label} ({weeks} weeks, metric={metric}) ===")
     headers = ["Week", "Span", "Cost", "Out/$", "$/Mtok", "Cache%"] + short_labels
     table: list[list[str]] = []
-    for y, w in week_keys:
-        # Aggregate row across all matching models for this week.
-        wk_rows = [r for r in rows if r["iso_year"] == y and r["iso_week"] == w]
+
+    def _cells(label: str, span: str, wk_rows: list[dict]) -> list[str]:
         agg = {
-            "input_tokens": sum(r["input_tokens"] for r in wk_rows),
-            "output_tokens": sum(r["output_tokens"] for r in wk_rows),
-            "cache_create_tokens": sum(r["cache_create_tokens"] for r in wk_rows),
-            "cache_read_tokens": sum(r["cache_read_tokens"] for r in wk_rows),
-            "cost_usd": sum(r["cost_usd"] for r in wk_rows),
-            "unpriced": any(r["unpriced"] for r in wk_rows),
+            key: sum(r[key] for r in wk_rows) for key in (*ROLLUP_COUNTERS, "cost_usd")
         }
-        agg["output_per_dollar"] = (
+        agg["unpriced"] = any(r["unpriced"] for r in wk_rows)
+        output_per_dollar = (
             int(agg["output_tokens"] / agg["cost_usd"])
             if agg["cost_usd"] > 0 and not agg["unpriced"]
             else 0
         )
-        agg_tokens = (
-            agg["input_tokens"]
-            + agg["output_tokens"]
-            + agg["cache_create_tokens"]
-            + agg["cache_read_tokens"]
-        )
-        if wk_rows:
-            label, span = wk_rows[0]["week_label"], wk_rows[0]["span"]
-        else:
-            label, span = _iso_week_label(datetime.fromisocalendar(y, w, 1))
-        cells = [
+        dpm = _dollar_per_mtok(agg)
+        by_model = {r["model"]: r for r in wk_rows}
+        return [
             label,
             span,
             _fmt_cost(agg["cost_usd"], agg["unpriced"]),
-            f"{agg['output_per_dollar']:,}" if agg["output_per_dollar"] else "—",
+            f"{output_per_dollar:,}" if output_per_dollar else "—",
+            f"${dpm:.2f}" if dpm is not None else "—",
+            f"{_cache_pct(agg):.1f}%"
+            if any(agg[key] for key in ROLLUP_COUNTERS)
+            else "—",
+            *(_metric_str(by_model.get(v)) for v in versions),
         ]
-        dpm = _dollar_per_mtok(agg)
-        cells.append(f"${dpm:.2f}" if dpm is not None else "—")
-        cells.append(f"{_cache_pct(agg):.1f}%" if agg_tokens > 0 else "—")
-        for v in versions:
-            cells.append(_metric_str(by_key.get((y, w, v))))
-        table.append(cells)
+
+    def _in_week(found: list[dict], y: int, w: int) -> list[dict]:
+        return [r for r in found if r["iso_year"] == y and r["iso_week"] == w]
+
+    for y, w in week_keys:
+        label, span = _iso_week_label(datetime.fromisocalendar(y, w, 1))
+        table.append(_cells(label, span, _in_week(rows, y, w)))
+        for tool, found in logged.items():
+            if wk_rows := _in_week(found, y, w):
+                table.append(_cells(f"  {tool}", "", wk_rows))
     _print_table(headers, table)
     return 0
 
@@ -4663,7 +4987,7 @@ def _collection_scope(cfg: Config, tools: list | None = None) -> str:
     entries = [
         sorted((host.name, host.ssh) for host in cfg.hosts if host.enabled),
         sorted(
-            (tool.name, tool.detect)
+            (tool.name, tool.detect, *filter(None, (tool.reader, tool.path)))
             for tool in cfg.tools
             if enabled_tools is None or canonical_tool_name(tool.name) in enabled_tools
         ),
@@ -5045,11 +5369,20 @@ def main(argv: list | None = None) -> int:
             "Examples:\n"
             "  aiusage report\n"
             "  aiusage report --days 30\n"
-            "  aiusage report --by-host"
+            "  aiusage report --by-host\n"
+            "  aiusage report --by-workflow"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    p_report.add_argument("--by-host", action="store_true", help="break out per host")
+    p_report_view = p_report.add_mutually_exclusive_group()
+    p_report_view.add_argument(
+        "--by-host", action="store_true", help="break out per host"
+    )
+    p_report_view.add_argument(
+        "--by-workflow",
+        action="store_true",
+        help="show calls, tokens and cost per workflow and model of usage-log tools",
+    )
     p_report.add_argument(
         "--verbose",
         action="store_true",
@@ -5258,7 +5591,10 @@ def main(argv: list | None = None) -> int:
                     args, cfg, conn, lastsync_path=_lastsync_path_for_db(db_path)
                 )
             with _capture_stdout() as buf:
-                rc = report_run(conn, args.days, args.by_host, verbose=args.verbose)
+                if args.by_workflow:
+                    rc = workflow_run(conn, args.days)
+                else:
+                    rc = report_run(conn, args.days, args.by_host, verbose=args.verbose)
             emit_rc = _emit_report(buf.getvalue(), output, db_path, active_config)
             return emit_rc if emit_rc else rc
         elif args.cmd == "trend":

@@ -1,5 +1,9 @@
 # aiusage changelog
 
+## 0.2.0
+
+- Counts the model calls that a workflow runner writes to its own usage log, and shows them per workflow with `report --by-workflow`.
+
 ## 0.1.0
 
 - Runs locally without setup, preserves growing Codex totals despite gaps, counts a growing shared store once, keeps stored requests when a transcript is shortened, recognizes Copilot rates, and reports pricing and collection gaps separately.

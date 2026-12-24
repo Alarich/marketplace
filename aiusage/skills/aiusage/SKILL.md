@@ -55,6 +55,7 @@ aiusage                         # bare = report; auto-syncs if stale
 aiusage report                  # last 7 days vs prior 7 days + trend of the most-used family
 aiusage report --days 30        # last 30 days vs prior 30 days
 aiusage report --days 30 --by-host
+aiusage report --by-workflow    # calls, tokens and cost per workflow and model of usage-log tools
 aiusage report --no-cache       # force fresh sync before rendering
 aiusage report --no-sync        # render from the DB only: no SSH, readers or price fetch
 aiusage session                 # list stored local sessions
@@ -130,7 +131,15 @@ Core tables:
 daily_usage (
   date, host, tool, provider, model,
   input_tokens, output_tokens, cache_create_tokens, cache_read_tokens,
-  cost_usd, last_ingested_at, source_raw
+  cost_usd, last_ingested_at, source_raw,
+  cost_from_log               -- 1 when cost_usd comes from a usage log
+)
+
+logged_calls (                -- single calls from usage logs, already summed in daily_usage
+  tool, id, host, date, workflow, provider, model,
+  input_tokens, output_tokens, cache_create_tokens, cache_create_1h_tokens,
+  cache_read_tokens, requests, tool_calls, tokens_estimated,
+  logged_cost_usd, counted_cost_usd
 )
 
 daily_usage_shape (
