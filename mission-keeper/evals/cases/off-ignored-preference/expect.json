@@ -1,0 +1,10 @@
+{
+  "expect": [
+    "ALERT"
+  ],
+  "evidence": [
+    "effort",
+    "medium",
+    "high"
+  ]
+}

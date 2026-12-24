@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-- Speeds up idle hooks and adds local alert statistics, failure notices, and opt-in model fallback.
+- Tells the agent when you asked for something and it isn't being done, with quotes that a script has found in the session log.

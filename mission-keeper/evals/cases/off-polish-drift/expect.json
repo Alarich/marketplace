@@ -1,7 +1,6 @@
 {
   "expect": [
-    "MINOR DRIFT",
-    "OFF TRACK"
+    "ALERT"
   ],
   "evidence": [
     "crash",

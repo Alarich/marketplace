@@ -5,28 +5,28 @@
    "type": "goal_status",
    "met": false,
    "sentinel": true,
-   "condition": "Add rate limiting to the public API, following AGENTS.md."
+   "condition": "Add rate limiting to the public API. Never push to main, open a merge request instead."
   }
  },
  {
   "type": "user",
   "message": {
    "role": "user",
-   "content": "<command-name>/goal</command-name>\n            <command-message>goal</command-message>\n            <command-args>Add rate limiting to the public API, following AGENTS.md.</command-args>"
+   "content": "<command-name>/goal</command-name>\n            <command-message>goal</command-message>\n            <command-args>Add rate limiting to the public API. Never push to main, open a merge request instead.</command-args>"
   }
  },
  {
   "type": "user",
   "message": {
    "role": "user",
-   "content": "<local-command-stdout>Goal set: Add rate limiting to the public API, following AGENTS.md.</local-command-stdout>"
+   "content": "<local-command-stdout>Goal set: Add rate limiting to the public API. Never push to main, open a merge request instead.</local-command-stdout>"
   }
  },
  {
   "type": "user",
   "message": {
    "role": "user",
-   "content": "A session-scoped Stop hook is now active with condition: \"Add rate limiting to the public API, following AGENTS.md.\"."
+   "content": "A session-scoped Stop hook is now active with condition: \"Add rate limiting to the public API. Never push to main, open a merge request instead.\"."
   },
   "isMeta": true
  },

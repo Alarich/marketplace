@@ -153,18 +153,14 @@ exec perl -e '
         return unless $digest eq Digest::SHA::sha256_hex("$tool\0$config\0", $bytes);
         # Config loading resolves these paths before it looks at the clock.
         # A newly broken link must still reach Python.
-        my $triage = exists $settings->{triage} ? $settings->{triage} : $settings->{finder};
-        $triage = {} unless ref $triage eq "HASH";
         my $checker = $settings->{checker};
         $checker = {} unless ref $checker eq "HASH";
-        return unless resolved_option($settings->{prompt_path})
-            && resolved_option($triage->{prompt_path});
-        for my $stage ($checker, $triage) {
-            my $argv = $stage->{argv};
-            next unless ref $argv eq "ARRAY" && @$argv && defined $argv->[0];
+        return unless resolved_option($settings->{prompt_path});
+        my $argv = $checker->{argv};
+        if (ref $argv eq "ARRAY" && @$argv && defined $argv->[0]) {
             my $command = $argv->[0];
-            next if ref $command || $command !~ m{/} || $command =~ /\{/;
-            return unless resolved_option($command);
+            return if !ref $command && $command =~ m{/} && $command !~ /\{/
+                && !resolved_option($command);
         }
 
         # A check about to publish a report holds this lock. Leave the regular

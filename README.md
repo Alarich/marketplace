@@ -51,7 +51,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [topic-time](topic-time/README.md) | Time spent on a topic or issue key, from the archive. | yes | yes |
 | [gitlab-report](gitlab-report/README.md) | GitLab productivity and quality reports for the user `glab` is signed in as. | yes | yes |
 | [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes |
-| [mission-keeper](mission-keeper/README.md) | Experimental checks for drift from the request and project plans using a second model. | yes | yes |
+| [mission-keeper](mission-keeper/README.md) | Experimental: a second model tells the agent when something you asked for isn’t being done, with proof. | yes | yes |
 | [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes |
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes |
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |

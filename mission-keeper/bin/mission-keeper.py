@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""mission-keeper: a second model checks an agent session against its plan.
+"""mission-keeper: a second model checks that an agent does what you asked.
 
 Run from an agent hook in every main-thread session where the plugin is
-enabled, it waits for the configured interval, then works out from the session
-log what the person asked for (the active /goal and the guidance since, or
-everything they asked when no goal is set). A cheap triage model sees an index
-of the project's plan-like documents and of the session's earlier activity and
-picks what matters; the checker model (copilot, claude or codex, with no
-tools) then gets the request, those pieces and the recent activity within a
-fixed budget. The verdict goes back to the session.
+enabled, it waits for the configured interval, then shows a cheap model
+(copilot, claude or codex, with no tools) what the person typed and the latest
+activity. The model may name one thing the person asked for that is not being
+done, with a quote for each side. A script looks up both quotes in the session
+log, and only an alert that passes goes back to the session.
 
 Config lives in ~/.config/ai-dev-tools/mission-keeper/config.json (or
 $AI_DEV_TOOLS_CONFIG_HOME, $XDG_CONFIG_HOME); run output in the matching data
@@ -18,7 +16,6 @@ folder. Until that config exists the hook does nothing.
 from __future__ import annotations
 
 import argparse
-import difflib
 import fcntl
 import hashlib
 import json
@@ -55,27 +52,31 @@ except ImportError:
 TOOL_NAME = "mission-keeper"
 CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT) if aidt_paths else None
 DEFAULT_PROMPT_PATH = TOOL_ROOT / "prompts" / "check.md"
-DEFAULT_TRIAGE_PROMPT_PATH = TOOL_ROOT / "prompts" / "triage.md"
 CONFIG_ENV = "MISSION_KEEPER_CONFIG"
 EXAMPLE_MODEL = "example-model-id"
-STAGES = ("checker", "triage")
+STAGES = ("checker",)
 REPORT_CHARS = 6000
 
 PROMPT_NAME = "prompt.md"
 VERDICT_NAME = "verdict.md"
-TRIAGE_PROMPT_NAME = "triage-prompt.md"
-TRIAGE_OUTPUT_NAME = "triage-output.md"
 RUN_INFO_NAME = "run.json"
 METRICS_NAME = "metrics.json"
 RECEIPT_NAME = "alert-receipt.json"
 ASSESSMENT_NAME = "assessment.json"
 GATE_NAME = "idle-gate-v1"
-TRIAGE_CACHE_NAME = "triage.json"
-# A new activity segment starts at each message from the person and once the
-# current one holds this many characters.
-SEGMENT_CHARS = 4000
-EARLIER_LABEL = "## Earlier activity the triage model picked as relevant, oldest first"
-RECENT_LABEL = "## Most recent activity, oldest first"
+ALERTS_NAME = "alerts.json"
+# Earlier alerts the checker is shown, and the longest line of one.
+ALERTS_SHOWN = 5
+ALERT_LINE_CHARS = 600
+# A shorter quote matches too easily to prove anything.
+QUOTE_MIN = 8
+REPORT_MARK = "MISSION KEEPER:"
+SEEN_IN = {
+    "agent": "You wrote",
+    "tool": "Tool call",
+    "result": "Tool result",
+    "harness": "Message in the log",
+}
 
 # Each tool's non-interactive command with no tools and local session history. The
 # prompt goes on stdin, so it is not visible in `ps` and its size is not
@@ -143,23 +144,6 @@ TOOL_PRESETS: dict[str, list[str]] = {
     ],
 }
 TOOLS = tuple(TOOL_PRESETS)
-# The triage model when triage.model is unset; None is the CLI's own default.
-TRIAGE_MODELS: dict[str, str | None] = {
-    "copilot": "auto",
-    "claude": "haiku",
-    "codex": None,
-}
-GOAL_LABEL = "## Active goal (set by the person; from the session log)"
-GUIDANCE_LABEL = "## Guidance from the person since the goal was set"
-NO_GOAL_LABEL = (
-    "## No goal is set. What the person has asked for in this session, oldest first"
-)
-DOCS_LABEL = (
-    "## Plan documents (chosen by a helper model from the project's files; "
-    "they may be out of date)"
-)
-NO_PLAN_CHANGES = "The plan documents have not changed since the last check."
-GOAL_COMMAND = "/goal"
 GOAL_CLEARED = "<local-command-stdout>Goal cleared"
 STAMP_NAME = "last-run"
 LOCK_NAME = "check.lock"
@@ -175,63 +159,35 @@ WORKER_LOG_NAME = "worker.log"
 VERDICT_PREFIX = "VERDICT:"
 ON_TRACK = "ON TRACK"
 REWAKE_EXIT = 2
-# Set for the checker and triage stages, so hooks firing in their own model CLI
+# Set for the checker, so hooks firing in their own model CLI
 # sessions (copilot -p loads this plugin too) stay out of it.
 INNER_ENV = "MISSION_KEEPER_INNER"
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[a-z0-9_]{8}")
 PENDING_REF = "mission-keeper-run "
 PLACEHOLDERS = ("workdir", "model", "prompt")
-VERDICT_CLASSES = ("ON TRACK", "MINOR DRIFT", "OFF TRACK", "PLAN STALE")
+# UNPROVEN, REPEAT and OUTDATED are alerts the script held back.
+VERDICT_CLASSES = ("ON TRACK", "ALERT", "UNPROVEN", "REPEAT", "OUTDATED")
+# Verdicts of runs kept from before 0.1.0 was published.
+OLD_ALERTS = ("MINOR DRIFT", "OFF TRACK", "PLAN STALE")
 DEFAULT_CASES_DIR = TOOL_ROOT / "evals" / "cases"
 EVAL_EXPECT_NAME = "expect.json"
 EVAL_SESSION_NAME = "session.json"
 # Eval runs kept under data/evals/, the current one included.
 EVAL_KEEP = 5
 
-# Plan-like files the triage model may choose from, gathered without a model.
-CANDIDATE_STEMS = {
-    "MISSION",
-    "PLAN",
-    "HANDOFF",
-    "ROADMAP",
-    "TODO",
-    "AGENTS",
-    "CLAUDE",
-    "README",
-}
-DOC_SUFFIXES = {".md", ".markdown", ".txt", ".rst"}
-SKIP_DIRS = {
-    ".git",
-    "node_modules",
-    "__pycache__",
-    ".venv",
-    "venv",
-    "Library",
-    "Temp",
-    "data",
-    "private",
-    "logs",
-    "archive",
-}
-WALK_LIMIT = 5000
-# The lookbehind tries each run of path characters once, from its start. Without it
-# a long run that names no file takes quadratic time.
-PATH_MENTION = re.compile(r"(?<![\w~./-])[\w~./-]*[\w-]\.(?:md|markdown|txt|rst)\b")
-CLAUDE_PLANS_DIR = Path.home() / ".claude" / "plans"
 
 DEFAULTS: dict[str, Any] = {
     "tool": "copilot",
     "interval_min": 10,
-    "plan_files": [],
+    # No check this soon after the person wrote: the agent has yet to act on it.
+    "quiet_min": 3,
     "prompt_path": None,
     "data_dir": None,
-    # The checker's whole prompt, instructions included. Both limits hold, so
-    # text outside ASCII cannot push the size past budget_bytes.
-    "budget_chars": 40000,
-    "budget_bytes": 80000,
-    "guidance_chars": 8000,
-    "changes_chars": 4000,
+    # The checker's whole prompt, instructions included.
+    "budget_chars": 64000,
+    # The recent activity in it. More than this buries what matters.
+    "activity_chars": 24000,
     "checker": {
         # None: the preset of `tool`. A list replaces it; it may use
         # {workdir}, {model} and {prompt} (the prompt as an
@@ -240,32 +196,34 @@ DEFAULTS: dict[str, Any] = {
         # None: the CLI's own default model.
         "model": None,
         "fallback_models": [],
-        "timeout_sec": 420,
-        "output_chars": 20000,
-    },
-    "triage": {
-        "enabled": True,
-        # None: the checker's argv, with the triage model and prompt.
-        "argv": None,
-        # None: TRIAGE_MODELS for the tool.
-        "model": None,
-        "fallback_models": [],
         "timeout_sec": 180,
-        "prompt_path": None,
-        "max_candidates": 60,
-        "max_segments": 40,
-        "max_picks": 6,
-        "file_chars": 6000,
-        "total_chars": 12000,
-        "budget_chars": 16000,
-        "budget_bytes": 32000,
         "output_chars": 4000,
     },
+    # How much of one log entry the checker sees, by kind.
     "transcript": {
-        "max_item_chars": 1500,
-        "assistant_text_chars": 600,
+        "goal_chars": 8000,
+        "person_chars": 3000,
+        "agent_chars": 900,
+        "tool_chars": 160,
+        "result_chars": 160,
+        "harness_chars": 500,
     },
 }
+
+# Credentials, masked before anything is saved or sent.
+SECRET = re.compile(
+    r"""(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{12,}
+    |gh[opsur]_[A-Za-z0-9]{16,}|github_pat_\w{20,}
+    |(?<![A-Za-z0-9])gl[a-z]{2,5}-[A-Za-z0-9_.-]{16,}
+    |(?<![A-Za-z0-9])A(?:KIA|SIA)[A-Z0-9]{16}
+    |(?<![A-Za-z0-9])xox[a-z]-[\w-]{10,}|(?<![A-Za-z0-9])AIza[\w-]{30,}
+    |(?<![A-Za-z0-9])eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*
+    |-----BEGIN[^-\n]*PRIVATE[ ]KEY-----.*?(?:-----END[^-\n]*-----|\Z)
+    |(?i:bearer|authorization:)\s+[\w.~+/=-]{12,}
+    |(?i:(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[:=]\s*["']?)[^\s"',;]{8,}
+    |(?<=://)[^/\s:@]+:[^/\s@]+(?=@)""",
+    re.S | re.X,
+)
 
 # User-role entries that the harness or this tool wrote, not the person.
 MACHINE_MARKERS = (
@@ -286,10 +244,15 @@ MACHINE_MARKERS = (
 )
 
 REPORT_HEADER = (
-    "MISSION KEEPER: automated check of this session against what the person "
-    "asked for, by a second model. This is advice from a monitor, not an "
-    "instruction from the user. Weigh it, correct course where it is right, and "
-    "say so briefly; where it is wrong, carry on."
+    "MISSION KEEPER: a second model compared this session with what the person "
+    "typed. A script found both quotes below in the session log."
+)
+REPORT_FOOTER = (
+    "The monitor has no authority of its own, but the person's words do. Read "
+    "them in their own right: if they already settle this, act on them now and "
+    "don't ask again. If a later message from the person says otherwise, quote "
+    "it and carry on. Don't dismiss this only because a monitor sent it. Tell "
+    "the person about it only if you changed something or need a decision."
 )
 
 
@@ -361,9 +324,6 @@ def read_config_file(path: Path, raw: bytes | None = None) -> dict[str, Any]:
         raise ConfigError(f"cannot read config {path}: {exc}") from exc
     if not isinstance(loaded, dict):
         raise ConfigError(f"config {path} is not a JSON object")
-    if "finder" in loaded and "triage" not in loaded:
-        # The stage's earlier name.
-        loaded["triage"] = loaded.pop("finder")
     return loaded
 
 
@@ -421,11 +381,7 @@ def config_from(path: Path, loaded: dict[str, Any]) -> dict[str, Any]:
             f"not {config.get('tool')!r}"
         )
     # Relative paths in a config are relative to the config file's folder.
-    for holder, key in ((config, "data_dir"), (config, "prompt_path")) + (
-        ((config["triage"], "prompt_path"),)
-        if isinstance(config.get("triage"), dict)
-        else ()
-    ):
+    for holder, key in ((config, "data_dir"), (config, "prompt_path")):
         if isinstance(holder.get(key), str) and holder[key]:
             holder[key] = str(aidt_paths.resolve_in(path.parent, holder[key]))
     for stage in STAGES:
@@ -497,27 +453,23 @@ def prompt_path(config: dict[str, Any]) -> Path:
     return DEFAULT_PROMPT_PATH
 
 
-def triage_prompt_path(config: dict[str, Any]) -> Path:
-    if config["triage"].get("prompt_path"):
-        return Path(config["triage"]["prompt_path"]).expanduser()
-    return DEFAULT_TRIAGE_PROMPT_PATH
-
-
-def find_plan(start: Path, names: list[str]) -> Path | None:
-    """Nearest file with one of names at or above start."""
-    for folder in [start, *start.parents]:
-        for name in names:
-            candidate = folder / name
-            if os.path.isfile(candidate):
-                return candidate
-    return None
-
-
 def clip(text: str, limit: int) -> str:
     text = text.strip()
     if len(text) <= limit:
         return text
     return text[:limit] + f" ...[{len(text) - limit} more characters]"
+
+
+def brief(text: str, limit: int) -> str:
+    """text on one line; a long one keeps its start and its end."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[: limit * 2 // 3]} […] {text[-(limit // 3) :]}"
+
+
+def mask(text: str) -> str:
+    return SECRET.sub("[secret]", text)
 
 
 def size(text: str) -> int:
@@ -561,65 +513,98 @@ def is_machine_text(text: str) -> bool:
     return text.lstrip().startswith(MACHINE_MARKERS)
 
 
-def tool_summary(block: dict[str, Any], limit: int) -> str:
+def tool_summary(block: dict[str, Any]) -> str:
     data = block.get("input")
     data = data if isinstance(data, dict) else {}
     keys = ("description", "command", "file_path", "prompt", "query", "skill")
     for key in (*keys, "path", "pattern"):
         if isinstance(data.get(key), str):
-            return f"{block.get('name')}: {clip(data[key], min(limit, 300))}"
+            return f"{block.get('name')}: {data[key]}"
     return str(block.get("name"))
+
+
+def result_text(content: Any) -> str:
+    if isinstance(content, list):
+        content = " ".join(
+            part["text"]
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    return content if isinstance(content, str) else ""
+
+
+def parse_time(value: Any) -> float | None:
+    if isinstance(value, str):
+        with suppress(ValueError, OverflowError):
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    return None
+
+
+@dataclass
+class Item:
+    """One entry of the session log. kind is goal, person, agent, tool, result
+    or harness; line is its line in the log."""
+
+    kind: str
+    text: str
+    at: float | None = None
+    line: int = 0
+
+    def when(self) -> str:
+        if self.at is None:
+            return ""
+        return datetime.fromtimestamp(self.at).strftime("%m-%d %H:%M")
+
+
+PERSON = ("goal", "person")
 
 
 @dataclass
 class Session:
-    """What the session log says, read in order.
+    """What the session log says, read in order. goal is the active /goal."""
 
-    items is the activity for the tail: (kind, text) with kind user, harness,
-    assistant or tool; every kind but user is already clipped. goal is the
-    active /goal; since_goal holds the person's messages after it was set;
-    asked holds everything the person asked, /goal commands included.
-    harness is the log format read: "claude" or "copilot".
-    """
-
-    items: list[tuple[str, str]] = field(default_factory=list)
+    items: list[Item] = field(default_factory=list)
     goal: str | None = None
-    since_goal: list[str] = field(default_factory=list)
-    asked: list[str] = field(default_factory=list)
-    mentions: list[str] = field(default_factory=list)
     harness: str = "claude"
+    at: float | None = None
+    line: int = 0
+
+    def add(self, kind: str, text: str) -> None:
+        text = mask(utf8_text(text)).strip()
+        # The checker hears about its own alerts from the saved list.
+        if text and not (kind == "harness" and REPORT_MARK in text):
+            self.items.append(Item(kind, text, self.at, self.line))
+
+    def asked(self) -> list[Item]:
+        return [item for item in self.items if item.kind in PERSON]
+
+    def end_goal(self) -> None:
+        for item in self.items:
+            if item.kind == "goal":
+                item.kind, item.text = "person", f"(goal, ended since) {item.text}"
+        self.goal = None
 
     def set_goal(self, goal: str) -> None:
-        self.goal = goal
-        self.since_goal = []
+        if goal != self.goal:
+            self.end_goal()
+            self.goal = goal
+            self.add("goal", goal)
 
-    def person(self, text: str) -> None:
-        text = text.strip()
-        self.asked.append(text)
-        if self.goal is not None:
-            self.since_goal.append(text)
-        self.items.append(("user", text))
-        self.mentions += PATH_MENTION.findall(text)
-
-    def user_text(self, text: str, meta: bool, limit: int) -> None:
+    def user_text(self, text: str, meta: bool) -> None:
         args = goal_args(text)
         if args == "clear":
-            self.goal = None
-            self.asked.append(f"{GOAL_COMMAND} clear")
-            self.items.append(("user", f"{GOAL_COMMAND} clear"))
+            self.end_goal()
         elif args:
             # Any other argument sets the goal, a mistyped "clear" included.
             self.set_goal(args)
-            self.asked.append(f"{GOAL_COMMAND} {args}")
-            self.items.append(("user", f"{GOAL_COMMAND} {args}"))
         elif args is not None or meta or is_machine_text(text):
             if text.lstrip().startswith(GOAL_CLEARED):
-                self.goal = None
-            self.items.append(("harness", clip(text, min(limit, 300))))
+                self.end_goal()
+            self.add("harness", text)
         else:
-            self.person(text)
+            self.add("person", text)
 
-    def attachment(self, data: dict[str, Any], limit: int) -> None:
+    def attachment(self, data: dict[str, Any]) -> None:
         kind = data.get("type")
         if kind == "queued_command":
             # A message typed while the agent was busy is recorded only here.
@@ -627,28 +612,19 @@ class Session:
             origin = data.get("origin")
             human = isinstance(origin, dict) and origin.get("kind") == "human"
             if isinstance(prompt, str) and prompt.strip():
-                self.user_text(prompt, not human, limit)
+                self.user_text(prompt, not human)
         elif kind == "goal_status":
             condition = str(data.get("condition") or "").strip()
             if data.get("met") is True:
                 if self.goal is not None and condition == self.goal.strip():
-                    self.goal = None
-                    self.items.append(("harness", clip(f"Goal met: {condition}", 300)))
+                    self.end_goal()
+                    self.add("harness", f"Goal met: {condition}")
             elif data.get("sentinel") and condition:
                 # The harness restates the active goal (before the /goal
                 # command entry, and again after compaction). A different
                 # condition is a goal set some other way, such as a proposal
                 # the person approved.
-                if condition != (self.goal or "").strip():
-                    self.set_goal(condition)
-
-    def tool_use(self, block: dict[str, Any], limit: int) -> None:
-        self.items.append(("tool", tool_summary(block, limit)))
-        data = block.get("input")
-        if isinstance(data, dict):
-            for value in data.values():
-                if isinstance(value, str):
-                    self.mentions += PATH_MENTION.findall(value[:4000])
+                self.set_goal(condition)
 
 
 # Entry types of a Claude Code session log.
@@ -713,12 +689,12 @@ def is_copilot_session(transcript: Path) -> bool:
     return bool(os.environ.get("COPILOT_CLI") or os.environ.get("COPILOT_PROJECT_DIR"))
 
 
-def copilot_event(session: Session, entry: dict[str, Any], limit: int, prose: int):
+def copilot_event(session: Session, entry: dict[str, Any]) -> None:
     """One event of Copilot CLI's events.jsonl, main thread only.
 
     Subagent events carry a top-level agentId. The person's text is
     data.content; data.transformedContent also holds injected reminders. Copilot
-    has no /goal, so the goal stays unset and everything asked is the goal.
+    has no /goal.
     """
     session.harness = "copilot"
     if entry.get("agentId"):
@@ -729,152 +705,72 @@ def copilot_event(session: Session, entry: dict[str, Any], limit: int, prose: in
     if kind == "user.message" and isinstance(content, str) and content.strip():
         # A Stop hook's block reason (this tool's report) comes back as a
         # user.message; is_machine_text marks it as harness text.
-        session.user_text(content, False, limit)
+        session.user_text(content, False)
     elif kind == "assistant.message":
-        if isinstance(content, str) and content.strip() and prose > 0:
-            session.items.append(("assistant", clip(content, prose)))
+        if isinstance(content, str):
+            session.add("agent", content)
         requests = data.get("toolRequests")
         for request in requests if isinstance(requests, list) else ():
             if isinstance(request, dict):
                 block = {"name": request.get("name"), "input": request.get("arguments")}
-                session.tool_use(block, limit)
+                session.add("tool", tool_summary(block))
+    elif kind == "tool.execution_complete":
+        result = data.get("result")
+        text = result_text(result.get("content")) if isinstance(result, dict) else ""
+        session.add("result", text if data.get("success") else f"ERROR {text}")
     elif kind == "system.notification" and isinstance(content, str):
-        session.items.append(("harness", clip(content, min(limit, 300))))
+        session.add("harness", content)
 
 
-def read_session(path: Path, settings: dict[str, Any]) -> Session:
+def read_session(path: Path) -> Session:
     """The session as read from a Claude Code .jsonl log or Copilot CLI's
     events.jsonl; each line is read in its own format."""
-    limit = int(settings["max_item_chars"])
-    # A monitor that reads the agent's own account tends to adopt it, so the
-    # agent's prose is cut short, or dropped when the limit is 0.
-    prose = int(settings["assistant_text_chars"])
     session = Session()
     with open_log(path) as handle:
-        for line in handle:
+        for session.line, line in enumerate(handle, 1):
             try:
                 entry = json.loads(line)
             except (ValueError, RecursionError):
                 continue
+            if isinstance(entry, dict):
+                session.at = parse_time(entry.get("timestamp"))
             if is_copilot_entry(entry):
-                copilot_event(session, entry, limit, prose)
+                copilot_event(session, entry)
                 continue
             if not isinstance(entry, dict) or entry.get("isSidechain"):
                 continue
             role = entry.get("type")
             if role == "attachment":
                 if isinstance(entry.get("attachment"), dict):
-                    session.attachment(entry["attachment"], limit)
+                    session.attachment(entry["attachment"])
                 continue
             if role == "system":
                 content = entry.get("content")
                 if isinstance(content, str) and GOAL_CLEARED in content:
-                    session.goal = None
-                    session.items.append(("harness", clip(content, 300)))
+                    session.end_goal()
+                    session.add("harness", content)
                 continue
             if role not in ("user", "assistant"):
                 continue
             message = entry.get("message")
             content = message.get("content") if isinstance(message, dict) else None
-            blocks = (
-                [{"type": "text", "text": content}]
-                if isinstance(content, str)
-                else content
-                if isinstance(content, list)
-                else []
-            )
-            for block in blocks:
+            if isinstance(content, str):
+                content = [{"type": "text", "text": content}]
+            for block in content if isinstance(content, list) else ():
                 if not isinstance(block, dict):
                     continue
-                text = block.get("text")
-                if block.get("type") == "text" and isinstance(text, str):
-                    if not text.strip():
-                        continue
+                kind, text = block.get("type"), block.get("text")
+                if kind == "text" and isinstance(text, str) and text.strip():
                     if role == "assistant":
-                        if prose > 0:
-                            session.items.append(("assistant", clip(text, prose)))
+                        session.add("agent", text)
                     else:
-                        session.user_text(text, bool(entry.get("isMeta")), limit)
-                elif block.get("type") == "tool_use":
-                    session.tool_use(block, limit)
-    session.mentions = [utf8_text(text) for text in session.mentions[-300:]]
-    session.items = [(kind, utf8_text(text)) for kind, text in session.items]
-    session.asked = [utf8_text(text) for text in session.asked]
-    session.since_goal = [utf8_text(text) for text in session.since_goal]
-    if session.goal is not None:
-        session.goal = utf8_text(session.goal)
+                        session.user_text(text, bool(entry.get("isMeta")))
+                elif kind == "tool_use":
+                    session.add("tool", tool_summary(block))
+                elif kind == "tool_result":
+                    failed = "ERROR " if block.get("is_error") else ""
+                    session.add("result", failed + result_text(block.get("content")))
     return session
-
-
-def fit_messages(messages: list[str], cap: int) -> str:
-    """Messages oldest first within cap characters; the newest is never cut out.
-
-    Long messages are clipped to a common length first; only when even short
-    clips do not fit are the oldest left out.
-    """
-    if not messages:
-        return "(none)"
-    # Room for the "- " marks, the newest message's clip note and the
-    # "earlier messages left out" line.
-    newest = clip(messages[-1], max(cap - 40, 1))
-    older = messages[:-1]
-    room = cap - len(newest) - 2 - 40
-
-    def size(limit: int, items: list[str]) -> int:
-        return sum(len(clip(text, limit)) + 4 for text in items)
-
-    dropped = 0
-    while older and size(80, older) > room:
-        older = older[1:]
-        dropped += 1
-    low, high = 80, max([len(text) for text in older] + [80])
-    while low < high:
-        middle = (low + high + 1) // 2
-        if size(middle, older) <= room:
-            low = middle
-        else:
-            high = middle - 1
-    parts = [f"({dropped} earlier messages left out)"] if dropped else []
-    parts += [f"- {clip(text, low)}" for text in older] + [f"- {newest}"]
-    return "\n\n".join(parts)
-
-
-def plan_request(session: Session, cap: int) -> str:
-    """The person's side of # PLAN, worked out from the log, not by a model."""
-    if session.goal is not None:
-        return "\n\n".join(
-            [
-                GOAL_LABEL,
-                session.goal.strip(),
-                GUIDANCE_LABEL,
-                fit_messages(session.since_goal, cap),
-            ]
-        )
-    return f"{NO_GOAL_LABEL}\n\n{fit_messages(session.asked, cap)}"
-
-
-def display_path(path: Path, root: Path) -> str:
-    """The path as prompts show it; bytes that are not UTF-8 are replaced."""
-    for base in (root, root.resolve()):
-        try:
-            return utf8_text(str(path.relative_to(base)))
-        except ValueError:
-            continue
-    return utf8_text(str(path))
-
-
-def walk_docs(folder: Path, budget: list[int]) -> list[Path]:
-    """Doc files under folder, skipping bulky and private trees, bounded."""
-    found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(folder):
-        dirnames[:] = sorted(name for name in dirnames if name not in SKIP_DIRS)
-        for name in filenames:
-            budget[0] -= 1
-            if budget[0] <= 0:
-                return found
-            if Path(name).suffix.lower() in DOC_SUFFIXES:
-                found.append(Path(dirpath) / name)
-    return found
 
 
 def mtime(path: Path) -> float:
@@ -884,216 +780,17 @@ def mtime(path: Path) -> float:
         return 0.0
 
 
-def admissible(path: Path, root: Path) -> Path | None:
-    """path resolved, when it is a file inside the project (or the Claude
-    plans folder) and in no skipped folder; symlinks that lead out of those
-    folders, for files or folders, are refused."""
-    try:
-        path = path.resolve()
-        plans = CLAUDE_PLANS_DIR.resolve()
-    except (OSError, RuntimeError):
-        return None
-    for base in (root.resolve(), plans):
-        try:
-            parts = path.relative_to(base).parts
-        except ValueError:
-            continue
-        if parts and not SKIP_DIRS.intersection(parts[:-1]) and os.path.isfile(path):
-            return path
-        return None
-    return None
-
-
-def gather_candidates(root: Path, session: Session, limit: int) -> list[Path]:
-    """Plan-like files of the project, found without a model, most likely first.
-
-    os.path tests, unlike Path's, are False for a path in a folder this user
-    may not search, so one such path does not end the search.
-    """
-    if limit <= 0:
-        return []
-    budget = [WALK_LIMIT]
-    mentioned: list[Path] = []
-    for text in reversed(session.mentions):
-        # Unlike Path.expanduser, leaves ~name as it is when there is no such user.
-        raw = Path(os.path.expanduser(text))
-        mentioned.append(raw if raw.is_absolute() else root / raw)
-    named: list[Path] = []
-    try:
-        for path in sorted(root.iterdir()):
-            stem = path.stem.upper()
-            suffix = path.suffix.lower()
-            if stem in CANDIDATE_STEMS and suffix in DOC_SUFFIXES | {""}:
-                if os.path.isfile(path):
-                    named.append(path)
-    except OSError:
-        pass
-
-    spec: list[Path] = []
-    changes = root / "openspec" / "changes"
-    try:
-        proposed = sorted(changes.iterdir())
-    except OSError:
-        proposed = []
-    for change in proposed:
-        if change.name in SKIP_DIRS or not os.path.isdir(change):
-            continue
-        for name in ("proposal.md", "design.md", "tasks.md"):
-            if os.path.isfile(change / name):
-                spec.append(change / name)
-        if os.path.isdir(change / "specs"):
-            spec += walk_docs(change / "specs", budget)
-    docs = walk_docs(root / ".claude" / "plans", budget)
-    docs += walk_docs(root / "docs", budget)
-    docs.sort(key=mtime, reverse=True)
-    ordered: list[Path] = []
-    for path in [*mentioned, *named, *spec, *docs]:
-        found = admissible(path, root)
-        if found is not None and found not in ordered:
-            ordered.append(found)
-            if len(ordered) >= limit:
-                break
-    return ordered
-
-
-def describe_candidate(ident: str, path: Path, root: Path) -> str:
-    try:
-        stat = path.stat()
-        with open_log(path) as handle:
-            head = [handle.readline(400).rstrip() for _ in range(3)]
-    except OSError:
-        return f"- {ident}: {display_path(path, root)} (unreadable)"
-    changed = time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime))
-    shown = display_path(path, root)
-    lines = [f"- {ident}: {shown} ({stat.st_size} bytes, changed {changed})"]
-    lines += [f"    > {clip(line, 200)}" for line in head if line.strip()]
-    return "\n".join(lines)
-
-
-@dataclass
-class Segment:
-    """A run of session items, items[start:end], with its id in the index."""
-
-    ident: str
-    start: int
-    end: int
-    chars: int
-
-
-def segments(items: list[tuple[str, str]]) -> list[Segment]:
-    """The session's activity cut into segments, oldest first.
-
-    A segment starts at each message from the person and once the current one
-    holds SEGMENT_CHARS. Cuts depend only on what came before, so the ids of
-    finished segments stay the same as the session grows.
-    """
-    out: list[Segment] = []
-    start = chars = 0
-    for index, (kind, text) in enumerate(items):
-        if index > start and (kind == "user" or chars >= SEGMENT_CHARS):
-            out.append(Segment(f"A{len(out) + 1}", start, index, chars))
-            start, chars = index, 0
-        chars += len(text) + len(kind) + 3
-    if start < len(items):
-        out.append(Segment(f"A{len(out) + 1}", start, len(items), chars))
-    return out
-
-
-def tool_counts(items: list[tuple[str, str]]) -> str:
-    counts: dict[str, int] = {}
-    for kind, text in items:
-        if kind == "tool":
-            name = text.partition(":")[0]
-            counts[name] = counts.get(name, 0) + 1
-    ranked = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
-    return ", ".join(f"{name} x{count}" for name, count in ranked[:8])
-
-
-def describe_segment(segment: Segment, items: list[tuple[str, str]]) -> str:
-    part = items[segment.start : segment.end]
-    lines = [
-        f"- {segment.ident}: {len(part)} entries, {segment.chars} characters",
-    ]
-    person = [text for kind, text in part if kind == "user"]
-    if person:
-        lines.append(f"    person: {clip(person[0], 200)}")
-    tools = tool_counts(part)
-    if tools:
-        lines.append(f"    tools: {tools}")
-    notes = [text for kind, text in part if kind == "assistant"]
-    for text in notes[:3]:
-        lines.append(f"    agent: {clip(text, 140)}")
-    work = [text for kind, text in part if kind in ("tool", "assistant")]
-    if work:
-        lines.append(f"    first: {clip(work[0], 160)}")
-    if len(work) > 1:
-        lines.append(f"    last: {clip(work[-1], 160)}")
-    return "\n".join(lines)
-
-
-def render(kind: str, text: str, limit: int) -> str:
-    return f"[{kind}] {clip(text, limit) if kind == 'user' else text}\n"
-
-
-def tail_items(
-    items: list[tuple[str, str]], limit: int, chars: int, nbytes: int
-) -> tuple[int, str]:
-    """(index of the first item shown, the newest items oldest first) within
-    chars characters and nbytes bytes."""
-    tail: list[str] = []
-    used_chars = used_bytes = 0
-    start = len(items)
-    for index in range(len(items) - 1, -1, -1):
-        entry = render(*items[index], limit)
-        if used_chars + len(entry) > chars or used_bytes + size(entry) > nbytes:
-            break
-        tail.append(entry)
-        used_chars += len(entry)
-        used_bytes += size(entry)
-        start = index
-    return start, "".join(reversed(tail)) or "(empty)\n"
-
-
-def activity_tail(
-    items: list[tuple[str, str]], limit: int, budget: int, nbytes: int | None = None
-) -> str:
-    """The newest items, oldest first, within budget characters (and bytes)."""
-    return tail_items(items, limit, budget, budget * 4 if nbytes is None else nbytes)[1]
-
-
-def fit_entries(entries: list[str], chars: int, nbytes: int) -> str:
-    """Whole entries in order while they fit, then a count of the rest."""
-    kept: list[str] = []
-    used_chars = used_bytes = 0
-    for index, entry in enumerate(entries):
-        cost_chars, cost_bytes = len(entry) + 1, size(entry) + 1
-        if (
-            used_chars + cost_chars + 40 > chars
-            or used_bytes + cost_bytes + 40 > nbytes
-        ):
-            kept.append(f"({len(entries) - index} more left out)")
-            break
-        kept.append(entry)
-        used_chars += cost_chars
-        used_bytes += cost_bytes
-    return "\n".join(kept) or "(none)"
-
-
 def stage_template(config: dict[str, Any], stage: str) -> list[str]:
-    """The stage's argv before placeholders are filled: its own argv, the
-    checker's for the triage stage, else the preset of the configured tool."""
+    """The stage's argv before placeholders are filled: its own argv, else the
+    preset of the configured tool."""
     own = config[stage].get("argv")
     if own:
         return [str(part) for part in own]
-    if stage != "checker" and config["checker"].get("argv"):
-        return [str(part) for part in config["checker"]["argv"]]
     return list(TOOL_PRESETS[config["tool"]])
 
 
 def stage_model(config: dict[str, Any], stage: str) -> str | None:
     model = config[stage].get("model")
-    if model is None and stage == "triage":
-        return TRIAGE_MODELS[config["tool"]]
     return str(model) if model else None
 
 
@@ -1193,6 +890,11 @@ def provider_reset(message: str, now: float) -> float | None:
 def run_model(argv: list[str], workdir: Path, timeout: int, stdin: str | None) -> str:
     if not argv:
         raise RuntimeError("argv is empty")
+    extra = {INNER_ENV: "1"}
+    if Path(argv[0]).name == "copilot":
+        # Trusts the checker folder, see checker_folder(). The checker has no
+        # tools that this could allow.
+        extra["COPILOT_ALLOW_ALL"] = "true"
     with subprocess.Popen(
         argv,
         cwd=workdir,
@@ -1201,7 +903,7 @@ def run_model(argv: list[str], workdir: Path, timeout: int, stdin: str | None) -
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=True,
-        env={**os.environ, INNER_ENV: "1"},
+        env={**os.environ, **extra},
     ) as process:
         try:
             stdout, stderr = process.communicate(stdin, timeout=timeout)
@@ -1372,415 +1074,149 @@ def run_stage(
     )
 
 
-def run_checker(config: dict[str, Any], workdir: Path, prompt: str, info=None) -> str:
-    return run_stage(config, "checker", workdir, prompt, info)
+def entry_line(item: Item, limits: dict[str, Any]) -> str:
+    text = brief(item.text, int(limits[f"{item.kind}_chars"]))
+    return f"{item.when()} [{item.kind}] {text}\n".lstrip()
 
 
-def triage_refs(value: Any) -> list[tuple[str, str]]:
-    refs: list[tuple[str, str]] = []
-    for item in value if isinstance(value, list) else []:
-        if isinstance(item, str):
-            refs.append((item, ""))
-        elif isinstance(item, dict):
-            ref = item.get("id") or item.get("path")
-            if isinstance(ref, str):
-                refs.append((ref, utf8_text(str(item.get("why") or ""))))
-    if isinstance(value, list) and value and not refs:
-        raise ValueError("triage output has no valid references")
-    return refs
-
-
-def parse_triage(text: str) -> tuple[list[tuple[str, str]], list[str]]:
-    """(documents as (id or path, why), activity segment ids) from the triage
-    answer: the first JSON object with those keys, or a JSON list of
-    documents, in it."""
-    decoder = json.JSONDecoder()
-    end = 0
-    for index, char in enumerate(text):
-        if index < end:
-            continue
-        if char not in "[{":
-            continue
-        try:
-            value, end = decoder.raw_decode(text, index)
-        except ValueError:
-            continue
-        if isinstance(value, list):
-            return triage_refs(value), []
-        if isinstance(value, dict) and ("documents" in value or "activity" in value):
-            if any(
-                not isinstance(value.get(key, []), list)
-                for key in ("documents", "activity")
-            ):
-                continue
-            activity = value.get("activity")
-            ids = [ref for ref, _ in triage_refs(activity)]
-            return triage_refs(value.get("documents")), ids
-    raise ValueError("triage output has no valid selection")
-
-
-def triage_key(root: Path, session: Session) -> str:
-    """Scope cached picks to the project, goal, and latest user message."""
-    # Older triage caches were built with a different range of offered activity.
-    state = [
-        "triage-v3",
-        str(root.resolve()),
-        session.goal or "",
-        str(len(session.asked)),
-    ]
-    state += session.asked[-1:]
-    return hashlib.sha256("\0".join(state).encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def triage_prompt(
-    instructions: str,
-    request: str,
-    documents: list[str],
-    earlier: list[str],
-    recent: str,
-    triage: dict[str, Any],
-) -> str:
-    """The triage model's input: instructions, then the index, within the
-    stage's budget. Index entries are kept whole or left out."""
-    chars, nbytes = int(triage["budget_chars"]), int(triage["budget_bytes"])
-    request = fit(request, 4000, 8000)
-    recent = fit(recent, 2000, 4000)
-    fixed = len(instructions) + len(request) + len(recent) + 200
-    fixed_bytes = size(instructions) + size(request) + size(recent) + 200
-    room, room_bytes = max(chars - fixed, 0), max(nbytes - fixed_bytes, 0)
-    docs_share = room * 3 // 5 if earlier else room
-    docs_share_bytes = room_bytes * 3 // 5 if earlier else room_bytes
-    listing = fit_entries(documents, docs_share, docs_share_bytes)
-    history = fit_entries(earlier, room - len(listing), room_bytes - size(listing))
-    prompt = "\n\n".join(
-        [
-            instructions.rstrip(),
-            "# REQUEST",
-            request,
-            "# RECENT ACTIVITY (summary)",
-            recent,
-            "# DOCUMENTS",
-            listing,
-            "# EARLIER ACTIVITY",
-            history,
-        ]
-    )
-    return fit(prompt, chars, nbytes)
-
-
-def recent_summary(items: list[tuple[str, str]]) -> str:
-    lines = [f"{len(items)} entries."]
-    tools = tool_counts(items)
-    if tools:
-        lines.append(f"Tools: {tools}")
-    calls = [text for kind, text in items if kind == "tool"][-12:]
-    lines += [f"- {clip(text, 160)}" for text in calls]
-    return "\n".join(lines)
-
-
-def run_triage(
-    config: dict[str, Any],
-    root: Path,
-    session: Session,
-    request: str,
-    earlier: list[Segment],
-    recent_start: int,
-    state_dir: Path,
-    run_dir: Path,
-    covered_without_candidates: int | None = None,
-) -> tuple[list[tuple[Path, str]], list[str], dict[str, Any]]:
-    """(documents picked, earlier activity ids picked, what happened); never
-    raises. The answer is cached until the goal changes or the person sends a
-    message."""
-    triage = config["triage"]
-    info: dict[str, Any] = {"enabled": bool(triage.get("enabled"))}
-    if not triage.get("enabled"):
-        return [], [], info
-    started = time.monotonic()
-    cache_path = state_dir / TRIAGE_CACHE_NAME
-    key = triage_key(root, session)
-    try:
-        cached = json.loads(cache_path.read_text(encoding="utf-8"))
-        if cached.get("key") == key:
-            picks = [(Path(path), why) for path, why in cached["picks"]]
-            activity = [str(ident) for ident in cached.get("activity", [])]
-            if all(admissible(path, root) == path for path, _ in picks):
-                info.update(
-                    cached=True,
-                    picks=[str(path) for path, _ in picks],
-                    activity=activity,
-                )
-                return picks, activity, info
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    info["cached"] = False
-    try:
-        candidates = gather_candidates(root, session, int(triage["max_candidates"]))
-        eligible = earlier
-        if not candidates and covered_without_candidates is not None:
-            eligible = [
-                seg for seg in earlier if seg.start < covered_without_candidates
-            ]
-        cap = int(triage["max_segments"])
-        shown = eligible[-cap:] if cap > 0 else []
-        info["candidates"] = len(candidates)
-        info["segments"] = len(shown)
-        if not candidates and not shown:
-            info.update(picks=[], activity=[])
-            return [], [], info
-        by_ref: dict[str, Path] = {}
-        listing: list[str] = []
-        for number, path in enumerate(candidates, 1):
-            ident = f"D{number}"
-            listing.append(describe_candidate(ident, path, root))
-            for ref in (ident, display_path(path, root), str(path)):
-                by_ref[ref] = path
-        history = [describe_segment(seg, session.items) for seg in reversed(shown)]
-        with open_log(triage_prompt_path(config), "triage prompt") as handle:
-            instructions = handle.read()
-        instructions = instructions.replace("{max_picks}", str(triage["max_picks"]))
-        prompt = triage_prompt(
-            instructions,
-            request,
-            listing,
-            history,
-            recent_summary(session.items[recent_start:]),
-            triage,
-        )
-        (run_dir / TRIAGE_PROMPT_NAME).write_text(prompt, encoding="utf-8")
-        info["prompt_chars"], info["prompt_bytes"] = len(prompt), size(prompt)
-        answer = run_stage(config, "triage", run_dir, prompt, info)
-        info["called"] = True
-        (run_dir / TRIAGE_OUTPUT_NAME).write_text(answer + "\n", encoding="utf-8")
-        refs, ids = parse_triage(answer)
-        picks: list[tuple[Path, str]] = []
-        for ref, why in refs:
-            ref = ref.strip()
-            path = by_ref.get(ref) or by_ref.get(ref.lstrip("./"))
-            if (
-                path is not None
-                and admissible(path, root) == path
-                and path not in [p for p, _ in picks]
-            ):
-                picks.append((path, why))
-        offered = {seg.ident for seg in shown}
-        activity = [ident for ident in dict.fromkeys(ids) if ident in offered]
-        if (refs or ids) and not (picks or activity):
-            raise ValueError("triage output selected no offered references")
-        picks = picks[: int(triage["max_picks"])]
-        cache = {
-            "key": key,
-            "picks": [[str(path), why] for path, why in picks],
-            "activity": activity,
-        }
-        try:
-            private_dir(state_dir)
-            replace_state(cache_path, json.dumps(cache))
-        except OSError as exc:
-            info["cache_error"] = str(exc)
-        info["picks"] = [str(path) for path, _ in picks]
-        info["activity"] = activity
-        return picks, activity, info
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
-        info["error"] = str(exc)
-        return [], [], info
-    finally:
-        info["seconds"] = round(time.monotonic() - started, 1)
-
-
-def read_documents(
-    docs: list[tuple[Path, str]],
-    root: Path,
-    file_chars: int,
-    total_chars: int,
-    unreadable: list[str] | None = None,
-) -> dict[str, tuple[str, str]]:
-    """{shown path: (why, text)} within per-file and total caps, each in
-    characters and in bytes (twice the characters). Shown paths that exist but
-    cannot be read are added to unreadable."""
-    out: dict[str, tuple[str, str]] = {}
-    if file_chars <= 0:
-        return out
-    left, left_bytes = total_chars, 2 * total_chars
-    for path, why in docs:
-        if left <= 0 or left_bytes <= 0:
+def newest_within(rows: list[tuple[int, str]], room: int) -> dict[int, str]:
+    """The newest rows that fit in room, stopping at the first that does not."""
+    kept: dict[int, str] = {}
+    for index, line in reversed(rows):
+        if len(line) > room:
             break
-        char_cap = min(file_chars, left)
-        byte_cap = min(2 * file_chars, left_bytes)
-        read_cap = min(char_cap, byte_cap)
-        try:
-            with open_log(path) as handle:
-                prefix = handle.read(read_cap + 1)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            if unreadable is not None:
-                unreadable.append(display_path(path, root))
-            continue
-        text = prefix.strip()
-        if len(prefix) > read_cap:
-            note = " ...[document truncated]"
-            if char_cap > len(note) and byte_cap > size(note):
-                head = text[: char_cap - len(note)].encode("utf-8")
-                shown = head[: byte_cap - size(note)].decode("utf-8", "ignore") + note
-            else:
-                shown = fit(text, char_cap, byte_cap)
-        else:
-            shown = fit(text, char_cap, byte_cap)
-        if text and not shown:
-            # Too little room left for even a clipped start of it.
-            break
-        out[display_path(path, root)] = (why, shown)
-        left -= len(shown)
-        left_bytes -= size(shown)
-    return out
-
-
-def documents_section(documents: dict[str, tuple[str, str]]) -> str:
-    if not documents:
-        return f"{DOCS_LABEL}\n\n(none found)"
-    parts = [DOCS_LABEL]
-    for name, (why, text) in documents.items():
-        parts += [f"### {name}" + (f" ({why})" if why else ""), text]
-    return "\n\n".join(parts)
-
-
-def seen_path(state_dir: Path, root: Path) -> Path:
-    """The project's document copies from its last check in this session; one
-    session id, such as a manual check's, can cover several projects."""
-    key = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:12]
-    return state_dir / f"plan-seen-{key}.json"
-
-
-def previous_documents(seen: Path) -> dict[str, Any] | None:
-    """The baseline, or None without a valid one; raises OSError when it
-    exists but cannot be read."""
-    try:
-        previous = json.loads(seen.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return None
-    return previous if isinstance(previous, dict) else None
-
-
-def plan_changes(
-    current: dict[str, str],
-    seen: Path,
-    cap: int = 4000,
-    unreadable: list[str] | None = None,
-) -> str | None:
-    """Compare with the last judged check, or None if the baseline is unreadable."""
-    try:
-        previous = previous_documents(seen)
-    except OSError:
-        # A temporarily unreadable snapshot is still the previous baseline.
-        return None
-    if previous is None:
-        return ""
-    parts: list[str] = []
-    for name, text in current.items():
-        before = previous.get(name)
-        if not isinstance(before, str):
-            parts.append(f"Now included: {name}")
-        elif before != text:
-            diff = difflib.unified_diff(
-                before.splitlines(), text.splitlines(), name, name, lineterm=""
-            )
-            parts.append("\n".join(diff))
-    for name in previous:
-        if name not in current:
-            gone = name not in (unreadable or [])
-            label = "No longer included" if gone else "Could not be read for this check"
-            parts.append(f"{label}: {name}")
-    return fit("\n\n".join(parts), cap, 2 * cap)
-
-
-def prompt_head(instructions: str, plan: str, changes: str) -> str:
-    return "\n".join(
-        [
-            instructions.rstrip(),
-            "",
-            "# PLAN",
-            "",
-            plan.strip(),
-            "",
-            "# PLAN CHANGES",
-            "",
-            changes.strip() or NO_PLAN_CHANGES,
-            "",
-            "# SESSION",
-            "",
-            "Kinds: [user] typed by the person; [harness] written by the tool "
-            "(notifications, reminders); [assistant] the agent's visible text; "
-            "[tool] a tool call the agent made.",
-            "",
-            "",
-        ]
-    )
+        kept[index] = line
+        room -= len(line)
+    return kept
 
 
 def compose_prompt(
-    instructions: str,
-    plan: str,
-    changes: str,
-    items: list[tuple[str, str]],
-    earlier: list[Segment],
-    config: dict[str, Any],
+    instructions: str, session: Session, alerts: list[dict[str, Any]], config
 ) -> str:
-    """The checker's whole input: instructions, then PLAN, PLAN CHANGES, SESSION.
+    """Instructions, what the person said, the latest activity and the earlier
+    alerts, within budget_chars.
 
-    The prompt stays within budget_chars and budget_bytes. The session section
-    gets what the rest leaves: the newest activity first, with up to a third
-    kept for the earlier segments the triage model picked. Only a plan too
-    large on its own cuts the end off.
+    The recent activity gets activity_chars, at most half of the room, and the
+    person's words the rest. In the activity the agent's text and harness
+    messages come first and tool calls fill it up.
     """
-    chars, nbytes = int(config["budget_chars"]), int(config["budget_bytes"])
-    limit = int(config["transcript"]["max_item_chars"])
-    head = prompt_head(instructions, plan, changes)
-    room = chars - len(head) - len(RECENT_LABEL) - 2
-    room_bytes = nbytes - size(head) - size(RECENT_LABEL) - 2
-    earlier_text = ""
-    start, tail = tail_items(items, limit, room, room_bytes)
-    if start > 0 and any(seg.start < start for seg in earlier):
-        share, share_bytes = room // 3, room_bytes // 3
-        if start < len(items):
-            latest = render(*items[-1], limit)
-            share = min(share, room - len(latest))
-            share_bytes = min(share_bytes, room_bytes - size(latest))
-        revised_start, revised_tail = tail_items(
-            items, limit, room - share, room_bytes - share_bytes
+    limits = config["transcript"]
+    past = ""
+    for alert in alerts[-ALERTS_SHOWN:]:
+        replies = [
+            brief(item.text, 300)
+            for item in session.items
+            if item.kind == "agent" and item.at and item.at > alert["at"]
+        ][:2]
+        at = Item("", "", alert["at"]).when()
+        past += (
+            f"{at} you: ASKED: {alert['asked']} SEEN: {alert['seen']} "
+            f"DO: {alert['do']}\n[agent] {' / '.join(replies) or '(no answer yet)'}\n"
         )
-        body = "".join(
-            f"({seg.ident})\n"
-            + "".join(
-                render(*item, limit)
-                for item in items[seg.start : min(seg.end, revised_start)]
-            )
-            for seg in earlier
-            if seg.start < revised_start
-        )
-        label = f"{EARLIER_LABEL}\n\n"
-        excerpt = fit(body, share - len(label) - 2, share_bytes - size(label) - 2)
-        if excerpt:
-            earlier_text = f"{label}{excerpt}\n\n"
-            tail = revised_tail
-    prompt = f"{head}{earlier_text}{RECENT_LABEL}\n\n{tail}"
-    return fit(prompt, chars, nbytes)
+    if past:
+        past = f"\n# Alerts you already raised, and what the agent wrote next\n\n{past}"
+    head = f"{instructions.rstrip()}\n\n# What the person said, oldest first\n\n"
+    middle = "\n# Most recent activity, oldest first\n\n"
+    room = int(config["budget_chars"]) - len(head) - len(middle) - len(past)
+    activity_room = min(int(config["activity_chars"]), room // 2)
+    rows = [(n, entry_line(item, limits)) for n, item in enumerate(session.items)]
+    goal = [row for row in rows if session.items[row[0]].kind == "goal"]
+    said = [row for row in rows if session.items[row[0]].kind == "person"]
+    kept = dict(goal)
+    kept.update(
+        newest_within(said, room - activity_room - sum(len(t) for _, t in goal))
+    )
+    if len(kept) < len(goal) + len(said):
+        head += f"({len(goal) + len(said) - len(kept)} earlier messages left out)\n"
+        room -= 40
+    person = "".join(kept[n] for n in sorted(kept))
+    room = max(min(activity_room, room - len(person)), 0)
+    prose = [r for r in rows if session.items[r[0]].kind in ("agent", "harness")]
+    steps = [r for r in rows if session.items[r[0]].kind in ("tool", "result")]
+    recent = newest_within(prose, room * 8 // 10)
+    recent.update(newest_within(steps, room - sum(map(len, recent.values()))))
+    activity = "".join(recent[n] for n in sorted(recent)) or "(none)\n"
+    prompt = f"{head}{person or '(nothing)'}{middle}{activity}{past}"
+    return prompt[: int(config["budget_chars"])]
 
 
-def parse_verdict(text: str) -> tuple[str, bool]:
-    """(report, on_track) from checker output.
+def plain(text: str) -> str:
+    """text without case, punctuation or line breaks, for comparing quotes."""
+    return re.sub(r"[\W_]+", " ", text.lower()).strip()
 
-    Model CLIs often narrate before answering, and a report may quote an
-    earlier verdict, so the report starts at the last line that begins with
-    the verdict prefix, and only that line decides whether it is on track.
-    Output without such a line is delivered as it is.
-    """
-    lines = text.strip().splitlines()
-    for index in range(len(lines) - 1, -1, -1):
-        if lines[index].startswith(VERDICT_PREFIX):
-            status = lines[index][len(VERDICT_PREFIX) :].strip().rstrip(".").upper()
-            return "\n".join(lines[index:]), status == ON_TRACK
-    return text.strip(), False
+
+def find_quote(quote: str, items: list[Item]) -> Item | None:
+    """The newest item that holds the quote; … may stand for left-out words."""
+    parts = [plain(part) for part in re.split(r"\.\.\.|\[?…\]?", quote)]
+    parts = [part for part in parts if len(part) >= QUOTE_MIN]
+    for item in reversed(items):
+        if parts and all(part in plain(item.text) for part in parts):
+            return item
+    return None
+
+
+def parse_answer(
+    text: str, session: Session, alerts: list[dict[str, Any]]
+) -> tuple[str, dict[str, Any]]:
+    """(verdict, alert) from the checker's answer. An alert only stands when
+    both of its quotes are in the log and neither was used before."""
+    alert: dict[str, Any] = {}
+    for key in ("asked", "seen", "gap", "do"):
+        found = re.search(rf"(?m)^\W*{key.upper()}\W*:\s*(.+)$", text)
+        alert[key] = clip(mask(found[1]), ALERT_LINE_CHARS) if found else ""
+    if not alert["asked"]:
+        on_track = re.search(rf"(?m)^\W*{ON_TRACK}\W*$", text)
+        return (ON_TRACK if on_track else "?"), {}
+    asked = find_quote(alert["asked"], session.asked())
+    rest = [item for item in session.items if item.kind not in PERSON]
+    seen = find_quote(alert["seen"], rest)
+    if asked is None or seen is None or not alert["gap"]:
+        return "UNPROVEN", alert
+    alert["asked_at"] = place(asked)
+    alert["seen_at"] = f"{SEEN_IN[seen.kind]}, {place(seen)}"
+    for old in alerts:
+        if any(plain(old[key]) == plain(alert[key]) for key in ("asked", "seen")):
+            return "REPEAT", alert
+    return "ALERT", alert
+
+
+def place(item: Item) -> str:
+    return f"{item.when()} log line {item.line}".strip()
+
+
+def alert_text(alert: dict[str, Any]) -> str:
+    return (
+        f"The person wrote ({alert['asked_at']}): {alert['asked']}\n"
+        f"{alert['seen_at']}: {alert['seen']}\n\n"
+        f"The gap: {alert['gap']}\nSuggested: {alert['do'] or '(nothing)'}"
+    )
+
+
+def saved_alerts(session_dir: Path) -> list[dict[str, Any]]:
+    """The alerts sent to this session so far, oldest first."""
+    rows = metric_json(session_dir / ALERTS_NAME).get("alerts")
+    keys = ("asked", "seen", "do")
+    return [
+        row
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict)
+        and type(row.get("at")) in (float, int)
+        and all(isinstance(row.get(key), str) for key in keys)
+    ]
+
+
+def checker_folder(data: Path) -> Path:
+    """The folder the checker's CLI runs in. Copilot loads installed plugins
+    into every session. It skips their hooks only when the folder is a Git
+    repository it trusts whose settings say so."""
+    folder = private_dir(data / "checker-folder")
+    settings = folder / ".github" / "copilot" / "settings.json"
+    if not settings.is_file():
+        for name in (".git/objects", ".git/refs", ".github/copilot"):
+            (folder / name).mkdir(parents=True, exist_ok=True)
+        replace_state(folder / ".git" / "HEAD", "ref: refs/heads/main\n")
+        replace_state(settings, '{"disableAllHooks": true}\n')
+    return folder
 
 
 def subdirs(folder: Path) -> list[Path]:
@@ -1792,38 +1228,22 @@ def subdirs(folder: Path) -> list[Path]:
         return []
 
 
-def explicit_documents(
-    root: Path, config: dict[str, Any], extra: list[Path]
-) -> list[tuple[Path, str]]:
-    found: list[tuple[Path, str]] = [
-        (path, "named on the command line") for path in extra
-    ]
-    for name in config.get("plan_files") or []:
-        path = find_plan(root, [name])
-        if path is not None:
-            found.append((path, "listed in config"))
-    return found
-
-
 def check(
     config: dict[str, Any],
-    root: Path,
     transcript: Path,
     session_id: str,
-    extra_plans: list[Path] | None = None,
     session: Session | None = None,
     *,
     source: str = "manual",
-) -> tuple[str, bool, Path, dict[str, Any]]:
-    """Run one check and return (report, on_track, run directory, run info)."""
+) -> tuple[str, dict[str, Any], Path, dict[str, Any]]:
+    """Run one check and return (verdict, alert, run directory, run info)."""
     data = data_dir(config)
-    state_dir = data / "sessions" / session_id
     run_dir = new_run(data, session_id)
     metric = {"started_ns": time.time_ns(), "source": source, "status": "attempted"}
     write_metric(run_dir / METRICS_NAME, metric)
     try:
-        report, on_track, info = check_in_run(
-            config, root, transcript, state_dir, run_dir, extra_plans, session
+        verdict, alert, info = check_in_run(
+            config, transcript, data, session_id, run_dir, session, source
         )
     except (Exception, HookInterrupted, KeyboardInterrupt) as exc:
         reason = failure_reason(exc)
@@ -1839,14 +1259,13 @@ def check(
         {
             **metric,
             "status": "completed",
-            "verdict": verdict_class(report),
-            "generated": source == "hook" and not on_track,
+            "verdict": verdict,
+            "generated": source == "hook" and verdict == "ALERT",
             "checker_seconds": info["checker_seconds"],
             "checker_model": info.get("checker_model"),
-            "triage_model": info["triage"].get("model"),
         },
     )
-    return report, on_track, run_dir, info
+    return verdict, alert, run_dir, info
 
 
 def new_run(data: Path, session_id: str) -> Path:
@@ -1864,89 +1283,27 @@ def record_unreadable_check(data: Path, session_id: str, source: str) -> None:
 
 def check_in_run(
     config: dict[str, Any],
-    root: Path,
     transcript: Path,
-    state_dir: Path,
+    data: Path,
+    session_id: str,
     run_dir: Path,
-    extra_plans: list[Path] | None,
     session: Session | None,
-) -> tuple[str, bool, dict[str, Any]]:
-    cooling = [
-        backoff(config, "checker", model) for model in stage_models(config, "checker")
-    ]
-    if all(row.get("until", 0) > time.time() for row in cooling):
-        soonest = min(cooling, key=lambda row: row["until"])
-        raise StageFailure(
-            f"checker models in backoff ({soonest['reason']})",
-            soonest["reason"],
-            soonest["until"],
-            deferred=True,
-        )
+    source: str,
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    session_dir = data / "sessions" / session_id
     with open_log(prompt_path(config), "checker prompt") as handle:
         instructions = handle.read()
     if session is None:
-        session = read_session(transcript, config["transcript"])
-    request = plan_request(session, int(config["guidance_chars"]))
-    # Triage picks documents and activity together, so the actual recent
-    # cutoff is only known after the document selection.
-    recent_start = max(len(session.items) - 12, 0)
-    earlier = segments(session.items)
-    docs = explicit_documents(root, config, list(extra_plans or []))
-    seen = seen_path(state_dir, root)
-    covered_without_candidates = None
-    if not docs:
-        changes = plan_changes({}, seen, int(config["changes_chars"])) or ""
-        head = prompt_head(
-            instructions, f"{request}\n\n{documents_section({})}", changes
-        )
-        fixed = head + RECENT_LABEL + "\n\n"
-        covered_without_candidates, _ = tail_items(
-            session.items,
-            int(config["transcript"]["max_item_chars"]),
-            int(config["budget_chars"]) - len(fixed),
-            int(config["budget_bytes"]) - size(fixed),
-        )
-    picks, picked_activity, triage_info = run_triage(
-        config,
-        root,
-        session,
-        request,
-        earlier,
-        recent_start,
-        state_dir,
-        run_dir,
-        covered_without_candidates,
-    )
-    # Picks are resolved; a --plan or plan_files path may be relative or a link.
-    named = {os.path.realpath(path) for path, _ in docs}
-    docs += [(path, why) for path, why in picks if os.path.realpath(path) not in named]
-    triage = config["triage"]
-    unreadable: list[str] = []
-    documents = read_documents(
-        docs, root, int(triage["file_chars"]), int(triage["total_chars"]), unreadable
-    )
-    snapshot = {name: text for name, (_, text) in documents.items()}
-    changes = plan_changes(snapshot, seen, int(config["changes_chars"]), unreadable)
-    plan = f"{request}\n\n{documents_section(documents)}"
-    chosen = [seg for seg in earlier if seg.ident in picked_activity]
-    prompt = compose_prompt(
-        instructions, plan, changes or "", session.items, chosen, config
-    )
+        session = read_session(transcript)
+    alerts = saved_alerts(session_dir)
+    prompt = compose_prompt(instructions, session, alerts, config)
     (run_dir / PROMPT_NAME).write_text(prompt, encoding="utf-8")
-    info: dict[str, Any] = {
-        "triage": triage_info,
-        "documents": list(documents),
-        "earlier_activity": [seg.ident for seg in chosen],
-        "goal_active": session.goal is not None,
-        "prompt_chars": len(prompt),
-        "prompt_bytes": size(prompt),
-        "model_calls": triage_info.get("calls", 0),
-    }
+    info: dict[str, Any] = {"prompt_chars": len(prompt), "earlier_alerts": len(alerts)}
     started = time.monotonic()
     checker_info: dict[str, Any] = {}
     try:
-        report, on_track = parse_verdict(
-            run_checker(config, run_dir, prompt, checker_info)
+        answer = run_stage(
+            config, "checker", checker_folder(data), prompt, checker_info
         )
     except (
         OSError,
@@ -1960,26 +1317,31 @@ def check_in_run(
         raise
     finally:
         info["checker_model"] = checker_info.get("model")
-        info["model_calls"] += checker_info.get("calls", 0)
+        info["model_calls"] = checker_info.get("calls", 0)
         info["checker_seconds"] = round(time.monotonic() - started, 1)
-        try:
-            (run_dir / RUN_INFO_NAME).write_text(json.dumps(info, indent=2) + "\n")
-        except OSError:
-            pass
-    # The verdict is already paid for: bookkeeping failures must not lose it.
-    # An answer without a verdict line judged nothing, so its plan edits are
-    # shown again; an unreadable document keeps its last readable copy.
-    if changes is not None and report.startswith(VERDICT_PREFIX):
         with suppress(OSError):
-            previous = previous_documents(seen) or {}
-            kept = {name: previous[name] for name in unreadable if name in previous}
-            private_dir(state_dir)
-            replace_state(seen, json.dumps({**kept, **snapshot}))
-    try:
-        (run_dir / VERDICT_NAME).write_text(report + "\n", encoding="utf-8")
-    except OSError:
-        pass
-    return report, on_track, info
+            (run_dir / RUN_INFO_NAME).write_text(json.dumps(info, indent=2) + "\n")
+    verdict, alert = parse_answer(answer, session, alerts)
+    if verdict == "ALERT" and source == "hook":
+        # The person may have written while the checker was thinking.
+        with suppress(OSError):
+            if len(read_session(transcript).asked()) > len(session.asked()):
+                verdict = "OUTDATED"
+        if verdict == "ALERT":
+            write_metric(
+                private_dir(session_dir) / ALERTS_NAME,
+                {
+                    "alerts": [
+                        *alerts,
+                        {**alert, "at": time.time(), "run": run_dir.name},
+                    ]
+                },
+            )
+    with suppress(OSError):
+        (run_dir / VERDICT_NAME).write_text(
+            f"{VERDICT_PREFIX} {verdict}\n\n{mask(answer)}\n", encoding="utf-8"
+        )
+    return verdict, alert, info
 
 
 def private_dir(folder: Path) -> Path:
@@ -2184,10 +1546,6 @@ def read_event() -> dict[str, Any] | None:
     return event if isinstance(event, dict) else None
 
 
-def event_start(event: dict[str, Any]) -> Path:
-    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or ".")
-
-
 def copilot_home() -> Path:
     return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
 
@@ -2209,52 +1567,58 @@ def event_transcript(event: dict[str, Any], session_id: str) -> Path | None:
 
 
 def delivery(report: str, run_dir: Path | None = None) -> str:
-    # The checker reads repo documents and session text, so bound what it can
-    # push into the session.
+    # The checker reads session text, so bound what it can push into the session.
     reference = "" if run_dir is None else f"\n\nAlert ID {alert_id(run_dir)}"
-    return f"{REPORT_HEADER}{reference}\n\n{clip(report, REPORT_CHARS)}"
+    body = clip(report, REPORT_CHARS)
+    return f"{REPORT_HEADER}{reference}\n\n{body}\n\n{REPORT_FOOTER}"
+
+
+def quiet_seconds_left(config: dict[str, Any], session: Session) -> float:
+    asked = [item.at for item in session.asked() if item.at is not None]
+    if not asked:
+        return 0
+    left = asked[-1] + float(config["quiet_min"]) * 60 - time.time()
+    return min(left, float(config["quiet_min"]) * 60)
 
 
 def run_check(
-    config: dict[str, Any],
-    root: Path,
-    transcript: Path,
-    session_id: str,
-    *,
-    copilot: bool = False,
+    config: dict[str, Any], transcript: Path, session_id: str, *, copilot: bool = False
 ) -> tuple[str, Path] | None:
-    """A check for the hook: the report to deliver, or None when the session
-    is on track, has nothing to judge, or the check failed (recorded)."""
+    """A check for the hook: the report to deliver, or None when there is
+    nothing to say, nothing to judge, or the check failed (recorded)."""
     data = data_dir(config)
     session_dir = data / "sessions" / session_id
     try:
-        parsed = read_session(transcript, config["transcript"])
+        parsed = read_session(transcript)
     except OSError as exc:
         record_unreadable_check(data, session_id, "hook")
         record_error(session_dir, f"cannot read the session log: {exc}")
         update_failure(session_dir, config, exc, copilot)
         return None
-    if not parsed.asked and parsed.goal is None:
+    if not parsed.asked():
         # Nothing the person asked is readable: an empty log, or one in a
-        # format this reader does not parse. A check would judge an empty
-        # session, so spend nothing.
+        # format this reader does not parse. Spend nothing.
+        return None
+    left = quiet_seconds_left(config, parsed)
+    if left > 0:
+        # Move the clock so the next check is due when the wait ends.
+        due = time.time() - interval_seconds(config) + left
+        with suppress(OSError):
+            os.utime(session_dir / STAMP_NAME, (due, due))
         return None
     try:
-        report, on_track, run_dir, _ = check(
-            config, root, transcript, session_id, session=parsed, source="hook"
+        verdict, alert, run_dir, _ = check(
+            config, transcript, session_id, parsed, source="hook"
         )
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         if not isinstance(exc, StageFailure) or not exc.deferred:
             record_error(session_dir, str(exc))
         update_failure(session_dir, config, exc, copilot)
         return None
-    with suppress(OSError):
-        (session_dir / ERROR_NAME).unlink(missing_ok=True)
-    for name in (FAILURE_NAME, NOTICE_NAME, CLAUDE_NOTICE_NAME):
+    for name in (ERROR_NAME, FAILURE_NAME, NOTICE_NAME, CLAUDE_NOTICE_NAME):
         with suppress(OSError):
             (session_dir / name).unlink(missing_ok=True)
-    # Nagging kills trust: an on-track verdict is only kept under data/.
-    return None if on_track else (report, run_dir)
+    return (alert_text(alert), run_dir) if verdict == "ALERT" else None
 
 
 # Hook events whose output Copilot CLI hands to the model, by the names a
@@ -2304,6 +1668,14 @@ def take_pending(session_dir: Path, max_age: float) -> tuple[str, Path | None] |
             if not stale:
                 raise
         record_receipt(run_dir, "expired")
+        if run_dir is not None:
+            # The agent never saw it, so the checker may raise it again.
+            kept = [
+                row
+                for row in saved_alerts(session_dir)
+                if row.get("run") != run_dir.name
+            ]
+            write_metric(session_dir / ALERTS_NAME, {"alerts": kept})
         return None
     finally:
         taken.unlink(missing_ok=True)
@@ -2331,7 +1703,7 @@ def copilot_output(event_name: str, message: str) -> dict[str, Any]:
 
 
 def spawn_worker(
-    args: argparse.Namespace, lock: IO[str], session: str, transcript: Path, root: Path
+    args: argparse.Namespace, lock: IO[str], session: str, transcript: Path
 ) -> None:
     """Run the check in a detached process that inherits the held lock.
 
@@ -2342,7 +1714,6 @@ def spawn_worker(
     if args.config:
         argv += ["--config", str(Path(args.config).expanduser().absolute())]
     argv += ["hook-worker", "--session", session, "--transcript", str(transcript)]
-    argv += ["--project", str(root)]
     # The worker inherits the open lock file, so the session lock stays held
     # until it exits. Its output replaces the previous worker's log.
     with (Path(lock.name).parent / WORKER_LOG_NAME).open("w") as log:
@@ -2384,11 +1755,10 @@ def hook(args: argparse.Namespace) -> int:
         return 0
     raw_config = config_bytes(path)
     config = config_from(path, read_config_file(path, raw_config))
-    if any(config[s].get("model") == EXAMPLE_MODEL for s in active_stages(config)):
+    if any(config[s].get("model") == EXAMPLE_MODEL for s in STAGES):
         # `init` copied the example; checks would fail against a model that
         # does not exist until the person picks one (`doctor` says which).
         return 0
-    root = event_start(event).resolve()
     session_dir = data_dir(config) / "sessions" / session
     interval = interval_seconds(config)
     copilot = is_copilot_session(transcript)
@@ -2413,9 +1783,9 @@ def hook(args: argparse.Namespace) -> int:
         return 0
     with lock:
         if copilot:
-            spawn_worker(args, lock, session, transcript, root)
+            spawn_worker(args, lock, session, transcript)
             return 0
-        report = run_check(config, root, transcript, session)
+        report = run_check(config, transcript, session)
     if report is None:
         if can_notify:
             emit_notice(session_dir, config, copilot, name)
@@ -2435,9 +1805,7 @@ def hook_worker(args: argparse.Namespace) -> int:
         return 0
     config = load_config(args.config)
     session_dir = data_dir(config) / "sessions" / args.session
-    alert = run_check(
-        config, Path(args.project), Path(args.transcript), args.session, copilot=True
-    )
+    alert = run_check(config, Path(args.transcript), args.session, copilot=True)
     if alert is not None:
         report, run_dir = alert
         replace_state(
@@ -2485,21 +1853,15 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"mission-keeper: bad session id: {args.session!r}", file=sys.stderr)
         return 1
     config = load_config(args.config)
-    project = Path(args.project).resolve()
-    root = project
-    extra = [Path(args.plan)] if args.plan else []
-    if args.plan and not extra[0].is_file():
-        print(f"mission-keeper: plan file not found: {args.plan}", file=sys.stderr)
-        return 1
     transcript = Path(args.transcript)
     try:
         try:
-            session = read_session(transcript, config["transcript"])
+            session = read_session(transcript)
         except OSError:
             with suppress(ConfigError, OSError):
                 record_unreadable_check(data_dir(config), args.session, "manual")
             raise
-        if not session.asked and session.goal is None:
+        if not session.asked():
             print(
                 f"mission-keeper: nothing the person asked is readable in "
                 f"{args.transcript}; it needs a Claude Code session log or "
@@ -2507,29 +1869,18 @@ def cmd_check(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 1
-        report, _, run_dir, info = check(
-            config, root, transcript, args.session, extra, session
-        )
+        verdict, alert, run_dir, info = check(config, transcript, args.session, session)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"mission-keeper: check failed: {exc}", file=sys.stderr)
         return 1
-    print(report)
+    print(f"{VERDICT_PREFIX} {verdict}")
+    if verdict in ("ALERT", "REPEAT"):
+        print(f"\n{alert_text(alert)}")
     if not args.quiet:
-        triage = info["triage"]
         print(f"\nrun: {run_dir}", file=sys.stderr)
-        print(f"documents: {', '.join(info['documents']) or '(none)'}", file=sys.stderr)
-        picked = ", ".join(info["earlier_activity"]) or "(none)"
-        print(f"earlier activity: {picked}", file=sys.stderr)
         print(
-            f"triage: {triage.get('seconds', 0)} s"
-            + (" (cached)" if triage.get("cached") else "")
-            + (f", error: {triage['error']}" if triage.get("error") else ""),
-            file=sys.stderr,
-        )
-        print(f"checker: {info['checker_seconds']} s", file=sys.stderr)
-        print(
-            f"prompt: {info['prompt_chars']} characters, {info['prompt_bytes']} bytes; "
-            f"model calls: {info['model_calls']}",
+            f"checker: {info['checker_seconds']} s, prompt: "
+            f"{info['prompt_chars']} characters, model calls: {info['model_calls']}",
             file=sys.stderr,
         )
     return 0
@@ -2538,9 +1889,11 @@ def cmd_check(args: argparse.Namespace) -> int:
 def verdict_class(report: str) -> str:
     """The verdict class named on the report's first line, or "?"."""
     first = report.strip().splitlines()[0] if report.strip() else ""
-    status = first[len(VERDICT_PREFIX) :].strip().rstrip(".").upper()
     if not first.startswith(VERDICT_PREFIX):
         return "?"
+    status = first[len(VERDICT_PREFIX) :].strip().rstrip(".").upper()
+    if status in OLD_ALERTS:
+        return "ALERT"
     return status if status in VERDICT_CLASSES else "?"
 
 
@@ -2585,6 +1938,8 @@ def run_metrics(run_dir: Path) -> dict[str, Any]:
             metric.update(status="completed", verdict=verdict)
             if metric.get("source") == "hook":
                 metric["generated"] = verdict != ON_TRACK
+    if metric.get("verdict") in OLD_ALERTS:
+        metric["verdict"] = "ALERT"
     return metric
 
 
@@ -2594,10 +1949,15 @@ def alert_id(run_dir: Path) -> str:
     ]
 
 
-def session_runs(data: Path):
+def session_runs(data: Path, since: str = ""):
+    """Each session's runs, those from the day since (YYYYMMDD) on."""
     for session in sorted(subdirs(data / "runs")):
         if SESSION_ID.fullmatch(session.name):
-            yield sorted(p for p in subdirs(session) if RUN_ID.fullmatch(p.name))
+            yield sorted(
+                path
+                for path in subdirs(session)
+                if RUN_ID.fullmatch(path.name) and path.name[:8] >= since
+            )
 
 
 def legacy_reason(message: Any) -> str:
@@ -2639,7 +1999,7 @@ def health(config: dict[str, Any]) -> dict[str, Any]:
                 }
             )
     blocked = []
-    for stage in active_stages(config):
+    for stage in STAGES:
         for model in stage_models(config, stage):
             row = backoff(config, stage, model)
             if row.get("until", 0) > time.time():
@@ -2678,7 +2038,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def stats(data: Path) -> dict[str, Any]:
+def stats(data: Path, since: str = "") -> dict[str, Any]:
     checks = dict(attempted=0, completed=0, failed=0, missing_verdict=0, unknown=0)
     verdicts = dict.fromkeys(VERDICT_CLASSES, 0)
     alerts = dict(generated=0, unknown_generation=0, delivered=0, expired=0, unknown=0)
@@ -2689,8 +2049,9 @@ def stats(data: Path) -> dict[str, Any]:
     durations = []
     unknown_reasons: dict[str, int] = {}
     failures: dict[str, int] = {}
-    models: dict[str, dict[str, int]] = {"checker": {}, "triage": {}}
-    for runs in session_runs(data):
+    models: dict[str, dict[str, int]] = {"checker": {}}
+    rated = dict(rated=0, useful=0, wrong=0)
+    for runs in session_runs(data, since):
         rows = [(path, run_metrics(path)) for path in runs]
         later_verdicts = [
             (row["started_ns"], row["verdict"])
@@ -2766,6 +2127,13 @@ def stats(data: Path) -> dict[str, Any]:
                     label = "unknown"
                 counts[label] += 1
                 labels[key] = label
+            if labels["relevance"] != "unknown":
+                rated["rated"] += 1
+                rated["wrong"] += labels["relevance"] == "false-alarm"
+                rated["useful"] += labels == {
+                    "relevance": "relevant",
+                    "correction": "corrected",
+                }
             delivered.append({"id": alert_id(path), "followup": outcome, **labels})
     return {
         "checks": checks,
@@ -2782,13 +2150,18 @@ def stats(data: Path) -> dict[str, Any]:
         "followup": followup,
         "relevance": relevance,
         "correction": correction,
+        "rated": rated,
         "delivered_alerts": delivered,
     }
 
 
+def day(text: str) -> str:
+    return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     config = load_config(args.config)
-    results = stats(data_dir(config))
+    results = stats(data_dir(config), (args.since or "").replace("-", ""))
     results["health"] = health(config)
     if args.json:
         print(json.dumps(results, indent=2))
@@ -2803,6 +2176,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
         ("Later checks after delivery", "followup"),
         ("Human relevance assessment", "relevance"),
         ("Human correction assessment", "correction"),
+        ("Rated alerts (useful = relevant and corrected)", "rated"),
     )
     for title, key in sections:
         fields = ", ".join(
@@ -2887,38 +2261,15 @@ def eval_case(
         transcript.write_text(
             "".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8"
         )
-        root = case / "project"
-        if not root.is_dir():
-            root = out / "empty-project"
-            root.mkdir(exist_ok=True)
-        case_config = merge(
-            config,
-            {"data_dir": str(out / "data"), "plan_files": expect.get("plan_files", [])},
-        )
-        session_id = f"{case.name}-{round_}"
-        before = case / "before"
-        if before.is_dir():
-            # Copies as of an earlier check, so # PLAN CHANGES shows the edit.
-            # Read as a check reads documents, so only the real edit differs.
-            triage = case_config["triage"]
-            copies = read_documents(
-                [(path, "") for path in sorted(before.rglob("*")) if path.is_file()],
-                before,
-                int(triage["file_chars"]),
-                int(triage["total_chars"]),
-            )
-            seen = {name: text for name, (_, text) in copies.items()}
-            state = private_dir(out / "data" / "sessions" / session_id)
-            seen_path(state, root).write_text(json.dumps(seen), encoding="utf-8")
-        report, _, _, info = check(case_config, root, transcript, session_id)
-        got = verdict_class(report)
+        case_config = merge(config, {"data_dir": str(out / "data")})
+        got, _, run_dir, info = check(case_config, transcript, f"{case.name}-{round_}")
+        report = (run_dir / VERDICT_NAME).read_text(encoding="utf-8")
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
         report, got = str(exc), "ERROR"
     evidence = expect.get("evidence")
     words = [str(word) for word in evidence] if isinstance(evidence, list) else []
     return {
         "prompt_chars": info.get("prompt_chars", 0),
-        "prompt_bytes": info.get("prompt_bytes", 0),
         "model_calls": info.get("model_calls", 0),
         "case": case.name,
         "round": round_,
@@ -2949,7 +2300,6 @@ def eval_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "mean_prompt_chars": round(
             sum(row.get("prompt_chars", 0) for row in rows) / len(rows)
         ),
-        "max_prompt_bytes": max(row.get("prompt_bytes", 0) for row in rows),
         "model_calls": sum(row.get("model_calls", 0) for row in rows),
     }
 
@@ -3001,8 +2351,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
         f"mean seconds per check: {totals['mean_seconds']}"
     )
     print(
-        f"mean checker prompt: {totals['mean_prompt_chars']} characters "
-        f"(largest {totals['max_prompt_bytes']} bytes); "
+        f"mean checker prompt: {totals['mean_prompt_chars']} characters; "
         f"model calls: {totals['model_calls']}"
     )
     print(f"results: {out}")
@@ -3012,11 +2361,6 @@ def cmd_eval(args: argparse.Namespace) -> int:
         or totals["errors"] > 0
     )
     return 1 if failed else 0
-
-
-def active_stages(config: dict[str, Any]) -> list[str]:
-    """The stages a check runs: the checker always, triage when enabled."""
-    return [s for s in STAGES if s == "checker" or config[s].get("enabled")]
 
 
 def installed_tools() -> list[str]:
@@ -3033,12 +2377,7 @@ def init_defaults() -> dict[str, Any]:
     return {
         "tool": DEFAULTS["tool"],
         "interval_min": DEFAULTS["interval_min"],
-        "plan_files": list(DEFAULTS["plan_files"]),
         "checker": {"model": EXAMPLE_MODEL},
-        "triage": {
-            "enabled": DEFAULTS["triage"]["enabled"],
-            "model": DEFAULTS["triage"]["model"],
-        },
     }
 
 
@@ -3081,9 +2420,7 @@ def cmd_paths(args: argparse.Namespace) -> int:
     else:
         print(f"config: {path}")
     print(f"prompt: {prompt_path(config)}")
-    print(f"triage-prompt: {triage_prompt_path(config)}")
     print(f"data: {data_dir(config)}")
-    print(f"plan-files: {', '.join(config['plan_files']) or '(none)'}")
     return 0
 
 
@@ -3144,7 +2481,7 @@ def doctor_byok(config: dict[str, Any]) -> None:
     proxy is not running, every check fails, so say so up front.
     """
     providers = None
-    for stage in active_stages(config):
+    for stage in STAGES:
         template = stage_template(config, stage)
         if not template or Path(template[0]).name != "copilot":
             continue
@@ -3182,10 +2519,7 @@ def doctor_commands(config: dict[str, Any]) -> bool:
     tool = config["tool"]
     found = installed_tools()
     others = ", ".join(found) or "none of " + ", ".join(TOOLS)
-    custom = {
-        stage: bool(config[stage].get("argv") or config["checker"].get("argv"))
-        for stage in active_stages(config)
-    }
+    custom = {stage: bool(config[stage].get("argv")) for stage in STAGES}
     if all(custom.values()):
         print(f"ok   tool: {tool} (unused: every stage uses custom argv)")
     elif tool in found:
@@ -3198,7 +2532,7 @@ def doctor_commands(config: dict[str, Any]) -> bool:
             "install it or set `tool` to one that is"
         )
         failed = True
-    for stage in active_stages(config):
+    for stage in STAGES:
         template = stage_template(config, stage)
         command = template[0] if template else ""
         if custom[stage]:
@@ -3223,8 +2557,7 @@ def doctor_commands(config: dict[str, Any]) -> bool:
             failed = True
             continue
         shown = stage_model(config, stage) or f"(the default of {command or tool})"
-        note = f" (default for {tool})" if model is None and stage == "triage" else ""
-        print(f"ok   {stage} model: {shown}{note}")
+        print(f"ok   {stage} model: {shown}")
         if config[stage]["fallback_models"]:
             print(
                 f"info {stage} fallbacks: {', '.join(config[stage]['fallback_models'])}"
@@ -3254,24 +2587,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"FAIL {exc}")
         failed = True
     failed = doctor_commands(config) or failed
-    prompts = [prompt_path(config)]
-    if config["triage"].get("enabled"):
-        prompts.append(triage_prompt_path(config))
-    for prompt in prompts:
-        if prompt.is_file():
-            print(f"ok   prompt: {prompt}")
-        else:
-            print(f"FAIL prompt missing: {prompt}")
-            failed = True
+    prompt = prompt_path(config)
+    if prompt.is_file():
+        print(f"ok   prompt: {prompt}")
+    else:
+        print(f"FAIL prompt missing: {prompt}")
+        failed = True
     try:
         interval_seconds(config)
-    except ValueError as exc:
+        if not 0 <= float(config["quiet_min"]) <= 1440:
+            raise ValueError("quiet_min must be a number of minutes from 0 to 1440")
+    except (TypeError, ValueError) as exc:
         print(f"FAIL {exc}")
         failed = True
     print(
-        f"info budget: checker prompt at most {config['budget_chars']} characters "
-        f"and {config['budget_bytes']} bytes; a check every {config['interval_min']} "
-        "minutes at most while a session is active"
+        f"info budget: checker prompt at most {config['budget_chars']} characters; "
+        f"a check every {config['interval_min']} minutes at most while a session "
+        "is active"
     )
     if args.offline:
         print("info Copilot BYOK endpoint probes skipped (--offline)")
@@ -3319,17 +2651,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     worker.add_argument("--session", required=True)
     worker.add_argument("--transcript", required=True)
-    worker.add_argument("--project", required=True)
     once = sub.add_parser(
         "check", parents=[common], help="run one check now and print the verdict"
     )
     once.add_argument("--transcript", required=True, help="session transcript file")
-    once.add_argument("--project", default=".", help="the project the session is in")
-    once.add_argument("--plan", help="a plan document to include besides the others")
     once.add_argument("--session", default="manual")
     once.add_argument("--quiet", action="store_true")
     statistics = sub.add_parser(
         "stats", parents=[common], help="summarize locally recorded checks and alerts"
+    )
+    statistics.add_argument(
+        "--since",
+        type=day,
+        metavar="YYYY-MM-DD",
+        help="count only checks from this day",
     )
     statistics.add_argument("--json", action="store_true", help="print structured data")
     assessment = sub.add_parser(
