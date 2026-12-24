@@ -86,6 +86,8 @@ COPILOT_EVENTS_DEPTH = 2  # <session-dir>/events.jsonl
 # Codex compresses older sessions in place, from X.jsonl to X.jsonl.zst.
 COMPRESSED_LOG = ".jsonl.zst"
 SESSION_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+# Claude Desktop keeps a copy of a session it runs over SSH in ssh-<session id>/.
+SSH_COPY_PREFIX = "ssh-"
 NO_ZSTD = (
     "no zstd decoder found. Install the zstd library or command, for example with "
     "`apt install zstd` or `brew install zstd`"
@@ -228,6 +230,8 @@ class Host:
     local: bool
     source_root: Path | None = None
     fixture: bool = False
+    # Another home folder on this machine, such as the Windows one under WSL.
+    home: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -420,7 +424,7 @@ def load_config(
     for index, entry in enumerate(external):
         if not isinstance(entry, dict):
             raise ConfigError(f"hosts[{index}] must be an object")
-        _warn_unknown_keys(entry, {"name", "ssh", "enabled"}, f"hosts[{index}]")
+        _warn_unknown_keys(entry, {"name", "ssh", "home", "enabled"}, f"hosts[{index}]")
         enabled = entry.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ConfigError(f"hosts[{index}].enabled must be a boolean")
@@ -430,7 +434,8 @@ def load_config(
         ssh = entry.get("ssh")
         if not isinstance(name, str) or not name.strip():
             raise ConfigError(f"hosts[{index}].name must be a non-empty string")
-        if not isinstance(ssh, str) or not ssh.strip():
+        home = _load_host_home(entry, f"hosts[{index}]")
+        if home is None and (not isinstance(ssh, str) or not ssh.strip()):
             raise ConfigError(f"hosts[{index}].ssh must be a non-empty string")
         slug = slugify_host(name)
         if slug in seen:
@@ -439,6 +444,7 @@ def load_config(
             # Another spelling with the same slug may be a different machine.
             if (
                 local_enabled
+                and home is None
                 and name.strip().casefold() == local_name.strip().casefold()
             ):
                 if warn_self_reference:
@@ -455,8 +461,11 @@ def load_config(
             Host(
                 name=name,
                 slug=slug,
-                ssh=augment_ssh_command(ssh, f"hosts[{index}].ssh"),
-                local=False,
+                ssh=augment_ssh_command(ssh, f"hosts[{index}].ssh")
+                if home is None
+                else None,
+                local=home is not None,
+                home=home,
             )
         )
 
@@ -493,6 +502,20 @@ def load_config(
         overrides=tuple(overrides),
         prune_days=prune_days,
     )
+
+
+def _load_host_home(entry: dict[str, object], field: str) -> Path | None:
+    raw = entry.get("home")
+    if raw is None:
+        return None
+    if "ssh" in entry:
+        raise ConfigError(f"{field} must have either ssh or home, not both")
+    if not isinstance(raw, str) or not os.path.isabs(raw):
+        raise ConfigError(f"{field}.home must be an absolute path")
+    home = Path(raw)
+    if os.path.realpath(home) == os.path.realpath(Path.home()):
+        raise ConfigError(f"{field}.home is this account's own home; use 'local'")
+    return home
 
 
 def _provider_unavailable(entry: dict) -> bool:
@@ -1332,6 +1355,41 @@ def _one_source_per_session(files: list[SourceFile]) -> list[SourceFile]:
         source
         for source in files
         if not source.compressed or source.archive_rel_path not in plain
+    ]
+
+
+def _without_ssh_copies(host_slug: str, files: list[SourceFile]) -> list[SourceFile]:
+    """Drop Claude Desktop's copies of SSH sessions archived from their own host."""
+    copies = {}
+    for source in files:
+        folder, _, _ = source.rel_path.partition("/")
+        sid = folder[len(SSH_COPY_PREFIX) :]
+        if folder.startswith(SSH_COPY_PREFIX) and SESSION_UUID.fullmatch(sid):
+            copies[source.rel_path] = sid
+    if not copies:
+        return files
+    # The copy is flat, while the original nests its subagent logs.
+    archived: dict[tuple[str, str], int] = {}
+    for sid in set(copies.values()):
+        for projects in MIRROR_ROOT.glob("hosts/*/projects"):
+            if projects.parent.name == host_slug:
+                continue
+            found = [*projects.glob(f"*/{sid}.jsonl.gz")]
+            for folder in projects.glob(f"*/{sid}"):
+                found += folder.rglob("*.jsonl.gz")
+            for path in found:
+                key = (sid, path.name[: -len(".gz")])
+                size = read_sidecar_size(path) or 0
+                archived[key] = max(size, archived.get(key, 0))
+    return [
+        source
+        for source in files
+        if source.rel_path not in copies
+        or source.size is None
+        or archived.get(
+            (copies[source.rel_path], PurePosixPath(source.rel_path).name), -1
+        )
+        < source.size
     ]
 
 
@@ -2749,6 +2807,11 @@ def print_sync_summary(hosts: list[Host], stats_by_host: list[HostStats]) -> Non
 def _harness_local_path(host: Host, harness: HarnessConfig) -> Path:
     if host.fixture and harness.id == HARNESS_CLAUDE_CODE and host.source_root:
         return host.source_root
+    if host.home:
+        # Custom roots belong to this account, so another home uses the defaults.
+        default = harness.definition.default_remote_path
+        default = default.replace("$XDG_DATA_HOME/", "$HOME/.local/share/")
+        return host.home / default.replace("$HOME/", "")
     return harness.local_path or harness.definition.default_local_path
 
 
@@ -2833,6 +2896,15 @@ def _mirror_jsonl_harness(
     files = _one_source_per_session(
         [f for f in files if is_session_file(harness.id, f.rel_path)]
     )
+    if harness.id == HARNESS_CLAUDE_CODE:
+        found = len(files)
+        files = _without_ssh_copies(host.slug, files)
+        if len(files) < found:
+            print(
+                f"{host.slug}: {harness.id} skipped {found - len(files)} copies of "
+                "SSH sessions archived from another host",
+                flush=True,
+            )
     if remaining_limit is not None:
         files = files[:remaining_limit]
         remaining_limit -= len(files)
@@ -3095,20 +3167,24 @@ def cmd_sync(_args: argparse.Namespace) -> int:
     with sync_lock():
         cleanup_tmp_files()
         max_workers = min(4, max(1, len(config.hosts)))
+        stats_by_host: list[HostStats | None] = [None] * len(config.hosts)
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            future_by_index = {
-                pool.submit(
-                    process_host,
-                    host,
-                    config.harnesses,
-                    _args.limit,
-                    debug,
-                ): index
-                for index, host in enumerate(config.hosts)
-            }
-            stats_by_host: list[HostStats | None] = [None] * len(config.hosts)
-            for future in as_completed(future_by_index):
-                stats_by_host[future_by_index[future]] = future.result()
+            # Another home can hold copies of the other hosts' sessions, so it
+            # goes last, when the originals are archived.
+            for is_home in (False, True):
+                future_by_index = {
+                    pool.submit(
+                        process_host,
+                        host,
+                        config.harnesses,
+                        _args.limit,
+                        debug,
+                    ): index
+                    for index, host in enumerate(config.hosts)
+                    if (host.home is not None) == is_home
+                }
+                for future in as_completed(future_by_index):
+                    stats_by_host[future_by_index[future]] = future.result()
         stats_by_host = [stats for stats in stats_by_host if stats is not None]
         if (
             MIRROR_ROOT == DEFAULT_MIRROR_ROOT
@@ -3399,7 +3475,9 @@ def cmd_prune(args: argparse.Namespace) -> int:
     if days < 1:
         print("ERROR: --days must be >= 1", file=sys.stderr)
         return 2
-    host = next((h for h in config.hosts if h.local and not h.fixture), None)
+    host = next(
+        (h for h in config.hosts if h.local and not h.fixture and not h.home), None
+    )
     if host is None:
         print("ERROR: the config does not archive this machine", file=sys.stderr)
         return 2
