@@ -5,7 +5,6 @@ import contextlib
 import gzip
 import io
 import hashlib
-import http.client
 import importlib.machinery
 import importlib.util
 import json
@@ -15,9 +14,6 @@ import sqlite3
 import subprocess
 import sys
 import time
-import urllib.request
-import urllib.response
-from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -150,7 +146,6 @@ def test_sync_treats_optional_host_errors_as_warnings(monkeypatch, capsys, tmp_p
     args = argparse.Namespace(
         config=None,
         archive_root=str(tmp_path / "archive"),
-        require_s3=False,
         limit=None,
         debug=False,
     )
@@ -179,7 +174,6 @@ def test_sync_fails_for_remote_local_write_errors(monkeypatch, capsys, tmp_path)
     args = argparse.Namespace(
         config=None,
         archive_root=str(tmp_path / "archive"),
-        require_s3=False,
         limit=None,
         debug=False,
     )
@@ -189,20 +183,10 @@ def test_sync_fails_for_remote_local_write_errors(monkeypatch, capsys, tmp_path)
     assert "WARNING: sync completed with 1 per-file/provider warning" in captured.err
 
 
-EXAMPLE_S3_ENV = {
-    "endpoint_url": "EXAMPLE_S3_ENDPOINT",
-    "bucket": "EXAMPLE_S3_BUCKET",
-    "access_key": "EXAMPLE_S3_ACCESS_KEY",
-    "secret_key": "EXAMPLE_S3_SECRET_KEY",
-    "region": "EXAMPLE_S3_REGION",
-}
-
-
 def sync_args(tmp_path: Path, **overrides):
     values = {
         "config": None,
         "archive_root": str(tmp_path / "archive"),
-        "require_s3": False,
         "limit": None,
         "debug": False,
         "quiet": False,
@@ -225,193 +209,15 @@ def patch_sync(monkeypatch, archive, tmp_path, cfg):
     return calls
 
 
-def test_sync_require_s3_fails_without_sink_or_env(monkeypatch, capsys, tmp_path):
+def test_clean_sync_prints_no_warning(monkeypatch, capsys, tmp_path):
     archive = load_archive()
     host = archive.Host("example-host", "example-host", None, True)
     cfg = archive.Config(hosts=[host], harnesses=default_harnesses(archive))
     calls = patch_sync(monkeypatch, archive, tmp_path, cfg)
-    args = sync_args(tmp_path, require_s3=True)
-
-    assert archive.cmd_sync(args) == 2
-    assert "missing enabled S3 sink" in capsys.readouterr().err
-    assert calls, "the local mirror leg must still run"
-
-    cfg_missing_env = archive.Config(
-        hosts=[host], harnesses=default_harnesses(archive), s3_env=EXAMPLE_S3_ENV
-    )
-    calls = patch_sync(monkeypatch, archive, tmp_path, cfg_missing_env)
-    monkeypatch.setattr(
-        archive.s3, "client_from_env", lambda _env: archive.s3.MissingEnvError(["EX"])
-    )
-
-    assert archive.cmd_sync(args) == 2
-    assert calls, "the local mirror leg must still run"
-    assert "missing S3 env vars: EX" in capsys.readouterr().err
-
-
-def test_sync_warns_about_a_skipped_s3_sink_even_when_quiet(
-    monkeypatch, capsys, tmp_path
-):
-    archive = load_archive()
-    host = archive.Host("example-host", "example-host", None, True)
-    cfg = archive.Config(
-        hosts=[host], harnesses=default_harnesses(archive), s3_env=EXAMPLE_S3_ENV
-    )
-    calls = patch_sync(monkeypatch, archive, tmp_path, cfg)
-    monkeypatch.setattr(
-        archive.s3, "client_from_env", lambda _env: archive.s3.MissingEnvError(["EX"])
-    )
-
-    assert archive.cmd_sync(sync_args(tmp_path, quiet=True)) == 0
-    err = capsys.readouterr().err
-    assert "S3 push and S3→local backstop skipped: missing S3 env vars: EX" in err
-    assert calls[0][-1] == "skipped: missing S3 env vars: EX"
-
-
-@pytest.mark.parametrize(
-    "endpoint", ["http://example.invalid", "ftp://example.invalid", "https://"]
-)
-def test_sync_bad_s3_endpoint_skips_s3_and_keeps_local_mirror(
-    monkeypatch, capsys, tmp_path, endpoint
-):
-    archive = load_archive()
-    host = archive.Host("example-host", "example-host", None, True)
-    cfg = archive.Config(
-        hosts=[host], harnesses=default_harnesses(archive), s3_env=EXAMPLE_S3_ENV
-    )
-    calls = patch_sync(monkeypatch, archive, tmp_path, cfg)
-    for name in EXAMPLE_S3_ENV.values():
-        monkeypatch.setenv(name, "example-value")
-    monkeypatch.setenv("EXAMPLE_S3_ENDPOINT", endpoint)
-
-    assert archive.cmd_sync(sync_args(tmp_path)) == 0
-    assert len(calls) == 1
-    assert calls[0][2] is None  # no S3 client
-    err = capsys.readouterr().err
-    assert err.count("S3 push and S3→local backstop skipped") == 1
-    assert "EXAMPLE_S3_ENDPOINT" in err
-    assert "example.invalid" not in err
-
-    calls.clear()
-    assert archive.cmd_sync(sync_args(tmp_path, require_s3=True)) == 2
-    assert len(calls) == 1, "--require-s3 fails only after the local mirror"
-    assert "--require-s3" in capsys.readouterr().err
-
-
-def test_sync_rejects_require_s3_with_limit(monkeypatch, capsys, tmp_path):
-    archive = load_archive()
-    host = archive.Host("example-host", "example-host", None, True)
-    cfg = archive.Config(
-        hosts=[host], harnesses=default_harnesses(archive), s3_env=EXAMPLE_S3_ENV
-    )
-    calls = patch_sync(monkeypatch, archive, tmp_path, cfg)
-    monkeypatch.setattr(archive.s3, "client_from_env", lambda _env: object())
-
-    assert archive.cmd_sync(sync_args(tmp_path, require_s3=True, limit=1)) == 2
-    assert not calls
-    assert "--require-s3 cannot be combined with --limit" in capsys.readouterr().err
-
-
-def test_sync_without_s3_sink_is_silent(monkeypatch, capsys, tmp_path):
-    archive = load_archive()
-    host = archive.Host("example-host", "example-host", None, True)
-    cfg = archive.Config(hosts=[host], harnesses=default_harnesses(archive))
-    calls = patch_sync(monkeypatch, archive, tmp_path, cfg)
-
-    def fail_if_called(_env):  # pragma: no cover - asserted not called
-        raise AssertionError("no S3 sink: no S3 env lookup")
-
-    monkeypatch.setattr(archive.s3, "client_from_env", fail_if_called)
 
     assert archive.cmd_sync(sync_args(tmp_path)) == 0
     assert capsys.readouterr().err == ""
-    assert calls[0][-1] == "disabled"
-
-
-def test_s3_state_lands_in_last_sync_and_internal_log(monkeypatch, tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "archive"))
-    host = archive.Host("example-host", "example-host", None, True)
-    none_enabled = default_harnesses(archive, disabled=set(archive.HARNESS_ORDER))
-
-    def last_sync_s3():
-        meta = tmp_path / "archive" / "hosts" / "example-host" / ".meta"
-        return json.loads((meta / "last-sync.json").read_text())["s3"]
-
-    (tmp_path / "archive" / "hosts" / "example-host" / ".meta").mkdir(parents=True)
-    archive.process_host(host, none_enabled, None, s3_state="skipped: why")
-    assert last_sync_s3() == "skipped: why"
-    archive.process_host(host, none_enabled, None)
-    assert last_sync_s3() == "disabled"
-    archive.process_host(host, none_enabled, object(), limit=1)
-    assert last_sync_s3() == "skipped: --limit"
-
-    log_dir = tmp_path / "logs"
-    cfg = archive.Config(
-        hosts=[host],
-        harnesses=none_enabled,
-        logging_enabled=True,
-        log_dir=log_dir,
-        s3_env=EXAMPLE_S3_ENV,
-    )
-    patch_sync(monkeypatch, archive, tmp_path, cfg)
-    monkeypatch.setattr(
-        archive.s3, "client_from_env", lambda _env: archive.s3.MissingEnvError(["EX"])
-    )
-    archive.cmd_sync(sync_args(tmp_path, quiet=True))
-    log = (log_dir / "session-archive.log").read_text()
-    assert "s3 skipped: missing S3 env vars: EX" in log
-
-
-def test_doctor_s3_lines_only_for_an_enabled_sink(monkeypatch, capsys, tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "archive"))
-    fixture_root = tmp_path / "fixture-claude"
-    fixture_root.mkdir()
-    source = {"type": "fixture", "name": "example-host", "path": str(fixture_root)}
-    sink = {
-        "type": "s3",
-        "enabled": False,
-        "endpoint_env": "EXAMPLE_S3_ENDPOINT",
-        "bucket_env": "EXAMPLE_S3_BUCKET",
-        "access_key_env": "EXAMPLE_S3_ACCESS_KEY",
-        "secret_key_env": "EXAMPLE_S3_SECRET_KEY",
-    }
-    disabled = config_for(tmp_path, {"sources": [source], "sinks": [sink]})
-    assert archive.cmd_doctor(argparse.Namespace(config=str(disabled))) == 0
-    assert "S3" not in capsys.readouterr().out
-
-    sink["enabled"] = True
-    enabled = config_for(tmp_path, {"sources": [source], "sinks": [sink]})
-    for name in EXAMPLE_S3_ENV.values():
-        monkeypatch.setenv(name, "example-value")
-    monkeypatch.setenv("EXAMPLE_S3_ENDPOINT", "http://example.invalid")
-    assert archive.cmd_doctor(argparse.Namespace(config=str(enabled))) == 0
-    out = capsys.readouterr().out
-    assert "invalid S3 env var EXAMPLE_S3_ENDPOINT" in out
-    assert "example.invalid" not in out
-
-
-def test_sync_require_s3_fails_for_backstop_errors(monkeypatch, capsys, tmp_path):
-    archive = load_archive()
-    host = archive.Host("example-host", "example-host", None, True)
-    cfg = archive.Config(
-        hosts=[host], harnesses=default_harnesses(archive), s3_env=EXAMPLE_S3_ENV
-    )
-
-    def fake_process_host(*_args, **_kwargs):
-        stats = archive.HostStats(started="2026-02-03T10:00:00Z")
-        stats.add_error("s3_backstop_get", "synthetic S3 GET failed", harness="pi")
-        return stats
-
-    monkeypatch.setattr(archive, "load_config", lambda _path: cfg)
-    monkeypatch.setattr(archive, "process_host", fake_process_host)
-    monkeypatch.setattr(archive.s3, "client_from_env", lambda _env: object())
-    archive.set_archive_root(str(tmp_path / "archive"))
-
-    assert archive.cmd_sync(sync_args(tmp_path, require_s3=True)) == 1
-    captured = capsys.readouterr()
-    assert "WARNING: sync completed with 1 per-file/provider warning" in captured.err
+    assert len(calls) == 1
 
 
 def test_sync_fails_for_local_enumeration_errors(monkeypatch, capsys, tmp_path):
@@ -433,7 +239,6 @@ def test_sync_fails_for_local_enumeration_errors(monkeypatch, capsys, tmp_path):
     args = argparse.Namespace(
         config=None,
         archive_root=str(tmp_path / "archive"),
-        require_s3=False,
         limit=None,
         debug=False,
     )
@@ -473,7 +278,7 @@ def test_jsonl_harness_mirroring_and_missing_roots(tmp_path):
     cfg = archive.load_config(cfg_path)
 
     stats = archive.process_host(
-        archive.Host("example-host", "example-host", None, True), cfg.harnesses, None
+        archive.Host("example-host", "example-host", None, True), cfg.harnesses
     )
 
     assert stats.errors in (None, [])
@@ -512,7 +317,7 @@ def test_jsonl_harness_mirroring_and_missing_roots(tmp_path):
     )
     cfg = archive.load_config(cfg_path)
     stats = archive.process_host(
-        archive.Host("missing-host", "missing-host", None, True), cfg.harnesses, None
+        archive.Host("missing-host", "missing-host", None, True), cfg.harnesses
     )
 
     assert stats.errors in (None, [])
@@ -545,7 +350,7 @@ def test_opencode_snapshot_hash_detects_same_size_changes(tmp_path):
     cfg = archive.load_config(cfg_path)
     host = archive.Host("example-host", "example-host", None, True)
 
-    stats = archive.process_host(host, cfg.harnesses, None)
+    stats = archive.process_host(host, cfg.harnesses)
     final_path = (
         archive_root / "hosts/example-host/harnesses/opencode/latest/opencode.db.gz"
     )
@@ -561,7 +366,7 @@ def test_opencode_snapshot_hash_detects_same_size_changes(tmp_path):
     conn.close()
     assert db_path.stat().st_size == original_db_size
 
-    stats = archive.process_host(host, cfg.harnesses, None)
+    stats = archive.process_host(host, cfg.harnesses)
     second_hash = archive.read_hash_sidecar(final_path)
 
     assert stats.harnesses["opencode"].files_downloaded == 1
@@ -595,7 +400,7 @@ def test_opencode_snapshot_failure_is_harness_scoped_and_reported(tmp_path):
     cfg = archive.load_config(cfg_path)
 
     stats = archive.process_host(
-        archive.Host("example-host", "example-host", None, True), cfg.harnesses, None
+        archive.Host("example-host", "example-host", None, True), cfg.harnesses
     )
 
     assert stats.harnesses["claude-code"].files_downloaded == 1
@@ -682,291 +487,6 @@ def test_remote_opencode_timeout_runs_best_effort_cleanup(tmp_path, monkeypatch)
         raise AssertionError("expected remote OpenCode timeout")
 
     assert list(tmp_path.glob(".session-archive-opencode.*.db")) == [unrelated]
-
-
-def test_s3_smoke_requires_enabled_s3_sink(monkeypatch, capsys, tmp_path):
-    archive = load_archive()
-    cfg_path = config_for(
-        tmp_path,
-        {
-            "sources": [
-                {"type": "fixture", "name": "example-host", "path": str(tmp_path)}
-            ],
-            "sinks": [
-                {
-                    "name": "local",
-                    "type": "local",
-                    "enabled": True,
-                    "path": str(tmp_path / "archive"),
-                },
-                {"name": "s3-disabled", "type": "s3", "enabled": False},
-            ],
-        },
-    )
-    probe = tmp_path / "probe.jsonl"
-    probe.write_text('{"probe": true}\n', encoding="utf-8")
-    for key in (
-        "AI_ARCHIVE_S3_ENDPOINT_URL",
-        "AI_ARCHIVE_S3_BUCKET",
-        "AI_ARCHIVE_S3_ACCESS_KEY_ID",
-        "AI_ARCHIVE_S3_SECRET_ACCESS_KEY",
-    ):
-        monkeypatch.setenv(key, "ambient-value")
-
-    def fail_if_called(_env_names=None):  # pragma: no cover - defensive
-        raise AssertionError(
-            "s3-smoke must not use ambient S3 env without enabled sink"
-        )
-
-    monkeypatch.setattr(archive.s3, "client_from_env", fail_if_called)
-
-    rc = archive.cmd_s3_smoke(argparse.Namespace(config=str(cfg_path), path=str(probe)))
-
-    captured = capsys.readouterr()
-    assert rc == 2
-    assert "no enabled S3 sink" in captured.err
-
-
-def test_s3_key_shapes_hash_metadata_and_malformed_rejection(tmp_path):
-    archive = load_archive()
-    archive_root = tmp_path / "archive"
-    archive.set_archive_root(str(archive_root))
-    host = archive.Host("example-host", "example-host", None, True)
-    write_jsonl(
-        archive_root / "hosts/example-host/projects/project-alpha/session-001.jsonl",
-        {"tool": "claude"},
-    )
-    claude_gz = (
-        archive_root / "hosts/example-host/projects/project-alpha/session-001.jsonl.gz"
-    )
-    archive.copy_file_to_gzip(
-        archive_root / "hosts/example-host/projects/project-alpha/session-001.jsonl",
-        claude_gz,
-    )
-    pi_source = tmp_path / "pi-session.jsonl"
-    write_jsonl(pi_source, {"tool": "pi"})
-    pi_gz = (
-        archive_root
-        / "hosts/example-host/harnesses/pi/sessions/pi-dir/session-002.jsonl.gz"
-    )
-    archive.copy_file_to_gzip(pi_source, pi_gz)
-    db_path = tmp_path / "opencode.db"
-    make_sqlite(db_path)
-    snapshot, size, digest = archive.create_sqlite_snapshot(db_path, tmp_path)
-    opencode_gz = (
-        archive_root / "hosts/example-host/harnesses/opencode/latest/opencode.db.gz"
-    )
-    try:
-        archive.write_snapshot_to_archive(snapshot, opencode_gz, digest)
-        archive.write_size_sidecar(opencode_gz, size)
-    finally:
-        snapshot.unlink(missing_ok=True)
-
-    class FakeClient:
-        bucket = "example-bucket"
-
-        def __init__(self):
-            self.puts: list[tuple[str, dict[str, str]]] = []
-
-        def head_object(self, bucket, key):
-            assert bucket == self.bucket
-            return None
-
-        def put_object(self, bucket, key, body_path, metadata):
-            assert bucket == self.bucket
-            assert Path(body_path).is_file()
-            self.puts.append((key, metadata))
-
-    client = FakeClient()
-    stats = archive.HostStats(started=archive.utc_now())
-
-    archive._run_s3_push(host, stats, default_harnesses(archive), client, verbose=False)
-
-    keys = {key for key, _metadata in client.puts}
-    assert "example-host/projects/project-alpha/session-001.jsonl.gz" in keys
-    assert "example-host/harnesses/pi/sessions/pi-dir/session-002.jsonl.gz" in keys
-    assert "example-host/harnesses/opencode/latest/opencode.db.gz" in keys
-    opencode_meta = dict(client.puts)[
-        "example-host/harnesses/opencode/latest/opencode.db.gz"
-    ]
-    assert opencode_meta["uncompressed-sha256"] == digest
-
-    disabled_client = FakeClient()
-    archive._run_s3_push(
-        host,
-        archive.HostStats(started=archive.utc_now()),
-        default_harnesses(archive, disabled={"pi"}),
-        disabled_client,
-        verbose=False,
-    )
-    disabled_keys = {key for key, _metadata in disabled_client.puts}
-    assert (
-        "example-host/harnesses/pi/sessions/pi-dir/session-002.jsonl.gz"
-        not in disabled_keys
-    )
-
-    bad_keys = [
-        "/example-host/harnesses/pi/sessions/x.jsonl.gz",
-        "example-host//harnesses/pi/sessions/x.jsonl.gz",
-        "example-host/projects/./x.jsonl.gz",
-        "other-host/harnesses/pi/sessions/x.jsonl.gz",
-        "example-host/harnesses/pi/../x.jsonl.gz",
-        "example-host/harnesses/pi/not-sessions/x.jsonl.gz",
-        "example-host/harnesses/codex/not-sessions/x.jsonl.gz",
-        "example-host/harnesses/unknown/sessions/x.jsonl.gz",
-        "example-host/harnesses/opencode/latest/not-opencode.db.gz",
-    ]
-    for key in bad_keys:
-        try:
-            archive.mirror_path_from_s3_key("example-host", key)
-        except archive.HostError:
-            pass
-        else:  # pragma: no cover - defensive
-            raise AssertionError(f"expected bad key to fail: {key}")
-
-
-def test_s3_backstop_restores_harness_and_legacy_artifacts(tmp_path):
-    archive = load_archive()
-    archive_root = tmp_path / "archive"
-    archive.set_archive_root(str(archive_root))
-    host = archive.Host("example-host", "example-host", None, True)
-    pi_plain = b'{"tool":"pi"}\n'
-    claude_plain = b'{"tool":"claude"}\n'
-    opencode_plain = b"SQLite format 3\x00synthetic"
-    opencode_hash = hashlib.sha256(opencode_plain).hexdigest()
-
-    class FakeClient:
-        bucket = "example-bucket"
-
-        def __init__(self):
-            self.objects = {
-                "example-host/projects/project-alpha/session-001.jsonl.gz": (
-                    gzip.compress(claude_plain),
-                    {"x-amz-meta-uncompressed-size": str(len(claude_plain))},
-                ),
-                "example-host/harnesses/pi/sessions/pi-dir/session-002.jsonl.gz": (
-                    gzip.compress(pi_plain),
-                    {"x-amz-meta-uncompressed-size": str(len(pi_plain))},
-                ),
-                "example-host/harnesses/opencode/latest/opencode.db.gz": (
-                    gzip.compress(opencode_plain),
-                    {
-                        "x-amz-meta-uncompressed-size": str(len(opencode_plain)),
-                        "x-amz-meta-uncompressed-sha256": opencode_hash,
-                    },
-                ),
-                "example-host/harnesses/pi/../escape.jsonl.gz": (
-                    gzip.compress(pi_plain),
-                    {"x-amz-meta-uncompressed-size": str(len(pi_plain))},
-                ),
-            }
-
-        def list_objects_v2(self, bucket, prefix):
-            assert bucket == self.bucket
-            return [
-                {"key": key, "size": str(len(body))}
-                for key, (body, _headers) in self.objects.items()
-                if key.startswith(prefix)
-            ]
-
-        def head_object(self, bucket, key):
-            assert bucket == self.bucket
-            return self.objects[key][1]
-
-        def get_object(self, bucket, key, dest_path):
-            assert bucket == self.bucket
-            Path(dest_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(dest_path).write_bytes(self.objects[key][0])
-
-    stats = archive.HostStats(started=archive.utc_now())
-
-    archive._run_s3_backstop(
-        host,
-        stats,
-        default_harnesses(archive),
-        FakeClient(),
-        verbose=False,
-    )
-
-    assert (
-        archive_root / "hosts/example-host/projects/project-alpha/session-001.jsonl.gz"
-    ).is_file()
-    assert (
-        archive_root
-        / "hosts/example-host/harnesses/pi/sessions/pi-dir/session-002.jsonl.gz"
-    ).is_file()
-    opencode_path = (
-        archive_root / "hosts/example-host/harnesses/opencode/latest/opencode.db.gz"
-    )
-    assert opencode_path.is_file()
-    assert archive.read_hash_sidecar(opencode_path) == opencode_hash
-    assert stats.files_s3_backstop_downloaded == 3
-    assert any(err["phase"] == "s3_backstop_key" for err in stats.errors or [])
-
-    disabled_root = tmp_path / "archive-disabled"
-    archive.set_archive_root(str(disabled_root))
-    disabled_stats = archive.HostStats(started=archive.utc_now())
-    archive._run_s3_backstop(
-        host,
-        disabled_stats,
-        default_harnesses(archive, disabled={"pi"}),
-        FakeClient(),
-        verbose=False,
-    )
-    assert not (
-        disabled_root
-        / "hosts/example-host/harnesses/pi/sessions/pi-dir/session-002.jsonl.gz"
-    ).exists()
-    assert disabled_stats.errors in (None, [])
-
-
-def test_s3_backstop_large_plan_uses_object_size_and_still_pulls(tmp_path, capsys):
-    archive = load_archive()
-    archive_root = tmp_path / "archive"
-    archive.set_archive_root(str(archive_root))
-    host = archive.Host("example-host", "example-host", None, True)
-    body = gzip.compress(b"x")
-
-    class FakeClient:
-        bucket = "example-bucket"
-
-        def list_objects_v2(self, bucket, prefix):
-            assert bucket == self.bucket
-            assert prefix == "example-host/"
-            return [
-                {
-                    "key": "example-host/harnesses/codex/sessions/huge.jsonl.gz",
-                    "size": str(101 * 1024 * 1024),
-                }
-            ]
-
-        def head_object(self, bucket, key):
-            assert bucket == self.bucket
-            assert key == "example-host/harnesses/codex/sessions/huge.jsonl.gz"
-            return {"x-amz-meta-uncompressed-size": "1"}
-
-        def get_object(self, bucket, key, dest_path):
-            assert bucket == self.bucket
-            assert key == "example-host/harnesses/codex/sessions/huge.jsonl.gz"
-            Path(dest_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(dest_path).write_bytes(body)
-
-    stats = archive.HostStats(started=archive.utc_now())
-
-    archive._run_s3_backstop(
-        host,
-        stats,
-        default_harnesses(archive),
-        FakeClient(),
-        verbose=False,
-    )
-
-    captured = capsys.readouterr()
-    assert "S3→local: 1 files, 101.0 MB to pull" in captured.err
-    dest = archive_root / "hosts/example-host/harnesses/codex/sessions/huge.jsonl.gz"
-    assert dest.read_bytes() == body
-    assert stats.files_s3_backstop_downloaded == 1
-    assert stats.errors in (None, [])
 
 
 def test_remote_jsonl_enumeration_quotes_roots_with_spaces(tmp_path):
@@ -1198,26 +718,6 @@ def test_failed_size_publication_does_not_leave_stale_sidecars(tmp_path, monkeyp
     assert not list(target.parent.glob("*.tmp.*"))
 
 
-def test_s3_partial_response_preserves_destination(tmp_path, monkeypatch):
-    archive = load_archive()
-    target = tmp_path / "artifact.gz"
-    target.write_bytes(b"existing")
-    client = archive.s3.S3Client(
-        "https://example.com", "example-bucket", "demo", "demo"
-    )
-    monkeypatch.setattr(
-        archive.s3.S3Client,
-        "_request",
-        lambda *_: (io.BytesIO(b"partial"), {"content-length": "10"}),
-    )
-
-    with pytest.raises(archive.s3.S3Error, match="incomplete response body"):
-        client.get_object("example-bucket", "artifact.gz", target)
-
-    assert target.read_bytes() == b"existing"
-    assert list(tmp_path.iterdir()) == [target]
-
-
 def test_mirror_write_rejects_symlinked_intermediate_directory(tmp_path):
     archive = load_archive()
     archive_root = tmp_path / "archive"
@@ -1256,26 +756,6 @@ def test_cleanup_tmp_files_removes_opencode_snapshot_temps(tmp_path):
     archive.cleanup_tmp_files(root)
 
     assert not snapshot.exists()
-
-
-def test_s3_push_rejects_symlinked_mirror_host(tmp_path):
-    archive = load_archive()
-    archive_root = tmp_path / "archive"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    archive.set_archive_root(str(archive_root))
-    hosts = archive_root / "hosts"
-    hosts.mkdir(parents=True)
-    (hosts / "example-host").symlink_to(outside, target_is_directory=True)
-    stats = archive.HostStats(started=archive.utc_now())
-    host = archive.Host("example-host", "example-host", None, True)
-
-    class FakeClient:
-        bucket = "example-bucket"
-
-    archive._run_s3_push(host, stats, default_harnesses(archive), FakeClient(), False)
-
-    assert any(err["phase"] == "local_io" for err in stats.errors or [])
 
 
 def test_session_archive_report_fails_on_bad_config_and_symlinked_host(tmp_path):
@@ -1369,7 +849,7 @@ def test_copilot_harness_mirrors_only_session_event_logs(tmp_path):
     cfg = copilot_only_config(archive, tmp_path, copilot_root)
 
     stats = archive.process_host(
-        archive.Host("example-host", "example-host", None, True), cfg.harnesses, None
+        archive.Host("example-host", "example-host", None, True), cfg.harnesses
     )
 
     assert stats.errors in (None, [])
@@ -1392,7 +872,7 @@ def test_copilot_root_override_above_session_state_archives_nothing(tmp_path):
     cfg = copilot_only_config(archive, tmp_path, copilot_home)
 
     archive.process_host(
-        archive.Host("example-host", "example-host", None, True), cfg.harnesses, None
+        archive.Host("example-host", "example-host", None, True), cfg.harnesses
     )
 
     assert mirrored_files(archive_root) == []
@@ -1412,7 +892,6 @@ def test_copilot_download_limit_applies_after_the_events_filter(tmp_path):
     stats = archive.process_host(
         archive.Host("example-host", "example-host", None, True),
         cfg.harnesses,
-        None,
         limit=1,
     )
 
@@ -1438,7 +917,6 @@ def test_copilot_remote_host_mirrors_only_session_event_logs(tmp_path):
     stats = archive.process_host(
         archive.Host("example-host", "example-host", f"{fake_ssh} example-host", False),
         cfg.harnesses,
-        None,
         limit=2,
     )
 
@@ -1447,69 +925,6 @@ def test_copilot_remote_host_mirrors_only_session_event_logs(tmp_path):
         COPILOT_MIRROR.format("session-a"),
         COPILOT_MIRROR.format("session-b"),
     ]
-
-
-def test_copilot_s3_push_uploads_only_session_event_logs(tmp_path):
-    archive = load_archive()
-    archive_root = tmp_path / "archive"
-    archive.set_archive_root(str(archive_root))
-    source = tmp_path / "events.jsonl"
-    write_jsonl(source, {"t": 1})
-    sessions = archive_root / "hosts/example-host/harnesses/copilot/sessions"
-    archive.copy_file_to_gzip(source, sessions / "s1" / "events.jsonl.gz")
-    archive.copy_file_to_gzip(source, sessions / "s1" / "files" / "x.jsonl.gz")
-
-    class FakeClient:
-        bucket = "example-bucket"
-
-        def __init__(self):
-            self.keys: list[str] = []
-
-        def head_object(self, bucket, key):
-            return None
-
-        def put_object(self, bucket, key, body_path, metadata):
-            self.keys.append(key)
-
-    client = FakeClient()
-    stats = archive.HostStats(started=archive.utc_now())
-
-    archive._run_s3_push(
-        archive.Host("example-host", "example-host", None, True),
-        stats,
-        default_harnesses(archive),
-        client,
-        verbose=False,
-    )
-
-    assert client.keys == ["example-host/harnesses/copilot/sessions/s1/events.jsonl.gz"]
-
-
-def test_copilot_s3_keys_map_into_the_harness_namespace(tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "archive"))
-    key = "example-host/harnesses/copilot/sessions/session-dir/events.jsonl.gz"
-
-    path = archive.mirror_path_from_s3_key("example-host", key)
-
-    assert path.as_posix().endswith(
-        "hosts/example-host/harnesses/copilot/sessions/session-dir/events.jsonl.gz"
-    )
-
-
-def test_copilot_s3_keys_reject_non_event_objects(tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "archive"))
-    for key in (
-        "example-host/harnesses/copilot/sessions/session-dir/files/x.jsonl.gz",
-        "example-host/harnesses/copilot/sessions/session-dir/other.jsonl.gz",
-        "example-host/harnesses/copilot/sessions/events.jsonl.gz",
-    ):
-        try:
-            archive.mirror_path_from_s3_key("example-host", key)
-        except archive.HostError:
-            continue
-        raise AssertionError(f"accepted non-event Copilot key: {key}")
 
 
 def test_enumerators_bound_copilot_depth_through_their_entry_points(tmp_path):
@@ -1546,17 +961,6 @@ def test_enumerators_bound_copilot_depth_through_their_entry_points(tmp_path):
     assert sorted(f.rel_path for f in fallback) == expected
 
 
-def test_s3_sink_without_enabled_key_is_off():
-    archive = load_archive()
-    assert archive._load_s3_env_config({"sinks": [{"type": "s3"}]}) is None
-    assert (
-        archive._load_s3_env_config({"sinks": [{"type": "s3", "enabled": False}]})
-        is None
-    )
-    on = archive._load_s3_env_config({"sinks": [{"type": "s3", "enabled": True}]})
-    assert on is not None and on["bucket"] == "AI_ARCHIVE_S3_BUCKET"
-
-
 def test_session_archive_config_contract_and_0700_dirs(tmp_path, capsys):
     import os
     import re
@@ -1566,7 +970,6 @@ def test_session_archive_config_contract_and_0700_dirs(tmp_path, capsys):
     empty_cfg = config_for(tmp_path, {})
     loaded_empty = archive.load_config(empty_cfg)
     assert loaded_empty.overrides == ()
-    assert loaded_empty.s3_env is None
     assert capsys.readouterr().err == ""
 
     unknown_cfg = tmp_path / "unknown.json"
@@ -1592,7 +995,6 @@ def test_session_archive_config_contract_and_0700_dirs(tmp_path, capsys):
     worked.write_text(blocks[0], encoding="utf-8")
     loaded_worked = archive.load_config(worked)
     assert capsys.readouterr().err == ""
-    assert loaded_worked.s3_env is None
     assert "hosts" in loaded_worked.overrides
 
     env = dict(
@@ -1679,9 +1081,7 @@ def test_pi_mirror_keeps_nested_paths(tmp_path):
     root_session = archive.mirror_path_for_harness(
         "example-host", "pi", "session.jsonl"
     )
-    for path in (left, right, root_session):
-        key = archive.s3_key_for_mirror("example-host", path)
-        assert archive.mirror_path_from_s3_key("example-host", key) == path
+    assert left.parts[-3:] == ("one", "work", "session.jsonl.gz")
     assert len({left, right, root_session}) == 3
 
 
@@ -1771,82 +1171,6 @@ def test_local_sqlite_snapshot_releases_persistent_lock(tmp_path, monkeypatch):
     assert not list(tmp_path.glob(".opencode-snapshot.*.db"))
 
 
-def test_backstop_rejects_corrupt_download_before_promotion(tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path))
-    target = archive.mirror_path("example-host", "session.jsonl")
-    archive.atomic_gzip_from_stream(io.BytesIO(b"old\n"), target)
-
-    class Client:
-        bucket = "example-bucket"
-
-        def get_object(self, _bucket, _key, dest):
-            dest.write_bytes(b"invalid gzip")
-
-    with pytest.raises(archive.s3.S3Error, match="invalid gzip"):
-        archive._pull_archive(
-            Client(), "example-host/projects/session.jsonl.gz", target, 5, None
-        )
-    assert gzip.decompress(target.read_bytes()) == b"old\n"
-    assert archive.read_sidecar_size(target) == 4
-
-
-def test_s3_listing_rejects_repeated_continuation_token(monkeypatch):
-    archive = load_archive()
-    s3 = archive.s3
-    client = s3.S3Client("https://example.com", "example-bucket", "demo", "demo")
-    calls = []
-
-    def request(*_args, **kwargs):
-        calls.append(kwargs["query"])
-        return io.BytesIO(
-            b"<ListBucketResult><IsTruncated>true</IsTruncated>"
-            b"<NextContinuationToken>same</NextContinuationToken></ListBucketResult>"
-        ), {}
-
-    monkeypatch.setattr(s3.S3Client, "_request", request)
-    with pytest.raises(s3.S3Error, match="repeated continuation token"):
-        list(client.list_objects_v2(client.bucket, "example-host/"))
-    assert len(calls) == 2
-
-
-def test_unavailable_opencode_source_recovers_backup_without_overwriting_it(tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path))
-    target = archive.opencode_mirror_path("example-host")
-    archive.atomic_gzip_from_stream(io.BytesIO(b"old local"), target)
-    archive.write_hash_sidecar(target, hashlib.sha256(b"old local").hexdigest())
-    backup = b"new"
-    key = archive.s3_key_for_mirror("example-host", target)
-
-    class Client:
-        bucket = "example-bucket"
-
-        def head_object(self, _bucket, _key):
-            return {
-                "x-amz-meta-uncompressed-size": str(len(backup)),
-                "x-amz-meta-uncompressed-sha256": hashlib.sha256(backup).hexdigest(),
-            }
-
-        def put_object(self, *_args):
-            pytest.fail("stale local snapshot would replace S3")
-
-        def list_objects_v2(self, _bucket, _prefix):
-            return [{"key": key, "size": "30"}]
-
-        def get_object(self, _bucket, _key, dest):
-            dest.write_bytes(gzip.compress(backup))
-
-    host = archive.Host("example-host", "example-host", None, True)
-    stats = archive.HostStats(started=archive.utc_now())
-    stats.harness("opencode").status = "absent"
-    harnesses = default_harnesses(archive)
-    client = Client()
-    archive._run_s3_push(host, stats, harnesses, client, False)
-    archive._run_s3_backstop(host, stats, harnesses, client, False)
-    assert gzip.decompress(target.read_bytes()) == backup
-
-
 def test_mirror_probes_actual_filesystem(tmp_path):
     archive = load_archive()
     archive.set_archive_root(str(tmp_path / "mirror"))
@@ -1906,39 +1230,12 @@ def test_remote_collisions_fail_sync_without_losing_existing_file(
     args = argparse.Namespace(
         config=None,
         archive_root=str(archive.MIRROR_ROOT),
-        require_s3=False,
         limit=None,
         debug=False,
     )
     assert archive.cmd_sync(args) == 1
     assert copied == ["healthy.jsonl"]
     assert gzip.decompress(target.read_bytes()) == b"original"
-
-
-def test_backstop_rejects_case_collision_before_parallel_download(
-    tmp_path, monkeypatch
-):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "mirror"))
-    monkeypatch.setattr(archive, "_mirror_name_rules", lambda: (True, True))
-    host = archive.Host("example", "example", None, True)
-    stats = archive.HostStats(started=archive.utc_now())
-
-    class Client:
-        bucket = "example"
-
-        def list_objects_v2(self, bucket, prefix):
-            return [
-                {"key": f"{prefix}projects/session/{name}.jsonl.gz"}
-                for name in ("One", "one")
-            ]
-
-        def head_object(self, bucket, key):
-            pytest.fail("conflicting keys must be rejected before scheduling transfers")
-
-    archive._run_s3_backstop(host, stats, default_harnesses(archive), Client(), False)
-    assert [e["phase"] for e in stats.errors] == ["s3_backstop_key"] * 2
-    assert not list(archive.MIRROR_ROOT.rglob("*.gz"))
 
 
 def test_sync_refuses_data_home_inside_checkout(tmp_path, monkeypatch):
@@ -1979,20 +1276,12 @@ def test_unavailable_optional_providers_do_not_shadow_available_entries(tmp_path
             "sinks": [
                 {"type": "local", "path": "./unused", **unavailable},
                 {"type": "local", "path": "./archive"},
-                {
-                    "type": "s3",
-                    "enabled": True,
-                    "endpoint_env": "DISABLED_ENDPOINT",
-                    **unavailable,
-                },
-                {"type": "s3", "enabled": True, "endpoint_env": "ENABLED_ENDPOINT"},
             ],
         },
     )
     cfg = archive.load_config(config)
     assert [host.slug for host in cfg.hosts] == ["example-host"]
     assert archive.MIRROR_ROOT == tmp_path / "archive"
-    assert cfg.s3_env["endpoint_url"] == "ENABLED_ENDPOINT"
 
 
 def test_report_size_recovers_per_artifact(tmp_path):
@@ -2134,89 +1423,6 @@ def test_unavailable_internal_log_preserves_sync(tmp_path, monkeypatch, capsys):
     assert "internal log unavailable" in capsys.readouterr().err
 
 
-def test_s3_partial_body_and_missing_size_do_not_block_other_restores(
-    tmp_path, monkeypatch
-):
-    archive = load_archive()
-    s3 = archive.s3
-    archive.set_archive_root(str(tmp_path / "mirror"))
-    client = s3.S3Client("https://example.com", "example-bucket", "demo", "demo")
-    host = archive.Host("example-host", "example-host", None, True)
-    complete = "example-host/projects/complete.jsonl.gz"
-    interrupted = "example-host/projects/interrupted.jsonl.gz"
-    payload = gzip.compress(b"{}\n")
-
-    class BrokenBody(io.BytesIO):
-        def read(self, size=-1):
-            raise http.client.IncompleteRead(b"partial")
-
-    def request(_client, method, _bucket, key, **_kwargs):
-        if method == "HEAD":
-            return io.BytesIO(), {}
-        if key == interrupted:
-            return BrokenBody(), {}
-        if key == complete:
-            return io.BytesIO(payload), {}
-        return io.BytesIO(
-            f"<ListBucketResult><Contents><Key>{interrupted}</Key></Contents>"
-            f"<Contents><Key>{complete}</Key></Contents></ListBucketResult>".encode()
-        ), {}
-
-    monkeypatch.setattr(s3.S3Client, "_request", request)
-    stats = archive.HostStats(started=archive.utc_now())
-    archive._run_s3_backstop(host, stats, default_harnesses(archive), client, False)
-    assert stats.files_s3_backstop_downloaded == 1
-    assert [error["phase"] for error in stats.errors] == ["s3_backstop"]
-    target = archive.mirror_path_from_s3_key(host.slug, complete)
-    assert archive.read_sidecar_size(target) == 3
-    assert gzip.decompress(target.read_bytes()) == b"{}\n"
-    assert not archive.mirror_path_from_s3_key(host.slug, interrupted).exists()
-
-
-def test_s3_reports_bad_port_and_unexpected_listing(monkeypatch):
-    archive = load_archive()
-    s3 = archive.s3
-    for name in s3.DEFAULT_ENV_NAMES.values():
-        monkeypatch.setenv(name, "demo")
-    monkeypatch.setenv(
-        s3.DEFAULT_ENV_NAMES["endpoint_url"], "https://example.com:invalid"
-    )
-    assert isinstance(s3.client_from_env(), s3.InvalidEnvError)
-    client = s3.S3Client("https://example.com", "example-bucket", "demo", "demo")
-    monkeypatch.setattr(
-        s3.S3Client, "_request", lambda *_a, **_kw: (io.BytesIO(b"<Error/>"), {})
-    )
-    with pytest.raises(s3.S3Error, match="did not contain a bucket listing"):
-        list(client.list_objects_v2(client.bucket, ""))
-
-
-def test_s3_redirect_handler_refuses_followup_request(monkeypatch):
-    s3 = load_archive().s3
-    client = s3.S3Client("https://example.com", "example-bucket", "demo", "demo")
-    urls = []
-
-    class StubHTTPS(urllib.request.HTTPSHandler):
-        def https_open(self, request):
-            urls.append(request.full_url)
-            headers = Message()
-            headers["Location"] = "https://example.org/redirect"
-            response = urllib.response.addinfourl(
-                io.BytesIO(), headers, request.full_url, 302
-            )
-            response.msg = "Found"
-            return response
-
-    build_opener = urllib.request.build_opener
-    monkeypatch.setattr(
-        urllib.request,
-        "build_opener",
-        lambda *handlers: build_opener(StubHTTPS(), *handlers),
-    )
-    with pytest.raises(s3.S3Error, match="HTTP 302"):
-        client.head_object(client.bucket, "session.gz")
-    assert urls == ["https://example.com/example-bucket/session.gz"]
-
-
 def test_remote_archive_preserves_literal_dollar_directories(tmp_path, monkeypatch):
     archive = load_archive()
     ssh = tmp_path / "ssh"
@@ -2282,93 +1488,10 @@ def test_missing_ssh_executable_does_not_mark_opencode_absent(tmp_path):
         "example-host", "example-host", str(tmp_path / "missing-ssh"), False
     )
     harnesses = default_harnesses(archive, set(archive.HARNESS_ORDER) - {"opencode"})
-    stats = archive.process_host(host, harnesses, None)
+    stats = archive.process_host(host, harnesses)
     assert stats.completed is None
     assert stats.harness("opencode").status == "error"
     assert "could not start remote file probe" in stats.errors[0]["msg"]
-
-
-def test_s3_backs_up_same_size_edits_and_repairs_corrupt_local_copy(tmp_path):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "mirror"))
-    host = archive.Host("example-host", "example-host", None, True)
-    target = archive.mirror_path("example-host", "session.jsonl")
-    key = archive.s3_key_for_mirror(host.slug, target)
-    edited = b'{"value":2}\n'
-
-    class Client:
-        bucket = "example-bucket"
-        payload = gzip.compress(b'{"value":1}\n')
-        puts = 0
-
-        def head_object(self, _bucket, _key):
-            plain = gzip.decompress(self.payload)
-            return {
-                "x-amz-meta-uncompressed-size": str(len(plain)),
-                "x-amz-meta-uncompressed-sha256": hashlib.sha256(plain).hexdigest(),
-            }
-
-        def put_object(self, _bucket, _key, source, metadata):
-            assert metadata["uncompressed-sha256"] == hashlib.sha256(edited).hexdigest()
-            self.payload = source.read_bytes()
-            self.puts += 1
-
-        def list_objects_v2(self, _bucket, _prefix):
-            return [{"key": key, "size": str(len(self.payload))}]
-
-        def get_object(self, _bucket, _key, dest):
-            dest.write_bytes(self.payload)
-
-    archive.atomic_gzip_from_stream(io.BytesIO(edited), target)
-    harnesses = default_harnesses(archive)
-    client = Client()
-    stats = archive.HostStats(started=archive.utc_now())
-    archive._run_s3_push(host, stats, harnesses, client, False)
-    archive._run_s3_push(host, stats, harnesses, client, False)
-    assert client.puts == 1
-    assert gzip.decompress(client.payload) == edited
-    target.write_bytes(target.read_bytes()[:-2])
-    archive._run_s3_push(host, stats, harnesses, client, False)
-    archive._run_s3_backstop(host, stats, harnesses, client, False)
-    assert client.puts == 1
-    assert gzip.decompress(target.read_bytes()) == edited
-
-
-def test_failed_s3_put_keeps_verified_opencode_snapshot(tmp_path, monkeypatch):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "mirror"))
-    source = tmp_path / "opencode.db"
-    make_sqlite(source)
-    old = source.read_bytes()
-    make_sqlite(source, "fresh")
-    host = archive.Host("example-host", "example-host", None, True)
-    target = archive.opencode_mirror_path(host.slug)
-    key = archive.s3_key_for_mirror(host.slug, target)
-    monkeypatch.setattr(archive, "_harness_local_path", lambda *_: source)
-
-    class Client:
-        bucket = "example-bucket"
-
-        def head_object(self, _bucket, _key):
-            return {
-                "x-amz-meta-uncompressed-size": str(len(old)),
-                "x-amz-meta-uncompressed-sha256": hashlib.sha256(old).hexdigest(),
-            }
-
-        def put_object(self, *_):
-            raise archive.s3.S3Error("synthetic PUT failure")
-
-        def list_objects_v2(self, _bucket, _prefix):
-            return [{"key": key, "size": "30"}]
-
-        def get_object(self, _bucket, _key, dest):
-            dest.write_bytes(gzip.compress(old))
-
-    harnesses = default_harnesses(archive, set(archive.HARNESS_ORDER) - {"opencode"})
-    stats = archive.process_host(host, harnesses, Client())
-    assert [error["phase"] for error in stats.errors] == ["s3_put"]
-    assert gzip.decompress(target.read_bytes()) != old
-    assert stats.files_s3_backstop_downloaded == 0
 
 
 def test_offline_report_accepts_no_enabled_sources(tmp_path):
@@ -2395,48 +1518,6 @@ def test_offline_report_accepts_no_enabled_sources(tmp_path):
     )
     assert "example-host" in output.read_text()
     assert archive.main(["sync", "--config", str(config)]) == 2
-
-
-def test_s3_listing_rejects_alternating_fallback_markers(monkeypatch):
-    s3 = load_archive().s3
-    client = s3.S3Client("https://example.com", "example-bucket", "demo", "demo")
-    markers = iter(["first", "second", "first"])
-
-    def request(*_args, **_kwargs):
-        return io.BytesIO(
-            f"<ListBucketResult><IsTruncated>true</IsTruncated>"
-            f"<NextMarker>{next(markers)}</NextMarker></ListBucketResult>".encode()
-        ), {}
-
-    monkeypatch.setattr(s3.S3Client, "_request", request)
-    with pytest.raises(s3.S3Error, match="pagination stalled"):
-        list(client.list_objects_v2(client.bucket, ""))
-
-
-def test_s3_request_preserves_endpoint_route_parameters(monkeypatch):
-    s3 = load_archive().s3
-    client = s3.S3Client(
-        "https://example.com/proxy;route=archive", "example-bucket", "demo", "demo"
-    )
-    urls = []
-
-    class StubHTTPS(urllib.request.HTTPSHandler):
-        def https_open(self, request):
-            urls.append(request.full_url)
-            response = urllib.response.addinfourl(
-                io.BytesIO(), Message(), request.full_url, 200
-            )
-            response.msg = "OK"
-            return response
-
-    build_opener = urllib.request.build_opener
-    monkeypatch.setattr(
-        urllib.request,
-        "build_opener",
-        lambda *handlers: build_opener(StubHTTPS(), *handlers),
-    )
-    client.head_object(client.bucket, "session.gz")
-    assert urls == ["https://example.com/proxy;route=archive/example-bucket/session.gz"]
 
 
 def test_doctor_checks_mirror_after_unusable_log_path(tmp_path, capsys):
@@ -2471,7 +1552,6 @@ def test_first_run_uses_local_defaults_without_writing_config(
         pytest.fail("first run must stay local")
 
     monkeypatch.setattr(archive, "remote_path_exists", unexpected_remote)
-    monkeypatch.setattr(archive.s3, "client_from_env", unexpected_remote)
     assert archive.main(["doctor"]) == 0
     assert "ok config: built-in defaults (local only)" in capsys.readouterr().out
     assert archive.main(["sync"]) == 0
@@ -2680,184 +1760,6 @@ def test_default_report_folder_inside_checkout_is_refused(
     assert not checkout.exists()
 
 
-def test_s3_smoke_keys_depend_on_the_probe_content(tmp_path, monkeypatch):
-    archive = load_archive()
-    config = config_for(tmp_path, {"sinks": [{"type": "s3", "enabled": True}]})
-    probe = tmp_path / "probe.jsonl"
-
-    class Client:
-        bucket = "example-bucket"
-
-        def __init__(self):
-            self.objects = {}
-
-        def put_object(self, _bucket, key, source, metadata):
-            self.objects[key] = (source.read_bytes(), metadata)
-
-        def head_object(self, _bucket, key):
-            metadata = self.objects[key][1]
-            return {f"x-amz-meta-{name}": value for name, value in metadata.items()}
-
-        def get_object(self, _bucket, key, dest):
-            dest.write_bytes(self.objects[key][0])
-
-    def keys(content):
-        client = Client()
-        monkeypatch.setattr(archive.s3, "client_from_env", lambda _names: client)
-        probe.write_text(content)
-        args = argparse.Namespace(config=str(config), path=str(probe))
-        assert archive.cmd_s3_smoke(args) == 0
-        return set(client.objects)
-
-    assert keys("one") == keys("one")
-    assert len(keys("one")) == 2
-    assert not keys("one") & keys("two")
-
-
-class OpenCodeBackup:
-    """An OpenCode source, its mirror and an S3 bucket that can fail per call."""
-
-    def __init__(self, archive, tmp_path, monkeypatch):
-        self.archive = archive
-        self.failing = set()
-        self.payload = None
-        self.hashed = True
-        self.source = tmp_path / "opencode.db"
-        self.host = archive.Host("example-host", "example-host", None, True)
-        self.target = archive.opencode_mirror_path(self.host.slug)
-        self.harnesses = default_harnesses(
-            archive, set(archive.HARNESS_ORDER) - {"opencode"}
-        )
-        monkeypatch.setattr(archive, "_harness_local_path", lambda *_: self.source)
-
-    bucket = "example-bucket"
-
-    def _call(self, name):
-        if name in self.failing:
-            raise self.archive.s3.S3Error(f"synthetic {name} failure")
-
-    def head_object(self, _bucket, _key):
-        self._call("HEAD")
-        if self.payload is None:
-            return None
-        plain = gzip.decompress(self.payload)
-        headers = {"x-amz-meta-uncompressed-size": str(len(plain))}
-        if self.hashed:
-            digest = hashlib.sha256(plain).hexdigest()
-            headers["x-amz-meta-uncompressed-sha256"] = digest
-        return headers
-
-    def put_object(self, _bucket, _key, source, _metadata):
-        self._call("PUT")
-        self.payload = source.read_bytes()
-
-    def list_objects_v2(self, _bucket, _prefix):
-        if self.payload is None:
-            return []
-        key = self.archive.s3_key_for_mirror(self.host.slug, self.target)
-        return [{"key": key, "size": str(len(self.payload))}]
-
-    def get_object(self, _bucket, _key, dest):
-        dest.write_bytes(self.payload)
-
-    def store(self, value):
-        """Replace the S3 copy with a snapshot written by another machine."""
-        other = self.source.with_name("other.db")
-        make_sqlite(other, value)
-        self.payload = gzip.compress(other.read_bytes())
-
-    def sync(self, *failing):
-        self.failing = set(failing)
-        stats = self.archive.process_host(self.host, self.harnesses, self)
-        return [error["phase"] for error in stats.errors or []]
-
-    def values(self):
-        def read(payload):
-            copy = self.source.with_name("read.db")
-            copy.write_bytes(gzip.decompress(payload))
-            with contextlib.closing(sqlite3.connect(copy)) as conn:
-                return conn.execute("SELECT value FROM samples").fetchone()[0]
-
-        return read(self.target.read_bytes()), read(self.payload)
-
-
-@pytest.fixture
-def opencode_backup(tmp_path, monkeypatch):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "mirror"))
-    backup = OpenCodeBackup(archive, tmp_path, monkeypatch)
-    make_sqlite(backup.source, "older")
-    assert backup.sync() == []
-    make_sqlite(backup.source, "newer")
-    assert backup.sync("PUT") == ["s3_put"]
-    backup.source.unlink()
-    assert backup.values() == ("newer", "older")
-    return backup
-
-
-def test_unuploaded_opencode_snapshot_reaches_s3_without_its_source(opencode_backup):
-    assert opencode_backup.sync("PUT") == ["s3_put"]
-    assert opencode_backup.values() == ("newer", "older")
-    assert opencode_backup.sync() == []
-    assert opencode_backup.values() == ("newer", "newer")
-
-
-def test_unuploaded_opencode_snapshot_survives_a_failed_push_check(
-    opencode_backup, monkeypatch
-):
-    archive = opencode_backup.archive
-    push = archive._run_s3_push
-
-    def push_without_head(*args):
-        opencode_backup.failing = {"HEAD"}
-        push(*args)
-        opencode_backup.failing = set()
-
-    monkeypatch.setattr(archive, "_run_s3_push", push_without_head)
-    assert opencode_backup.sync() == ["s3_put"]
-    assert opencode_backup.values() == ("newer", "older")
-
-
-@pytest.mark.parametrize("state", ["recorded", "unreadable", "unhashed"])
-def test_diverged_opencode_copies_are_both_kept(opencode_backup, state):
-    if state == "unreadable":
-        sidecar = opencode_backup.archive.s3_base_sidecar(opencode_backup.target)
-        sidecar.write_bytes(b"\xff")
-    elif state == "unhashed":
-        opencode_backup.hashed = False
-    else:
-        opencode_backup.store("elsewhere, and a larger value" * 1000)
-    before = opencode_backup.values()
-    for _ in range(2):
-        assert opencode_backup.sync() == ["s3_conflict"]
-        assert opencode_backup.values() == before
-
-    # The source settles it.
-    make_sqlite(opencode_backup.source, "latest")
-    assert opencode_backup.sync() == []
-    assert opencode_backup.values() == ("latest", "latest")
-
-
-def test_uploaded_opencode_snapshot_still_follows_a_newer_backup(opencode_backup):
-    assert opencode_backup.sync() == []
-    for value in ("from elsewhere", "from elsewhere again"):
-        opencode_backup.store(value)
-        assert opencode_backup.sync() == []
-        assert opencode_backup.values() == (value, value)
-
-
-def test_opencode_snapshot_from_before_s3_was_enabled_is_kept(tmp_path, monkeypatch):
-    archive = load_archive()
-    archive.set_archive_root(str(tmp_path / "mirror"))
-    backup = OpenCodeBackup(archive, tmp_path, monkeypatch)
-    make_sqlite(backup.source, "mirror only")
-    assert not archive.process_host(backup.host, backup.harnesses, None).errors
-    backup.source.unlink()
-    backup.store("elsewhere")
-    assert backup.sync() == ["s3_conflict"]
-    assert backup.values() == ("mirror only", "elsewhere")
-
-
 def snapshot_sessions(path: Path) -> set[str]:
     copy = path.with_name("read.db")
     copy.write_bytes(gzip.decompress(path.read_bytes()))
@@ -3038,14 +1940,6 @@ def test_init_keeps_a_dangling_config_link(monkeypatch, capsys):
     assert "config exists" in capsys.readouterr().out
 
 
-def test_empty_s3_region_uses_the_default(monkeypatch):
-    s3 = load_archive().s3
-    for name in s3.DEFAULT_ENV_NAMES.values():
-        monkeypatch.setenv(name, "https://example.com")
-    monkeypatch.setenv(s3.DEFAULT_ENV_NAMES["region"], "")
-    assert s3.client_from_env().region == "us-east-1"
-
-
 def test_remote_listing_keeps_names_that_are_not_utf8(tmp_path, monkeypatch, raw_name):
     name = raw_name(b"bad-\xff.jsonl")
     if name is None:
@@ -3107,22 +2001,68 @@ def test_remote_python_that_cannot_run_uses_the_shell_listing(tmp_path):
     assert [f.rel_path for f in files] == ["a.jsonl"]
 
 
-def test_s3_env_values_with_stray_characters(monkeypatch):
-    s3 = load_archive().s3
-    for name in s3.DEFAULT_ENV_NAMES.values():
-        monkeypatch.setenv(name, "demo\r\n")
-    client = s3.client_from_env()
-    assert client == s3.S3Client("demo", "demo", "demo", "demo", "demo")
-    access_key = s3.DEFAULT_ENV_NAMES["access_key"]
-    monkeypatch.setenv(access_key, "private\nvalue")
-    error = s3.client_from_env()
-    assert isinstance(error, s3.InvalidEnvError)
-    assert access_key in error.message()
-    assert "private" not in error.message()
-
-
 def test_opencode_accepts_path_like_the_other_harnesses(tmp_path):
     archive = load_archive()
     entry = {"path": "synthetic.db"}
     cfg = archive.load_config(config_for(tmp_path, {"harnesses": {"opencode": entry}}))
     assert cfg.harnesses["opencode"].local_path == tmp_path / "synthetic.db"
+
+
+@pytest.mark.parametrize("enabled", [{}, {"enabled": False}, {"enabled": True}])
+@pytest.mark.parametrize("command", ["doctor", "sync", "report"])
+def test_removed_s3_sink_only_warns(tmp_path, capsys, command, enabled):
+    archive = load_archive()
+    write_jsonl(tmp_path / "source" / "a.jsonl", {})
+    config = config_for(
+        tmp_path,
+        {
+            "sources": [{"type": "fixture", "name": "example-host", "path": "source"}],
+            "sinks": [
+                {"type": "local", "path": "./mirror"},
+                {"type": "s3", "bucket_env": "EXAMPLE_BUCKET", **enabled},
+            ],
+        },
+    )
+    assert archive.main([command, "--config", str(config)]) == 0
+    assert [
+        line for line in capsys.readouterr().err.splitlines() if "warning" in line
+    ] == [
+        "warning: S3 support was removed; sinks[1] in the config is ignored and can "
+        "be deleted"
+    ]
+    mirrored = tmp_path / "mirror/hosts/example-host/projects/a.jsonl.gz"
+    assert mirrored.is_file() == (command == "sync")
+
+
+def test_s3_leftovers_are_ignored_and_kept(tmp_path, monkeypatch, capsys):
+    archive = load_archive()
+    archive.set_archive_root(str(tmp_path / "mirror"))
+    source = tmp_path / "opencode.db"
+    monkeypatch.setattr(archive, "_harness_local_path", lambda *_: source)
+    host = archive.Host("example-host", "example-host", None, True)
+    harnesses = default_harnesses(archive, set(archive.HARNESS_ORDER) - {"opencode"})
+    target = archive.opencode_mirror_path(host.slug)
+    status = archive.host_root(host.slug) / ".meta" / "last-sync.json"
+    leftovers = {
+        target.with_name("opencode.db.gz.s3-base"): "0" * 64 + " compared\n",
+        archive.MIRROR_ROOT / "s3-ledger" / "0123-example-host.json": "{}\n",
+    }
+    for path in [*leftovers, status]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    for path, text in leftovers.items():
+        path.write_text(text)
+    status.write_text(
+        json.dumps({"s3": "ok", "harnesses": {"opencode": {"files_uploaded": 1}}})
+    )
+    assert archive.cmd_report(argparse.Namespace(days=7)) == 0
+    assert "example-host" in capsys.readouterr().out
+
+    for value in ("one", "two"):
+        make_sqlite(source, value)
+        archive.cleanup_tmp_files()
+        stats = archive.process_host(host, harnesses)
+        assert not stats.errors
+        assert stats.files_downloaded == 1
+        assert value.encode() in gzip.decompress(target.read_bytes())
+    assert {path: path.read_text() for path in leftovers} == leftovers
+    assert "s3" not in json.loads(status.read_text())

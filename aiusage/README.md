@@ -50,7 +50,6 @@ aiusage report
 - `trend` prints a per-model multi-week table for one model family, by default the family with the most tokens in the displayed ISO weeks. `report` ends with the same table for that family.
 - `report --by-workflow` prints calls, tokens and cost per workflow and model, for tools read with `usage-log`. In `report` such a tool has its own rows, and in `trend` its own row under each week.
 - `sync --reingest` allows a complete scan to overwrite stored history. Use it only on purpose, see [docs/accounting.md](docs/accounting.md).
-- `session SESSION_ID` prints per-agent cost and time for one local Claude Code session. Run `session` without an ID to list stored sessions: [docs/session-ledger.md](docs/session-ledger.md).
 - `dedupe-hosts` lists rows stored twice under hosts that share a home directory, and `--apply` deletes the copies: [docs/hosts.md](docs/hosts.md).
 
 `report` also prints an efficiency-driver table:

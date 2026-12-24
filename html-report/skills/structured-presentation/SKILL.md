@@ -1,18 +1,18 @@
 ---
 name: structured-presentation
-version: 2.4.0
+version: 0.1.0
 description: Renders content that already exists as a single self-contained 16:9 HTML slide deck for a projector or TV, from a versioned template, validates it, and publishes it as an Artifact. Use when the material will be shown on a big screen rather than read. Gathers nothing and proposes no structure; content, order and story come from the caller. For a document people will read and scroll, use structured-report instead.
 when_to_use: "Trigger phrases: 'presentation', 'slides', 'deck', 'for the meeting', 'big screen', 'present this'."
-argument-hint: "[--template-version vX.Y] [CONTENT-SOURCE or DECK-PATH to update]"
+argument-hint: "[CONTENT-SOURCE or DECK-PATH to update]"
 ---
 
 # Structured presentation
 
-**Template version: v0.5.** Stamp the version of the template actually used and the generation datetime on the closing slide (see Rules).
+**Template version: v0.1.0.** Stamp the template version and the generation datetime on the closing slide (see Rules).
 
-Produce one self-contained `.html` file from a versioned template (see Template versioning). The deck is 16:9 slides (`section.slide`), one visible at a time, with the shared report palette, boxes, tags, pills and tables scaled for reading at a distance. A thin progress line runs along the top edge; the slides have no table of contents. The deck is light only; there is no dark mode.
+Produce one self-contained `.html` file from a versioned template. The deck is 16:9 slides (`section.slide`), one visible at a time, with the shared report palette, boxes, tags, pills and tables scaled for reading at a distance. A thin progress line runs along the top edge; the slides have no table of contents. The deck is light only; there is no dark mode.
 
-`$ARGUMENTS` carries `[--template-version vX.Y]` followed by the content to render (a file, a generator script, or material already in the session) or the path of an existing deck to update. Parse it as described under Template versioning.
+`$ARGUMENTS` carries the content to render (a file, a generator script, or material already in the session) or the path of an existing deck to update.
 
 ## When to use it
 
@@ -30,38 +30,26 @@ Do not use it for:
 
 - **This is a rendering skill.** Content, order and story are the caller's. The skill renders what it is given into the template's layouts and validates the result. It does not gather material, propose an outline, reorder slides or add slides of its own. If there is nothing substantive to render, ask what to include. Never emit a deck of placeholders.
 - **Auto-invoked or explicit.** The agent applies it from its `description`; the user can also call `/structured-presentation …` directly.
-- **Maintaining the skill.** Template edits follow the bump-and-preserve procedure in [references/maintaining.md](references/maintaining.md). Every change, to the template or the instructions, bumps the skill `version` and gets an entry in [CHANGELOG.md](CHANGELOG.md).
+- **Maintaining the skill.** Template edits follow [references/maintaining.md](references/maintaining.md). Every change, to the template or the instructions, bumps the skill `version` and gets an entry in [CHANGELOG.md](CHANGELOG.md).
 
-## Resolving template paths
+## Resolving the template path
 
-The templates ship inside this plugin, next to this `SKILL.md`. When the skill runs, the working directory is the consuming project, not the skill folder, so never read a bare `template.html`. Always resolve from the plugin root:
+The template ships inside this plugin, next to this `SKILL.md`. When the skill runs, the working directory is the consuming project, not the skill folder, so never read a bare `template.html`. Always resolve from the plugin root:
 
 ```text
 ${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/template.html
-${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/template-vX.Y.html
 ```
 
-Claude Code exports `${CLAUDE_PLUGIN_ROOT}` for the active plugin. Expand it (e.g. `cat "${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/template.html"`) to read the chosen template.
+Claude Code exports `${CLAUDE_PLUGIN_ROOT}` for the active plugin. Expand it (e.g. `cat "${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/template.html"`) to read the template.
 
-## Template versioning
+## Template version
 
-The skill folder keeps every released template, so any deck can be reproduced or pinned:
-
-- `template.html` is the active template, always a byte-identical copy of the latest version. It is the default.
-- `template-vX.Y.html` is each released version, kept forever. Currently: `template-v0.1.html`, `template-v0.2.html`, `template-v0.3.html`, `template-v0.4.html` and `template-v0.5.html`.
-
-Arguments:
-
-- `--template-version vX.Y` (aliases: `--version`, `template=vX.Y`, or plain "use v0.1") generates from `template-vX.Y.html`. If that file does not exist, list the available `template-v*.html` files and ask which to use; with no user present, print that list and stop.
-- Omitted: use `template.html`.
-- The rest of `$ARGUMENTS` is the content to render, or the path of an existing deck to update.
-
-**Changing the template MUST bump the version.** Never edit a released `template-vX.Y.html` in place; see [references/maintaining.md](references/maintaining.md).
+There is one template, `template.html`. Every change to it bumps its version. The procedure is in [references/maintaining.md](references/maintaining.md), and every change gets an entry in [CHANGELOG.md](CHANGELOG.md).
 
 ## How to use
 
 1. **Generate, never hand-edit.** Write a small generator script, or a source file plus a script, that the caller controls. It reads the content, fills the template's slide markup and writes the `.html`. Fixes go into the generator or the source, then regenerate. Nobody edits the output HTML by hand.
-2. **Read the chosen template** from `${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/` and reuse its `<style>` and `<script>` blocks unchanged. Do not invent a layout.
+2. **Read the template**, `template.html`, from `${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/` and reuse its `<style>` and `<script>` blocks unchanged. Do not invent a layout.
 3. **Set `<html lang>`** to the deck's language (`en`, `et`, …) and `<title>` to a short, distinctive name.
 4. **Render the caller's slides in the caller's order,** one `<section class="slide LAYOUT">` each, using the vocabulary below. Delete unused example slides. If you reuse example markup, replace all its placeholders before removing its `data-template-example` attribute.
 5. **Escape source material** before inserting it (see Escaping source material).
@@ -135,12 +123,12 @@ The template has built-in presenter controls: ←/→, PageUp/PageDown, Space/Sh
 
 ## Rules
 
-- **Stamp (required):** exactly one `<footer class="docfoot">Generated with structured-presentation v0.5 · 2026-10-08 14:05</footer>`, on the closing slide only. The version must match the template actually used. Get the datetime at generation (`date '+%Y-%m-%d %H:%M'`) and refresh it on every regeneration.
+- **Stamp (required):** exactly one `<footer class="docfoot">Generated with structured-presentation v0.1.0 · 2026-10-08 14:05</footer>`, on the closing slide only. The version must match the template. Get the datetime at generation (`date '+%Y-%m-%d %H:%M'`) and refresh it on every regeneration.
 - **Sizes stay in slide units.** Every size in the template is a multiple of `--u` (1% of the slide height). Don't add `px`, `em` or `rem` font sizes or inline `font-size` styles.
 - **Fully self-contained.** Inline all CSS and JS; no external stylesheets, fonts, CDNs or remote images. Embed images as `data:` URIs and keep them small.
 - **Light only.** Colours come from the palette tokens (see Palette). Don't hard-code hex colours in slide markup, and don't add a dark theme or a theme toggle.
 - **No horizontal page scroll** at any width. Below 760px the template stacks each slide's content; don't remove the media queries.
-- **When updating an existing deck,** change its generator or source and regenerate. Keep its template version unless asked to upgrade.
+- **When updating an existing deck,** change its generator or source and regenerate.
 
 ## Validation
 
@@ -150,11 +138,11 @@ Every check passes before publishing.
 - [ ] All template fields are filled and no slide retains `data-template-example`. Check required fields in the generator before inserting caller content, which may contain the same literals as the examples.
 - [ ] `<html lang>` is set to the deck's language.
 - [ ] Every in-deck `href="#..."` resolves to a slide `id`, an id inside a slide, or a slide position (`#slide:2` or the legacy `#2`), and every other link is `https:`, `http:` or `mailto:`.
-- [ ] Exactly one stamp, on the closing slide, with the version of the template used and a fresh datetime.
+- [ ] Exactly one stamp, on the closing slide, with the template version and a fresh datetime.
 - [ ] No dark-mode remnants (`data-theme`, `prefers-color-scheme`, a theme toggle) in styles, scripts or attributes; slide text may mention them.
 - [ ] The overflow pass reports zero overflowing slides.
 
-Static checks (pass the deck and the template version used):
+Static checks (pass the deck and the template version):
 
 ```bash
 python3 - deck.html 0.5 <<'EOF'
@@ -241,4 +229,4 @@ Write the deck in the language the user asks for; with no instruction, use the l
 - Set `<html lang="et">` so hyphenation and screen readers behave.
 - The file is UTF-8 (`<meta charset="UTF-8">` is in the template). Write õ, ä, ö, ü, š and ž as literal characters, not entities, and never strip them to o, a or u.
 - Use Estonian typography: „lower-upper quotes“, a decimal comma (`12,5 %`), a space as the thousands separator (`1 250`), dates as `05.10.2026` or `5. oktoober 2026`, and an en dash for ranges (`9–17`).
-- Translate the template's fixed strings too: "Questions?" becomes „Küsimused?“, `data-notes-label="Esitaja märkmed"`, and the stamp may read `Koostatud: structured-presentation v0.5 · 2026-10-08 14:05` as long as it keeps the version and datetime.
+- Translate the template's fixed strings too: "Questions?" becomes „Küsimused?“, `data-notes-label="Esitaja märkmed"`, and the stamp may read `Koostatud: structured-presentation v0.1.0 · 2026-10-08 14:05` as long as it keeps the version and datetime.

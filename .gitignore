@@ -14,7 +14,6 @@ aiusage/data/
 session-analyzer/data/
 session-archive/data/
 topic-time/data/
-gitlab-report/data/
 mission-keeper/data/
 *.db
 *.sqlite

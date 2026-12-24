@@ -9,7 +9,7 @@ echo "==> skills"
 
 # Each tool skill lives in its plugin; .agents/skills/<tool> links to it so
 # repo-local Codex and Pi sessions keep finding it.
-expected=(session-archive aiusage session-analyzer topic-time gitlab-report github-report mission-keeper drive-backup)
+expected=(session-archive aiusage session-analyzer topic-time github-report mission-keeper drive-backup)
 
 if [[ ! -d .agents/skills ]]; then
   echo "    missing .agents/skills" >&2

@@ -22,7 +22,7 @@
       "path": "/tmp/session-archive-public-smoke"
     },
     {
-      "name": "optional-s3-compatible",
+      "name": "optional-sink",
       "type": "missing",
       "enabled": true,
       "available": false,

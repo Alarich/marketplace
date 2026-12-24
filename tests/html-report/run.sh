@@ -151,18 +151,11 @@ then pass "components.css holds no colour values"; else pfail "components.css ho
 
 for skill in structured-report stylized-report structured-presentation; do
   sdir="$skills/$skill"
-  latest="$(python3 - "$sdir" <<'PY'
-import re, sys
-from pathlib import Path
-pins = [(tuple(int(n) for n in m.groups()), p) for p in Path(sys.argv[1]).glob("template-v*.html")
-        if (m := re.fullmatch(r"template-v(\d+)\.(\d+)\.html", p.name))]
-print(max(pins)[1])
-PY
-)"
-  if cmp -s "$sdir/template.html" "$latest"; then
-    pass "$skill template.html equals ${latest##*/}"
+  version="$(sed -n 's/^\*\*Template version: \(v[0-9.]*[0-9]\)\.\*\*.*/\1/p' "$sdir/SKILL.md")"
+  if [[ -n $version ]] && grep -q "class=\"docfoot\">Generated with $skill $version " "$sdir/template.html"; then
+    pass "$skill template.html is stamped $version, as in SKILL.md"
   else
-    pfail "$skill template.html differs from ${latest##*/}"
+    pfail "$skill template.html and SKILL.md name different template versions"
   fi
   if problem="$(python3 - "$sdir/template.html" "$default_palette" "$sdir/references/components.css" <<'PY'
 import os, re, sys

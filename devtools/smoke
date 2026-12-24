@@ -20,10 +20,8 @@ Usage: devtools/smoke [--only ITEM]...
 Safety rules every item follows:
   - Writes only to this machine: the ai-dev-tools data and cache folders,
     the session-archive mirror, a temp folder.
-  - Reads remote data only: SSH pulls, GitHub/GitLab API reads, the price
+  - Reads remote data only: SSH pulls, GitHub API reads, the price
     list download. Never pushes, posts, comments or uploads.
-  - session-archive sync is skipped while any S3 sink is enabled, because
-    sync would upload to it.
   - aiusage can pass with a warning when sync skips NUL-only records and
     still finds usable daily usage. The report uses the resulting local DB
     without syncing again.

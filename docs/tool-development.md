@@ -59,7 +59,7 @@ Every plugin with configuration follows one contract, so an agent sets up and ch
 
 - Resolve paths with the plugin's copy of `aidt_paths.py` (Python tools) or the same rules (others): config at `<config home>/<tool>/config.json`, data under `<data home>/<tool>/`.
 - Relative path values in a config resolve against the config file's folder.
-- Refuse output, database and archive paths given on the command line that resolve inside the repo checkout (github-report and gitlab-report also check their config's `paths`, session-archive its `sinks[].path`, mission-keeper its `data_dir`); a config file's other values are the user's choice, since the config lives outside the repo; `aidt_paths.source_checkout(TOOL_ROOT)` returns the checkout, or `None` for an installed copy.
+- Refuse output, database and archive paths given on the command line that resolve inside the repo checkout (github-report also checks its config's `paths`, session-archive its `sinks[].path`, mission-keeper its `data_dir`); a config file's other values are the user's choice, since the config lives outside the repo; `aidt_paths.source_checkout(TOOL_ROOT)` returns the checkout, or `None` for an installed copy.
 - Secrets must be environment variables referenced by config, not JSON values.
 - Optional providers must degrade gracefully when env vars are missing.
 - Logs are opt-in and default to `logs/` under the data root.
@@ -138,7 +138,7 @@ Every plugin README has one `#` title and a one-sentence description, followed b
 
 Keep tools standalone by default. Add a shared helper to root `lib/` only when the candidate records a real contract or safety boundary in `docs/architecture.md`: documented drift/safety/public-boundary/layout risk, plus either three or more affected tools or a two-tool safety/layout/public-boundary exception. A shared helper is always copied into the plugins that use it (see [Self-containment](#self-containment)).
 
-Do not extract helpers merely to reduce line count. Do not add a shared CLI framework, shared sync/report lifecycle, shared provider/cache framework, or shared domain modules for pricing, GitLab reporting, S3 mirroring, active-time math, or quality metrics without a separate proposal.
+Do not extract helpers merely to reduce line count. Do not add a shared CLI framework, shared sync/report lifecycle, shared provider/cache framework, or shared domain modules for pricing, GitHub reporting, active-time math, or quality metrics without a separate proposal.
 
 Before rewiring a tool to shared code:
 

@@ -58,8 +58,6 @@ aiusage report --days 30 --by-host
 aiusage report --by-workflow    # calls, tokens and cost per workflow and model of usage-log tools
 aiusage report --no-cache       # force fresh sync before rendering
 aiusage report --no-sync        # render from the DB only: no SSH, readers or price fetch
-aiusage session                 # list stored local sessions
-aiusage session SESSION_ID      # per-agent cost, wall time and model time for one local session
 aiusage dedupe-hosts            # list rows stored twice under hosts that share one store
 aiusage dedupe-hosts --apply    # delete them; run after a sync so the right host is kept
 aiusage sync                    # default sync window

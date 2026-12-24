@@ -29,7 +29,6 @@ DEFAULT_CLI_PLUGINS = {
     "session-analyzer",
     "topic-time",
     "github-report",
-    "gitlab-report",
 }
 JSON_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS
 CLI_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS | {"ccc"}

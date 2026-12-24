@@ -39,12 +39,7 @@ with (source / "example-project/session-001.jsonl").open("a", encoding="utf-8") 
 config["sinks"][0]["path"] = str(archive_root)
 out.write_text(json.dumps(config), encoding="utf-8")
 PY
-env -u AI_ARCHIVE_S3_ENDPOINT_URL \
-  -u AI_ARCHIVE_S3_BUCKET \
-  -u AI_ARCHIVE_S3_ACCESS_KEY_ID \
-  -u AI_ARCHIVE_S3_SECRET_ACCESS_KEY \
-  -u AI_ARCHIVE_S3_REGION \
-  session-archive/bin/session-archive sync --config "$workdir/session-archive-smoke.json" --no-cache --quiet >"$workdir/session-archive-sync.out" 2>"$workdir/session-archive-sync.err"
+session-archive/bin/session-archive sync --config "$workdir/session-archive-smoke.json" --no-cache --quiet >"$workdir/session-archive-sync.out" 2>"$workdir/session-archive-sync.err"
 session-archive/bin/session-archive report --archive-root "$archive_root" --quiet >"$workdir/session-archive-report.out"
 grep -Eq '^synthetic-fixture[[:space:]]+1' "$workdir/session-archive-report.out"
 

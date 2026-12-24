@@ -35,14 +35,14 @@ With path filtering on, `--exclude-threshold N` counts commits at or below `N` c
 - The revert scan reads every author's default-branch commits since the window start, once per repository per run. A repository with more than 2,000 such commits, or one that cannot be read, is skipped with a warning and its PRs are excluded from the revert rate.
 - Accounts GitHub marks as bots, and logins ending in `[bot]`, are always left out of human-review metrics, on top of `quality.review_bot_usernames`.
 
-## Differences from gitlab-report
+## Limits of the GitHub API
 
 - Commits are counted on each repository's default branch only. GitHub's commit list has no all-branches option, so unmerged branch work is missing and there is no rebase or amend rework row.
 - Commits are filtered and bucketed by committer date. A commit that lands after the window it was committed in is missed for windows already past. Merge-commit merges keep the original date. Squash and rebase merges get a new date and are counted on the merge day.
 - Filtered LOC follows commit file pages up to GitHub's API limit of 3,000 files per commit. If the returned file stats fall short of aggregate commit stats, the report marks filtered totals as potentially including unmatched lines. [GitHub REST commit documentation](https://docs.github.com/en/rest/commits/commits#get-a-commit)
 - Review counts come from pull-request reviews, not every comment. Plain conversation comments contribute to human discussion on authored PRs. Only submitted reviews from someone other than the PR author count toward independent review.
-- GitHub has no system notes. Bots are filtered by account type and login instead.
-- GitHub has no separate squash-commit SHA. `merge_commit_sha` covers merge, squash and rebase merges.
+- Bots are filtered by account type and login.
+- `merge_commit_sha` covers merge, squash and rebase merges.
 - The user event feed only reaches back a short way. Previously observed events remain in the local day buckets as the feed rolls forward, and a day read less than 6 hours after it ended is read again. Older repositories can also be found through search.
 - `--user` does not accept app logins ending in `[bot]`.
 - Search has a tighter rate limit than the rest of the API, 30 calls a minute. Busy accounts sync slower and may hit the wait cap.

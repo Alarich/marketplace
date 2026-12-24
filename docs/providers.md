@@ -9,7 +9,7 @@ Provider categories:
 - archive sinks
 - issue/worklog providers
 - classifier rule providers
-- GitLab command providers
+- GitHub command providers
 
 Loading rules:
 
@@ -26,6 +26,6 @@ So:
 - a free-text `topic-time` report works without an issue tracker;
 - local archive sync continues when optional hosts or sinks are unavailable;
 - usage and analyzer reports render from the available local database and index rows;
-- `gitlab-report` validation runs against a fake provider without network access.
+- `github-report` validation runs against a fake provider without network access.
 
-`gitlab-report` and `github-report` report on one user on one host: the signed-in `glab`/`gh` user, or `--user LOGIN`. Cached reports still render when the provider binary is temporarily unavailable.
+`github-report` reports on one user on one host: the signed-in `gh` user, or `--user LOGIN`. Cached reports still render when the provider binary is temporarily unavailable.

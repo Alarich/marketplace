@@ -1,6 +1,6 @@
 # report
 
-The `report` plugin renders self-contained HTML reports and slide decks from versioned templates.
+The `report` plugin renders self-contained HTML reports and slide decks from fixed templates.
 
 ## Why
 
@@ -8,7 +8,7 @@ A clean page or slide deck is easier to send people than a chat transcript.
 
 ## How it works
 
-Each skill renders content you already have into one self-contained HTML file from a versioned template. Each skill keeps its released templates under `skills/<skill>/template-vX.Y.html`, with `template.html` a copy of the latest.
+Each skill renders content you already have into one self-contained HTML file from its template, `skills/<skill>/template.html`. The file ends with the template version it was made with.
 
 Every colour the templates use is a CSS token in one file, `theme/palette.css`. The default is neutral: graphite text and lines, a steel-blue accent, and green, amber and red status colours that keep WCAG AA contrast on their tints. Each template embeds the default between `/* palette.css start */` and `/* palette.css end */`, so a template renders on its own.
 

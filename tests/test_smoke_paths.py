@@ -12,7 +12,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ITEMS = (
     "64-smoke-topic-time",
-    "65-smoke-gitlab-report",
     "66-smoke-github-report",
     "67-smoke-mission-keeper",
     "70-smoke-archive-pipeline",
@@ -68,7 +67,6 @@ def quoted_checkout(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     for plugin in (
         "topic-time",
-        "gitlab-report",
         "github-report",
         "mission-keeper",
         "session-archive",

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import atexit
 import contextlib
-import email.utils
 import errno
 import fcntl
 import gzip
@@ -33,8 +32,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-import s3
-
 
 TOOL_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOL_ROOT / "lib"))
@@ -60,16 +57,6 @@ DEFAULT_CONFIG = {
     "hosts": [],
     "sinks": [
         {"name": "local-mirror", "type": "local", "enabled": True},
-        {
-            "name": "s3-compatible",
-            "type": "s3",
-            "enabled": False,
-            "endpoint_env": "AI_ARCHIVE_S3_ENDPOINT_URL",
-            "bucket_env": "AI_ARCHIVE_S3_BUCKET",
-            "access_key_env": "AI_ARCHIVE_S3_ACCESS_KEY_ID",
-            "secret_key_env": "AI_ARCHIVE_S3_SECRET_ACCESS_KEY",
-            "region_env": "AI_ARCHIVE_S3_REGION",
-        },
     ],
     "logging": {
         "enabled": False,
@@ -77,7 +64,6 @@ DEFAULT_CONFIG = {
 }
 LASTSYNC_PATH = DEFAULT_MIRROR_ROOT / ".lastsync"
 LASTSYNC_TTL_SECONDS = 24 * 3600
-S3_LEDGER_DIR = DEFAULT_MIRROR_ROOT / "s3-ledger"
 REMOTE_PROJECTS_ROOT = "~/.claude/projects"
 REMOTE_PROJECTS_ROOT_SHELL = "$HOME/.claude/projects"
 LOCAL_PROJECTS_ROOT = Path("~/.claude/projects").expanduser()
@@ -127,10 +113,6 @@ class HostError(Exception):
 
 class RemoteSourceMissing(FileNotFoundError):
     """The remote snapshot command confirmed the source is missing."""
-
-
-class DamagedObject(s3.S3Error):
-    """A downloaded object is not the archive its metadata describes."""
 
 
 class InvalidSidecar(HostError):
@@ -234,7 +216,6 @@ class Config:
     harnesses: dict[str, HarnessConfig]
     logging_enabled: bool = False
     log_dir: Path = DEFAULT_LOG_DIR
-    s3_env: dict[str, str] | None = None
     overrides: tuple[str, ...] = ()
 
 
@@ -277,9 +258,6 @@ class HarnessStats:
     files_downloaded: int = 0
     # The source is now shorter than the archive, so the archive was kept.
     files_kept_longer: int = 0
-    files_uploaded: int = 0
-    files_s3_backstop_downloaded: int = 0
-    bytes_pushed: int = 0
     errors: list[dict[str, str]] | None = None
 
     def add_error(self, phase: str, msg: str, path: str = "") -> None:
@@ -295,9 +273,6 @@ class HarnessStats:
             "files_seen": self.files_seen,
             "files_downloaded": self.files_downloaded,
             "files_kept_longer": self.files_kept_longer,
-            "files_uploaded": self.files_uploaded,
-            "files_s3_backstop_downloaded": self.files_s3_backstop_downloaded,
-            "bytes_pushed": self.bytes_pushed,
             "errors": errors[-50:],
         }
         if len(errors) > 50:
@@ -311,14 +286,8 @@ class HostStats:
     completed: str | None = None
     files_seen: int = 0
     files_downloaded: int = 0
-    files_uploaded: int = 0
-    files_s3_backstop_downloaded: int = 0
-    bytes_pushed: int = 0
     errors: list[dict[str, str]] | None = None
     harnesses: dict[str, HarnessStats] = field(default_factory=dict)
-    opencode_source_verified: bool = False
-    # S3 legs outcome: "disabled", "ok", "errors: N", or "skipped: <reason>".
-    s3: str = "disabled"
 
     def harness(self, harness_id: str) -> HarnessStats:
         if harness_id not in self.harnesses:
@@ -344,10 +313,6 @@ class HostStats:
             "completed": self.completed,
             "files_seen": self.files_seen,
             "files_downloaded": self.files_downloaded,
-            "files_uploaded": self.files_uploaded,
-            "files_s3_backstop_downloaded": self.files_s3_backstop_downloaded,
-            "bytes_pushed": self.bytes_pushed,
-            "s3": self.s3,
             "harnesses": {
                 harness_id: stats.to_json()
                 for harness_id, stats in sorted(self.harnesses.items())
@@ -459,7 +424,6 @@ def load_config(
     if require_hosts and not hosts:
         raise ConfigError("config has no enabled hosts")
     logging_enabled, log_dir = _load_logging_config(raw, path.parent)
-    s3_env = _load_s3_env_config(raw)
 
     overrides: list[str] = []
     if local_enabled is not True:
@@ -474,8 +438,6 @@ def load_config(
             overrides.append(f"harnesses.{harness_id}")
     if MIRROR_ROOT != DEFAULT_MIRROR_ROOT:
         overrides.append("sinks.local.path")
-    if s3_env is not None:
-        overrides.append("sinks.s3")
     if logging_enabled:
         overrides.append("logging.enabled")
     if log_dir != DEFAULT_LOG_DIR:
@@ -486,7 +448,6 @@ def load_config(
         harnesses=harnesses,
         logging_enabled=logging_enabled,
         log_dir=log_dir,
-        s3_env=s3_env,
         overrides=tuple(overrides),
     )
 
@@ -513,16 +474,12 @@ def _validate_provider_types(raw: dict[str, object]) -> None:
             "path",
             "optional",
             "available",
-            "endpoint_env",
-            "bucket_env",
-            "access_key_env",
-            "secret_key_env",
-            "region_env",
         },
     }
+    removed_s3: list[str] = []
     for section, allowed in (
         ("sources", {"claude-code", "fixture"}),
-        ("sinks", {"local", "s3"}),
+        ("sinks", {"local"}),
     ):
         entries = raw.get(section)
         if entries is None:
@@ -532,11 +489,11 @@ def _validate_provider_types(raw: dict[str, object]) -> None:
         for index, entry in enumerate(entries):
             if not isinstance(entry, dict):
                 raise ConfigError(f"{section}[{index}] must be an object")
+            if section == "sinks" and entry.get("type") == "s3":
+                removed_s3.append(f"sinks[{index}]")
+                continue
             _warn_unknown_keys(entry, allowed_keys[section], f"{section}[{index}]")
-            default_enabled = (
-                False if (section == "sinks" and entry.get("type") == "s3") else True
-            )
-            enabled = entry.get("enabled", default_enabled)
+            enabled = entry.get("enabled", True)
             if not isinstance(enabled, bool):
                 raise ConfigError(f"{section}[{index}].enabled must be a boolean")
             if enabled is False:
@@ -549,6 +506,12 @@ def _validate_provider_types(raw: dict[str, object]) -> None:
                 raise ConfigError(
                     f"unsupported enabled {section}[{index}].type {provider_type!r}; expected one of: {allowed_text}"
                 )
+    if removed_s3:
+        print(
+            f"warning: S3 support was removed; {', '.join(removed_s3)} in the config "
+            "is ignored and can be deleted",
+            file=sys.stderr,
+        )
 
 
 def _load_harness_config(
@@ -624,30 +587,6 @@ def _resolve_config_path(raw_path: str, base_dir: Path) -> Path:
     return path
 
 
-def _load_s3_env_config(raw: dict[str, object]) -> dict[str, str] | None:
-    sinks = raw.get("sinks")
-    if not isinstance(sinks, list):
-        return None
-    for sink in sinks:
-        if not isinstance(sink, dict) or _provider_unavailable(sink):
-            continue
-        if sink.get("type") != "s3" or sink.get("enabled", False) is not True:
-            continue
-        out = {
-            "endpoint_url": str(sink.get("endpoint_env", "AI_ARCHIVE_S3_ENDPOINT_URL")),
-            "bucket": str(sink.get("bucket_env", "AI_ARCHIVE_S3_BUCKET")),
-            "access_key": str(
-                sink.get("access_key_env", "AI_ARCHIVE_S3_ACCESS_KEY_ID")
-            ),
-            "secret_key": str(
-                sink.get("secret_key_env", "AI_ARCHIVE_S3_SECRET_ACCESS_KEY")
-            ),
-            "region": str(sink.get("region_env", "AI_ARCHIVE_S3_REGION")),
-        }
-        return out
-    return None
-
-
 def _load_logging_config(raw: dict[str, object], base_dir: Path) -> tuple[bool, Path]:
     logging_raw = raw.get("logging", {})
     if logging_raw in ({}, None):
@@ -718,8 +657,8 @@ def _require_local_sink(raw: dict[str, object]) -> None:
     if local and not any(sink.get("enabled", True) for sink in local):
         raise ConfigError(
             "the local sink cannot be disabled: every sync writes the local "
-            "mirror, and S3 uploads are made from it. Set its 'path' to keep the "
-            "mirror elsewhere, or stop running sync to archive nothing"
+            "mirror. Set its 'path' to keep the mirror elsewhere, or stop running "
+            "sync to archive nothing"
         )
 
 
@@ -1407,10 +1346,6 @@ OPENCODE_KEPT = re.compile(r"opencode-kept-[0-9a-f]{16}\.db\.gz")
 OPENCODE_HISTORY_TABLES = ("session", "message", "part", "session_message")
 
 
-def _is_latest_snapshot(path: Path) -> bool:
-    return path.name == f"{OPENCODE_DB}.gz"
-
-
 def size_sidecar(path: Path) -> Path:
     return path.with_name(f"{path.name}.size")
 
@@ -1421,17 +1356,6 @@ def hash_sidecar(path: Path) -> Path:
 
 def source_mtime_sidecar(path: Path) -> Path:
     return path.with_name(f"{path.name}.source-mtime")
-
-
-def s3_base_sidecar(path: Path) -> Path:
-    """Digest of the OpenCode snapshot last known to be in S3.
-
-    Empty means unknown. While it differs from the local snapshot, the mirror
-    may hold the only copy, so S3 must not replace it. S3_BASE_COMPARED after
-    the digest means that later local snapshots were compared with that one.
-    Versions that did not compare them wrote the digest alone.
-    """
-    return path.with_name(f"{path.name}.s3-base")
 
 
 def _regular_file(path: Path, flags: int = os.O_RDONLY) -> int:
@@ -1483,46 +1407,6 @@ def write_hash_sidecar(final_path: Path, digest: str) -> None:
     sidecar = hash_sidecar(final_path)
     _ensure_safe_mirror_output(sidecar)
     _atomic_text_write(sidecar, f"{digest}\n", "ascii")
-
-
-S3_BASE_COMPARED = " compared"
-
-
-def _read_s3_base_record(path: Path) -> tuple[str | None, bool]:
-    try:
-        with os.fdopen(_regular_file(s3_base_sidecar(path)), encoding="ascii") as f:
-            text = f.read().strip()
-    except FileNotFoundError:
-        return None, False
-    except (OSError, HostError, UnicodeError):
-        return "", False
-    match = re.fullmatch(rf"([0-9a-f]{{64}})({S3_BASE_COMPARED})?", text)
-    return (match[1], bool(match[2])) if match else ("", False)
-
-
-def read_s3_base(path: Path) -> str | None:
-    """Return None when no base was ever recorded, "" when it is unknown."""
-    return _read_s3_base_record(path)[0]
-
-
-def write_s3_base(final_path: Path, digest: str | None) -> None:
-    sidecar = s3_base_sidecar(final_path)
-    _ensure_safe_mirror_output(sidecar)
-    text = f"{digest}{S3_BASE_COMPARED}" if digest else ""
-    _atomic_text_write(sidecar, f"{text}\n", "ascii")
-
-
-def _track_s3_base(final_path: Path) -> None:
-    # Runs before a source snapshot is published, so an interrupted run
-    # cannot leave it looking like one that S3 may replace. Without a readable
-    # local snapshot, S3 may hold history that was never compared.
-    base = read_s3_base(final_path)
-    metadata = _gzip_metadata(final_path, with_hash=True)
-    if base is None or metadata is None:
-        write_s3_base(final_path, None)
-    elif base == metadata[1]:
-        # Still the uploaded snapshot, so the coming comparison covers S3's copy.
-        write_s3_base(final_path, base)
 
 
 def sha256_file(path: Path) -> str:
@@ -1888,17 +1772,15 @@ def _copy_beside(source: Path, kept: Path) -> None:
         Path(tmp_name).unlink(missing_ok=True)
 
 
-def _keep_superseded_snapshot(
-    old_gz: Path, new: Path, new_digest: str, final_path: Path
-) -> Path | None:
+def _keep_superseded_snapshot(old_gz: Path, new: Path, new_digest: str) -> None:
     """Before `new` replaces `old_gz`, keep a copy if history would be lost.
 
-    `new` is a database or a gzip of one. Returns the copy, or None when `new`
-    holds everything. Snapshots that cannot be compared are kept.
+    `new` is a database or a gzip of one. Snapshots that cannot be compared are
+    kept.
     """
     if not old_gz.is_file() or old_gz.stat().st_size == 0:
-        return None
-    folder = final_path.parent
+        return
+    folder = old_gz.parent
     old_db = new_db = None
     try:
         try:
@@ -1906,20 +1788,20 @@ def _keep_superseded_snapshot(
         except (gzip.BadGzipFile, EOFError, zlib.error):
             with contextlib.suppress(InvalidSidecar):
                 if read_hash_sidecar(old_gz) == new_digest:
-                    return None
-            # Not named .gz, since neither S3 nor a reader can use it.
+                    return
+            # Not named .gz, since no reader can use it.
             name = f"opencode-kept-{sha256_file(old_gz)[:16]}.db.damaged"
         else:
             digest = sha256_file(old_db)
             if digest == new_digest:
-                return None
+                return
             if new.name.endswith(".db"):
                 covered = _snapshot_covers(new, old_db)
             else:
                 new_db = _unpack_snapshot(new, folder)
                 covered = _snapshot_covers(new_db, old_db)
             if covered:
-                return None
+                return
             name = f"opencode-kept-{digest[:16]}.db.gz"
         kept = folder / name
         if old_db is None or _gzip_metadata(kept, with_hash=True) != (
@@ -1934,7 +1816,6 @@ def _keep_superseded_snapshot(
             f"opencode: the new snapshot lacks archived history, kept the old one as {kept}",
             flush=True,
         )
-        return kept
     finally:
         for path in (old_db, new_db):
             if path is not None:
@@ -1948,10 +1829,9 @@ def mirror_opencode_local(source_path: Path, final_path: Path) -> tuple[bool, in
         snapshot_path, size, digest = create_sqlite_snapshot(
             source_path, final_path.parent
         )
-        _track_s3_base(final_path)
         if _snapshot_is_current(final_path, size, digest):
             return False, size, digest
-        _keep_superseded_snapshot(final_path, snapshot_path, digest, final_path)
+        _keep_superseded_snapshot(final_path, snapshot_path, digest)
         write_snapshot_to_archive(snapshot_path, final_path, digest)
         return True, size, digest
     finally:
@@ -2058,10 +1938,9 @@ def mirror_opencode_remote(
                 raise HostError(
                     f"remote OpenCode backup size mismatch: {count} != {size}"
                 )
-            _track_s3_base(final_path)
             if _snapshot_is_current(final_path, size, digest):
                 return False, size, digest
-            _keep_superseded_snapshot(final_path, tmp_path, digest, final_path)
+            _keep_superseded_snapshot(final_path, tmp_path, digest)
             promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
             write_hash_sidecar(final_path, digest)
             return True, size, digest
@@ -2171,11 +2050,6 @@ def list_local_mirror(host_slug: str) -> list[Path]:
     return sorted(out)
 
 
-def s3_key_for_mirror(host_slug: str, gz_path: Path) -> str:
-    rel = gz_path.relative_to(host_root(host_slug)).as_posix()
-    return f"{host_slug}/{rel}"
-
-
 def harness_for_mirror_path(host_slug: str, path: Path) -> str:
     try:
         rel = path.relative_to(host_root(host_slug))
@@ -2189,75 +2063,10 @@ def harness_for_mirror_path(host_slug: str, path: Path) -> str:
     return "unknown"
 
 
-def s3_size(headers: dict[str, str] | None) -> int | None:
-    if headers is None:
-        return None
-    raw = headers.get("x-amz-meta-uncompressed-size")
-    if raw is None:
-        return None
-    try:
-        size = int(raw)
-    except ValueError:
-        return None
-    return size if size >= 0 else None
-
-
-def s3_hash(headers: dict[str, str] | None) -> str | None:
-    if headers is None:
-        return None
-    raw = headers.get("x-amz-meta-uncompressed-sha256")
-    if raw is None:
-        return None
-    return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else None
-
-
 def write_size_sidecar(final_path: Path, size: int) -> None:
     sidecar = size_sidecar(final_path)
     _ensure_safe_mirror_output(sidecar)
     _atomic_text_write(sidecar, f"{size}\n", "ascii")
-
-
-def mirror_path_from_s3_key(host_slug: str, key: str) -> Path:
-    if key.startswith("/") or any(ord(c) < 0x20 for c in key):
-        raise HostError(f"unsafe S3 key: {key}")
-    parts = tuple(key.split("/"))
-    if not parts or any(part in {"", ".", ".."} for part in parts):
-        raise HostError(f"unsafe S3 key: {key}")
-    if parts[0] != host_slug:
-        raise HostError(f"unexpected key for host {host_slug}: {key}")
-    rel_parts = parts[1:]
-    if not rel_parts:
-        raise HostError(f"malformed S3 key for host {host_slug}: {key}")
-    if rel_parts[0] == "projects":
-        if len(rel_parts) < 2 or not key.endswith(".jsonl.gz"):
-            raise HostError(f"unexpected legacy Claude key for host {host_slug}: {key}")
-        return host_root(host_slug).joinpath(*rel_parts)
-    if rel_parts[0] != "harnesses" or len(rel_parts) < 4:
-        raise HostError(f"unexpected key for host {host_slug}: {key}")
-    harness_id = rel_parts[1]
-    if harness_id not in {HARNESS_PI, HARNESS_CODEX, HARNESS_COPILOT, HARNESS_OPENCODE}:
-        raise HostError(f"unexpected harness key for host {host_slug}: {key}")
-    if harness_id in {HARNESS_PI, HARNESS_CODEX, HARNESS_COPILOT}:
-        min_parts = 5 if harness_id == HARNESS_COPILOT else 4
-        if len(rel_parts) < min_parts or rel_parts[2] != "sessions":
-            raise HostError(f"malformed JSONL harness key for host {host_slug}: {key}")
-        if not key.endswith(".jsonl.gz"):
-            raise HostError(f"unexpected JSONL harness key for host {host_slug}: {key}")
-        if harness_id == HARNESS_COPILOT and (
-            len(rel_parts) != 5 or rel_parts[4] != f"{COPILOT_EVENTS_FILE}.gz"
-        ):
-            raise HostError(
-                f"unexpected Copilot harness key for host {host_slug}: {key}"
-            )
-    if harness_id == HARNESS_OPENCODE and not (
-        len(rel_parts) == 4
-        and rel_parts[2] == "latest"
-        and (
-            rel_parts[3] == f"{OPENCODE_DB}.gz" or OPENCODE_KEPT.fullmatch(rel_parts[3])
-        )
-    ):
-        raise HostError(f"unexpected OpenCode harness key for host {host_slug}: {key}")
-    return host_root(host_slug).joinpath(*rel_parts)
 
 
 # --- Universal CLI contract helpers -------------------------------------------
@@ -2300,7 +2109,7 @@ def _add_universal_flags(
     p.add_argument(
         "--debug",
         action="store_true",
-        help="verbose stderr (per-file decisions, SSH commands, S3 HEAD)",
+        help="verbose stderr (per-file decisions, SSH commands)",
     )
     p.add_argument("--quiet", action="store_true", help="suppress non-error stderr")
     if has_output:
@@ -2421,22 +2230,6 @@ def cmd_paths(args: argparse.Namespace) -> int:
     return 0
 
 
-def _configured_env_vars(raw: object) -> list[str]:
-    found: list[str] = []
-    if isinstance(raw, dict):
-        if raw.get("enabled") is False or _provider_unavailable(raw):
-            return found
-        for key, value in raw.items():
-            if key.endswith("_env") and isinstance(value, str):
-                found.append(value)
-            else:
-                found.extend(_configured_env_vars(value))
-    elif isinstance(raw, list):
-        for item in raw:
-            found.extend(_configured_env_vars(item))
-    return found
-
-
 def cmd_doctor(args: argparse.Namespace) -> int:
     config_path = Path(args.config).expanduser() if args.config is not None else None
     ok = True
@@ -2477,15 +2270,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except (ConfigError, OSError) as exc:
         print(f"error writable data: {exc}")
         ok = False
-    if cfg and cfg.s3_env is not None:
-        client = s3.client_from_env(cfg.s3_env)
-        if isinstance(client, s3.MissingEnvError):
-            for name in client.missing:
-                print(f"missing optional env: {name} (S3 sync will be skipped)")
-        elif isinstance(client, s3.EnvError):
-            print(f"{client.message()} (S3 sync will be skipped)")
-        else:
-            print("ok optional S3 env")
     return 0 if ok else 1
 
 
@@ -2754,8 +2538,7 @@ def should_report(index: int, total: int) -> bool:
 
 def host_marker(stats: HostStats) -> str:
     errors = stats.errors or []
-    progress = stats.files_seen + stats.files_s3_backstop_downloaded
-    if progress == 0 and errors:
+    if stats.files_seen == 0 and errors:
         return "✗"
     if errors:
         return "⚠"
@@ -2768,20 +2551,14 @@ def print_sync_summary(hosts: list[Host], stats_by_host: list[HostStats]) -> Non
         marker = host_marker(stats)
         errors = stats.errors or []
         print(f"{marker} {host.slug}:")
-        print(
-            f"    seen={stats.files_seen} downloaded={stats.files_downloaded} "
-            f"uploaded={stats.files_uploaded} "
-            f"s3_backstop_downloaded={stats.files_s3_backstop_downloaded} "
-            f"bytes_pushed={stats.bytes_pushed}"
-        )
+        print(f"    seen={stats.files_seen} downloaded={stats.files_downloaded}")
         for harness_id in HARNESS_ORDER:
             hstats = stats.harnesses.get(harness_id)
             if hstats is None:
                 continue
             print(
                 f"    {harness_id}: status={hstats.status} seen={hstats.files_seen} "
-                f"downloaded={hstats.files_downloaded} uploaded={hstats.files_uploaded} "
-                f"s3_backstop_downloaded={hstats.files_s3_backstop_downloaded}"
+                f"downloaded={hstats.files_downloaded}"
             )
         if errors:
             first = errors[0]
@@ -3047,7 +2824,6 @@ def _mirror_opencode_harness(
 
     hstats.files_seen += 1
     stats.files_seen += 1
-    stats.opencode_source_verified = True
     if updated:
         hstats.files_downloaded += 1
         stats.files_downloaded += 1
@@ -3068,762 +2844,14 @@ def _mirror_opencode_harness(
     return remaining_limit
 
 
-def _s3_object_is_current(
-    headers: dict[str, str] | None,
-    local_size: int,
-    local_hash: str | None,
-    *,
-    snapshot: bool,
-) -> bool:
-    remote_size = s3_size(headers)
-    if remote_size is None or remote_size < local_size:
-        return False
-    if remote_size > local_size and not snapshot:
-        return True
-    return s3_hash(headers) == local_hash
-
-
-def _harness_s3_enabled(harness_id: str, harnesses: dict[str, HarnessConfig]) -> bool:
-    harness = harnesses.get(harness_id)
-    return bool(harness and harness.enabled)
-
-
-def _disabled_harness_key(
-    host_slug: str, key: str, harnesses: dict[str, HarnessConfig]
-) -> str | None:
-    parts = tuple(key.split("/"))
-    if len(parts) >= 2 and parts[0] == host_slug and parts[1] == "projects":
-        if not _harness_s3_enabled(HARNESS_CLAUDE_CODE, harnesses):
-            return HARNESS_CLAUDE_CODE
-    if len(parts) >= 3 and parts[0] == host_slug and parts[1] == "harnesses":
-        harness_id = parts[2]
-        if harness_id in HARNESS_DEFINITIONS and not _harness_s3_enabled(
-            harness_id, harnesses
-        ):
-            return harness_id
-    return None
-
-
-def _s3_identity(etag: str, size: str, modified: datetime | None) -> dict | None:
-    if not etag.strip('"') or not re.fullmatch("[0-9]+", size) or modified is None:
-        return None
-    # HEAD reports whole seconds, LIST may add a fraction.
-    modified = modified.astimezone(timezone.utc)
-    return {
-        "etag": etag.strip('"'),
-        "size": int(size),
-        "modified": modified.strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-
-
-def _listed_time(item: dict[str, str]) -> datetime | None:
-    try:
-        # Only the fraction, whose length varies, is dropped.
-        raw = re.sub(r"\.\d+", "", item.get("last_modified", ""))
-        return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
-        return None
-
-
-def _listed_identity(item: dict[str, str]) -> dict | None:
-    modified = _listed_time(item)
-    return _s3_identity(item.get("etag", ""), item.get("size", ""), modified)
-
-
-def _headers_time(headers: dict[str, str]) -> datetime | None:
-    try:
-        return email.utils.parsedate_to_datetime(headers.get("last-modified", ""))
-    except (TypeError, ValueError):
-        return None
-
-
-def _headers_identity(headers: dict[str, str]) -> dict | None:
-    modified = _headers_time(headers)
-    return _s3_identity(
-        headers.get("etag", ""), headers.get("content-length", ""), modified
-    )
-
-
-class S3Index:
-    """One host's S3 listing, and a ledger of the objects a HEAD verified.
-
-    A ledger entry stands in for a HEAD only while the listing still shows the
-    object it describes and the mirrored file has the same content.
-    """
-
-    def __init__(self, client: s3.S3Client, host_slug: str) -> None:
-        self.client = client
-        self.prefix = f"{host_slug}/"
-        self.listing: dict[str, dict[str, str]] | None = None
-        self.uploaded: dict[str, tuple[int, str | None, int]] = {}
-        self.current: dict[str, dict[str, str]] = {}
-        self.path: Path | None = None
-        self.entries: dict[str, object] = {}
-        endpoint = getattr(client, "endpoint_url", None)
-        if endpoint is None or (
-            CHECKOUT_ROOT is not None
-            and _under_root(S3_LEDGER_DIR.resolve(), CHECKOUT_ROOT)
-        ):
-            return
-        store = hashlib.sha256(json.dumps([endpoint, client.bucket]).encode())
-        self.path = S3_LEDGER_DIR / f"{store.hexdigest()[:16]}-{host_slug}.json"
-        try:
-            with os.fdopen(_regular_file(self.path), encoding="utf-8") as handle:
-                entries = json.load(handle)
-        except (OSError, HostError, ValueError, RecursionError):
-            return
-        if isinstance(entries, dict):
-            self.entries = entries
-
-    def load_listing(self) -> dict[str, dict[str, str]]:
-        """List the host's objects once; raise if any page fails."""
-        if self.listing is None:
-            objects = list(self.client.list_objects_v2(self.client.bucket, self.prefix))
-            self.listing = {item["key"]: item for item in objects}
-        return self.listing
-
-    def is_current(self, key: str, size: int, digest: str | None) -> bool:
-        """Whether S3 is known to hold exactly this content under the key."""
-        listed = _listed_identity((self.listing or {}).get(key, {}))
-        if listed is None or digest is None:
-            return False
-        if self.entries.get(key) != _ledger_entry(listed, size, digest):
-            return False
-        self.current[key] = {
-            "x-amz-meta-uncompressed-size": str(size),
-            "x-amz-meta-uncompressed-sha256": digest,
-        }
-        return True
-
-    def record(self, key: str, headers: dict[str, str] | None) -> None:
-        """Remember what a HEAD said about the object now in the listing."""
-        if self.listing is None and key not in self.uploaded:
-            return
-        size, digest = s3_size(headers), s3_hash(headers)
-        found = _headers_identity(headers) if headers else None
-        self.entries.pop(key, None)
-        if found is None or size is None or digest is None:
-            return
-        if key in self.uploaded:
-            verified = self.uploaded[key] == (size, digest, found["size"])
-        else:
-            verified = found == _listed_identity((self.listing or {}).get(key, {}))
-        if verified:
-            self.entries[key] = _ledger_entry(found, size, digest)
-
-    def add_upload(self, key: str, size: int, digest: str | None, stored: int) -> None:
-        self.uploaded[key] = (size, digest, stored)
-        if self.listing is not None:
-            # The listing predates the upload; the backstop checks it by HEAD.
-            self.listing[key] = {"key": key, "size": str(stored)}
-
-    def save(self) -> None:
-        if self.path is None:
-            return
-        entries = self.entries
-        if self.listing is not None:
-            entries = {k: v for k, v in entries.items() if k in self.listing}
-        try:
-            _mkdir_0700(self.path.parent)
-            _atomic_text_write(self.path, json.dumps(entries, sort_keys=True) + "\n")
-        except OSError as exc:
-            print(f"{self.prefix[:-1]}: S3 ledger not saved: {exc}", flush=True)
-
-
-def _ledger_entry(identity: dict, size: int, digest: str) -> dict:
-    return {**identity, "uncompressed_size": size, "sha256": digest}
-
-
-def _put_archive(
-    client: s3.S3Client,
-    key: str,
-    path: Path,
-    metadata: dict[str, str],
-    headers: dict[str, str] | None,
-) -> None:
-    """Upload over the object that `headers` describes, waiting when throttled."""
-    attempt = 0
-    while True:
-        try:
-            client.put_object(client.bucket, key, path, metadata)
-            return
-        except s3.S3Error as exc:
-            wait = getattr(client, "wait_for_retry", None)
-            if wait is None or not wait("PUT", exc, attempt):
-                raise
-            attempt += 1
-            # Another machine may have uploaded during the wait.
-            latest = client.head_object(client.bucket, key)
-            if headers is None or latest is None:
-                unchanged = headers is latest
-            else:
-                known = _headers_identity(headers)
-                unchanged = known is not None and known == _headers_identity(latest)
-            if not unchanged:
-                raise
-
-
-def _run_s3_push(
-    host: Host,
-    stats: HostStats,
-    harnesses: dict[str, HarnessConfig],
-    client: s3.S3Client,
-    verbose: bool,
-    index: S3Index | None = None,
-) -> None:
-    t_s3 = time.monotonic()
-    index = index or S3Index(client, host.slug)
-    try:
-        upload_candidates = list_local_mirror(host.slug)
-    except HostError as exc:
-        stats.add_error("local_io", str(exc))
-        print(f"{host.slug}: s3 push local mirror scan FAILED: {exc}", flush=True)
-        return
-    total_upload_candidates = len(upload_candidates)
-    print(
-        f"{host.slug}: s3 push pass over {total_upload_candidates} local objects",
-        flush=True,
-    )
-    progress(
-        host.slug,
-        "s3",
-        0,
-        total_upload_candidates,
-        uploaded=0,
-        errors=len(stats.errors or []),
-    )
-    s3_snapshot_compared = False
-    unsent_kept: set[str] = set()
-    for position, gz_path in enumerate(upload_candidates, start=1):
-        key = s3_key_for_mirror(host.slug, gz_path)
-        harness_id = harness_for_mirror_path(host.slug, gz_path)
-        if harness_id == HARNESS_COPILOT:
-            # Upload only what the backstop would accept back: session event logs.
-            try:
-                mirror_path_from_s3_key(host.slug, key)
-            except HostError:
-                if verbose:
-                    print(f"{host.slug}: s3 skip non-event {key}", flush=True)
-                continue
-        if not _harness_s3_enabled(harness_id, harnesses):
-            if verbose:
-                print(f"{host.slug}: s3 skip disabled {key}", flush=True)
-            continue
-        hstats = stats.harness(harness_id)
-        try:
-            key.encode("utf-8")
-        except UnicodeEncodeError:
-            message = "file name is not valid UTF-8, so it has no S3 copy"
-            stats.add_error("s3_key", message, key, harness_id)
-            print(
-                f"WARNING: {host.slug}: {message}: {key!a}", file=sys.stderr, flush=True
-            )
-            continue
-        try:
-            snapshot = _is_latest_snapshot(gz_path)
-            if OPENCODE_KEPT.fullmatch(gz_path.name):
-                unsent_kept.add(key)
-            local_metadata = _gzip_metadata(gz_path, with_hash=True)
-            if (
-                not snapshot
-                and local_metadata is not None
-                and index.is_current(key, *local_metadata)
-            ):
-                headers = index.current[key]
-            else:
-                headers = client.head_object(client.bucket, key)
-                if not snapshot:
-                    index.record(key, headers)
-                    if local_metadata is not None:
-                        index.is_current(key, *local_metadata)
-            if local_metadata is None:
-                # The backstop may still restore a good S3 copy.
-                if headers is None:
-                    stats.add_error(
-                        "local_io", "cannot read gzip archive", key, harness_id
-                    )
-                continue
-            local_size, local_hash = local_metadata
-            base, base_compared = (
-                _read_s3_base_record(gz_path) if snapshot else (None, False)
-            )
-            if _s3_object_is_current(
-                headers, local_size, local_hash, snapshot=snapshot
-            ):
-                unsent_kept.discard(key)
-                if snapshot and (base != local_hash or not base_compared):
-                    write_s3_base(gz_path, local_hash)
-                if verbose:
-                    print(
-                        f"{host.slug}: s3 skip {key} ({local_size} bytes)", flush=True
-                    )
-                elif should_report(position, total_upload_candidates):
-                    progress(
-                        host.slug,
-                        "s3",
-                        position,
-                        total_upload_candidates,
-                        uploaded=stats.files_uploaded,
-                        errors=len(stats.errors or []),
-                    )
-                continue
-            if snapshot and headers is not None:
-                remote_hash = s3_hash(headers)
-                if stats.opencode_source_verified:
-                    pass
-                elif base is None or base == local_hash:
-                    # S3 already had this snapshot, so its copy may be newer.
-                    continue
-                elif not base or remote_hash != base:
-                    stats.add_error(
-                        "s3_conflict",
-                        "S3 and the local snapshot both changed; kept both until "
-                        "the source is available again",
-                        key,
-                        harness_id,
-                    )
-                    continue
-                if not s3_snapshot_compared and (
-                    remote_hash is None or remote_hash != base or not base_compared
-                ):
-                    # No record that the mirror's history covers this S3 copy,
-                    # so it may have sessions found nowhere else.
-                    s3_snapshot_compared = True
-                    with _fetched_archive(
-                        client, key, gz_path, s3_size(headers), remote_hash, headers
-                    ) as fetched:
-                        kept = _keep_superseded_snapshot(
-                            fetched[0], gz_path, local_hash, gz_path
-                        )
-                    if kept is not None and kept.name.endswith(".gz"):
-                        # Upload the kept copy first, then come back here.
-                        upload_candidates += [kept, gz_path]
-                        continue
-                # The local snapshot supersedes this S3 copy even if the PUT fails.
-                write_s3_base(gz_path, remote_hash)
-                if unsent_kept:
-                    raise s3.S3Error("waiting for a kept OpenCode snapshot to upload")
-            elif headers is not None and (
-                s3_size(headers) is None and s3_hash(headers) != local_hash
-            ):
-                # Nothing says how long the object is, so measure it. The upload
-                # below records the size, which makes this a one-time download.
-                with _fetched_archive(
-                    client, key, gz_path, None, s3_hash(headers), headers
-                ) as fetched:
-                    tmp_path, tmp_sidecar, remote_size, remote_hash = fetched
-                    if remote_size is None:
-                        # Its length is unknown, so it may hold lines found
-                        # nowhere else. Not named .gz, since no reader can use it.
-                        name = f"{gz_path.name}.{sha256_file(tmp_path)[:16]}.damaged"
-                        _copy_beside(tmp_path, gz_path.with_name(name))
-                    elif remote_size > local_size:
-                        _set_upload_time(tmp_path, _headers_time(headers))
-                        promote_gzip_temps(gz_path, tmp_path, tmp_sidecar)
-                        local_size, local_hash = remote_size, remote_hash
-                        stats.files_s3_backstop_downloaded += 1
-                        hstats.files_s3_backstop_downloaded += 1
-            if verbose:
-                print(f"{host.slug}: s3 put {key} ({local_size} bytes)", flush=True)
-            metadata = {"uncompressed-size": str(local_size)}
-            if local_hash:
-                metadata["uncompressed-sha256"] = local_hash
-            _put_archive(client, key, gz_path, metadata, headers)
-            if snapshot:
-                write_s3_base(gz_path, local_hash)
-            unsent_kept.discard(key)
-            stats.files_uploaded += 1
-            hstats.files_uploaded += 1
-            pushed = gz_path.stat().st_size
-            index.add_upload(key, local_size, local_hash, pushed)
-            stats.bytes_pushed += pushed
-            hstats.bytes_pushed += pushed
-        except (OSError, HostError) as exc:
-            stats.add_error("local_io", str(exc), key, harness_id)
-            if verbose:
-                print(
-                    f"{host.slug}: local archive read error {key}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-        except s3.S3Error as exc:
-            stats.add_error("s3_put", str(exc), key, harness_id)
-            if verbose:
-                print(
-                    f"{host.slug}: s3 error {key}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-        if should_report(position, total_upload_candidates):
-            progress(
-                host.slug,
-                "s3",
-                position,
-                total_upload_candidates,
-                uploaded=stats.files_uploaded,
-                errors=len(stats.errors or []),
-            )
-    print(
-        f"{host.slug}: s3 push leg done in {time.monotonic() - t_s3:.1f}s, uploaded={stats.files_uploaded}",
-        flush=True,
-    )
-
-
-def _snapshot_is_unpushed(local_path: Path) -> bool:
-    base = read_s3_base(local_path)
-    if base is None:
-        return False
-    metadata = _gzip_metadata(local_path, with_hash=True)
-    return metadata is not None and metadata[1] != base
-
-
-def _remote_artifact_needs_pull(
-    local_path: Path, remote_size: int, remote_hash: str | None, *, snapshot: bool
-) -> bool:
-    # A same-size JSONL copy in the mirror wins even if its backup upload failed.
-    compare_hash = snapshot and remote_hash is not None
-    metadata = _gzip_metadata(local_path, with_hash=compare_hash)
-    if metadata is None:
-        return True
-    local_size, local_hash = metadata
-    return local_size < remote_size or (compare_hash and local_hash != remote_hash)
-
-
-def _verify_archive(
-    path: Path, key: str, remote_size: int | None, remote_hash: str | None
-) -> tuple[int, str]:
-    count = 0
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as raw:
-            if raw.peek(2)[:2] != b"\x1f\x8b":
-                raise gzip.BadGzipFile("missing gzip header")
-            with gzip.GzipFile(fileobj=raw) as stream:
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    count += len(chunk)
-                    if remote_size is not None and count > remote_size:
-                        raise DamagedObject(f"GET {key}: uncompressed size mismatch")
-                    digest.update(chunk)
-    except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
-        raise DamagedObject(f"GET {key}: invalid gzip") from exc
-    if remote_size is not None and count != remote_size:
-        raise DamagedObject(f"GET {key}: uncompressed size mismatch")
-    if remote_hash and digest.hexdigest() != remote_hash:
-        raise DamagedObject(f"GET {key}: uncompressed digest mismatch")
-    return count, digest.hexdigest()
-
-
-def _downloaded_whole(
-    client: s3.S3Client, key: str, headers: dict[str, str], downloaded: int
-) -> bool:
-    """Whether a download is all of the object that `headers` still describes."""
-
-    def version(found: dict[str, str]) -> tuple:
-        return _headers_identity(found), s3_size(found), s3_hash(found)
-
-    known = _headers_identity(headers)
-    if known is None or known["size"] != downloaded:
-        return False
-    # Another machine may have replaced the object between its HEAD and GET.
-    return version(client.head_object(client.bucket, key) or {}) == version(headers)
-
-
-@contextlib.contextmanager
-def _fetched_archive(
-    client: s3.S3Client,
-    key: str,
-    local_path: Path,
-    remote_size: int | None,
-    remote_hash: str | None,
-    headers: dict[str, str] | None = None,
-):
-    """Download and verify an object; yield its temp files, size and digest.
-
-    Given the object's `headers`, one that is itself damaged is yielded with None
-    as size and digest. A download that may be at fault always raises.
-    """
-    fd, name = tempfile.mkstemp(prefix=f"{local_path.name}.tmp.", dir=local_path.parent)
-    os.close(fd)
-    tmp_path = Path(name)
-    tmp_sidecar = size_sidecar(tmp_path)
-    try:
-        client.get_object(client.bucket, key, tmp_path)
-        count = digest = None
-        try:
-            count, digest = _verify_archive(tmp_path, key, remote_size, remote_hash)
-        except DamagedObject as exc:
-            if headers is None or not _downloaded_whole(
-                client, key, headers, tmp_path.stat().st_size
-            ):
-                raise
-            print(f"WARNING: replacing a damaged S3 object: {exc}", file=sys.stderr)
-        else:
-            _atomic_text_write(tmp_sidecar, f"{count}\n", "ascii")
-        yield tmp_path, tmp_sidecar, count, digest
-    finally:
-        tmp_path.unlink(missing_ok=True)
-        tmp_sidecar.unlink(missing_ok=True)
-
-
-def _set_upload_time(path: Path, modified: datetime | None) -> None:
-    """Date a restored file; its upload is closer to the session than now."""
-    if modified is not None:
-        os.utime(path, (modified.timestamp(), modified.timestamp()))
-
-
-def _pull_archive(
-    client: s3.S3Client,
-    key: str,
-    local_path: Path,
-    remote_size: int | None,
-    remote_hash: str | None,
-    modified: datetime | None = None,
-) -> None:
-    with _fetched_archive(client, key, local_path, remote_size, remote_hash) as fetched:
-        tmp_path, tmp_sidecar, _count, digest = fetched
-        if _is_latest_snapshot(local_path):
-            _keep_superseded_snapshot(local_path, tmp_path, digest, local_path)
-        _set_upload_time(tmp_path, modified)
-        promote_gzip_temps(local_path, tmp_path, tmp_sidecar)
-        if remote_hash:
-            write_hash_sidecar(local_path, remote_hash)
-
-
-def _s3_list_object_size(item: dict[str, str]) -> int:
-    try:
-        size = int(item.get("size", "0"))
-    except ValueError:
-        return 0
-    return max(size, 0)
-
-
-def _run_s3_backstop(
-    host: Host,
-    stats: HostStats,
-    harnesses: dict[str, HarnessConfig],
-    client: s3.S3Client,
-    verbose: bool,
-    index: S3Index | None = None,
-) -> None:
-    t_back = time.monotonic()
-    index = index or S3Index(client, host.slug)
-    print(f"{host.slug}: backstop list start", flush=True)
-    try:
-        listing = index.load_listing()
-    except (OSError, s3.S3Error) as exc:
-        stats.add_error("s3_list", str(exc))
-        listing = {}
-    objects_by_key = {key: item for key, item in listing.items() if key.endswith(".gz")}
-    keys = sorted(objects_by_key)
-    print(
-        f"{host.slug}: backstop list returned {len(keys)} keys in {time.monotonic() - t_back:.1f}s",
-        flush=True,
-    )
-
-    pull_plan: dict[str, tuple[int | None, str | None, int]] = {}
-    destinations = {}
-    for key in keys:
-        disabled_harness = _disabled_harness_key(host.slug, key, harnesses)
-        if disabled_harness is not None:
-            if verbose:
-                print(f"{host.slug}: backstop skip disabled {key}", flush=True)
-            continue
-        try:
-            local_path = mirror_path_from_s3_key(host.slug, key)
-            harness_id = harness_for_mirror_path(host.slug, local_path)
-            if not _harness_s3_enabled(harness_id, harnesses):
-                if verbose:
-                    print(f"{host.slug}: backstop skip disabled {key}", flush=True)
-                continue
-        except HostError as exc:
-            stats.add_error("s3_backstop_key", str(exc), key)
-            if verbose:
-                print(
-                    f"{host.slug}: backstop reject key {key!r}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-            continue
-        destinations[key] = local_path
-    try:
-        conflicts = _mirror_conflicts(destinations)
-    except (HostError, OSError) as exc:
-        stats.add_error("local_io", str(exc))
-        return
-    for key, local_path in destinations.items():
-        harness_id = harness_for_mirror_path(host.slug, local_path)
-        if key in conflicts:
-            stats.add_error(
-                "s3_backstop_key",
-                "archive path collision on this filesystem",
-                key,
-                harness_id,
-            )
-            continue
-        try:
-            _ensure_safe_mirror_output(local_path)
-        except (HostError, OSError) as exc:
-            stats.add_error("s3_backstop_key", str(exc), key, harness_id)
-            continue
-        try:
-            headers = index.current.get(key)
-            if headers is None:
-                headers = client.head_object(client.bucket, key)
-                if not _is_latest_snapshot(local_path):
-                    index.record(key, headers)
-            remote_uncompressed = s3_size(headers)
-            remote_hash = s3_hash(headers)
-        except (OSError, s3.S3Error) as exc:
-            stats.add_error(
-                "s3_backstop_head",
-                str(exc),
-                key,
-                harness_id,
-            )
-            if verbose:
-                print(
-                    f"{host.slug}: backstop preflight head error {key}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-            continue
-        if _is_latest_snapshot(local_path) and (
-            stats.opencode_source_verified or _snapshot_is_unpushed(local_path)
-        ):
-            # Keep a source snapshot that S3 is not known to hold.
-            continue
-        if (
-            remote_uncompressed is None
-            and gzip_uncompressed_size(local_path) is not None
-        ):
-            stats.add_error(
-                "s3_backstop_head",
-                "cannot compare existing archive with object missing uncompressed size metadata",
-                key,
-                harness_id,
-            )
-            continue
-        if remote_uncompressed is None or _remote_artifact_needs_pull(
-            local_path,
-            remote_uncompressed,
-            remote_hash,
-            snapshot=_is_latest_snapshot(local_path),
-        ):
-            plan_bytes = max(
-                remote_uncompressed or 0, _s3_list_object_size(objects_by_key[key])
-            )
-            pull_plan[key] = (remote_uncompressed, remote_hash, plan_bytes)
-    to_pull_keys = sorted(pull_plan)
-    to_pull_bytes = sum(plan_bytes for _size, _digest, plan_bytes in pull_plan.values())
-    plan_line = (
-        f"{host.slug}: S3→local: {len(to_pull_keys)} files, "
-        f"{to_pull_bytes / (1024 * 1024):.1f} MB to pull"
-    )
-    # Plan line survives --quiet so unattended runs still surface pull size.
-    print(plan_line, file=sys.stderr, flush=True)
-
-    t_heads = time.monotonic()
-    stats_lock = threading.Lock()
-    progress_counter = [0]
-
-    def _backstop_one(
-        key: str, remote_uncompressed: int | None, remote_hash: str | None
-    ) -> None:
-        try:
-            local_path = mirror_path_from_s3_key(host.slug, key)
-            _ensure_safe_mirror_output(local_path)
-            harness_id = harness_for_mirror_path(host.slug, local_path)
-        except HostError as exc:
-            with stats_lock:
-                stats.add_error("s3_backstop_key", str(exc), key)
-            print(
-                f"{host.slug}: backstop skip unsafe key {key!r}: {exc}",
-                file=sys.stderr,
-                flush=True,
-            )
-            return
-        try:
-            if remote_uncompressed is None:
-                if local_path.exists():
-                    raise s3.S3Error(
-                        "cannot replace existing archive without size metadata"
-                    )
-            elif not _remote_artifact_needs_pull(
-                local_path,
-                remote_uncompressed,
-                remote_hash,
-                snapshot=_is_latest_snapshot(local_path),
-            ):
-                if (
-                    local_path.exists()
-                    and read_sidecar_size(local_path) != remote_uncompressed
-                ):
-                    write_size_sidecar(local_path, remote_uncompressed)
-                return
-            _ensure_safe_mirror_output(local_path)
-            _pull_archive(
-                client,
-                key,
-                local_path,
-                remote_uncompressed,
-                remote_hash,
-                _listed_time(objects_by_key[key]),
-            )
-            if _is_latest_snapshot(local_path):
-                pulled = _gzip_metadata(local_path, with_hash=True)
-                write_s3_base(local_path, pulled[1] if pulled else None)
-            with stats_lock:
-                stats.files_s3_backstop_downloaded += 1
-                stats.harness(harness_id).files_s3_backstop_downloaded += 1
-            if verbose:
-                print(f"{host.slug}: backstop pulled {key}", flush=True)
-        except OSError as exc:
-            with stats_lock:
-                stats.add_error("local_io", str(exc), key, harness_id)
-            if verbose:
-                print(
-                    f"{host.slug}: backstop local write error {key}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-        except (s3.S3Error, HostError) as exc:
-            with stats_lock:
-                stats.add_error("s3_backstop", str(exc), key, harness_id)
-            if verbose:
-                print(
-                    f"{host.slug}: backstop error {key}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        futures = [
-            pool.submit(_backstop_one, key, pull_plan[key][0], pull_plan[key][1])
-            for key in to_pull_keys
-        ]
-        for fut in as_completed(futures):
-            fut.result()
-            progress_counter[0] += 1
-            if progress_counter[0] % 500 == 0:
-                with stats_lock:
-                    pulled_so_far = stats.files_s3_backstop_downloaded
-                print(
-                    f"{host.slug}: backstop pulls={progress_counter[0]}/{len(to_pull_keys)} "
-                    f"pulled={pulled_so_far} elapsed={time.monotonic() - t_heads:.1f}s",
-                    flush=True,
-                )
-
-
 def process_host(
     host: Host,
     harnesses: dict[str, HarnessConfig],
-    client: s3.S3Client | None,
     limit: int | None = None,
     verbose: bool = False,
-    s3_state: str = "disabled",
 ) -> HostStats:
     t_start = time.monotonic()
-    stats = HostStats(started=utc_now(), s3=s3_state)
+    stats = HostStats(started=utc_now())
     _mark_disabled_harnesses(stats, host, harnesses)
     remaining_limit = limit
     for harness in _active_harnesses_for_host(host, harnesses):
@@ -3842,83 +2870,8 @@ def process_host(
         f"{host.slug}: mirror leg done in {time.monotonic() - t_start:.1f}s, downloaded={stats.files_downloaded}",
         flush=True,
     )
-    if client is not None and limit is None:
-        index = S3Index(client, host.slug)
-        with contextlib.suppress(OSError, s3.S3Error):
-            # Without a listing the push checks every object, and the backstop
-            # lists again and reports a failure.
-            index.load_listing()
-        _run_s3_push(host, stats, harnesses, client, verbose, index)
-        _run_s3_backstop(host, stats, harnesses, client, verbose, index)
-        index.save()
-        s3_errors = sum(
-            1
-            for err in (stats.errors or [])
-            if str(err.get("phase", "")).startswith("s3_")
-        )
-        stats.s3 = f"errors: {s3_errors}" if s3_errors else "ok"
-    elif client is not None:
-        stats.s3 = "skipped: --limit"
-        if verbose:
-            print(
-                f"{host.slug}: S3 push/backstop SKIPPED under --limit",
-                file=sys.stderr,
-                flush=True,
-            )
-
     write_last_sync(host.slug, stats, limited=limit is not None)
     return stats
-
-
-def cmd_s3_smoke(args: argparse.Namespace) -> int:
-    config_path = Path(args.config).expanduser() if args.config else CONFIG_PATH
-    if not config_path.exists():
-        print(
-            f"session-archive s3-smoke: missing config: {config_path}", file=sys.stderr
-        )
-        return 2
-    try:
-        config = load_config(config_path)
-    except (ConfigError, json.JSONDecodeError, OSError) as exc:
-        print(f"session-archive s3-smoke: {exc}", file=sys.stderr)
-        return 2
-    if config.s3_env is None:
-        print("session-archive s3-smoke: no enabled S3 sink in config", file=sys.stderr)
-        return 2
-    client = s3.client_from_env(config.s3_env)
-    if isinstance(client, s3.EnvError):
-        print(client.message(), file=sys.stderr)
-        return 2
-    source = Path(args.path)
-    if not source.is_file():
-        print(f"smoke source not found: {source}", file=sys.stderr)
-        return 2
-    expected = source.read_bytes()
-    # Runs with different input must not read each other's objects. A digest
-    # keeps repeated runs from piling up keys, since nothing here deletes them.
-    folder = f"session-archive-smoke/{hashlib.sha256(expected).hexdigest()[:16]}"
-    cases = [
-        f"{folder}/known.jsonl.gz",
-        f"{folder}/special +=: ('key').jsonl.gz",
-    ]
-    for key in cases:
-        size = str(len(expected))
-        client.put_object(client.bucket, key, source, {"uncompressed-size": size})
-        headers = client.head_object(client.bucket, key)
-        if headers is None:
-            raise s3.S3Error(f"HEAD {key}: object missing after PUT")
-        actual_size = headers.get("x-amz-meta-uncompressed-size")
-        if actual_size != size:
-            raise s3.S3Error(f"HEAD {key}: metadata size {actual_size!r} != {size!r}")
-        dest = Path(f"/tmp/{Path(key).name}.{os.getpid()}.download")
-        try:
-            client.get_object(client.bucket, key, dest)
-            if dest.read_bytes() != expected:
-                raise s3.S3Error(f"GET {key}: downloaded bytes differ")
-        finally:
-            dest.unlink(missing_ok=True)
-        print(f"ok: {key}")
-    return 0
 
 
 def cmd_sync(_args: argparse.Namespace) -> int:
@@ -3930,34 +2883,6 @@ def cmd_sync(_args: argparse.Namespace) -> int:
     if _args.limit is not None and _args.limit < 1:
         print("ERROR: --limit must be >= 1", file=sys.stderr)
         return 2
-    require_s3 = bool(getattr(_args, "require_s3", False))
-    if require_s3 and _args.limit is not None:
-        print(
-            "ERROR: --require-s3 cannot be combined with --limit (--limit skips the S3 legs)",
-            file=sys.stderr,
-        )
-        return 2
-    client: s3.S3Client | None = None
-    s3_state = "disabled"
-    if config.s3_env is None:
-        # No enabled S3 sink is a normal setup: stay silent.
-        if require_s3:
-            s3_state = "missing enabled S3 sink in config"
-    else:
-        maybe_client = s3.client_from_env(config.s3_env)
-        if isinstance(maybe_client, s3.EnvError):
-            s3_state = f"skipped: {maybe_client.message()}"
-            # A configured backup that did not run is a warning even under
-            # --quiet: cron runs often lack the S3 env a login shell has.
-            print(
-                f"S3 push and S3→local backstop skipped: {maybe_client.message()}",
-                file=sys.stderr,
-            )
-        else:
-            client = maybe_client
-            s3_state = "ok"
-    _write_internal_log(config, f"s3 {s3_state}")
-
     debug = bool(getattr(_args, "debug", False))
 
     with sync_lock():
@@ -3969,10 +2894,8 @@ def cmd_sync(_args: argparse.Namespace) -> int:
                     process_host,
                     host,
                     config.harnesses,
-                    client,
                     _args.limit,
                     debug,
-                    s3_state,
                 ): index
                 for index, host in enumerate(config.hosts)
             }
@@ -3983,56 +2906,29 @@ def cmd_sync(_args: argparse.Namespace) -> int:
         if (
             MIRROR_ROOT == DEFAULT_MIRROR_ROOT
             and _args.limit is None
-            and (not require_s3 or client is not None)
             and all(not stats.errors for stats in stats_by_host)
         ):
             _lastsync_write()
 
     error_count = sum(len(stats.errors or []) for stats in stats_by_host)
     total_downloads = sum(stats.files_downloaded for stats in stats_by_host)
-    total_uploads = sum(stats.files_uploaded for stats in stats_by_host)
-    total_backstop = sum(stats.files_s3_backstop_downloaded for stats in stats_by_host)
-    total_put_errors = sum(
-        1
-        for stats in stats_by_host
-        for err in (stats.errors or [])
-        if err["phase"] == "s3_put"
-    )
-    total_s3_errors = sum(
-        1
-        for stats in stats_by_host
-        for err in (stats.errors or [])
-        if str(err.get("phase", "")).startswith("s3_")
-    )
     hard_local_errors = sum(
         1
         for host, stats in zip(config.hosts, stats_by_host)
         for err in (stats.errors or [])
-        if err["phase"] in {"local_io", "local_write", "s3_backstop_key"}
+        if err["phase"] in {"local_io", "local_write"}
         or (
             host.local
             and err["phase"] in {"enumerate", "download", "opencode_snapshot"}
         )
     )
     print_sync_summary(config.hosts, stats_by_host)
-    print(
-        f"total: downloaded={total_downloads} uploaded={total_uploads} s3_backstop_downloaded={total_backstop}"
-    )
+    print(f"total: downloaded={total_downloads}")
     if error_count:
         print(
             f"WARNING: sync completed with {error_count} per-file/provider warning(s); see host .meta/last-sync.json for details",
             file=sys.stderr,
         )
-    if client is not None and total_put_errors > 0 and total_uploads == 0:
-        print(
-            "WARNING: S3 PUTs attempted but zero succeeded; check SigV4 signing and bucket policy",
-            file=sys.stderr,
-        )
-    if require_s3 and client is None:
-        print(f"ERROR: --require-s3: {s3_state}", file=sys.stderr)
-        return 2
-    if client is not None and require_s3 and total_s3_errors:
-        return 1
     if hard_local_errors:
         return 1
     return 0
@@ -4055,19 +2951,14 @@ def main(argv: list[str] | None = None) -> int:
     paths_parser.set_defaults(func=cmd_paths)
 
     doctor_parser = subparsers.add_parser(
-        "doctor", help="Check local config, data path, and env vars"
+        "doctor", help="Check the config and data path"
     )
     doctor_parser.add_argument("--config", help="Override config path")
     doctor_parser.set_defaults(func=cmd_doctor)
 
     sync_parser = subparsers.add_parser(
         "sync",
-        help="Pull from hosts (SSH→local), push to S3 (local→S3), and reconcile (S3→local)",
-    )
-    sync_parser.add_argument(
-        "--require-s3",
-        action="store_true",
-        help="Exit non-zero (after the local mirror) if the S3 legs cannot run; not with --limit",
+        help="Copy new sessions from this machine and SSH hosts into the local mirror",
     )
     sync_parser.add_argument(
         "--limit", type=int, help="Limit downloads per host for smoke testing"
@@ -4076,15 +2967,6 @@ def main(argv: list[str] | None = None) -> int:
     sync_parser.add_argument("--config", help="Override config path")
     _add_universal_flags(sync_parser, has_days=False, days_default=7, has_output=False)
     sync_parser.set_defaults(func=cmd_sync)
-
-    smoke_parser = subparsers.add_parser(
-        "s3-smoke",
-        help="End-to-end S3 PUT/GET check against the configured bucket",
-    )
-    smoke_parser.add_argument("path")
-    smoke_parser.add_argument("--config", help="Override config path")
-    _add_universal_flags(smoke_parser, has_days=False, days_default=7, has_output=False)
-    smoke_parser.set_defaults(func=cmd_s3_smoke)
 
     report_parser = subparsers.add_parser(
         "report",
@@ -4110,8 +2992,8 @@ def main(argv: list[str] | None = None) -> int:
             return args.func(args)
         if args.command == "report":
             # session-archive report is offline by design: it reads only the local mirror. Do NOT
-            # auto-trigger a sync here — leg-1 SSH and leg-3 S3 calls would
-            # contradict the offline guarantee. The user runs `session-archive
+            # auto-trigger a sync here — its SSH calls would contradict the
+            # offline guarantee. The user runs `session-archive
             # sync` explicitly when they want fresh data.
             with _capture_stdout() as buf:
                 rc = args.func(args)
@@ -4120,19 +3002,13 @@ def main(argv: list[str] | None = None) -> int:
             return _emit_report(
                 buf.getvalue(), getattr(args, "output", _OUTPUT_NONE), "report"
             )
-        if args.command == "sync":
-            quiet = bool(getattr(args, "quiet", False))
-            with _route_stdout_for_sync(quiet):
-                return args.func(args)
-        return args.func(args)
+        with _route_stdout_for_sync(args.quiet):
+            return args.func(args)
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
     except HostError as exc:
         print(f"host error: {exc}", file=sys.stderr)
-        return 1
-    except s3.S3Error as exc:
-        print(f"s3 error: {exc}", file=sys.stderr)
         return 1
 
 

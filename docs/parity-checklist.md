@@ -35,8 +35,6 @@ Expected behavior:
 - SSH remote enumeration/download.
 - Gzipped mirror layout with `.size` sidecars.
 - Per-host metadata and offline report.
-- Optional S3-compatible push, smoke test, and S3-to-local backstop pull.
-- S3-to-local backstop always prints a pull plan and reconciles missing objects in full.
 - Universal `--no-cache`, `--debug`, `--quiet`, report `--days`, and `--output` behavior.
 
 Public-safe layout:
@@ -61,26 +59,6 @@ Public-safe layout:
 - Default archive root is `<data home>/session-archive`.
 - Default DB/report paths are under `<data home>/session-analyzer/`; default config path is `<config home>/session-analyzer/config.json`.
 - Optional internal logs are under `<data home>/session-analyzer/logs/`, disabled by default in config.
-
-## gitlab-report
-
-Expected behavior:
-
-- `init`, `paths`, `doctor`, `sync`, and `report` subcommands.
-- Configurable `glab` command provider with bounded subprocess timeouts, JSON parsing, pagination, and fake-provider validation.
-- Review-bot usernames, excluded commit rules, release/title filters, and ticket-linkage regex in its config file; the user is the one `glab` is signed in as, or `--user`.
-- Single-user productivity reports with current, previous, and delta tables.
-- Per-project breakdown and daily LOC chart sections from generated per-user JSON.
-- Default-on single-user path filtering for filtered LOC rows/columns, with `--no-filter`, `--exclude-paths`, and `--exclude-threshold` controls.
-- Optional `--quality` panel for revert, churn, stale MR, linkage, self-merge, cycle-time, and human-review metrics.
-- Scoped freshness and namespaced cache/report state by config/user/days/quality/filter mode, rolling recent-day refresh, push-state invalidation for backfilled commits, and safe explicit-output handling.
-
-Public-safe layout:
-
-- Default config path is `<config home>/gitlab-report/config.json`.
-- Default cache/report/last-sync paths are under `<data home>/gitlab-report/`.
-- Optional internal logs are under `<data home>/gitlab-report/logs/`, disabled by default in config.
-- Examples use synthetic GitLab users, projects, and issue keys only.
 
 ## topic-time
 
@@ -117,6 +95,6 @@ Local smoke checks with your own config in the config home (`<tool>` is `<clone>
 aiusage report --days 7 --quiet
 session-archive report --days 7 --quiet
 session-analyzer report --days 7
-gitlab-report report --days 7 --quality
+github-report report --days 7 --quality
 topic-time report --keywords aiusage
 ```

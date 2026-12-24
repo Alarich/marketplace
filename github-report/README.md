@@ -1,10 +1,10 @@
 # github-report
 
-github-report builds local GitHub productivity and review-quality reports for the login `gh` is signed in as. It is the GitHub counterpart of `gitlab-report`.
+github-report builds local GitHub productivity and review-quality reports for the login `gh` is signed in as.
 
 ## Why
 
-It gives one view of your GitHub output and review quality, with the same commands, config shape and report layout as `gitlab-report`.
+It gives one view of your GitHub output and review quality.
 
 ## How it works
 
@@ -83,7 +83,7 @@ Keep real GitHub hosts, organizations, people, repository names, ticket prefixes
 
 ## Limits
 
-Compared with `gitlab-report`, it counts commits on each repository's default branch only, by committer date, so unmerged branch work is missing and there is no rebase or amend rework row. Filtered LOC reads up to GitHub's 3,000-file limit per commit. Plain conversation comments do not count as reviews. Search allows 30 calls a minute, so busy accounts sync slower. The full list is in [docs/github-semantics.md](docs/github-semantics.md#differences-from-gitlab-report).
+It counts commits on each repository's default branch only, by committer date, so unmerged branch work is missing and there is no rebase or amend rework row. Filtered LOC reads up to GitHub's 3,000-file limit per commit. Plain conversation comments do not count as reviews. Search allows 30 calls a minute, so busy accounts sync slower. The full list is in [docs/github-semantics.md](docs/github-semantics.md#limits-of-the-github-api).
 
 ## Development
 

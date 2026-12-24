@@ -225,33 +225,9 @@ def test_auto_sync_checks_coverage_and_marker_write_failure(
     assert "cannot write sync freshness marker" in capsys.readouterr().err
 
 
-def test_cache_only_usage_is_unpriced_in_session_listing_and_refresh(tmp_path, capsys):
+def test_cache_only_usage_is_unpriced(tmp_path):
     aiusage = load_aiusage()
-    root = tmp_path / "projects"
-    project = root / "example"
-    project.mkdir(parents=True)
-    (project / "synthetic-session.jsonl").write_text(
-        json.dumps(
-            {
-                "type": "assistant",
-                "requestId": "request-1",
-                "message": {
-                    "model": "claude-unknown",
-                    "usage": {"cache_read_input_tokens": 2},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
     conn = aiusage.open_db(tmp_path / "usage.db")
-    assert aiusage.ingest_claude_session(conn, root, "synthetic-session", {}) == 1
-    capsys.readouterr()
-    assert aiusage.session_run(conn, None) == 0
-    listing = capsys.readouterr().out
-    assert "synthetic-session" in listing and "?" in listing
-    assert aiusage.session_run(conn, "synthetic-session") == 0
-    assert "Session total: ?" in capsys.readouterr().out
-
     aiusage.upsert_daily_row(
         conn,
         date="2026-03-04",

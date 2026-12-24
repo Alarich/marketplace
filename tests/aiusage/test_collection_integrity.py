@@ -1,5 +1,6 @@
 import argparse
 import json
+import sqlite3
 
 import pytest
 
@@ -238,30 +239,52 @@ def test_malformed_envelopes_fail_collection(tmp_path, monkeypatch, data):
     ]
 
 
-def test_ledger_repairs_placeholder_despite_unrelated_bad_line(tmp_path):
+def test_existing_request_rows_survive_open_and_sync(tmp_path, monkeypatch, capsys):
+    db = tmp_path / "usage.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE request_usage (session_id TEXT, request_id TEXT, "
+        "model TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO request_usage VALUES (?, ?, ?, ?, ?)",
+        [("s", "1", "claude-test", 3, 0.5), ("s", "2", "claude-test", 0, 0)],
+    )
+    conn.commit()
+
+    def stored():
+        return (
+            conn.execute(
+                "SELECT sql FROM sqlite_master WHERE name='request_usage'"
+            ).fetchall(),
+            conn.execute("SELECT rowid, * FROM request_usage").fetchall(),
+        )
+
+    before = stored()
+    assert len(before[1]) == 2
     aiusage = load_aiusage()
-    root = tmp_path / "projects"
-    project = root / "example"
-    project.mkdir(parents=True)
-    transcript = project / "synthetic-session.jsonl"
-    record = {
-        "type": "assistant",
-        "requestId": "request-1",
-        "timestamp": "2026-03-04T00:00:00Z",
-        "message": {"model": "claude-test"},
-    }
-    conn = aiusage.open_db(tmp_path / "usage.db")
+    day = aiusage._today_utc().date().isoformat()
+    monkeypatch.setattr(aiusage, "load_litellm_pricing", lambda **_: PRICES)
+    monkeypatch.setattr(
+        aiusage,
+        "run_local_reader",
+        lambda *_: {
+            "exit_code": 0,
+            "stdout": json.dumps(fixture_payload(day)),
+            "stderr": "",
+        },
+    )
+    common = ["--config", str(SMOKE_CONFIG), "--db", str(db)]
+    assert aiusage.main(["sync", *common]) == 0
+    assert aiusage.main(["sync", "--reingest", *common]) == 0
+    assert aiusage.main(["dedupe-hosts", "--apply", "--db", str(db)]) == 0
+    assert conn.execute("SELECT COUNT(*) FROM daily_usage").fetchone()[0] > 0
+    assert stored() == before
+    conn.close()
 
-    def refresh():
-        transcript.write_text("{bad-json\n" + json.dumps(record) + "\n")
-        aiusage.ingest_claude_session(conn, root, "synthetic-session", {})
-        return conn.execute("SELECT input_tokens FROM request_usage").fetchone()
-
-    assert refresh() == (0,)
-    record["message"]["usage"] = {"input_tokens": 3}
-    assert refresh() == (3,)
-    record["message"]["usage"] = {"input_tokens": 1}
-    assert refresh() == (3,)
+    # A new database has no such table.
+    with aiusage.open_db(tmp_path / "new.db") as new:
+        assert not aiusage._table_columns(new, "request_usage")
 
 
 def test_offline_report_discloses_provisional_rows(tmp_path, capfd, monkeypatch):

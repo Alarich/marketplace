@@ -27,7 +27,7 @@
     {
       "name": "report",
       "source": "./html-report",
-      "description": "Self-contained HTML reports and slide decks from versioned templates: an indexed structured report, a figure-led stylized report with inline SVG charts, and a 16:9 presentation."
+      "description": "Self-contained HTML reports and slide decks from fixed templates: an indexed structured report, a figure-led stylized report with inline SVG charts, and a 16:9 presentation."
     },
     {
       "name": "aiusage",
@@ -37,7 +37,7 @@
     {
       "name": "session-archive",
       "source": "./session-archive",
-      "description": "Mirrors raw AI session files from this machine and optional SSH hosts into a local archive, with an optional S3-compatible backup. session-analyzer and topic-time read this mirror."
+      "description": "Mirrors raw AI session files from this machine and optional SSH hosts into a local archive. session-analyzer and topic-time read this mirror."
     },
     {
       "name": "session-analyzer",
@@ -48,11 +48,6 @@
       "name": "topic-time",
       "source": "./topic-time",
       "description": "Assistant-active and estimated human time spent on a topic or issue key, from the session-archive mirror. Needs the session-archive plugin; worklogs need Jira and Tempo credentials."
-    },
-    {
-      "name": "gitlab-report",
-      "source": "./gitlab-report",
-      "description": "Local GitLab productivity and quality reports for the user glab is signed in as. Needs the glab CLI."
     },
     {
       "name": "github-report",

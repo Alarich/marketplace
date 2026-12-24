@@ -1,1 +1,0 @@
-"""gitlab-report package marker."""

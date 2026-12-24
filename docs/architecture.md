@@ -19,7 +19,6 @@ Current primary executables (paths relative to the clone):
 | github-report | `github-report/bin/github-report` |
 | ccc | `ccc/bin/ccc` |
 | skill-guard | `skill-guard/bin/skill-guard` |
-| gitlab-report | `gitlab-report/bin/gitlab-report` |
 | mission-keeper | `mission-keeper/bin/mission-keeper` |
 | drive-backup | `drive-backup/bin/drive-backup` |
 
@@ -43,7 +42,6 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `harnesses`: Claude Code/Pi/Codex/Copilot JSONL source enumeration plus OpenCode SQLite snapshot semantics.
 - `local`: local session enumeration and mirror writes.
 - `remote`: SSH probes, remote JSONL enumeration, and safe remote snapshot transfer.
-- `s3`: S3-compatible client and host-root-relative transfer logic.
 - `sync`: sync-leg orchestration, harness-scoped metadata, and safety caps.
 - `report`: offline mirror reporting by host/harness.
 
@@ -67,14 +65,6 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `topic_time/render.py`: markdown/box-table rendering for report output.
 - `jira_worklogs.py`: Jira/Tempo worklog retrieval used by the `worklogs` subcommand.
 
-### gitlab-report
-
-- `bin/gitlab-report`: command parsing, config validation, sync orchestration, and report rendering while the first public extraction stays compact.
-- `provider`: future boundary for `glab` command execution, pagination, timeouts, and fake-provider support.
-- `worker`: future boundary for per-user API/cache/report JSON generation.
-- `quality`: future boundary for optional quality metrics and configurable local policy.
-- `render`: future boundary for Markdown tables, per-project breakdowns, and LOC charts.
-
 ## Shared tooling inventory and gate
 
 Shared modules are allowed only when they encode a real cross-tool contract, public-safety boundary, or drift-prone behavior. Usage count alone is not enough: a candidate must document the risk reduced by sharing, and it must either be used by three or more tools or be a two-tool safety, public-boundary, or layout-contract exception. Helpers whose only benefit is saving a few lines stay local.
@@ -84,13 +74,13 @@ Plugins are self-contained, so a shared helper is not imported from root `lib/` 
 | Candidate surface | Affected tools | Risk / contract | Threshold | Decision | Target / tests |
 | --- | --- | --- | --- | --- | --- |
 | Session archive mirror layout traversal: host roots, legacy Claude project JSONL discovery, harness JSONL discovery, OpenCode snapshot detection, `.jsonl`/`.jsonl.gz` opening, and cwd-slug conversion | `session-archive` producer; `session-analyzer` and `topic-time` consumers | Consumers must agree on same-host Pi parent lookup and reject files replaced by symlinks or pipes between enumeration and opening | Three-tool layout and safety contract | Share now | Canonical `lib/session_archive_layout.py`, copied into `session-analyzer/lib/` and `topic-time/lib/`; pytest coverage for synthetic path shapes, missing roots, symlinks, gzip opening, lazy handles, producer mirror paths, and consumer harness coverage |
-| Config and data home resolution: `AI_DEV_TOOLS_*_HOME` / XDG / default fallbacks, per-tool config and data dirs, config-relative path values | All eight Python tool plugins and their cross-plugin defaults | Plugins read each other's data roots; divergent resolution would make one tool miss another's DB, mirror, or pricing cache | Eight-tool path contract | Share now | Canonical `lib/aidt_paths.py`, copied into each tool plugin's `lib/`; tests run against temporary homes |
+| Config and data home resolution: `AI_DEV_TOOLS_*_HOME` / XDG / default fallbacks, per-tool config and data dirs, config-relative path values | All seven Python tool plugins and their cross-plugin defaults | Plugins read each other's data roots; divergent resolution would make one tool miss another's DB, mirror, or pricing cache | Seven-tool path contract | Share now | Canonical `lib/aidt_paths.py`, copied into each tool plugin's `lib/`; tests run against temporary homes |
 | SessionStart setup-consent hook | Plugins that need configuration; default-working plugins stay silent | Plugins that need setup must stay silent once configured and otherwise ask once, point at their `references/configuration.md`, and suggest disabling if unused | Marketplace-wide config contract | Share now | Canonical `lib/setup-check`, copied into configured plugins' `hooks/`; `devtools/validate.d/16-plugin-hooks` checks wiring and rejects it for default-working plugins |
 | JSON config object loading | All public tools | Config roots must be objects, but each tool owns different defaults (in code), precedence, and env-secret handling | Three or more tools, but no single shared runtime contract yet | Defer | Keep tool-local until a future proposal preserves per-tool config schemas/defaults/env-secret behavior with characterization tests |
-| Public-safe output path checks | `aiusage`, `github-report`, `gitlab-report`, `mission-keeper`, `session-analyzer`, `session-archive` | Command-line report, DB and archive paths must not land inside the repo checkout (github-report and gitlab-report also check their config `paths`, mission-keeper its `data_dir`), but the checked flags and error text differ by command | Public-boundary contract exists, exact shared API still unclear | Defer | Keep command-local; future extraction must include inside/outside repo and symlink tests |
-| Logging config and append-only internal logs | `session-archive`, `topic-time`, `gitlab-report` | Logging must remain opt-in and outside the repo; message formats and failure handling are tool-specific | Three tools with public-boundary risk, but behavior is not identical | Defer | Keep local until a narrow logging-path contract is proven |
+| Public-safe output path checks | `aiusage`, `github-report`, `mission-keeper`, `session-analyzer`, `session-archive` | Command-line report, DB and archive paths must not land inside the repo checkout (github-report also checks its config `paths`, mission-keeper its `data_dir`), but the checked flags and error text differ by command | Public-boundary contract exists, exact shared API still unclear | Defer | Keep command-local; future extraction must include inside/outside repo and symlink tests |
+| Logging config and append-only internal logs | `session-archive`, `topic-time` | Logging must remain opt-in and outside the repo; message formats and failure handling are tool-specific | Two tools with public-boundary risk, but behavior is not identical | Defer | Keep local until a narrow logging-path contract is proven |
 | Doctor write probes and path diagnostics | All public tools | Similar setup checks, but each doctor validates different providers/state and has distinct warning semantics | Three tools, insufficient shared contract | Defer | Keep local; future shared code must not own `doctor` lifecycle |
-| Report output capture/write helpers | `session-archive`, `session-analyzer`, `gitlab-report`, `topic-time` | Similar `--output` shapes, but stdout/stderr, default filenames, and error text are CLI contracts | Three tools, output semantics differ | Keep local | Characterize per tool; no shared report lifecycle |
-| Simple freshness timestamps | `session-archive`, `gitlab-report`, `topic-time` | Low-complexity cache/archive freshness checks | Three tools, mostly line-count reduction | Keep local | Leave local unless drift creates a concrete bug |
+| Report output capture/write helpers | `session-archive`, `session-analyzer`, `github-report`, `topic-time` | Similar `--output` shapes, but stdout/stderr, default filenames, and error text are CLI contracts | Three tools, output semantics differ | Keep local | Characterize per tool; no shared report lifecycle |
+| Simple freshness timestamps | `session-archive`, `github-report`, `topic-time` | Low-complexity cache/archive freshness checks | Three tools, mostly line-count reduction | Keep local | Leave local unless drift creates a concrete bug |
 | Previous generic XDG config/provider helpers | Validation smoke only | Implied shared config loading and provider abstractions that did not match tool-owned config/provider contracts | No public-tool runtime contract | Removed from runtime surface | The shared `aidt_paths.py` is a path contract only; it does not load config or own defaults, precedence or providers. Config/provider/cache frameworks remain rejected; future generic helpers need a new inventory-approved contract |
-| Shared CLI framework, sync/report lifecycle, provider/cache framework, pricing/GitLab/S3/active-time/quality abstractions | All tools | Would centralize domain behavior and weaken standalone tools | Rejected by design | Keep local | Future changes need a separate proposal with stronger contracts |
+| Shared CLI framework, sync/report lifecycle, provider/cache framework, pricing/GitHub/active-time/quality abstractions | All tools | Would centralize domain behavior and weaken standalone tools | Rejected by design | Keep local | Future changes need a separate proposal with stronger contracts |

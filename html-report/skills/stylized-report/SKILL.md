@@ -1,18 +1,18 @@
 ---
 name: stylized-report
-version: 2.4.0
+version: 0.1.0
 description: Renders data that already exists as a linear, figure-led HTML report from a versioned template, with key figures, inline SVG charts, a recommendations table and a method section, and publishes it as an Artifact. Use for data-led reads whose argument is carried by figures (survey results, metrics, management summaries) or when the user names this style. Not for method documents, runbooks or handovers, which go to structured-report. Gathers nothing itself; research and verify the numbers first, then render.
 when_to_use: "Trigger phrases: 'survey results', 'metrics report', 'management summary', 'show the numbers', 'make it visual', 'charts', 'stylized report', 'data report'."
-argument-hint: "[--template-version vX.Y] [TOPIC or REPORT-PATH to update]"
+argument-hint: "[TOPIC or REPORT-PATH to update]"
 ---
 
 # Stylized report
 
-**Template version: v0.5.** Stamp the version of the template actually used and the generation datetime into every report's footer (see Rules).
+**Template version: v0.1.0.** Stamp the template version and the generation datetime into every report's footer (see Rules).
 
 Produce one self-contained `.html` file from a versioned template. The page is a linear column: a header, a sticky chapter bar, numbered sections, key figures, figures paired with their reading, a recommendations table and a closing method section. There is no index rail; the chapter bar is the navigation.
 
-`$ARGUMENTS` carries `[--template-version vX.Y]` followed by what the report should cover, or the path of an existing report to update.
+`$ARGUMENTS` carries what the report should cover, or the path of an existing report to update.
 
 ## When to use it
 
@@ -29,18 +29,13 @@ The templates and the component script ship inside this plugin. The working dire
 
 ```text
 ${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/template.html
-${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/template-vX.Y.html
 ${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/scripts/report_components.py
 ${CLAUDE_PLUGIN_ROOT}/scripts/palette.py
 ```
 
-## Template versioning
+## Template version
 
-- `template.html` is the active template, always a copy of the latest version.
-- `template-vX.Y.html` is each released version, kept forever. Currently: `template-v0.1.html`, `template-v0.2.html`, `template-v0.3.html`, `template-v0.4.html` and `template-v0.5.html`.
-- `--template-version vX.Y` (or "use v0.1") generates from that pin. If it does not exist, list the `template-v*.html` files and ask; with no user present, print the list and stop. If the argument is omitted, use `template.html`.
-
-Changing the template bumps its version; never edit a released pin. The procedure is in [references/maintaining.md](references/maintaining.md), and every change gets an entry in [CHANGELOG.md](CHANGELOG.md).
+There is one template, `template.html`. Every change to it bumps its version. The procedure is in [references/maintaining.md](references/maintaining.md), and every change gets an entry in [CHANGELOG.md](CHANGELOG.md).
 
 ## Required sections
 
@@ -102,7 +97,7 @@ Pick one option per slot and keep it for the whole page. Each line says when it 
 ## How to use
 
 1. Verify the data first: counts, denominators, periods. Write down n for every figure.
-2. Read the chosen template from `${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/` and copy it as the skeleton.
+2. Read `template.html` from `${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/` and copy it as the skeleton.
 3. Set a short `<title>`, the header and the chapter bar.
 4. Write *In short* last, from the findings the body actually shows.
 5. Generate each figure with the script, wrap it with `figure` and its footnote, and pair it with its reading.
@@ -139,7 +134,7 @@ When the `Artifact` tool is available, publish the saved `.html` as the final st
 
 ## Rules
 
-- **Footer (required):** `<footer class="docfoot">Generated with stylized-report vX.Y · YYYY-MM-DD HH:MM</footer>`, with the version actually used and the datetime from `date '+%Y-%m-%d %H:%M'`, refreshed on every regeneration.
+- **Footer (required):** `<footer class="docfoot">Generated with stylized-report vX.Y.Z · YYYY-MM-DD HH:MM</footer>`, with the template version and the datetime from `date '+%Y-%m-%d %H:%M'`, refreshed on every regeneration.
 - **Self-contained.** Inline SVG from the script and inline CSS only; no external JS, CSS, fonts or images, even the ones the artifact host allows. Embed images as `data:` URIs.
 - **Numbers only from verified data.** No rounding that changes a ranking, no share without its denominator, no figure without n.
 - **Each figure's caveat sits under it,** in its footnote, not only in the method section.
