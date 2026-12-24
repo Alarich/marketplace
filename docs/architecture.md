@@ -44,6 +44,7 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `remote`: SSH probes, remote JSONL enumeration, and safe remote snapshot transfer.
 - `sync`: sync-leg orchestration, harness-scoped metadata, and safety caps.
 - `report`: offline mirror reporting by host/harness.
+- `prune`: deletion of local originals proven identical to their archived copy.
 
 ### session-analyzer
 

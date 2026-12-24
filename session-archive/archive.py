@@ -8,6 +8,7 @@ import atexit
 import contextlib
 import errno
 import fcntl
+import fnmatch
 import gzip
 import hashlib
 import io
@@ -28,14 +29,16 @@ import unicodedata
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO, Iterator
 
 
 TOOL_ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(TOOL_ROOT / "lib"))
+sys.path[:0] = [str(TOOL_ROOT / "lib"), str(TOOL_ROOT)]
 import aidt_paths  # noqa: E402
+import zstd_stream  # noqa: E402
 
 CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
 
@@ -61,6 +64,9 @@ DEFAULT_CONFIG = {
     "logging": {
         "enabled": False,
     },
+    "prune": {
+        "days": 14,
+    },
 }
 LASTSYNC_PATH = DEFAULT_MIRROR_ROOT / ".lastsync"
 LASTSYNC_TTL_SECONDS = 24 * 3600
@@ -77,6 +83,13 @@ LOCAL_COPILOT_SESSIONS_ROOT = Path("~/.copilot/session-state").expanduser()
 REMOTE_COPILOT_SESSIONS_ROOT_SHELL = "$HOME/.copilot/session-state"
 COPILOT_EVENTS_FILE = "events.jsonl"
 COPILOT_EVENTS_DEPTH = 2  # <session-dir>/events.jsonl
+# Codex compresses older sessions in place, from X.jsonl to X.jsonl.zst.
+COMPRESSED_LOG = ".jsonl.zst"
+SESSION_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+NO_ZSTD = (
+    "no zstd decoder found. Install the zstd library or command, for example with "
+    "`apt install zstd` or `brew install zstd`"
+)
 OPENCODE_DB = "opencode.db"
 
 
@@ -90,6 +103,7 @@ LOCAL_OPENCODE_DB_PATH = _xdg_data_home() / "opencode" / OPENCODE_DB
 REMOTE_OPENCODE_DB_PATH_SHELL = f"$XDG_DATA_HOME/opencode/{OPENCODE_DB}"
 MIRROR_ROOT = DEFAULT_MIRROR_ROOT
 SSH_AUTO_OPTS = {"StrictHostKeyChecking": "accept-new", "ConnectTimeout": "5"}
+DEFAULT_PRUNE_DAYS = 14
 # ssh appends 17 characters while it creates a control socket, and macOS allows
 # 103 in total.
 SSH_SOCKET_MAX = 86
@@ -140,6 +154,12 @@ HARNESS_ORDER = [
     HARNESS_COPILOT,
     HARNESS_OPENCODE,
 ]
+# What to list besides *.jsonl, matched against the whole path. A Claude session
+# keeps tool results and subagent details in a folder named after its id.
+EXTRA_PATTERNS = {
+    HARNESS_CODEX: (f"*{COMPRESSED_LOG}",),
+    HARNESS_CLAUDE_CODE: (f"*/{'-'.join('?' * n for n in (8, 4, 4, 4, 12))}/*",),
+}
 HARNESS_DEFINITIONS: dict[str, HarnessDefinition] = {
     HARNESS_CLAUDE_CODE: HarnessDefinition(
         id=HARNESS_CLAUDE_CODE,
@@ -217,6 +237,7 @@ class Config:
     logging_enabled: bool = False
     log_dir: Path = DEFAULT_LOG_DIR
     overrides: tuple[str, ...] = ()
+    prune_days: int = DEFAULT_PRUNE_DAYS
 
 
 def _warn_unknown_keys(
@@ -247,8 +268,17 @@ def _ensure_mirror_dir(path: Path, root: Path) -> None:
 @dataclass(frozen=True)
 class SourceFile:
     rel_path: str
-    size: int
+    size: int | None  # uncompressed; None when a compressed file does not say
     mtime_ns: int | None = None
+
+    @property
+    def compressed(self) -> bool:
+        return self.rel_path.endswith(COMPRESSED_LOG)
+
+    @property
+    def archive_rel_path(self) -> str:
+        """The name to archive under, the same before and after compression."""
+        return self.rel_path[: -len(".zst")] if self.compressed else self.rel_path
 
 
 @dataclass
@@ -344,7 +374,16 @@ def load_config(
 
     _warn_unknown_keys(
         raw,
-        {"local", "sources", "harnesses", "hosts", "external", "sinks", "logging"},
+        {
+            "local",
+            "sources",
+            "harnesses",
+            "hosts",
+            "external",
+            "sinks",
+            "logging",
+            "prune",
+        },
     )
     _validate_provider_types(raw)
     _require_local_sink(raw)
@@ -424,6 +463,7 @@ def load_config(
     if require_hosts and not hosts:
         raise ConfigError("config has no enabled hosts")
     logging_enabled, log_dir = _load_logging_config(raw, path.parent)
+    prune_days = _load_prune_days(raw)
 
     overrides: list[str] = []
     if local_enabled is not True:
@@ -442,6 +482,8 @@ def load_config(
         overrides.append("logging.enabled")
     if log_dir != DEFAULT_LOG_DIR:
         overrides.append("logging.path")
+    if prune_days != DEFAULT_PRUNE_DAYS:
+        overrides.append("prune.days")
 
     return Config(
         hosts=hosts,
@@ -449,6 +491,7 @@ def load_config(
         logging_enabled=logging_enabled,
         log_dir=log_dir,
         overrides=tuple(overrides),
+        prune_days=prune_days,
     )
 
 
@@ -601,6 +644,17 @@ def _load_logging_config(raw: dict[str, object], base_dir: Path) -> tuple[bool, 
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise ConfigError("config field 'logging.path' must be a non-empty string")
     return enabled, aidt_paths.resolve_in(base_dir, raw_path)
+
+
+def _load_prune_days(raw: dict[str, object]) -> int:
+    prune_raw = raw.get("prune", {})
+    if not isinstance(prune_raw, dict):
+        raise ConfigError("config field 'prune' must be an object")
+    _warn_unknown_keys(prune_raw, {"days"}, "prune")
+    days = prune_raw.get("days", DEFAULT_PRUNE_DAYS)
+    if type(days) is not int or days < 1:
+        raise ConfigError("config field 'prune.days' must be a whole number from 1")
+    return days
 
 
 def _fixture_source_hosts(raw: dict[str, object], base_dir: Path) -> list[Host]:
@@ -803,15 +857,21 @@ def _read_json_config(path: Path, *, allow_missing: bool = False) -> object:
         raise ConfigError(f"cannot read config {path}: {exc}") from exc
 
 
+def _zstd_content_size(path: Path) -> int | None:
+    with path.open("rb") as handle:
+        return zstd_stream.content_size(handle.read(zstd_stream.HEADER_BYTES))
+
+
 def enumerate_local(
     root: Path = LOCAL_PROJECTS_ROOT,
     limit: int | None = None,
     max_depth: int | None = None,
     errors: list[str] | None = None,
+    patterns: tuple[str, ...] = (),
 ) -> list[SourceFile]:
     """List `*.jsonl` under root; max_depth bounds the path parts of a result.
 
-    Unreadable entries are added to `errors`, or raise HostError without it.
+    `patterns` adds files whose whole path matches one of them. Unreadable entries are added to `errors`, or raise HostError without it.
     """
 
     def failed(path: object, exc: OSError) -> None:
@@ -835,15 +895,18 @@ def enumerate_local(
                         if entry.is_dir(follow_symlinks=False):
                             if max_depth is None or depth + 1 < max_depth:
                                 stack.append((Path(entry.path), depth + 1))
-                        elif entry.is_file(
-                            follow_symlinks=False
-                        ) and entry.name.endswith(".jsonl"):
+                        elif entry.is_file(follow_symlinks=False) and (
+                            entry.name.endswith(".jsonl")
+                            or any(fnmatch.fnmatchcase(entry.path, p) for p in patterns)
+                        ):
                             path = Path(entry.path)
                             metadata = entry.stat(follow_symlinks=False)
                             files.append(
                                 SourceFile(
                                     path.relative_to(root).as_posix(),
-                                    metadata.st_size,
+                                    _zstd_content_size(path)
+                                    if entry.name.endswith(COMPRESSED_LOG)
+                                    else metadata.st_size,
                                     metadata.st_mtime_ns,
                                 )
                             )
@@ -876,6 +939,7 @@ ENUM_PARTIAL = 4
 
 REMOTE_ENUM_PY = (
     r"""
+import fnmatch
 import os
 import sys
 import stat
@@ -883,6 +947,7 @@ import stat
 root_arg = sys.argv[1] if len(sys.argv) > 1 else "~/.claude/projects"
 limit = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 max_depth = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+patterns = sys.argv[4:]
 emitted = 0
 """
     + REMOTE_EXPAND_PY
@@ -904,9 +969,11 @@ for dirpath, dirnames, files in os.walk(root, onerror=report_walk_error):
     if max_depth and depth + 1 >= max_depth:
         dirnames[:] = []
     for filename in files:
-        if not filename.endswith(".jsonl"):
-            continue
         path = os.path.join(dirpath, filename)
+        if not filename.endswith(".jsonl") and not any(
+            fnmatch.fnmatchcase(path, pattern) for pattern in patterns
+        ):
+            continue
         try:
             stat_result = os.lstat(path)
             if not stat.S_ISREG(stat_result.st_mode):
@@ -946,10 +1013,14 @@ done
 # No name can contain "/./", so a line without this prefix continues a name that
 # holds a newline. That needs neither find -print0 nor read -d.
 prefix="${root%/}/./"
+shift $(($# < 3 ? $# : 3))
+for pattern do
+  set -- "$@" -o -path "$pattern"
+  shift
+done
+set -- \( -name '*.jsonl' "$@" \)
 if [ "$max_depth" -gt 0 ]; then
-  set -- -maxdepth "$max_depth"
-else
-  set --
+  set -- -maxdepth "$max_depth" "$@"
 fi
 now=$(date +%s)
 emit() {
@@ -976,7 +1047,7 @@ emit() {
   fi
 }
 # The last line carries the exit status of find.
-(find -H "${prefix%/}" "$@" -type f -name '*.jsonl' -print; printf '%s/%s\n' "$prefix" "$?") |
+(find -H "${prefix%/}" "$@" -type f -print; printf '%s/%s\n' "$prefix" "$?") |
 {
   path=
   failed=0
@@ -1009,9 +1080,14 @@ def enumerate_remote(
     limit: int | None = None,
     max_depth: int | None = None,
     errors: list[str] | None = None,
+    patterns: tuple[str, ...] = (),
 ) -> list[SourceFile]:
-    """List a remote root; `errors` works as in enumerate_local."""
+    """List a remote root; `errors` and `patterns` work as in enumerate_local."""
     argv = ssh_argv(ssh_prefix)
+    arguments = " ".join(
+        [shlex.quote(root), str(int(limit or 0)), str(int(max_depth or 0))]
+        + [shlex.quote(pattern) for pattern in patterns]
+    )
     try:
         # Run it: macOS without developer tools has a python3 that only fails.
         probe = subprocess.run(
@@ -1033,7 +1109,7 @@ def enumerate_remote(
             result = subprocess.run(
                 [
                     *argv,
-                    f"python3 -I - {shlex.quote(root)} {int(limit or 0)} {int(max_depth or 0)}",
+                    f"python3 -I - {arguments}",
                 ],
                 input=REMOTE_ENUM_PY,
                 text=True,
@@ -1051,7 +1127,7 @@ def enumerate_remote(
             result = subprocess.run(
                 [
                     *argv,
-                    f"sh -s -- {shlex.quote(root)} {int(limit or 0)} {int(max_depth or 0)}",
+                    f"sh -s -- {arguments}",
                 ],
                 input=f"{REMOTE_ENUM_SH}\n",
                 text=True,
@@ -1069,7 +1145,11 @@ def enumerate_remote(
         if result.returncode != ENUM_PARTIAL or errors is None:
             raise HostError(f"remote enumeration failed: {stderr}")
         errors.append(f"remote enumeration is incomplete: {stderr}")
-    return parse_manifest(result.stdout)
+    # A remote listing only knows the compressed size.
+    return [
+        replace(source, size=None) if source.compressed else source
+        for source in parse_manifest(result.stdout)
+    ]
 
 
 def parse_manifest(stdout: str) -> list[SourceFile]:
@@ -1229,6 +1309,32 @@ def is_copilot_events_path(rel_path: str) -> bool:
     return len(parts) == COPILOT_EVENTS_DEPTH and parts[1] == COPILOT_EVENTS_FILE
 
 
+def is_session_file(harness_id: str, rel_path: str) -> bool:
+    """Whether a listed file belongs in the archive."""
+    if harness_id == HARNESS_COPILOT:
+        return is_copilot_events_path(rel_path)
+    if rel_path.endswith(".jsonl"):
+        return True
+    if harness_id == HARNESS_CODEX:
+        return rel_path.endswith(COMPRESSED_LOG)
+    parts = PurePosixPath(rel_path).parts
+    return (
+        harness_id == HARNESS_CLAUDE_CODE
+        and len(parts) > 2
+        and SESSION_UUID.fullmatch(parts[1]) is not None
+    )
+
+
+def _one_source_per_session(files: list[SourceFile]) -> list[SourceFile]:
+    """Drop a compressed file while its plain one, which may be newer, exists."""
+    plain = {source.rel_path for source in files}
+    return [
+        source
+        for source in files
+        if not source.compressed or source.archive_rel_path not in plain
+    ]
+
+
 def _mirror_name_rules() -> tuple[bool, bool]:
     """Probe the mounted archive volume, which can differ from the host OS."""
     if MIRROR_ROOT.is_symlink():
@@ -1358,6 +1464,11 @@ def source_mtime_sidecar(path: Path) -> Path:
     return path.with_name(f"{path.name}.source-mtime")
 
 
+def pruned_marker(path: Path) -> Path:
+    """Marks an archive whose source `prune` deleted."""
+    return path.with_name(f"{path.name}.pruned")
+
+
 def _regular_file(path: Path, flags: int = os.O_RDONLY) -> int:
     try:
         fd = os.open(path, flags | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
@@ -1457,8 +1568,52 @@ def gzip_uncompressed_size(path: Path) -> int | None:
     return metadata[0] if metadata is not None else None
 
 
+def _source_mtime_matches(local_gz_path: Path, mtime_ns: int) -> bool:
+    try:
+        sidecar = source_mtime_sidecar(local_gz_path)
+        with os.fdopen(_regular_file(sidecar), encoding="ascii") as handle:
+            return handle.read().strip() == str(mtime_ns)
+    except (FileNotFoundError, UnicodeError):
+        return False
+
+
+@contextlib.contextmanager
+def _uncompressed(raw: BinaryIO, rel_path: str) -> Iterator[BinaryIO]:
+    if not rel_path.endswith(COMPRESSED_LOG):
+        yield raw
+        return
+    try:
+        with zstd_stream.open_zstd(raw) as content:
+            yield content
+    except zstd_stream.ZstdError as exc:
+        raise HostError(f"cannot decompress {rel_path!r}: {exc}") from exc
+
+
+def _archive_holds(
+    source_path: Path, local_gz_path: Path, *, prefix: bool = False
+) -> bool:
+    """Whether the archive has exactly the source's content, compared byte by byte.
+
+    With `prefix`, the source may continue after the archived content.
+    """
+    try:
+        with contextlib.ExitStack() as stack:
+            raw = stack.enter_context(os.fdopen(_regular_file(source_path), "rb"))
+            raw_gz = stack.enter_context(os.fdopen(_regular_file(local_gz_path), "rb"))
+            source = stack.enter_context(_uncompressed(raw, source_path.name))
+            archived = stack.enter_context(gzip.GzipFile(fileobj=raw_gz))
+            while True:
+                chunk = archived.read(1024 * 1024)
+                if source.read(len(chunk) or 1) != chunk:
+                    return prefix and not chunk
+                if not chunk:
+                    return True
+    except (OSError, EOFError, HostError, zlib.error):
+        return False
+
+
 def needs_download(
-    remote_size: int, local_gz_path: Path, source: SourceFile | None = None
+    remote_size: int | None, local_gz_path: Path, source: SourceFile | None = None
 ) -> bool:
     if not local_gz_path.is_file():
         return True
@@ -1466,6 +1621,10 @@ def needs_download(
         local_size = read_sidecar_size(local_gz_path)
     except InvalidSidecar:
         local_size = None
+    if remote_size is None:
+        if local_size is None:
+            return True
+        remote_size = local_size  # the time decides
     if local_size is None or local_size > remote_size:
         # A shorter source may be truncated, so a readable longer archive stays
         # even when its size sidecar is missing or wrong.
@@ -1478,19 +1637,15 @@ def needs_download(
     if source.mtime_ns is None:
         # The remote could not prove that a same-size file is unchanged.
         return True
-    try:
-        with os.fdopen(
-            _regular_file(source_mtime_sidecar(local_gz_path)), encoding="ascii"
-        ) as handle:
-            if handle.read().strip() != str(source.mtime_ns):
-                return True
-        return gzip_uncompressed_size(local_gz_path) != local_size
-    except (FileNotFoundError, UnicodeError):
+    if not _source_mtime_matches(local_gz_path, source.mtime_ns):
         return True
+    return gzip_uncompressed_size(local_gz_path) != local_size
 
 
-def _archive_is_longer(local_gz_path: Path, source_size: int) -> bool:
+def _archive_is_longer(local_gz_path: Path, source_size: int | None) -> bool:
     """Whether a file that needs no download was kept for being longer."""
+    if source_size is None:
+        return False
     try:
         return read_sidecar_size(local_gz_path) != source_size
     except InvalidSidecar:
@@ -1564,13 +1719,17 @@ def download_local(
         raise HostError(f"unsafe local source file: {rel_path!r}")
     if not _under_root(source_path.resolve(), root.resolve()):
         raise HostError(f"local source outside root: {rel_path!r}")
-    with os.fdopen(_regular_file(source_path), "rb") as source:
-        return atomic_gzip_from_stream(source, final_path, expected_size)
+    with os.fdopen(_regular_file(source_path), "rb") as raw:
+        with _uncompressed(raw, rel_path) as source:
+            return atomic_gzip_from_stream(source, final_path, expected_size)
 
 
 @contextlib.contextmanager
 def _receive_remote_gzip(
-    argv: list[str], final_path: Path, payload: bytes | None = None
+    argv: list[str],
+    final_path: Path,
+    payload: bytes | None = None,
+    rel_path: str = "",
 ):
     # A separate file lets SSH write diagnostics while we stream its stdout.
     with contextlib.ExitStack() as stack:
@@ -1605,7 +1764,8 @@ def _receive_remote_gzip(
                         process.stdin.write(payload)
                 except BrokenPipeError:
                     pass
-            tmp_path, tmp_sidecar, count = write_gzip_temps(process.stdout, final_path)
+            with _uncompressed(process.stdout, rel_path) as source:
+                tmp_path, tmp_sidecar, count = write_gzip_temps(source, final_path)
             try:
                 process.stdout.close()
                 returncode = process.wait()
@@ -1634,7 +1794,7 @@ def download_remote(
     root: str = REMOTE_PROJECTS_ROOT_SHELL,
 ) -> int:
     with _receive_remote_gzip(
-        remote_cat_argv(ssh_prefix, rel_path, root), final_path
+        remote_cat_argv(ssh_prefix, rel_path, root), final_path, rel_path=rel_path
     ) as received:
         tmp_path, tmp_sidecar, count, returncode, stderr = received
         if returncode != 0:
@@ -1646,6 +1806,11 @@ def download_remote(
             raise HostError(
                 f"remote download truncated for {rel_path!r}: expected at least {expected_size}, got {count}"
             )
+        if rel_path.endswith(COMPRESSED_LOG):
+            # Its length was unknown until now.
+            archived_size = gzip_uncompressed_size(final_path)
+            if archived_size is not None and archived_size > count:
+                return archived_size
         promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
         return count
 
@@ -2005,7 +2170,14 @@ def cleanup_tmp_files(root: Path | None = None) -> None:
     for pattern in patterns:
         for path in hosts.glob(pattern):
             if path.name.endswith(
-                (".gz", ".gz.size", ".gz.sha256", ".gz.source-mtime", ".damaged")
+                (
+                    ".gz",
+                    ".gz.size",
+                    ".gz.sha256",
+                    ".gz.source-mtime",
+                    ".gz.pruned",
+                    ".damaged",
+                )
             ):
                 continue
             if path.is_symlink() or not _under_root(path.resolve(), root.resolve()):
@@ -2270,6 +2442,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except (ConfigError, OSError) as exc:
         print(f"error writable data: {exc}")
         ok = False
+    decoder = zstd_stream.decoder()
+    if decoder:
+        print(f"ok zstd decoder: {decoder}")
+    else:
+        print(f"warning compressed Codex sessions cannot be archived: {NO_ZSTD}")
     return 0 if ok else 1
 
 
@@ -2292,6 +2469,7 @@ def _walk_mirror_artifacts(host_slug: str) -> list[Path]:
         path
         for path in list_local_mirror(host_slug)
         if "subagents" not in path.relative_to(host_root(host_slug)).parts
+        and path.name.endswith((".jsonl.gz", ".db.gz"))
         and not OPENCODE_KEPT.fullmatch(path.name)
     ]
 
@@ -2598,6 +2776,13 @@ def _mark_disabled_harnesses(
             stats.harness(harness_id).status = "disabled"
 
 
+def _write_source_mtime(final_path: Path, source: SourceFile) -> None:
+    if source.mtime_ns is not None:
+        _atomic_text_write(
+            source_mtime_sidecar(final_path), f"{source.mtime_ns}\n", "ascii"
+        )
+
+
 def _mirror_jsonl_harness(
     host: Host,
     harness: HarnessConfig,
@@ -2611,11 +2796,11 @@ def _mirror_jsonl_harness(
         return remaining_limit
 
     # Copilot keeps one log per session directory: walk only to that depth
-    # (never into files/ or snapshot trees), then keep only events.jsonl, so
-    # the download limit must apply after that filter.
-    is_copilot = harness.id == HARNESS_COPILOT
-    enum_limit = None if is_copilot else remaining_limit
-    max_depth = COPILOT_EVENTS_DEPTH if is_copilot else None
+    # (never into files/ or snapshot trees). The download limit applies after
+    # is_session_file, which only leaves a Pi listing as it is.
+    enum_limit = remaining_limit if harness.id == HARNESS_PI else None
+    max_depth = COPILOT_EVENTS_DEPTH if harness.id == HARNESS_COPILOT else None
+    patterns = EXTRA_PATTERNS.get(harness.id, ())
     unreadable: list[str] = []
     try:
         if host.local:
@@ -2626,7 +2811,7 @@ def _mirror_jsonl_harness(
                 return remaining_limit
             print(f"{host.slug}: enumerating {harness.id}", flush=True)
             t_enum = time.monotonic()
-            files = enumerate_local(root, enum_limit, max_depth, unreadable)
+            files = enumerate_local(root, enum_limit, max_depth, unreadable, patterns)
         else:
             root_text = _harness_remote_path(harness)
             if not remote_path_exists(host.ssh or "", root_text, "dir"):
@@ -2636,7 +2821,7 @@ def _mirror_jsonl_harness(
             print(f"{host.slug}: enumerating {harness.id}", flush=True)
             t_enum = time.monotonic()
             files = enumerate_remote(
-                host.ssh or "", root_text, enum_limit, max_depth, unreadable
+                host.ssh or "", root_text, enum_limit, max_depth, unreadable, patterns
             )
     except (HostError, OSError) as exc:
         stats.add_error("enumerate", str(exc), harness=harness.id)
@@ -2645,8 +2830,9 @@ def _mirror_jsonl_harness(
     for message in unreadable:
         stats.add_error("enumerate", message, harness=harness.id)
 
-    if is_copilot:
-        files = [f for f in files if is_copilot_events_path(f.rel_path)]
+    files = _one_source_per_session(
+        [f for f in files if is_session_file(harness.id, f.rel_path)]
+    )
     if remaining_limit is not None:
         files = files[:remaining_limit]
         remaining_limit -= len(files)
@@ -2661,10 +2847,11 @@ def _mirror_jsonl_harness(
     for source in files:
         try:
             destinations[source.rel_path] = mirror_path_for_harness(
-                host.slug, harness.id, source.rel_path
+                host.slug, harness.id, source.archive_rel_path
             )
         except HostError as exc:
             stats.add_error("download", str(exc), source.rel_path, harness.id)
+    undecodable = 0
     try:
         conflicts = _mirror_conflicts(destinations)
     except (HostError, OSError) as exc:
@@ -2704,6 +2891,25 @@ def _mirror_jsonl_harness(
                         errors=len(hstats.errors or []),
                     )
                 continue
+            if source.compressed and zstd_stream.decoder() is None:
+                undecodable += 1
+                continue
+            if host.local and final_path.is_file():
+                source_path = _harness_local_path(host, harness) / source.rel_path
+                if source.compressed and _archive_holds(source_path, final_path):
+                    # Compression left the content alone, so only the time is new.
+                    write_size_sidecar(
+                        final_path, source.size or gzip_uncompressed_size(final_path)
+                    )
+                    _write_source_mtime(final_path, source)
+                    continue
+                if pruned_marker(final_path).is_file() and not _archive_holds(
+                    source_path, final_path, prefix=True
+                ):
+                    raise HostError(
+                        "this session started again after its log was pruned; the "
+                        "archive keeps the pruned log, the new one is only at its source"
+                    )
             if verbose:
                 print(
                     f"{host.slug}: {harness.id} download {source.rel_path} ({source.size} bytes)",
@@ -2714,20 +2920,17 @@ def _mirror_jsonl_harness(
                     source.rel_path,
                     final_path,
                     _harness_local_path(host, harness),
-                    source.size,
+                    source.size or 0,
                 )
             else:
                 download_remote(
                     host.ssh or "",
                     source.rel_path,
                     final_path,
-                    source.size,
+                    source.size or 0,
                     _harness_remote_path(harness),
                 )
-            if source.mtime_ns is not None:
-                _atomic_text_write(
-                    source_mtime_sidecar(final_path), f"{source.mtime_ns}\n", "ascii"
-                )
+            _write_source_mtime(final_path, source)
             hstats.files_downloaded += 1
             stats.files_downloaded += 1
         except OSError as exc:
@@ -2755,6 +2958,10 @@ def _mirror_jsonl_harness(
                 downloaded=hstats.files_downloaded,
                 errors=len(hstats.errors or []),
             )
+    if undecodable:
+        message = f"{undecodable} compressed sessions could not be read: {NO_ZSTD}"
+        stats.add_error("download", message, harness=harness.id)
+        print(f"{host.slug}: {harness.id} {message}", flush=True)
     if hstats.files_kept_longer:
         print(
             f"{host.slug}: {harness.id} {hstats.files_kept_longer} shorter at the source, "
@@ -2934,6 +3141,334 @@ def cmd_sync(_args: argparse.Namespace) -> int:
     return 0
 
 
+# --- Prune -------------------------------------------------------------------
+
+PRUNE_KEEP_REASONS = {
+    "recent": "changed recently",
+    "unarchived": "not archived",
+    "changed": "differs from the archive",
+    "busy": "in use",
+    "parent": "needed by a kept session",
+}
+# How Codex and Pi headers name the session a fork or subagent came from.
+PARENT_KEYS = ("forked_from_id", "parent_thread_id", "parentSession")
+
+
+@dataclass
+class PruneUnit:
+    """The files of one session that go or stay together."""
+
+    harness_id: str
+    session_id: str
+    folder: Path | None = None  # its own folder, which may hold other files too
+    # Source path, archived copy, and the source's size, time and inode.
+    files: list[tuple[Path, Path, tuple[int, int, int]]] = field(default_factory=list)
+
+    @property
+    def disk_bytes(self) -> int:
+        return sum(state[0] for _source, _archived, state in self.files)
+
+
+def _file_state(path: Path) -> tuple[int, int, int]:
+    info = path.lstat()
+    return info.st_size, info.st_mtime_ns, info.st_ino
+
+
+def _folder_times(folder: Path | None) -> list[int]:
+    """When each file in a session's folder changed, archived or not."""
+    if folder is None or not folder.is_dir():
+        return []
+    files = enumerate_local(folder, patterns=("*",))
+    return [source.mtime_ns or 0 for source in files]
+
+
+def _prune_units(host: Host, harness: HarnessConfig) -> list[PruneUnit]:
+    root = _harness_local_path(host, harness)
+    units: dict[object, PruneUnit] = {}
+    for source in enumerate_local(root, patterns=EXTRA_PATTERNS.get(harness.id, ())):
+        if not is_session_file(harness.id, source.rel_path):
+            continue
+        path = root / source.rel_path
+        rel = PurePosixPath(source.archive_rel_path)
+        session_id = rel.name[: -len(".jsonl")]
+        key: object = rel
+        folder = None
+        if harness.id == HARNESS_CLAUDE_CODE:
+            if len(rel.parts) > 2:
+                session_id = rel.parts[1]
+                if not SESSION_UUID.fullmatch(session_id):
+                    continue  # such as the project's memory folder
+            elif len(rel.parts) < 2:
+                continue
+            key = (rel.parts[0], session_id)
+            folder = root / rel.parts[0] / session_id
+        elif harness.id == HARNESS_COPILOT:
+            session_id = rel.parts[0]
+            folder = path.parent
+        elif harness.id == HARNESS_CODEX:
+            session_id = session_id[-36:]
+        archived = mirror_path_for_harness(host.slug, harness.id, str(rel))
+        unit = units.setdefault(key, PruneUnit(harness.id, session_id, folder))
+        with contextlib.suppress(FileNotFoundError):
+            unit.files.append((path, archived, _file_state(path)))
+    for unit in units.values():
+        # The main log goes last, so that an interrupted run can be repeated.
+        unit.files.sort(key=lambda item: -len(item[0].parts))
+    return [unit for unit in units.values() if unit.files]
+
+
+def _process_exists(pid: object) -> bool:
+    try:
+        os.kill(int(str(pid)), 0)
+    except PermissionError:
+        return True
+    except (OSError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def _open_paths() -> set[str]:
+    """Files that this user's processes have open."""
+    if not Path("/proc/self/fd").is_dir():
+        try:
+            listing = subprocess.run(
+                ["lsof", "-nP", "-Fn", "-u", str(os.getuid())],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                check=False,
+                timeout=60,
+            ).stdout
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise HostError(f"cannot tell which files are in use: {exc}") from exc
+        return {os.fsdecode(line[1:]) for line in listing.split(b"\n") if line}
+    paths = set()
+    for process in Path("/proc").iterdir():
+        if process.name.isdigit():
+            with contextlib.suppress(OSError):
+                for entry in os.scandir(process / "fd"):
+                    with contextlib.suppress(OSError):
+                        paths.add(os.readlink(entry.path))
+    return paths
+
+
+def _in_use(unit: PruneUnit, root: Path, open_paths: set[str]) -> bool:
+    if any(os.path.realpath(path) in open_paths for path, _, _ in unit.files):
+        return True
+    if unit.harness_id == HARNESS_COPILOT and unit.folder is not None:
+        return any(
+            _process_exists(lock.name.split(".")[1])
+            for lock in unit.folder.glob("inuse.*.lock")
+        )
+    if unit.harness_id == HARNESS_CLAUDE_CODE:
+        # Claude Code does not keep a log open, but lists its running sessions.
+        for marker in (root.parent / "sessions").glob("*.json"):
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                running = json.loads(marker.read_text(encoding="utf-8"))
+                if running["sessionId"] == unit.session_id and _process_exists(
+                    running["pid"]
+                ):
+                    return True
+    return False
+
+
+def _keep_reason(
+    unit: PruneUnit, root: Path, cutoff_ns: int, open_paths: set[str]
+) -> str | None:
+    """Why a session must stay, judged by times, sizes and locks only."""
+    times = [state[1] for _source, _archived, state in unit.files]
+    if max(times + _folder_times(unit.folder)) > cutoff_ns:
+        return "recent"
+    if not all(archived.is_file() for _source, archived, _state in unit.files):
+        return "unarchived"
+    for source, archived, state in unit.files:
+        size: int | None = state[0]
+        if source.name.endswith(COMPRESSED_LOG):
+            size = _zstd_content_size(source)
+        try:
+            archived_size = read_sidecar_size(archived)
+        except InvalidSidecar:
+            archived_size = None
+        if (
+            archived_size is None
+            or size not in (None, archived_size)
+            or not _source_mtime_matches(archived, state[1])
+        ):
+            return "changed"
+    return "busy" if _in_use(unit, root, open_paths) else None
+
+
+def _parents(unit: PruneUnit) -> set[str]:
+    """Sessions whose files this one may still need."""
+    parents: set[str] = set()
+    if unit.harness_id == HARNESS_COPILOT:
+        return parents
+    for path, _archived, _state in unit.files:
+        if not path.name.endswith((".jsonl", COMPRESSED_LOG)):
+            continue
+        with os.fdopen(_regular_file(path), "rb") as raw:
+            if unit.harness_id == HARNESS_CLAUDE_CODE:
+                parents |= _claude_references(raw)
+                continue
+            with _uncompressed(raw, path.name) as content:
+                try:
+                    header = json.loads(content.readline())
+                except ValueError:
+                    continue
+        if isinstance(header, dict) and isinstance(header.get("payload"), dict):
+            header = header["payload"]
+        if isinstance(header, dict):
+            for key in PARENT_KEYS:
+                if isinstance(header.get(key), str):
+                    name = PurePosixPath(header[key]).name
+                    parents.add(name[:-6] if name.endswith(".jsonl") else name)
+    return parents - {unit.session_id}
+
+
+def _claude_references(raw: BinaryIO) -> set[str]:
+    """Ids of the sessions whose saved tool results or subagents a log mentions.
+
+    A fork copies such paths from its parent, whose folder they point into.
+    """
+    found: set[str] = set()
+    tail = b""
+    while True:
+        chunk = raw.read(4 * 1024 * 1024)
+        if not chunk:
+            return found
+        text = tail + chunk
+        for folder in (b"/tool-results", b"/subagents"):
+            at = text.find(folder)
+            while at >= 0:
+                name = text[max(0, at - 36) : at].decode("ascii", "replace")
+                if SESSION_UUID.fullmatch(name):
+                    found.add(name)
+                at = text.find(folder, at + 1)
+        tail = text[-64:]
+
+
+def _delete_unit(unit: PruneUnit, root: Path, cutoff_ns: int) -> str | None:
+    """Delete a session after comparing it with the archive, or say why not."""
+    for source, archived, _state in unit.files:
+        if not _archive_holds(source, archived):
+            return "changed"
+    # The comparison took time, so everything is checked again.
+    for source, _archived, state in unit.files:
+        if _file_state(source) != state:
+            return "recent"
+    reason = _keep_reason(unit, root, cutoff_ns, _open_paths())
+    if reason:
+        return reason
+    for _source, archived, _state in unit.files:
+        _atomic_text_write(pruned_marker(archived), utc_now() + "\n", "ascii")
+    for source, _archived, _state in unit.files:
+        source.unlink()
+    if unit.harness_id == HARNESS_CLAUDE_CODE and unit.folder is not None:
+        for folder, _folders, _files in os.walk(unit.folder, topdown=False):
+            with contextlib.suppress(OSError):  # something new or unknown is in it
+                os.rmdir(folder)
+    return None
+
+
+def _plan_prune(
+    units: list[PruneUnit], root: Path, cutoff_ns: int
+) -> tuple[list[PruneUnit], dict[str, list[PruneUnit]]]:
+    """Split sessions into those to delete and those to keep, by reason."""
+    open_paths = _open_paths()
+    delete: list[PruneUnit] = []
+    kept: dict[str, list[PruneUnit]] = {reason: [] for reason in PRUNE_KEEP_REASONS}
+    for unit in units:
+        reason = _keep_reason(unit, root, cutoff_ns, open_paths)
+        (kept[reason] if reason else delete).append(unit)
+    queue = [unit for group in kept.values() for unit in group]
+    while queue and delete:
+        parents = _parents(queue.pop())
+        needed = [unit for unit in delete if unit.session_id in parents]
+        if needed:
+            delete = [unit for unit in delete if unit.session_id not in parents]
+            kept["parent"] += needed
+            queue += needed
+    return delete, kept
+
+
+def cmd_prune(args: argparse.Namespace) -> int:
+    config = load_config(
+        Path(args.config).expanduser() if args.config is not None else None
+    )
+    set_archive_root(args.archive_root)
+    days = config.prune_days if args.days is None else args.days
+    if days < 1:
+        print("ERROR: --days must be >= 1", file=sys.stderr)
+        return 2
+    host = next((h for h in config.hosts if h.local and not h.fixture), None)
+    if host is None:
+        print("ERROR: the config does not archive this machine", file=sys.stderr)
+        return 2
+    _write_internal_log(config, "start command=prune")
+    with sync_lock() if args.delete else contextlib.nullcontext():
+        return _prune_host(host, config, args, days)
+
+
+def _prune_host(host: Host, config: Config, args: argparse.Namespace, days: int) -> int:
+    cutoff_ns = time.time_ns() - days * 86400 * 10**9
+    print(
+        f"Sessions on this machine that are archived and unchanged for {days} days:"
+        if args.delete
+        else f"Dry run, nothing is deleted. Sessions on this machine that are "
+        f"archived and unchanged for {days} days:"
+    )
+    failed = False
+    total_files = total_bytes = 0
+    for harness_id in args.harness or HARNESS_ORDER:
+        harness = config.harnesses[harness_id]
+        root = _harness_local_path(host, harness)
+        if harness.kind != "jsonl" or not harness.enabled or not root.is_dir():
+            continue
+        try:
+            units = _prune_units(host, harness)
+            delete, kept = _plan_prune(units, root, cutoff_ns)
+        except (HostError, OSError) as exc:
+            print(f"{harness_id}: skipped, {exc}", file=sys.stderr)
+            failed = True
+            continue
+        if args.delete:
+            deleted = []
+            for unit in delete:
+                try:
+                    reason = _delete_unit(unit, root, cutoff_ns)
+                except (HostError, OSError) as exc:
+                    print(f"{harness_id}: {unit.session_id}: {exc}", file=sys.stderr)
+                    failed = True
+                    continue
+                failed |= reason == "changed"
+                (kept[reason] if reason else deleted).append(unit)
+            delete = deleted
+        files = sum(len(unit.files) for unit in delete)
+        size = sum(unit.disk_bytes for unit in delete)
+        total_files += files
+        total_bytes += size
+        print(
+            f"  {harness_id:<12} {len(delete):>6} sessions {files:>7} files "
+            f"{_fmt_bytes(size):>9}  {'deleted' if args.delete else 'can be deleted'}"
+        )
+        for reason, group in kept.items():
+            if group:
+                print(
+                    f"  {'':<12} {len(group):>6} sessions {'':>13} "
+                    f"{_fmt_bytes(sum(unit.disk_bytes for unit in group)):>9}  "
+                    f"kept: {PRUNE_KEEP_REASONS[reason]}"
+                )
+        if args.debug:
+            for reason, group in [("delete", delete), *kept.items()]:
+                for unit in group:
+                    print(f"{harness_id}: {reason} {unit.session_id}", file=sys.stderr)
+    print(
+        f"  {'total':<12} {'':>15} {total_files:>7} files {_fmt_bytes(total_bytes):>9}"
+    )
+    if not args.delete:
+        print("Run it again with --delete to remove them.")
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="session-archive")
     subparsers = parser.add_subparsers(dest="command")
@@ -2981,6 +3516,32 @@ def main(argv: list[str] | None = None) -> int:
     _add_universal_flags(report_parser, has_days=True, days_default=7, has_output=True)
     report_parser.set_defaults(func=cmd_report)
 
+    prune_parser = subparsers.add_parser(
+        "prune",
+        help="List, or with --delete remove, old local sessions that are archived",
+        description="Lists the local session logs that are safely archived and have "
+        "not changed for some days. Nothing is deleted without --delete, which first "
+        "compares every file with its archived copy.",
+    )
+    prune_parser.add_argument(
+        "--delete", action="store_true", help="delete the listed files"
+    )
+    prune_parser.add_argument(
+        "--days",
+        type=int,
+        help=f"days without a change (default: prune.days in the config, or {DEFAULT_PRUNE_DAYS})",
+    )
+    prune_parser.add_argument(
+        "--harness",
+        action="append",
+        choices=[h for h in HARNESS_ORDER if h != HARNESS_OPENCODE],
+        help="only this harness; can be repeated",
+    )
+    prune_parser.add_argument("--archive-root", help="Override archive root")
+    prune_parser.add_argument("--config", help="Override config path")
+    _add_universal_flags(prune_parser, has_days=False, days_default=7, has_output=False)
+    prune_parser.set_defaults(func=cmd_prune)
+
     args = parser.parse_args(argv)
     if args.command is None:
         # Bare invocation runs report, per the universal contract.
@@ -2988,7 +3549,7 @@ def main(argv: list[str] | None = None) -> int:
     _resolve_verbosity(args)
 
     try:
-        if args.command in {"init", "paths", "doctor"}:
+        if args.command in {"init", "paths", "doctor", "prune"}:
             return args.func(args)
         if args.command == "report":
             # session-archive report is offline by design: it reads only the local mirror. Do NOT

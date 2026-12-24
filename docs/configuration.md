@@ -39,7 +39,7 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | Plugin | Configuration and first useful run | State and dependencies |
 | --- | --- | --- |
 | `aiusage` | Read local session stores and use optional JSON for alternate stores, SSH sources, or pricing settings. | Writes `aiusage.db`, reports and the pricing cache. |
-| `session-archive` | Sync local session stores. JSON can add SSH sources. | Writes the archive mirror under `hosts/`, reports and sync metadata. |
+| `session-archive` | Sync local session stores. JSON can add SSH sources. | Writes the archive mirror under `hosts/`, reports and sync metadata. `prune --delete` removes archived local originals. |
 | `session-analyzer` | Sync from a populated archive. Optional `projects.json` and `profiles/default.json` sit beside its config. | Writes `sessions.db` and reports. Joins costs from AI Usage when available. |
 | `topic-time` | Read a populated archive. Jira and Tempo settings are optional. | Writes reports and can read Session Analyzer data and the AI Usage pricing cache. |
 | `github-report` | Authenticate `gh`. JSON can customize provider and report settings. Use `--user LOGIN` to select another user. | Writes host- and configuration-scoped caches, reports and sync metadata. |

@@ -1,0 +1,501 @@
+"""Compressed Codex sessions, Claude session folders and `prune`."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from test_session_archive_flow import fake_remote, load_archive, shell_only_ssh
+
+DAY = 86400
+SID = "00000000-0000-4000-8000-00000000000"  # plus one digit
+ROLLOUT = "2026/01/02/rollout-2026-01-02T03-04-05-" + SID
+
+
+def zstd_frame(content: bytes, *, sized: bool = True) -> bytes:
+    """A valid zstd frame of uncompressed blocks, so tests need no encoder."""
+    if sized:
+        header = b"\xe0" + len(content).to_bytes(8, "little")
+    else:
+        header = b"\x00\x58"  # no size, 2 MB window
+    blocks = [content[i : i + 100_000] for i in range(0, len(content), 100_000)] or [
+        b""
+    ]
+    out = b"\x28\xb5\x2f\xfd" + header
+    for index, block in enumerate(blocks):
+        last = index == len(blocks) - 1
+        out += (len(block) << 3 | last).to_bytes(3, "little") + block
+    return out
+
+
+def log(*records: dict, pad: int = 0) -> bytes:
+    lines = [json.dumps(record) for record in records] + ['{"pad":1}'] * pad
+    return ("\n".join(lines) + "\n").encode()
+
+
+class Sandbox:
+    """One local host with synthetic session folders and an archive."""
+
+    def __init__(self, tmp_path: Path, monkeypatch) -> None:
+        self.archive = load_archive()
+        self.home = tmp_path / "home"
+        self.claude = self.home / ".claude" / "projects"
+        self.codex = self.home / ".codex" / "sessions"
+        self.pi = self.home / ".pi" / "sessions"
+        self.copilot = self.home / ".copilot" / "session-state"
+        self.root = tmp_path / "archive"
+        self.config = tmp_path / "config.json"
+        roots = {
+            "claude-code": self.claude,
+            "codex": self.codex,
+            "pi": self.pi,
+            "copilot": self.copilot,
+        }
+        self.settings: dict = {
+            "harnesses": {
+                **{name: {"root": str(path)} for name, path in roots.items()},
+                "opencode": {"enabled": False},
+            }
+        }
+        monkeypatch.setattr(self.archive.socket, "gethostname", lambda: "box")
+
+    def write(self, path: Path, content: bytes, days_old: float = 30) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return self.age(path, days_old)
+
+    def age(self, path: Path, days_old: float) -> Path:
+        # Whole seconds, so that a shell-only remote reports the same time.
+        stamp = (int(time.time()) - int(days_old * DAY)) * 10**9
+        os.utime(path, ns=(stamp, stamp))
+        return path
+
+    def compress(self, plain: Path, **options) -> Path:
+        """Do what Codex does: same time, other name, other size."""
+        packed = plain.with_name(plain.name + ".zst")
+        packed.write_bytes(zstd_frame(plain.read_bytes(), **options))
+        stamp = plain.stat().st_mtime_ns
+        os.utime(packed, ns=(stamp, stamp))
+        plain.unlink()
+        return packed
+
+    def run(self, *argv: str) -> int:
+        self.config.write_text(json.dumps(self.settings))
+        return self.archive.main(
+            [*argv, "--config", str(self.config), "--archive-root", str(self.root)]
+        )
+
+    def downloaded(self) -> int:
+        meta = self.root / "hosts" / "box" / ".meta" / "last-sync.json"
+        return json.loads(meta.read_text())["files_downloaded"]
+
+    def archived(self) -> dict[str, bytes]:
+        base = self.root / "hosts"
+        return {
+            path.relative_to(base).as_posix(): gzip.decompress(path.read_bytes())
+            for path in base.rglob("*.gz")
+        }
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch) -> Sandbox:
+    sandbox = Sandbox(tmp_path, monkeypatch)
+    if sandbox.archive.zstd_stream.decoder() is None:
+        pytest.skip("no zstd decoder on this machine")
+    return sandbox
+
+
+def codex_entry(digit: int, host: str = "box") -> str:
+    return f"{host}/harnesses/codex/sessions/{ROLLOUT}{digit}.jsonl.gz"
+
+
+# --- Compressed Codex sessions
+
+
+@pytest.mark.parametrize("sized", [True, False])
+def test_compressed_session_uses_the_plain_archive_name_once(box, sized):
+    content = log({"n": 1}, pad=40_000)  # several blocks
+    box.compress(box.write(box.codex / f"{ROLLOUT}1.jsonl", content), sized=sized)
+    assert box.run("sync") == 0
+    assert box.archived() == {codex_entry(1): content}
+    entry = box.root / "hosts" / codex_entry(1)
+    assert box.archive.read_sidecar_size(entry) == len(content)
+
+    assert box.run("sync") == 0
+    assert box.downloaded() == 0
+
+
+@pytest.mark.parametrize("drop_time", [False, True])
+def test_compressing_an_archived_session_downloads_nothing(box, drop_time):
+    content = log({"n": 1})
+    plain = box.write(box.codex / f"{ROLLOUT}1.jsonl", content)
+    assert box.run("sync") == 0
+    entry = box.root / "hosts" / codex_entry(1)
+    before = entry.stat().st_ino
+    if drop_time:  # archived by a version that kept no source time
+        box.archive.source_mtime_sidecar(entry).unlink()
+    packed = box.compress(plain)
+    if drop_time:
+        box.age(packed, 3)
+
+    for _ in range(2):
+        assert box.run("sync") == 0
+        assert box.downloaded() == 0
+    assert entry.stat().st_ino == before
+    assert box.archived() == {codex_entry(1): content}
+
+
+def test_plain_session_wins_while_both_forms_exist(box):
+    plain = box.write(box.codex / f"{ROLLOUT}1.jsonl", log({"n": 1}))
+    packed = box.compress(plain)
+    longer = log({"n": 1}, {"n": 2})
+    box.write(plain, longer, 1)
+    assert packed.exists()
+    assert box.run("sync") == 0
+    assert box.archived() == {codex_entry(1): longer}
+    assert box.downloaded() == 1
+    listed = box.archive.enumerate_local(box.codex, patterns=("*.jsonl.zst",))
+    assert len(listed) == 2
+    for files in (listed, listed[::-1]):  # folder order must not matter
+        kept = box.archive._one_source_per_session(files)
+        assert [source.rel_path for source in kept] == [f"{ROLLOUT}1.jsonl"]
+
+
+def test_changed_compressed_session_is_archived_again(box):
+    plain = box.write(box.codex / f"{ROLLOUT}1.jsonl", log({"n": 1}))
+    box.compress(plain)
+    assert box.run("sync") == 0
+    longer = log({"n": 1}, {"n": 2})
+    box.compress(box.write(plain, longer, 1))
+    assert box.run("sync") == 0
+    assert box.archived() == {codex_entry(1): longer}
+
+
+@pytest.mark.parametrize("damage", ["truncated", "garbage"])
+def test_damaged_compressed_session_is_an_error(box, damage, capsys):
+    packed = box.compress(
+        box.write(box.codex / f"{ROLLOUT}1.jsonl", log({"n": 1}, pad=40_000))
+    )
+    good = packed.read_bytes()
+    # A block of the reserved type 3 is invalid.
+    bad = good[:-10] if damage == "truncated" else good[:13] + b"\x07\0\0" + good[16:]
+    box.write(packed, bad)
+    assert box.run("sync") == 1
+    assert box.archived() == {}
+    assert "cannot decompress" in capsys.readouterr().err
+
+
+def test_missing_decoder_is_reported(box, monkeypatch, capsys):
+    for digit in (1, 2):
+        box.compress(box.write(box.codex / f"{ROLLOUT}{digit}.jsonl", log({"n": 1})))
+    box.write(box.codex / f"{ROLLOUT}3.jsonl", log({"n": 3}))
+    monkeypatch.setattr(box.archive.zstd_stream, "decoder", lambda: None)
+    assert box.run("sync") == 1
+    err = capsys.readouterr().err
+    assert "2 compressed sessions could not be read: no zstd decoder" in err
+    assert list(box.archived()) == [codex_entry(3)]
+    assert (
+        box.archive.cmd_doctor(box.archive.argparse.Namespace(config=str(box.config)))
+        == 0
+    )
+    assert "warning compressed Codex sessions" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("shell_only", [False, True])
+def test_remote_compressed_sessions_and_claude_folders(
+    box, tmp_path, monkeypatch, shell_only
+):
+    monkeypatch.setenv("HOME", str(box.home))
+    ssh = shell_only_ssh(tmp_path) if shell_only else fake_remote(tmp_path)
+    box.settings.update(local=False, hosts=[{"name": "far", "ssh": ssh}])
+    content = log({"n": 1}, pad=40_000)
+    plain = box.write(box.codex / f"{ROLLOUT}1.jsonl", content)
+    box.write(box.claude / "p" / f"{SID}1.jsonl", log({"n": 1}))
+    box.write(box.claude / "p" / f"{SID}1" / "tool-results" / "a.txt", b"out")
+    box.write(box.claude / "p" / "memory" / "note.md", b"private")
+    assert box.run("sync") == 0
+    expected = {
+        codex_entry(1, "far"): content,
+        f"far/projects/p/{SID}1.jsonl.gz": log({"n": 1}),
+        f"far/projects/p/{SID}1/tool-results/a.txt.gz": b"out",
+    }
+    assert box.archived() == expected
+
+    packed = box.compress(plain)
+    meta = box.root / "hosts" / "far" / ".meta" / "last-sync.json"
+    assert box.run("sync") == 0
+    assert json.loads(meta.read_text())["files_downloaded"] == 0
+
+    # A shorter version must not replace the longer archive.
+    box.write(packed, zstd_frame(log({"n": 1})), 1)
+    assert box.run("sync") == 0
+    assert box.archived() == expected
+
+
+def test_decoder_command_matches_the_library(box, tmp_path, monkeypatch):
+    zstd = box.archive.zstd_stream
+    if zstd.decoder() != "library":
+        pytest.skip("needs the zstd library")
+    tool = tmp_path / "bin" / "zstd"
+    tool.parent.mkdir()
+    tool.write_text(
+        f"#!{sys.executable}\n"
+        "import shutil, sys\n"
+        f"sys.path.insert(0, {str(Path(zstd.__file__).parent)!r})\n"
+        "import zstd_stream\n"
+        "shutil.copyfileobj(zstd_stream.open_zstd(sys.stdin.buffer), sys.stdout.buffer)\n"
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tool.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(zstd, "decoder", lambda: "command")
+    content = log({"n": 1}, pad=300_000)
+    path = tmp_path / "x.zst"
+    path.write_bytes(zstd_frame(content))
+    with path.open("rb") as raw, zstd.open_zstd(raw) as stream:
+        assert stream.read() == content
+    path.write_bytes(zstd_frame(content)[:-5])
+    with path.open("rb") as raw, zstd.open_zstd(raw) as stream:
+        with pytest.raises(zstd.ZstdError):
+            stream.read()
+
+
+# --- Claude session folders
+
+
+def test_claude_session_folder_is_archived_without_memory(box, capfd):
+    folder = box.claude / "p" / f"{SID}1"
+    box.write(box.claude / "p" / f"{SID}1.jsonl", log({"n": 1}))
+    box.write(folder / "tool-results" / "a.txt", b"out")
+    box.write(folder / "subagents" / "agent-1.jsonl", log({"n": 2}))
+    box.write(folder / "subagents" / "agent-1.meta.json", b"{}")
+    box.write(box.claude / "p" / "memory" / "MEMORY.md", b"private")
+    assert box.run("sync") == 0
+    prefix = f"box/projects/p/{SID}1"
+    assert set(box.archived()) == {
+        f"{prefix}.jsonl.gz",
+        f"{prefix}/tool-results/a.txt.gz",
+        f"{prefix}/subagents/agent-1.jsonl.gz",
+        f"{prefix}/subagents/agent-1.meta.json.gz",
+    }
+    capfd.readouterr()
+    assert box.run("report", "--days", "60") == 0
+    assert "claude-code:1" in capfd.readouterr().out
+
+
+# --- Prune
+
+
+def sources(box: Sandbox) -> set[str]:
+    return {
+        path.relative_to(box.home).as_posix()
+        for path in box.home.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_prune_is_a_dry_run_and_then_deletes_only_old_archived_sessions(box, capsys):
+    old = box.write(box.codex / f"{ROLLOUT}1.jsonl", log({"n": 1}))
+    box.compress(old)
+    box.write(box.codex / f"{ROLLOUT}2.jsonl", log({"n": 2}), days_old=13)
+    box.write(box.pi / "p" / "a.jsonl", log({"n": 3}))
+    assert box.run("sync") == 0
+    box.write(box.pi / "p" / "late.jsonl", log({"n": 4}))  # never synced
+    before = sources(box)
+    archived = box.archived()
+
+    capsys.readouterr()
+    assert box.run("prune") == 0
+    out = capsys.readouterr().out
+    assert "Dry run, nothing is deleted" in out
+    assert "not archived" in out and "changed recently" in out
+    assert sources(box) == before
+
+    assert box.run("prune", "--delete") == 0
+    assert sources(box) == {
+        f".codex/sessions/{ROLLOUT}2.jsonl",
+        ".pi/sessions/p/late.jsonl",
+    }
+    # Later syncs keep what is only in the archive now.
+    assert box.run("sync") == 0
+    after = box.archived()
+    assert {name: after[name] for name in archived} == archived
+
+
+def test_prune_days_come_from_the_config_or_the_command(box):
+    box.write(box.pi / "p" / "a.jsonl", log({"n": 1}), days_old=5)
+    assert box.run("sync") == 0
+    assert box.run("prune", "--delete") == 0
+    assert sources(box)
+    box.settings["prune"] = {"days": 4}
+    assert box.run("prune", "--delete", "--days", "6") == 0
+    assert sources(box)
+    assert box.run("prune", "--delete") == 0
+    assert not sources(box)
+    for bad in (0, True, "7"):
+        box.settings["prune"] = {"days": bad}
+        assert box.run("prune") == 2
+
+
+def test_prune_compares_content_and_not_only_size_and_time(box, capsys):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    box.write(path, log({"n": 2}))  # same size, same age
+    entry = next((box.root / "hosts").rglob("a.jsonl.gz"))
+    box.archive.source_mtime_sidecar(entry).write_text(f"{path.stat().st_mtime_ns}\n")
+    assert box.run("prune", "--delete") == 1
+    assert path.exists()
+    assert "differs from the archive" in capsys.readouterr().out
+
+
+def test_prune_keeps_a_session_whose_archive_is_damaged(box):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    entry = next((box.root / "hosts").rglob("a.jsonl.gz"))
+    entry.write_bytes(entry.read_bytes()[:-6])
+    assert box.run("prune", "--delete") == 1
+    assert path.exists()
+
+
+def test_prune_keeps_a_session_that_changes_during_the_comparison(box, monkeypatch):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    compare = box.archive._archive_holds
+
+    def compare_then_write(source, archived, **options):
+        result = compare(source, archived, **options)
+        with source.open("ab") as handle:
+            handle.write(b"{}\n")
+        return result
+
+    monkeypatch.setattr(box.archive, "_archive_holds", compare_then_write)
+    assert box.run("prune", "--delete") == 0
+    assert path.read_bytes().endswith(b"{}\n")
+
+
+def test_prune_treats_a_claude_session_as_one_unit(box):
+    project = box.claude / "p"
+    for digit, newest in ((1, 30), (2, 1)):
+        box.write(project / f"{SID}{digit}.jsonl", log({"n": digit}))
+        folder = project / f"{SID}{digit}"
+        box.write(folder / "tool-results" / "a.txt", b"out")
+        box.write(folder / "subagents" / "agent-1.jsonl", log({"n": 3}), newest)
+    box.write(project / "memory" / "MEMORY.md", b"private")
+    box.write(project / "memory" / f"{SID}9.jsonl", b"{}\n")
+    assert box.run("sync") == 0
+    kept = {name for name in sources(box) if f"/{SID}1" not in name}
+    assert box.run("prune", "--delete") == 0
+    assert sources(box) == kept
+    assert not (project / f"{SID}1").exists()
+
+
+def test_prune_keeps_a_claude_session_with_an_unarchived_file(box):
+    project = box.claude / "p"
+    box.write(project / f"{SID}1.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    box.write(project / f"{SID}1" / "tool-results" / "late.txt", b"out")
+    before = sources(box)
+    assert box.run("prune", "--delete") == 0
+    assert sources(box) == before
+
+
+def test_prune_leaves_other_copilot_files(box):
+    session = box.copilot / "s1"
+    box.write(session / "events.jsonl", log({"n": 1}))
+    box.write(session / "checkpoints" / "1.md", b"summary")
+    box.write(box.copilot / "s2" / "events.jsonl", log({"n": 2}))
+    box.write(box.copilot / "s2" / "session.db", b"db", days_old=1)
+    assert box.run("sync") == 0
+    assert box.run("prune", "--delete") == 0
+    assert sources(box) == {
+        ".copilot/session-state/s1/checkpoints/1.md",
+        ".copilot/session-state/s2/events.jsonl",
+        ".copilot/session-state/s2/session.db",
+    }
+
+
+def test_prune_keeps_sessions_in_use(box):
+    held = box.write(box.pi / "p" / "held.jsonl", log({"n": 1}))
+    box.write(box.claude / "p" / f"{SID}1.jsonl", log({"n": 1}))
+    box.write(box.claude / "p" / f"{SID}2.jsonl", log({"n": 2}))
+    box.write(box.copilot / "s1" / "events.jsonl", log({"n": 1}))
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    markers = box.claude.parent / "sessions"
+    for digit, pid in ((1, os.getpid()), (2, gone.pid)):
+        body = json.dumps({"sessionId": f"{SID}{digit}", "pid": pid}).encode()
+        box.write(markers / f"{pid}.json", body)
+    box.write(box.copilot / "s1" / f"inuse.{os.getpid()}.lock", b"")
+    assert box.run("sync") == 0
+    with held.open("rb"):
+        assert box.run("prune", "--delete") == 0
+    left = {name for name in sources(box) if name.endswith(".jsonl")}
+    assert left == {
+        ".pi/sessions/p/held.jsonl",
+        f".claude/projects/p/{SID}1.jsonl",
+        ".copilot/session-state/s1/events.jsonl",
+    }
+
+
+def test_prune_keeps_parents_of_kept_sessions(box, capsys):
+    # Codex: 3 is recent and forked from 2, which came from 1. 4 stands alone.
+    parents = {1: None, 2: 1, 3: 2, 4: None}
+    for digit, parent in parents.items():
+        payload = {"id": f"{SID}{digit}"}
+        if parent:
+            payload["forked_from_id"] = f"{SID}{parent}"
+        body = log({"type": "session_meta", "payload": payload})
+        path = box.write(
+            box.codex / f"{ROLLOUT}{digit}.jsonl", body, 1 if digit == 3 else 30
+        )
+        if digit != 3:
+            box.compress(path)
+    # Claude: a recent fork still points into its parent's folder.
+    text = f"/x/{SID}5/tool-results/a.txt"
+    box.write(box.claude / "p" / f"{SID}5.jsonl", log({"n": 5}))
+    box.write(box.claude / "p" / f"{SID}5" / "tool-results" / "a.txt", b"out")
+    box.write(box.claude / "p" / f"{SID}6.jsonl", log({"text": text}), 1)
+    # Pi names the parent's path.
+    box.write(box.pi / "p" / "a.jsonl", log({"type": "session"}))
+    child = {"type": "session", "parentSession": "/y/sessions/p/a.jsonl"}
+    box.write(box.pi / "p" / "b.jsonl", log(child), 1)
+
+    assert box.run("sync") == 0
+    before = sources(box)
+    capsys.readouterr()
+    assert box.run("prune", "--delete") == 0
+    assert before - sources(box) == {f".codex/sessions/{ROLLOUT}4.jsonl.zst"}
+    assert "needed by a kept session" in capsys.readouterr().out
+
+
+def test_sync_never_replaces_a_pruned_log_with_a_new_one(box, capsys):
+    path = box.copilot / "s1" / "events.jsonl"
+    content = log({"n": 1})
+    box.write(path, content)
+    assert box.run("sync") == 0
+    assert box.run("prune", "--delete") == 0
+    assert not path.exists()
+
+    box.write(path, log({"fresh": 1}, {"fresh": 2}), 1)
+    assert box.run("sync") == 1
+    assert "started again after its log was pruned" in capsys.readouterr().err
+    assert list(box.archived().values()) == [content]
+
+    # A log that continues the pruned one is archived as usual.
+    box.write(path, content + b"{}\n", 1)
+    assert box.run("sync") == 0
+    assert list(box.archived().values()) == [content + b"{}\n"]
+
+
+def test_prune_waits_for_a_running_sync(box):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    with box.archive.sync_lock(box.root):
+        assert box.run("prune", "--delete") == 1
+    assert path.exists()

@@ -35,6 +35,7 @@ Expected behavior:
 - SSH remote enumeration/download.
 - Gzipped mirror layout with `.size` sidecars.
 - Per-host metadata and offline report.
+- `prune` as a dry run unless `--delete` is given.
 - Universal `--no-cache`, `--debug`, `--quiet`, report `--days`, and `--output` behavior.
 
 Public-safe layout:

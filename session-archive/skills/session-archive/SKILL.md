@@ -1,7 +1,7 @@
 ---
 name: session-archive
-description: Sync and report on a local AI session archive mirror from configured local/SSH sources. Use whenever the user asks to archive sessions, sync session history, back up AI session files, check archive status, or run session-archive.
-argument-hint: "[sync|report] [--days N]"
+description: Sync and report on a local AI session archive mirror from configured local/SSH sources. Use whenever the user asks to archive sessions, sync session history, back up AI session files, check archive status, free disk space used by old AI sessions, or run session-archive.
+argument-hint: "[sync|report|prune] [--days N]"
 ---
 
 # session-archive: cross-host session mirror
@@ -50,6 +50,7 @@ For sync requests, run `doctor` first, then the requested `sync` command. Reprod
 
 - `session-archive sync`: copies SSH and local sources to the local mirror.
 - `session-archive report`: per-host count and bytes for the local mirror over the current `--days N` window against the prior window. Offline.
+- `session-archive prune`: lists local sessions that are archived and unused for 14 days (`--days N`, `--harness ID`). It is a dry run. Only add `--delete` when the user has seen the list and asked for the deletion. See [docs/prune.md](../../docs/prune.md) for what it keeps and why.
 - `session-archive init`, `paths` and `doctor`: local setup and diagnostics.
 
 ## Stock invocations
@@ -62,7 +63,7 @@ session-archive sync                         # explicit sync always refreshes
 
 ## What sync does
 
-For each host and harness, `sync` enumerates JSONL stores or creates an OpenCode SQLite backup snapshot, then gzips changed artifacts into the mirror. An OpenCode snapshot whose history the new one lacks is kept as `opencode-kept-*.db.gz`.
+For each host and harness, `sync` enumerates JSONL stores or creates an OpenCode SQLite backup snapshot, then gzips changed artifacts into the mirror. Logs that their tool compressed to `.jsonl.zst` keep their `.jsonl.gz` archive name. An OpenCode snapshot whose history the new one lacks is kept as `opencode-kept-*.db.gz`.
 
 `sync` never copies the mirror off this machine. For an off-site copy, point the user to the `drive-backup` plugin.
 
@@ -70,13 +71,13 @@ For each host and harness, `sync` enumerates JSONL stores or creates an OpenCode
 
 Some configured hosts will be offline on a given run, and not every host has every harness. SSH, DNS or probe failures for optional hosts and `absent` harness statuses are informational. Keep the usable mirror data, show the summary, and do not treat the sync as failed for downstream reporting. They only mean that new work from those unreachable hosts may be missing until a later successful sync.
 
-Still stop for `doctor` failures and local archive read or write problems.
+Still stop for `doctor` failures and local archive read or write problems, including compressed sessions that could not be read for lack of a zstd decoder.
 
 ## Universal flags
 
 | Flag | Behavior |
 |---|---|
-| `--days N` | `report` only; default 7. |
+| `--days N` | `report`: window, default 7. `prune`: minimum age, default `prune.days` or 14. |
 | `--no-cache` | Accepted for consistency with the other tools. Explicit `sync` already refreshes. Cached mirror data is never deleted. |
 | `--debug` | Verbose stderr for per-file and SSH decisions. |
 | `--quiet` | Suppress non-error stderr. |

@@ -14,13 +14,13 @@ Default roots per tool:
 
 | Harness | Default source | Archive namespace |
 | --- | --- | --- |
-| `claude-code` | `~/.claude/projects` | `hosts/<host>/projects/` legacy layout |
+| `claude-code` | `~/.claude/projects`, without `memory/` | `hosts/<host>/projects/` legacy layout |
 | `pi` | `~/.pi/agent/sessions` | `hosts/<host>/harnesses/pi/sessions/` |
 | `codex` | `~/.codex/sessions` | `hosts/<host>/harnesses/codex/sessions/` |
 | `copilot` | `~/.copilot/session-state` | `hosts/<host>/harnesses/copilot/sessions/<session>/events.jsonl.gz` |
 | `opencode` | `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` | `hosts/<host>/harnesses/opencode/latest/opencode.db.gz` |
 
-Raw stores are scoped by host and harness. OpenCode is archived as one latest SQLite snapshot per host. If a new snapshot lacks sessions or messages that the old one had, the old one stays beside it ([details](docs/opencode-snapshots.md)).
+Raw stores are scoped by host and harness. A Claude session's folder, with its tool results, is archived too. Codex compresses older logs to `.jsonl.zst`; both forms share one archive entry. OpenCode is archived as one latest SQLite snapshot per host. If a new snapshot lacks sessions or messages that the old one had, the old one stays beside it ([details](docs/opencode-snapshots.md)).
 
 If the archive volume treats different names as identical (for example, `Work` and `work`), sync skips the conflicting paths, continues with other sessions and exits with an error. Use a volume that distinguishes those names to preserve both.
 
@@ -51,11 +51,14 @@ session-archive doctor
 session-archive paths
 session-archive sync
 session-archive report
+session-archive prune      # lists archived sessions unused for 14 days
 ```
 
 Without a config file, `doctor` and `sync` use local-only defaults. Run `session-archive init` to create a config for custom paths or SSH hosts.
 
 `sync --limit N` is a smoke-test pull. It limits downloads into the mirror and leaves the completion timestamp unset.
+
+`prune --delete` removes the listed sessions from this machine once each is proven identical to its archived copy. See [docs/prune.md](docs/prune.md) for what it keeps and why.
 
 The plugin ships no scheduler. To sync on a schedule, clone the repository and have cron call `<clone>/session-archive/bin/session-archive sync --quiet`. An installed plugin's folder changes with each version.
 
@@ -84,6 +87,8 @@ Sync never copies the mirror off this machine. The `drive-backup` plugin can.
 ## Limits
 
 Commands for one SSH host share a connection, which closes when sync ends. Sharing is skipped when the `ssh` command or your SSH config already sets it, when no short enough socket folder can be created, or when the first connection fails. Each command then connects on its own.
+
+Compressed Codex logs need a zstd decoder: Python 3.14, the zstd library or the `zstd` command. `doctor` shows which one was found, and sync reports an error without one.
 
 Missing roots are recorded as absent/skipped and do not fail other harnesses. Unreadable folders are reported while other sessions are archived. `report` places sessions by their last change at the source, or by archive time when that is unknown. An optional host that is offline, unresolvable, or temporarily unreachable is informational too. The mirror keeps usable data from prior successful syncs and other hosts. Only new work on the unreachable host may be missing.
 

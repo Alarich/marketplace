@@ -4,7 +4,7 @@ All configuration lives in one file, `<config home>/session-archive/config.json`
 
 Every key has a built-in default, so the file only needs the keys you change; `{}` is a valid config. Unknown keys are ignored with a one-line warning. The agent reads and edits this file itself: run `session-archive init` to create it, edit it with the user's answers, then run `session-archive doctor`, which prints the config path and the keys that differ from defaults.
 
-The archive exists so sessions are never lost across machines; there is no prune or forget command. Mirror directories are created with mode `0700`.
+The archive exists so sessions are never lost across machines, and no command deletes archived sessions. `prune` only removes this machine's originals ([details](../../../docs/prune.md)). Mirror directories are created with mode `0700`.
 
 ## Ask at setup
 
@@ -26,6 +26,7 @@ Explain plainly before enabling: **whole sessions are copied verbatim — prompt
 | `sources` | array of objects | Standard local source | Optional legacy/fixture source entries (`type`: `"claude-code"` or `"fixture"`, `name`, `path`, `enabled`). Fixture sources are for synthetic tests only. |
 | `logging.enabled` | boolean | `false` | Appends internal sync/command log lines to `session-archive.log`. |
 | `logging.path` | path string | `<data home>/session-archive/logs` | Directory for internal logs when logging is enabled. Relative paths resolve against the config file's folder. |
+| `prune.days` | whole number | `14` | How many days a local session must be unchanged before `prune` lists it. `--days` overrides it for one command. |
 
 SSH paths expand a leading `~/` or `$HOME/` against the remote account home. `$XDG_DATA_HOME/` works for `db_path`. Other dollar signs remain literal.
 
@@ -65,6 +66,9 @@ Synthetic values archiving this machine and one SSH host, opting out of `pi` and
   ],
   "logging": {
     "enabled": false
+  },
+  "prune": {
+    "days": 14
   }
 }
 ```
