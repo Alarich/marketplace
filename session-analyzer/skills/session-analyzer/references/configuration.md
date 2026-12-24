@@ -9,7 +9,7 @@ The default config file is optional. Every key has a built-in default, so a conf
 The analyzer works from defaults whenever `session-archive` uses its default mirror path. Ask only when customizing:
 
 - Whether their session archive mirror lives somewhere other than the default `session-archive` data folder (`archive_root`).
-- Whether they want to exclude any built-in analyzer harness (`claude-code`, `pi`, `codex`, `opencode`; all default to enabled).
+- Whether they want to exclude any built-in analyzer harness (`claude-code`, `pi`, `codex`, `copilot`, `opencode`; all default to enabled).
 
 ## Keys
 
@@ -19,7 +19,7 @@ The analyzer works from defaults whenever `session-archive` uses its default mir
 | `data_dir` | path string | `<data home>/session-analyzer` | Where `sessions.db` and saved reports are written. |
 | `projects` | path string | `<config home>/session-analyzer/projects.json` | Optional private project-classification rules file. |
 | `profile` | path string | `<config home>/session-analyzer/profiles/default.json` | Custom sentiment, frustration and band-threshold profile. Built-in defaults apply when the default file is absent. |
-| `harnesses.<id>.enabled` | boolean | `true` | Enables or disables one built-in adapter (`claude-code`, `pi`, `codex`, `opencode`). Disabling a harness deletes its rows on the next `sync`. |
+| `harnesses.<id>.enabled` | boolean | `true` | Enables or disables one built-in adapter (`claude-code`, `pi`, `codex`, `copilot`, `opencode`). Disabling a harness deletes its rows on the next `sync`. |
 | `logging.enabled` | boolean | `false` | Appends internal sync/command log lines to `session-analyzer.log`. |
 | `logging.path` | path string | `<data home>/session-analyzer/logs` | Directory for internal logs when logging is enabled. |
 
@@ -37,6 +37,7 @@ Synthetic values with `pi` disabled and logging enabled:
     "claude-code": { "enabled": true },
     "pi": { "enabled": false },
     "codex": { "enabled": true },
+    "copilot": { "enabled": true },
     "opencode": { "enabled": true }
   },
   "logging": {

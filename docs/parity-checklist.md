@@ -49,7 +49,7 @@ Public-safe layout:
 Expected behavior:
 
 - `sync`, `report`, `forensics`, and `calibrate` subcommands.
-- Archive walk over Claude parent/subagent JSONL/JSONL.GZ sessions plus archived Pi and Codex JSONL/JSONL.GZ harness namespaces; OpenCode snapshots are detected as unsupported coverage only.
+- Archive walk over Claude parent/subagent JSONL/JSONL.GZ sessions plus archived Pi, Codex and Copilot JSONL/JSONL.GZ harness namespaces and OpenCode SQLite snapshots (child sessions folded into their root).
 - Public-safe SQLite index with `(host, harness, session_id)` metadata, daily aggregate quality metrics, supported-counter markers, skill/subagent usage, harness coverage, and hashed error signatures.
 - Private project classification and profile support in its config folder (`projects.json`, `profiles/default.json`).
 - Report windows with cost join from `<data home>/aiusage/aiusage.db`, project summaries, skill/subagent summaries, error-signature forensics, and private-profile calibration.

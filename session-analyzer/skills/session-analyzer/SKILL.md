@@ -22,11 +22,11 @@ Before sync, report or forensics work, run:
 session-analyzer doctor
 ```
 
-If `doctor` fails, stop and show its output. Fix the reported config issue using [references/configuration.md](references/configuration.md). If the archive is missing, run `session-archive sync` or configure the location of an existing mirror. Then rerun `doctor`. Warnings about incomplete or failed sync metadata, optional hosts, absent harnesses, unsupported OpenCode coverage, or missing cost joins are informational. Do not stop for them.
+If `doctor` fails, stop and show its output. Fix the reported config issue using [references/configuration.md](references/configuration.md). If the archive is missing, run `session-archive sync` or configure the location of an existing mirror. Then rerun `doctor`. Warnings about incomplete or failed sync metadata, optional hosts, absent harnesses, or missing cost joins are informational. Do not stop for them.
 
 ## What this tool is
 
-`session-analyzer` reads the configured session archive and writes public-safe aggregate metadata into the plugin's data folder. It indexes supported archived JSONL harness sessions using `(host, harness, session_id)` identity. Snapshot-style harness archives are at most detected as present but unsupported coverage.
+`session-analyzer` reads the configured session archive and writes public-safe aggregate metadata into the plugin's data folder. It indexes the archived sessions of every harness below using `(host, harness, session_id)` identity.
 
 The index stores session IDs, host labels, harness labels, redacted or project cwd labels, timestamps, event counts, quality counters, supported-counter markers, and hashed or sanitized error signatures. It must not store raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases, or generated raw archive contents.
 
@@ -49,7 +49,7 @@ Private config can disable analyzer adapters:
 {"harnesses": {"pi": {"enabled": false}}}
 ```
 
-Supported keys: `claude-code`, `pi`, `codex`, `opencode`. Missing config enables all built-ins. Unknown harness ids or non-boolean `enabled` values are hard config errors. The next `sync` deletes the rows and aggregate metrics for disabled harnesses, so reports and downstream SQLite readers see no stale data from them.
+Supported keys: `claude-code`, `pi`, `codex`, `copilot`, `opencode`. Missing config enables all built-ins. Unknown harness ids or non-boolean `enabled` values are hard config errors. The next `sync` deletes the rows and aggregate metrics for disabled harnesses, so reports and downstream SQLite readers see no stale data from them.
 
 ## Default behavior
 
@@ -104,7 +104,7 @@ Rely on `--help` for the current CLI surface when in doubt.
 
 ## Expected partial availability
 
-The analyzer works from the local archive mirror. Some configured hosts will be offline for a given archive sync, and not every host has every harness. Incomplete or failed sync metadata, optional host SSH, DNS or probe failures, absent harnesses, unsupported OpenCode coverage, and missing cost joins are informational for normal analyzer reports. Continue with the available index and archive data. Mention them only as possible undercount or coverage caveats for work that exists only on hosts that are unreachable or unreadable now.
+The analyzer works from the local archive mirror. Some configured hosts will be offline for a given archive sync, and not every host has every harness. Incomplete or failed sync metadata, optional host SSH, DNS or probe failures, absent harnesses, and missing cost joins are informational for normal analyzer reports. Continue with the available index and archive data. Mention them only as possible undercount or coverage caveats for work that exists only on hosts that are unreachable or unreadable now.
 
 Still stop for hard `doctor` failures, invalid config, unreadable archive roots, unsafe archive paths or symlinks, unwritable data directories, migration failures, or index or report commands that cannot render usable output.
 
@@ -115,12 +115,12 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 ## Metric interpretation
 
 - **R:E** (Read:Edit ratio): higher means more research-first. Very low values can indicate edit-first behavior.
-- **Blind%**: edits to a file without a successful Read before the edit in the session. Lower is better.
+- **Blind%**: edits to a file without a successful Read before the edit in the session. Lower is better. Harnesses that do not record it are left out, as in every ratio.
 - **Frust%**: prompts matched by the active profile's frustration markers. Lower is better.
 - **Hook%**: tool calls blocked by hooks or permission rules.
 - **Tool%**: genuine tool errors such as broken commands, network, or filesystem failures.
 - **Cost**: joined API-rate estimate from aiusage when available. `?` means that no usage that day has a known price, `≥` that some of it has none, so the real cost is higher.
-- **Harness coverage**: short coverage note when multiple or unsupported harnesses contributed. Single-harness reports stay compact.
+- **Harness coverage**: short coverage note when multiple harnesses contributed. Single-harness reports stay compact.
 
 Band thresholds live in the profile, where `calibrate` updates them. Reports do not display them.
 
