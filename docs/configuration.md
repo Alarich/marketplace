@@ -49,7 +49,6 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `drive-backup` | List files in `config.json`, connect Google Drive in rclone and run `schedule`. A session hook offers to install or update the timer with consent. | Uploads the listed files with restic and rclone. Keeps the backup password and cleaned copies of settings in its data directory, and three units in `~/.config/systemd/user/`. |
 | `tab-status` | Works without JSON. Let it control the terminal title with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` or `COPILOT_DISABLE_TERMINAL_TITLE=1` for the relevant client. | Claude Code and Copilot CLI store terminal mappings, permission alerts and repo tallies in recognized client plugin data directories. |
 | `ccc` | The session hook offers to install or update `~/.local/bin/ccc` with consent. The launcher uses the selected client's configuration. | Resumes from client history, including `COPILOT_HOME` and `CODEX_HOME` when set. |
-| `wrangler` | Optional `config.json` sets `enforce_in_auto`. The environment override is `WRANGLER_ENFORCE_IN_AUTO`. | Uses `jq` and has no separate state database. |
 | `review` | No plugin setup file. Remote reviews need the appropriate authenticated provider CLI. | Reads Git and provider data. Repair can edit the working tree. |
 | `report` | The `html-report/` plugin accepts an optional `<config home>/report/palette.css`. | Writes standalone files to the chosen destination. |
 

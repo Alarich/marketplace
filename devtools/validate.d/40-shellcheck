@@ -44,7 +44,7 @@ while IFS= read -r -d '' file; do
   # Harness plugin scripts and suites use warning severity with sources followed.
   path="${file#tests/}"
   case "${path%%/*}" in
-    html-report|skill-guard|tab-status|wrangler|review) plugin_files+=("$file") ;;
+    html-report|skill-guard|tab-status|review) plugin_files+=("$file") ;;
     *) shell_files+=("$file") ;;
   esac
 done < "$files"

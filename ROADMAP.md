@@ -10,9 +10,6 @@ Measured on Linux x86-64 on 2026-12-23, median of 31 runs with synthetic payload
 
 | Hook scenario | Median ms, before → after | Child processes, before → after |
 |---|---:|---:|
-| Wrangler PreToolUse, simple allow | 35.11 → 34.07 | 2 → 1 |
-| Wrangler PreToolUse, denied pipe | 66.29 → 39.31 | 13 → 6 |
-| Wrangler PreToolUse, 48 KB quoted command | 91.17 → 87.04 | 12 → 6 |
 | Tab Status PreToolUse, Bash title | 32.71 → 28.67 | 21 → 15 |
 | Tab Status PostToolUse, ordinary completion | 39.94 → 8.94 | 3 → 0 |
 | Tab Status PostToolUse, input-request title reset | 59.05 → 56.29 | 20 → 17 |
@@ -22,7 +19,7 @@ Measured on Linux x86-64 on 2026-12-23, median of 31 runs with synthetic payload
 | Skill Guard Stop, configured | 53.83 → 53.18 | 1 → 1 |
 | Skill Guard Stop, unconfigured | 5.33 → 5.23 | 0 → 0 |
 
-Mission Keeper's idle hook went from 67 ms to 27 ms by skipping Python when no check is due and no report is waiting (median of 25 runs). Wrangler's simple allow at 34 ms and Skill Guard's log append at 38 ms are now the slowest common hooks.
+Mission Keeper's idle hook went from 67 ms to 27 ms by skipping Python when no check is due and no report is waiting (median of 25 runs). Skill Guard's log append at 38 ms is now the slowest common hook.
 
 ## topic-time
 

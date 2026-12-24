@@ -56,7 +56,6 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes |
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from versioned templates. | yes | no |
-| [wrangler](wrangler/README.md) | Guardrails for the agent's Bash calls: one command per call, no eval, clean commit messages. | yes | no |
 | [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes |
 | [tab-status](tab-status/README.md) | Terminal tab title shows whether the agent is working or waiting for you. | yes | yes |
 

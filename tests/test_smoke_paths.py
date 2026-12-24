@@ -130,19 +130,6 @@ def test_mission_keeper_smoke_uses_config_override(
     assert "ok: doctor" in result.stdout
 
 
-def test_wrangler_smoke_reports_an_allow_hook_failure(tmp_path: Path) -> None:
-    copy_file(tmp_path, "devtools/lib/smoke-live.sh")
-    item = copy_file(tmp_path, "devtools/smoke.d/80-wrangler")
-    fake_command(
-        tmp_path / "wrangler" / "scripts" / "claude-wrangler.sh",
-        'echo "hook failed" >&2\nexit 3',
-    )
-    result = run_smoke(item)
-    assert result.returncode == 1
-    assert "FAILED: allows ls (exit 3)" in result.stdout
-    assert "hook failed" in result.stderr
-
-
 def test_live_smoke_ignores_relative_config_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

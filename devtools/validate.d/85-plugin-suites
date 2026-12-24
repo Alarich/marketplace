@@ -49,20 +49,13 @@ shopt -s nullglob
 for plugin in ${folders[@]+"${folders[@]}"}; do
   suite_dir="tests/$plugin"
   python_tests=("$suite_dir"/test_*.py)
-  if [[ ! -f "$suite_dir/run.sh" && ! -f "$suite_dir/rules.bats" && -z "${python_tests[0]:-}" ]]; then
-    echo "    $plugin: missing test suite in $suite_dir (test_*.py, run.sh or rules.bats)" >&2
+  if [[ ! -f "$suite_dir/run.sh" && -z "${python_tests[0]:-}" ]]; then
+    echo "    $plugin: missing test suite in $suite_dir (test_*.py or run.sh)" >&2
     status=1
     continue
   fi
   if [[ -f "$suite_dir/run.sh" ]]; then
     run_suite "$plugin" bash "$suite_dir/run.sh" || status=1
-  fi
-  if [[ -f "$suite_dir/rules.bats" ]]; then
-    if ! command -v bats &>/dev/null; then
-      echo "==> plugin suites: missing required command 'bats'" >&2
-      exit 1
-    fi
-    run_suite "$plugin" bats "$suite_dir" || status=1
   fi
 done
 
