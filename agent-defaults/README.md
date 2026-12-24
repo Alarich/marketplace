@@ -63,7 +63,7 @@ Without a name, each command covers every client that has a home folder on this 
 | Claude Code | `~/.claude/rules/agent-defaults.md` |
 | Copilot CLI | `~/.copilot/instructions/agent-defaults.instructions.md` |
 | Codex | a marked block at the end of `~/.codex/AGENTS.md` |
-| Pi | a marked block at the end of `~/.pi/agent/AGENTS.md`, or `CLAUDE.md` if you use that |
+| Pi | a marked block at the end of `~/.pi/agent/AGENTS.md`, or in `AGENTS.override.md` or `CLAUDE.md` if you use that |
 
 Text outside the block is never changed. Running `install` again updates the block. The command leaves a block that you edited alone, and a file that is a symlink. When a plugin update brings newer rules, a SessionStart hook has the agent ask whether to install them.
 

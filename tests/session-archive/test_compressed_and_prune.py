@@ -499,3 +499,89 @@ def test_prune_waits_for_a_running_sync(box):
     with box.archive.sync_lock(box.root):
         assert box.run("prune", "--delete") == 1
     assert path.exists()
+
+
+# --- Another home folder on this machine
+
+
+def test_another_home_is_archived_as_its_own_host_and_never_pruned(box, tmp_path):
+    other = tmp_path / "other"
+    content = log({"n": 1})
+    names = {
+        ".claude/projects/p/s.jsonl": "projects/p/s.jsonl.gz",
+        ".codex/sessions/r.jsonl": "harnesses/codex/sessions/r.jsonl.gz",
+        ".copilot/session-state/s/events.jsonl": "harnesses/copilot/sessions/s/events.jsonl.gz",
+        ".pi/agent/sessions/p/s.jsonl": "harnesses/pi/sessions/p/s.jsonl.gz",
+    }
+    for name in names:
+        box.write(other / name, content)
+    own = box.write(box.codex / f"{ROLLOUT}1.jsonl", content)
+    box.settings["hosts"] = [{"name": "Box Windows", "home": str(other)}]
+
+    assert box.run("sync") == 0
+    expected = {f"box-windows/{name}": content for name in names.values()}
+    assert box.archived() == {**expected, codex_entry(1): content}
+
+    assert box.run("prune", "--delete") == 0
+    assert not own.exists()
+    assert all((other / name).is_file() for name in names)
+
+
+def test_another_home_that_is_missing_is_skipped(box, tmp_path):
+    box.settings["hosts"] = [{"name": "gone", "home": str(tmp_path / "gone")}]
+    assert box.run("sync") == 0
+    assert box.archived() == {}
+
+
+def test_another_home_uses_the_standard_opencode_folder(box, tmp_path):
+    host = box.archive.Host("o", "o", None, True, home=tmp_path)
+    harness = box.archive.HarnessConfig(box.archive.HARNESS_DEFINITIONS["opencode"])
+    assert box.archive._harness_local_path(host, harness) == (
+        tmp_path / ".local/share/opencode/opencode.db"
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"home": "relative"}, "absolute path"),
+        ({"home": 1}, "absolute path"),
+        ({"home": "/other", "ssh": "ssh x"}, "either ssh or home"),
+        ({"home": "~"}, "own home"),
+        ({}, "ssh must be"),
+    ],
+)
+def test_another_home_is_validated(box, entry, message):
+    if entry.get("home") == "~":  # the home the test runs with
+        entry = {"home": str(Path.home())}
+    box.settings["hosts"] = [{"name": "x", **entry}]
+    box.config.write_text(json.dumps(box.settings))
+    with pytest.raises(box.archive.ConfigError, match=message):
+        box.archive.load_config(box.config)
+
+
+def test_desktop_copies_of_ssh_sessions_are_archived_only_without_an_original(
+    box, tmp_path
+):
+    main, agent = log({"n": 1}), log({"n": 2})
+    longer = log({"n": 3}, pad=5)
+    project = box.claude / "p"
+    box.write(project / f"{SID}1.jsonl", main)
+    box.write(project / f"{SID}1" / "subagents" / "agent-a.jsonl", agent)
+    box.write(project / f"{SID}1" / "subagents" / "agent-b.jsonl", log({"n": 3}))
+    other = tmp_path / "other"
+    copy = other / ".claude" / "projects" / f"ssh-{SID}1"
+    box.write(copy / f"{SID}1.jsonl", main)
+    box.write(copy / "agent-a.jsonl", agent)
+    box.write(copy / "agent-b.jsonl", longer)  # has more than the original
+    unknown = other / ".claude" / "projects" / f"ssh-{SID}2"
+    box.write(unknown / f"{SID}2.jsonl", main)
+    box.write(unknown / "agent-a.jsonl", agent)  # same name, another session
+    box.settings["hosts"] = [{"name": "win", "home": str(other)}]
+
+    assert box.run("sync") == 0
+    assert {k: v for k, v in box.archived().items() if k.startswith("win/")} == {
+        f"win/projects/ssh-{SID}1/agent-b.jsonl.gz": longer,
+        f"win/projects/ssh-{SID}2/{SID}2.jsonl.gz": main,
+        f"win/projects/ssh-{SID}2/agent-a.jsonl.gz": agent,
+    }

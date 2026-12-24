@@ -196,7 +196,7 @@ class Parser:
     """Turn a command into a list of (pipeline, in_background).
 
     A pipeline is a list of commands, each one of ("simple", words, reads_a_file),
-    ("group", list), ("loop", keyword, items, condition list, body list) or
+    ("group", list), the same with "fallback" for what follows ||, ("loop", keyword, items, condition list, body list) or
     ("other",).
     """
 
@@ -238,9 +238,13 @@ class Parser:
         """Parse pipelines joined by && and ||; a final & applies to all of them."""
         pipelines = [self.pipeline()]
         while self.at_op("&&", "||"):
+            fallback = self.at_op("||")
             self.at += 1
             self.skip_newlines()
-            pipelines.append(self.pipeline())
+            pipeline = self.pipeline()
+            if fallback:
+                pipeline = [("group", [(pipeline, False)], "fallback")]
+            pipelines.append(pipeline)
         background = self.at_op("&")
         if background:
             self.at += 1
@@ -405,7 +409,11 @@ def names(parts):
                 words = unwrap(node[1])[0] or node[1]
                 yield base(words[0]) if words else ""
             elif node[0] == "group":
-                yield from names(node[1])
+                inner = list(names(node[1]))
+                yield from inner
+                # `test -f x || sleep 10` stops waiting once the test succeeds.
+                if "fallback" in node and "sleep" in inner:
+                    yield "break"
             elif node[0] == "loop":
                 yield from names(node[3] + node[4])
 

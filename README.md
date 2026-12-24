@@ -53,6 +53,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [mission-keeper](mission-keeper/README.md) | Experimental: a second model tells the agent when something you asked for isn’t being done, with proof. | yes | yes |
 | [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes |
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes |
+| [wsl-setup](wsl-setup/README.md) | Target layout, setup steps and a read-only checker for a WSL development machine. | yes | yes |
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | no |
 | [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, and a guard that blocks commands that only wait out a clock. Also for Codex and Pi. | yes | yes |

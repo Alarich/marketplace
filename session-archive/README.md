@@ -54,7 +54,7 @@ session-archive report
 session-archive prune      # lists archived sessions unused for 14 days
 ```
 
-Without a config file, `doctor` and `sync` use local-only defaults. Run `session-archive init` to create a config for custom paths or SSH hosts.
+Without a config file, `doctor` and `sync` use local-only defaults. Run `session-archive init` to create a config for custom paths, SSH hosts or the Windows home under WSL.
 
 `sync --limit N` is a smoke-test pull. It limits downloads into the mirror and leaves the completion timestamp unset.
 

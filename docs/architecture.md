@@ -22,6 +22,7 @@ Current primary executables (paths relative to the clone):
 | skill-guard | `skill-guard/bin/skill-guard` |
 | mission-keeper | `mission-keeper/bin/mission-keeper` |
 | drive-backup | `drive-backup/bin/drive-backup` |
+| wsl-setup | `wsl-setup/bin/wsl-setup` |
 
 ## Future module boundaries
 

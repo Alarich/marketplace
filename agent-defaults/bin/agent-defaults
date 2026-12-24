@@ -21,8 +21,8 @@ BLOCK = re.compile(
 )
 START = "<!-- agent-defaults {}: managed block, change it with the agent-defaults command -->\n"
 END = "<!-- /agent-defaults -->\n"
-# Home variable, default home, instruction files. The first file that exists is used,
-# else the first name. Claude Code and Copilot CLI read a folder, so they get their own file.
+# Home variable, default home, instruction files in the order the client prefers them.
+# The first file that exists is used, else AGENTS.md or the only name. Claude Code and Copilot CLI read a folder, so they get their own file.
 HARNESSES = {
     "claude": ("CLAUDE_CONFIG_DIR", ".claude", ["rules/agent-defaults.md"]),
     "copilot": (
@@ -34,7 +34,7 @@ HARNESSES = {
     "pi": (
         "PI_CODING_AGENT_DIR",
         ".pi/agent",
-        ["AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
+        ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
     ),
 }
 
@@ -46,7 +46,8 @@ def home_of(harness):
 
 def target_of(harness):
     files = [home_of(harness) / name for name in HARNESSES[harness][2]]
-    return next((f for f in files if f.exists() or f.is_symlink()), files[0])
+    new = next((f for f in files if f.name == "AGENTS.md"), files[0])
+    return next((f for f in files if f.exists() or f.is_symlink()), new)
 
 
 def digest(text):

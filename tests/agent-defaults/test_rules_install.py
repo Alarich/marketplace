@@ -127,3 +127,14 @@ def test_default_covers_only_clients_set_up_here(run, tmp_path):
     assert (custom / "rules/agent-defaults.md").exists()
     assert (tmp_path / FILES["codex"]).exists()
     assert not (tmp_path / ".copilot").exists() and not (tmp_path / ".pi").exists()
+
+
+def test_pi_override_file_gets_the_rules(run, tmp_path):
+    # Pi reads only the first of its instruction files that exists.
+    folder = tmp_path / ".pi/agent"
+    folder.mkdir(parents=True)
+    (folder / "AGENTS.md").write_text("hidden\n")
+    (folder / "AGENTS.override.md").write_text("mine\n")
+    assert run("install", "pi").returncode == 0
+    assert RULE in (folder / "AGENTS.override.md").read_text()
+    assert (folder / "AGENTS.md").read_text() == "hidden\n"

@@ -18,6 +18,7 @@ The guard sorts each part of a command into one of three kinds. Inert parts do n
 | `./recorder & sleep 90; kill %1` | allowed | runs something for a set time |
 | `until grep -q done log; do sleep 2; done` | allowed | ends on a condition |
 | `for i in $(seq 30); do curl -sf url && break; sleep 10; done` | allowed | can end early |
+| `for i in $(seq 20); do [ -f done ] \|\| sleep 10; done` | allowed | stops waiting once the file is there |
 | `while kill -0 $pid; do sleep 5; done` | allowed | ends with the process |
 | `for i in $(seq 30); do free -m; sleep 1; done` | allowed | sampling in short steps |
 | `tail --pid=$pid -f log`, `tail -f log \| grep -m1 done` | allowed | ends by itself |

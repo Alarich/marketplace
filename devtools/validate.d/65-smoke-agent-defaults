@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# agent-defaults: help, argument errors and one blocked and one allowed command.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: agent-defaults"
+
+plugin="$ROOT/agent-defaults"
+"$plugin/bin/agent-defaults" --help >/dev/null
+
+status=0
+"$plugin/bin/agent-defaults" status no-such-client >/dev/null 2>&1 || status=$?
+expect test "$status" -eq 2
+
+answer() { echo "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$1\"}}" | "$plugin/hooks/timer-guard"; }
+answer "sleep 60" >"$workdir/blocked.out"
+expect grep -q '"deny"' "$workdir/blocked.out"
+answer "sleep 1; ls" >"$workdir/allowed.out"
+expect test ! -s "$workdir/allowed.out"

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# wsl-setup: help, check list and argument errors, on any system.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: wsl-setup"
+
+tool="$ROOT/wsl-setup/bin/wsl-setup"
+
+"$tool" --help >/dev/null
+"$tool" list >"$workdir/list.out"
+
+# Every check needs a step in the setup reference, or its result is a dead end.
+steps="$ROOT/wsl-setup/skills/wsl-setup/references/setup.md"
+while read -r id _; do
+  grep -Eq "^## (.*, )?$id(,|\$)" "$steps" || {
+    echo "    $steps has no step for the check $id" >&2
+    exit 1
+  }
+done <"$workdir/list.out"
+
+status=0
+"$tool" doctor --only no-such-check >/dev/null 2>&1 || status=$?
+expect test "$status" -eq 2

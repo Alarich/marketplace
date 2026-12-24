@@ -12,13 +12,14 @@ Explain plainly before enabling: **whole sessions are copied verbatim — prompt
 
 - Which harnesses to archive (`claude-code`, `pi`, `codex`, `copilot`, `opencode`; all five default to enabled) and whether any harness uses a non-default root or database path.
 - Which sources to include: this machine (`local`, default `true`) and any remote machines over SSH (`hosts`: display name and `ssh` command).
+- Under WSL, whether to include sessions of tools installed on the Windows side (`hosts`: display name and `home`).
 
 ## Keys
 
 | Key | Type | Default | What it does and when to change it |
 | --- | --- | --- | --- |
 | `local` | boolean | `true` | Archive sessions from this machine. Set to `false` only when archiving solely from remote SSH hosts (or test fixtures). |
-| `hosts` | array of objects | `[]` | Remote SSH hosts to mirror. Each object has `name` (non-empty string), `ssh` (e.g. `"ssh devbox"`), and optional `enabled` (boolean, default `true`). An entry named like this machine's hostname is skipped. Names that differ only in case or punctuation otherwise collide and are rejected. |
+| `hosts` | array of objects | `[]` | Other homes to mirror, usually remote SSH hosts. Each object has `name` (non-empty string), `ssh` (e.g. `"ssh devbox"`), and optional `enabled` (boolean, default `true`). For another home folder on this machine, give `home` (absolute path) instead of `ssh`, for example the Windows home seen from WSL. Its tools are read from their standard folders, custom `harnesses` roots do not apply to it, and `prune` never touches it. Copies that Claude Desktop keeps of its SSH sessions (`ssh-<session id>` folders) are skipped once the original is archived from another host. An entry named like this machine's hostname is skipped. Names that differ only in case or punctuation otherwise collide and are rejected. |
 | `harnesses.<id>.enabled` | boolean | `true` | Enables or disables one built-in harness (`claude-code`, `pi`, `codex`, `copilot`, `opencode`). Set to `false` to opt out of a harness. |
 | `harnesses.<id>.root` | path string | Harness standard root | Overrides the source directory for a JSONL harness (`claude-code`, `pi`, `codex`, `copilot`). Relative paths resolve against the config file's folder. |
 | `harnesses.opencode.db_path` | path string | `$XDG_DATA_HOME/opencode/opencode.db` when that variable is an absolute path, else `~/.local/share/opencode/opencode.db` | Overrides the SQLite database path for `opencode`. Set it if cron or non-login SSH does not see your `XDG_DATA_HOME`. |
@@ -38,7 +39,7 @@ With no config file, doctor and sync use the built-in local-only defaults. Use a
 
 ## Worked example
 
-Synthetic values archiving this machine and one SSH host, opting out of `pi` and overriding `codex`'s root:
+Synthetic values archiving this machine, its Windows side and one SSH host, opting out of `pi` and overriding `codex`'s root:
 
 ```json
 {
@@ -48,6 +49,10 @@ Synthetic values archiving this machine and one SSH host, opting out of `pi` and
       "name": "example-workstation",
       "ssh": "ssh example-workstation",
       "enabled": true
+    },
+    {
+      "name": "example-laptop-windows",
+      "home": "/mnt/c/Users/example"
     }
   ],
   "harnesses": {

@@ -53,7 +53,7 @@ Every plugin with configuration follows one contract, so an agent sets up and ch
 - **Agents edit it.** Agents read and edit the config file following the skill; config files carry no write protection.
 - **Tests** check that the worked example parses and loads without warnings, and use temporary config homes with code defaults or inline configs.
 
-`devtools/validate.d/16-plugin-config` checks the reference file, its `Ask at setup` heading and that its `json` blocks parse to objects, and that no plugin has an `examples/` folder. The plugins it covers are `JSON_PLUGINS` in `devtools/lib/plugin_checks.py`. Plugins without configuration (review, html-report) have no config file and no setup hook; ccc is exempt.
+`devtools/validate.d/16-plugin-config` checks the reference file, its `Ask at setup` heading and that its `json` blocks parse to objects, and that no plugin has an `examples/` folder. The plugins it covers are `JSON_PLUGINS` in `devtools/lib/plugin_checks.py`. Plugins without configuration (review, html-report, wsl-setup) have no config file and no setup hook; ccc is exempt.
 
 ### Paths and secrets
 
