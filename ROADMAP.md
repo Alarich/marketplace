@@ -17,3 +17,7 @@ Measured on Linux x86-64 on 2026-12-23, median of 31 runs with synthetic payload
 | Skill Guard Stop, unconfigured | 5.33 → 5.23 | 0 → 0 |
 
 Mission Keeper's idle hook went from 67 ms to 27 ms by skipping Python when no check is due and no report is waiting (median of 25 runs). Skill Guard's log append at 38 ms is now the slowest common hook.
+
+## Sessions from every computer
+
+**session-archive, aiusage.** Collect the sessions of all of a person's computers in one archive. SSH hosts already work, so the open parts are a guided way to give each computer SSH access (a private network such as Tailscale, one key, one `hosts` entry), and SSH hosts that run Windows without a POSIX shell. T3 Code links can carry out that setup on a linked computer, but they are not made for copying gigabytes of logs.
