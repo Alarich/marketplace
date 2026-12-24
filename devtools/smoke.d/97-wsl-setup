@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# wsl-setup: check this machine (read-only). Skips outside WSL.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/wsl-setup/bin/wsl-setup"
+step "list" "$tool" list
+if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+  step "doctor" "$tool" doctor
+else
+  skip "not WSL"
+fi

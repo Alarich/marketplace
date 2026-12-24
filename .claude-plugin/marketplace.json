@@ -63,6 +63,11 @@
       "name": "drive-backup",
       "source": "./drive-backup",
       "description": "Versioned one-way backup of local files to Google Drive with restic and rclone, with an optional encrypted part, recovery of old versions and a restore script stored beside the backup."
+    },
+    {
+      "name": "wsl-setup",
+      "source": "./wsl-setup",
+      "description": "Target layout, setup steps and a read-only checker for a Windows PC whose development happens in WSL, including always-on remote access, Docker, sign-ins and updates."
     }
   ]
 }
