@@ -7,7 +7,7 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-usage: devtools/lib/run-parts [--keep-going] [--check-only] [--list] [--only ITEM]... COMMAND [ARGS...]
+usage: devtools/lib/run-parts [--keep-going] [--check-only] [--list] [--only ITEM]... [--note TEXT] COMMAND [ARGS...]
 
 Internal runner for devtools/COMMAND; call devtools/COMMAND instead.
 Runs every executable devtools/COMMAND.d/NN-name item in order, passing ARGS.
@@ -16,6 +16,7 @@ Runs every executable devtools/COMMAND.d/NN-name item in order, passing ARGS.
   --check-only  only check that every item is executable
   --list        print each item and its description, run nothing
   --only ITEM   run only ITEM (NN-name or name); repeatable
+  --note TEXT   add TEXT to the line that reports success
 Exit: 0 all ran ok, 1 an item failed or is not executable, 2 misuse.
 EOF
   exit 2
@@ -24,6 +25,7 @@ EOF
 keep_going=0
 check_only=0
 list=0
+note=""
 only=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -33,6 +35,11 @@ while [[ $# -gt 0 ]]; do
     --only)
       [[ $# -ge 2 && -n "$2" ]] || usage
       only+=("$2")
+      shift
+      ;;
+    --note)
+      [[ $# -ge 2 && -n "$2" ]] || usage
+      note="$2"
       shift
       ;;
     -*) usage ;;
@@ -153,5 +160,5 @@ fi
 if [[ -n "${only[0]:-}" ]]; then
   echo "$name: ok (${#items[@]} selected item(s) passed; run 'devtools/$name' in full before handoff)"
 else
-  echo "$name: ok (${#items[@]} items passed)"
+  echo "$name: ok (${#items[@]} items passed${note:+; $note})"
 fi

@@ -10,6 +10,14 @@ if [[ -n "${VALIDATE_PLUGIN_FOLDER:-}" ]]; then
   shopt -s nullglob
   paths=(tests/"$VALIDATE_PLUGIN_FOLDER"/test_*.py)
   [[ -n "${paths[0]:-}" ]] || exit 0
+elif [[ -n "${VALIDATE_CHANGED_FOLDERS+set}" ]]; then
+  shopt -s nullglob
+  paths=(tests/test_*.py)
+  while IFS= read -r folder; do
+    [[ -z "$folder" ]] || paths+=(tests/"$folder"/test_*.py)
+  done <<< "$VALIDATE_CHANGED_FOLDERS"
+  # Tests that start validation items themselves must not inherit this selection.
+  unset VALIDATE_CHANGED_FOLDERS
 fi
 
 if ! command -v pytest &>/dev/null; then

@@ -3,6 +3,8 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -153,6 +155,117 @@ def test_validate_plugin_rejects_misuse(arguments):
     assert result.returncode == 2, result.stderr
     assert result.stdout == ""
     assert "Usage: devtools/validate" in result.stderr
+
+
+@pytest.fixture
+def changed_tree(validate_tree):
+    """A committed main branch, and a branch whose items print the selection."""
+    root = validate_tree.parents[1]
+    for name in ("80-pytest", "85-plugin-suites"):
+        item = root / "devtools/validate.d" / name
+        item.write_text(
+            "#!/usr/bin/env bash\n"
+            'echo "${0##*/}:" ${VALIDATE_CHANGED_FOLDERS-everything}\n'
+        )
+    (root / "docs").mkdir()
+    (root / "docs/guide.md").write_text("guide\n")
+    (root / "aiusage/tool.py").write_text("")
+    (root / "html-report/page.py").write_text("")
+    config = root / "empty-git-config"
+    config.touch()
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+    def git(*args):
+        identity = ["-c", "user.name=Example", "-c", "user.email=dev@example.com"]
+        result = run(["git", *identity, *args], cwd=root, env=env)
+        assert result.returncode == 0, result.stderr
+
+    git("init", "-q")
+    git("checkout", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "start")
+    git("checkout", "-q", "-b", "work")
+    return root, git, lambda: run([validate_tree, "--changed"], cwd=root, env=env)
+
+
+@pytest.mark.parametrize(
+    ("name", "folders"),
+    [
+        ("aiusage/tool.py", " aiusage"),
+        ("tests/html-report/test_new.py", " html-report"),
+        ("docs/guide.md", ""),
+        ("AGENTS.md", ""),
+        ("lib/helper.py", " aiusage html-report"),
+        ("tests/fixtures/new.json", " aiusage html-report"),
+    ],
+)
+@pytest.mark.parametrize("commit", [False, True])
+def test_validate_changed_selects_affected_plugins(changed_tree, name, folders, commit):
+    root, git, validate = changed_tree
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_text("changed\n")
+    if commit:
+        git("add", "-A")
+        git("commit", "-q", "-m", "change")
+    result = validate()
+    assert result.returncode == 0, result.stderr
+    assert f"80-pytest:{folders}\n" in result.stdout
+    assert f"85-plugin-suites:{folders}\n" in result.stdout
+    # Every item still runs, and the last line does not pass for the full gate.
+    assert "10-public-audit all" in result.stdout
+    last = result.stdout.splitlines()[-1]
+    assert last.startswith(f"validate: ok ({len(item_names('validate'))} items passed;")
+    assert "run 'devtools/validate' in full" in last
+
+
+def test_validate_changed_counts_deleted_and_moved_files(changed_tree):
+    root, git, validate = changed_tree
+    git("mv", "aiusage/tool.py", "docs/tool.md")
+    (root / "html-report/page.py").unlink()
+    assert "80-pytest: aiusage html-report\n" in validate().stdout
+
+
+def test_validate_changed_tests_everything_without_a_base(changed_tree):
+    _, git, validate = changed_tree
+    git("branch", "-D", "main")
+    result = validate()
+    assert "80-pytest: aiusage html-report\n" in result.stdout
+    assert "no base to compare with" in result.stderr
+
+
+@pytest.mark.parametrize("other", [("--plugin", "aiusage"), ("--only", "pytest")])
+def test_validate_changed_rejects_other_selections(other):
+    result = run([VALIDATE, "--changed", *other])
+    assert result.returncode == 2
+    assert "--changed chooses the tests itself" in result.stderr
+
+
+def test_changed_plugins_lists_every_plugin_that_tests_use(monkeypatch):
+    monkeypatch.syspath_prepend(str(DEVTOOLS / "lib"))
+    path = DEVTOOLS / "lib" / "changed-plugins.py"
+    used_by = runpy.run_path(str(path))["USED_BY"]
+    folders = {
+        entry["source"][2:]
+        for entry in json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())[
+            "plugins"
+        ]
+    }
+    assert set(used_by).union(*used_by.values()) <= folders
+    for folder in folders:
+        for file in (ROOT / "tests" / folder).rglob("*"):
+            if file.suffix not in {".py", ".sh", ".bats", ".cjs", ".js"}:
+                continue
+            text = file.read_text(encoding="utf-8")
+            for other in folders - {folder}:
+                if re.search(rf'ROOT(\}}?/| / "){re.escape(other)}\b', text):
+                    assert folder in used_by.get(other, set()), (
+                        f"{file.relative_to(ROOT)} uses {other}: add it to USED_BY"
+                    )
 
 
 def test_plugin_suites_requires_each_marketplace_plugin_to_have_tests(validate_tree):

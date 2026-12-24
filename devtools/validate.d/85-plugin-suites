@@ -25,7 +25,12 @@ fi
 if [[ -n "${VALIDATE_PLUGIN_FOLDER:-}" ]]; then
   folders=("$VALIDATE_PLUGIN_FOLDER")
 else
-  inventory="$(python3 "$ROOT/devtools/lib/validate-plugins.py")"
+  if [[ -n "${VALIDATE_CHANGED_FOLDERS+set}" ]]; then
+    inventory="$VALIDATE_CHANGED_FOLDERS"
+    unset VALIDATE_CHANGED_FOLDERS
+  else
+    inventory="$(python3 "$ROOT/devtools/lib/validate-plugins.py")"
+  fi
   folders=()
   while IFS= read -r folder; do
     [[ -z "$folder" ]] || folders+=("$folder")

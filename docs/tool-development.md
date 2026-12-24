@@ -83,7 +83,7 @@ Every plugin with configuration follows one contract, so an agent sets up and ch
 
 Use [the release checklist](release-checklist.md) to verify new installations and upgrades. The standalone tests in `tests/test_first_run.py` exercise the six default CLI plugins from copied folders with synthetic sources and isolated homes. Preserve valid user settings, reject malformed settings and missing explicit file selections, and leave the default config absent until `init`.
 
-Each plugin has a suite in `tests/<plugin folder>/` in the marketplace checkout. Use the source folder name, so the report plugin uses `tests/html-report/`. Keep shared tests directly in `tests/`. Use `devtools/validate --plugin NAME` to run a plugin's tests and relevant checks during development. Run the full gate before handoff.
+Each plugin has a suite in `tests/<plugin folder>/` in the marketplace checkout. Use the source folder name, so the report plugin uses `tests/html-report/`. Keep shared tests directly in `tests/`. During development, use `devtools/validate --changed` to run every check, the shared tests and the tests of the plugins your changes can affect, or `devtools/validate --plugin NAME` for one plugin's tests and relevant checks. `--changed` compares with main (on main, with the last push) and includes uncommitted and new files. A change outside the plugins and the documentation, such as in `lib/` or `devtools/`, selects every plugin. `USED_BY` in `devtools/lib/changed-plugins.py` lists which plugins use each other. Run the full gate before handoff.
 
 Every behavior change should include the narrowest useful test:
 

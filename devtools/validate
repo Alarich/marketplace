@@ -13,8 +13,12 @@ format and compile, shellcheck, skill layout, plugin manifests, hooks and
 shared-helper copies, README structure, smoke flows, pytest and each plugin's
 own test suite. It exists so nothing private or broken reaches the public repo.
 
-Usage: devtools/validate [--keep-going] [--plugin NAME | [--only ITEM]...]
+Usage: devtools/validate [--keep-going] [--changed | --plugin NAME | [--only ITEM]...]
   (no options)  run every item below in order, stopping at the first failure
+  --changed     run every check and the shared tests, but only the plugin tests that
+                your changes can affect: files that differ from main (on main, from
+                the last push), uncommitted and new ones included. For use while you
+                work; it does not replace the full run
   --keep-going  run all selected checks and return failure if any failed
   --only ITEM   run only ITEM (e.g. 40-shellcheck or shellcheck); repeatable.
                 Use it to iterate on a failure, then run the full validate.
@@ -44,6 +48,7 @@ misuse() {
 runner_options=()
 only=()
 plugin=""
+changed=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h | --help)
@@ -53,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --keep-going)
       runner_options=(--keep-going)
       ;;
+    --changed) changed=1 ;;
     --plugin)
       [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || misuse "--plugin needs a plugin name"
       [[ -z "$plugin" ]] || misuse "--plugin may only be specified once"
@@ -80,7 +86,14 @@ done
 
 cd "$ROOT"
 export PYTHONDONTWRITEBYTECODE=1
-unset VALIDATE_PLUGIN_FOLDER
+unset VALIDATE_PLUGIN_FOLDER VALIDATE_CHANGED_FOLDERS
+
+if [[ "$changed" == 1 ]]; then
+  [[ -z "$plugin" && -z "${only[0]:-}" ]] || misuse "--changed chooses the tests itself, so it takes no --plugin or --only"
+  VALIDATE_CHANGED_FOLDERS="$(python3 "$ROOT/devtools/lib/changed-plugins.py")"
+  export VALIDATE_CHANGED_FOLDERS
+  runner_options+=(--note "only the plugin tests your changes can affect; run 'devtools/validate' in full before handoff")
+fi
 
 if [[ -n "$plugin" ]]; then
   [[ -z "${only[0]:-}" ]] || misuse "--plugin and --only cannot be combined"
