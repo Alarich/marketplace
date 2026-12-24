@@ -605,6 +605,9 @@ def handle_repo(endpoint, parts, full_name, meta):
     if rest == ["commits"]:
         params = query(endpoint)
         if "sha" in params:
+            # A branch name from cached details can be gone after a rename.
+            return fail_http(404, "Not Found")
+        if "author" not in params:
             emit(default_branch_commits(endpoint))
             return 0
         if page(endpoint) > 1:

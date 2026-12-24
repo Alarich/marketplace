@@ -1340,7 +1340,7 @@ def test_revert_scan_overflow_degrades_quality_without_aborting(tmp_path):
     scans = [
         line
         for line in log.read_text(encoding="utf-8").splitlines()
-        if "/commits?sha=" in line
+        if "/commits?since=" in line
     ]
     # One bounded scan per repository per run.
     assert len(scans) == 21
