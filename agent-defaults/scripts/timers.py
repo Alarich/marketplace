@@ -1,0 +1,525 @@
+"""Decide whether a shell command waits out a clock instead of checking something.
+
+waits_on_clock(command) is the one entry point, shared by every harness. The
+command is split into its simple commands and loops, and each is one of:
+
+  INERT  does nothing worth waiting for (echo, cd, sleep itself)
+  LOOK   only reads local state (ls, tail -5 log, grep)
+  WORK   anything else, including whatever this file does not understand
+
+A wait counts when it comes first or after a LOOK, from MIN_SECONDS. After WORK
+it may be a settling time, so it counts from SETTLE_SECONDS. A loop counts when
+nothing can end it early and it does no WORK. Anything that does not parse is
+allowed: a false block costs more than a missed one.
+"""
+
+import re
+
+MIN_SECONDS = 10
+SETTLE_SECONDS = 60
+INERT, LOOK, WORK = 0, 1, 2
+FOREVER = float("inf")
+
+UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+INERT_COMMANDS = set(": cd clear date echo export false printf pwd set true".split())
+LOOK_COMMANDS = set(
+    "[ awk cat cut df du file free grep head jq ls pgrep ps rg sort stat tail test tr"
+    " uniq uptime wc".split()
+)
+KILL_COMMANDS = {"kill", "killall", "pkill"}
+EXITS = KILL_COMMANDS | {"break", "exit", "return"}
+SHELLS = {"bash", "dash", "sh", "zsh"}
+POWERSHELLS = {"powershell", "pwsh"}
+# Commands that run the command in their arguments, with the options that take a value.
+WRAPPERS = {
+    "command": (),
+    "env": ("-u", "-C", "-S"),
+    "exec": ("-a",),
+    "nice": ("-n",),
+    "nohup": (),
+    "stdbuf": ("-i", "-o", "-e"),
+    "sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-R", "-T", "-U"),
+    "time": ("-f", "-o"),
+    "timeout": ("-k", "-s"),
+    "wsl": ("-d", "-u", "--cd", "--distribution", "--user"),
+}
+UNSUPPORTED = {"if", "case", "select", "function", "coproc"}
+CLOSERS = {"do", "done", "then", "fi", "esac", "}"}
+ASSIGNMENT = re.compile(r"\w+\+?=")
+NUMBER = r"(\d+(?:\.\d+)?)"
+REDIRECT = re.compile(r"\d*(&>>?|>[>&|]?(?!\()|<<<|<<-?|<&|<>|<(?!\())")
+OPERATOR = re.compile(r"&&|\|\||\|&|;;&?|;&|[;&|()]")
+# One-line programs that do nothing but sleep: option, units per second, pattern.
+PERL_SLEEP = ("-e", 1, re.compile(rf"\s*sleep[\s(]*{NUMBER}\s*\)?\s*;?\s*"))
+INLINE = {
+    "node": (
+        "-e",
+        1000,
+        re.compile(
+            r"\s*setTimeout\(\s*(?:\(\)\s*=>\s*(?:0|\{\s*\}|console\.log\([^()]*\))"
+            r"|function\s*\(\)\s*\{\s*\})\s*,\s*" + NUMBER + r"\s*\)\s*;?\s*"
+        ),
+    ),
+    "perl": PERL_SLEEP,
+    "python": (
+        "-c",
+        1,
+        re.compile(
+            r"\s*(?:import time|from time import sleep)\s*[;\n]\s*(?:time\.)?sleep\("
+            + NUMBER
+            + r"\)\s*;?\s*(?:print\([^()]*\))?\s*"
+        ),
+    ),
+    "ruby": PERL_SLEEP,
+}
+
+
+class Unparsed(Exception):
+    """The command uses syntax this file does not follow."""
+
+
+class Word(str):
+    """A shell word without its quotes; `runs` when it holds a command substitution."""
+
+    runs = False
+
+
+class Op(str):
+    """A shell operator or redirect."""
+
+
+def closing(text, i):
+    """Index after the parenthesis that closes the one opened just before i."""
+    depth = 1
+    while i < len(text):
+        char = text[i]
+        if char == "\\":
+            i += 1
+        elif char == "'":
+            i = text.find("'", i + 1)
+            if i < 0:
+                break
+        elif char == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    raise Unparsed
+
+
+def tokenize(text):
+    """Split into Word and Op tokens, without comments and here-document bodies."""
+    tokens, heredocs = [], []
+    i, size = 0, len(text)
+    while i < size:
+        char = text[i]
+        if char in " \t\r":
+            i += 1
+        elif text.startswith("\\\n", i):
+            i += 2
+        elif char == "#":
+            end = text.find("\n", i)
+            i = size if end < 0 else end
+        elif char == "\n":
+            tokens.append(Op(";"))
+            i += 1
+            for delimiter in heredocs:
+                line = None
+                while i < size and line != delimiter:
+                    end = text.find("\n", i)
+                    end = size if end < 0 else end
+                    line, i = text[i:end].strip("\t"), end + 1
+            heredocs = []
+        else:
+            redirect = REDIRECT.match(text, i)
+            operator = redirect or OPERATOR.match(text, i)
+            if operator:
+                i = operator.end()
+                tokens.append(Op(redirect[1] if redirect else operator[0]))
+            if not operator or operator[0].lstrip("0123456789") in ("<<", "<<-"):
+                while text[i : i + 1] in (" ", "\t"):
+                    i += 1
+                word, i = read_word(text, i)
+                tokens.append(word)
+                if operator:
+                    heredocs.append(str(word))
+    return tokens
+
+
+def read_word(text, start):
+    """Return the word at start and the index after it."""
+    out, runs, quoted = [], False, False
+    i, size = start, len(text)
+    while i < size:
+        char = text[i]
+        if char == '"':
+            quoted = not quoted
+            i += 1
+        elif char == "\\":
+            escaped = text[i + 1 : i + 2]
+            if quoted and escaped not in ("\\", '"', "$", "`", "\n"):
+                out.append("\\")
+            out.append(escaped.strip("\n"))
+            i += 2
+        elif text.startswith("$(", i) or (
+            not quoted and text.startswith(("<(", ">("), i)
+        ):
+            end = closing(text, i + 2)
+            out.append(text[i:end])
+            runs, i = True, end
+        elif char == "'" and not quoted:
+            end = text.find("'", i + 1)
+            if end < 0:
+                raise Unparsed
+            out.append(text[i + 1 : end])
+            i = end + 1
+        elif char in " \t\r\n;&|()<>" and not quoted:
+            break
+        else:
+            runs = runs or char == "`"
+            out.append(char)
+            i += 1
+    if i == start or quoted:
+        raise Unparsed
+    word = Word("".join(out))
+    word.runs = runs
+    return word, i
+
+
+class Parser:
+    """Turn a command into a list of (pipeline, in_background).
+
+    A pipeline is a list of commands, each one of ("simple", words, reads_a_file),
+    ("group", list), the same with "fallback" for what follows ||, ("loop", keyword, items, condition list, body list) or
+    ("other",).
+    """
+
+    def __init__(self, text):
+        self.tokens = tokenize(text)
+        self.at = 0
+
+    def peek(self):
+        return self.tokens[self.at] if self.at < len(self.tokens) else None
+
+    def at_op(self, *operators):
+        token = self.peek()
+        return isinstance(token, Op) and token in operators
+
+    def skip_newlines(self):
+        while self.at_op(";"):
+            self.at += 1
+
+    def parse(self, end=None):
+        """Parse up to the word or operator that ends this list."""
+        parts = []
+        while True:
+            self.skip_newlines()
+            token = self.peek()
+            if token == end:
+                self.at += 1
+                return parts
+            if token is None:
+                raise Unparsed
+            try:
+                parts += self.chain()
+            except Unparsed:
+                if end is not None:
+                    raise
+                # What came before is still known; the rest counts as work.
+                return parts + [([("other",)], False)]
+
+    def chain(self):
+        """Parse pipelines joined by && and ||; a final & applies to all of them."""
+        pipelines = [self.pipeline()]
+        while self.at_op("&&", "||"):
+            fallback = self.at_op("||")
+            self.at += 1
+            self.skip_newlines()
+            pipeline = self.pipeline()
+            if fallback:
+                pipeline = [("group", [(pipeline, False)], "fallback")]
+            pipelines.append(pipeline)
+        background = self.at_op("&")
+        if background:
+            self.at += 1
+        elif self.peek() is not None and not self.at_op(";", ")"):
+            raise Unparsed
+        return [(pipeline, background) for pipeline in pipelines]
+
+    def pipeline(self):
+        commands = [self.command()]
+        while self.at_op("|", "|&"):
+            self.at += 1
+            self.skip_newlines()
+            commands.append(self.command())
+        return commands
+
+    def command(self):
+        while self.peek() == "!":
+            self.at += 1
+        token = self.peek()
+        if token is None or token in UNSUPPORTED or token in CLOSERS:
+            raise Unparsed
+        self.at += 1
+        if token == "(":
+            node = ("group", self.parse(")"))
+        elif token == "{":
+            node = ("group", self.parse("}"))
+        elif token in ("while", "until"):
+            node = ("loop", str(token), [], self.parse("do"), self.parse("done"))
+        elif token == "for":
+            if "do" not in self.tokens[self.at :]:
+                raise Unparsed
+            start, self.at = self.at, self.tokens.index("do", self.at) + 1
+            items = self.tokens[start : self.at - 1]
+            node = ("loop", "for", items, [], self.parse("done"))
+        else:
+            self.at -= 1
+            words, reads = self.arguments()
+            if not (words or reads) or self.at_op("("):
+                raise Unparsed
+            return ("simple", words, reads)
+        self.arguments()  # redirects after a compound command
+        return node
+
+    def arguments(self):
+        """Return the words up to the next operator, and whether stdin is redirected."""
+        words, reads = [], False
+        while self.peek() is not None:
+            token = self.peek()
+            if isinstance(token, Op):
+                if not REDIRECT.fullmatch(token):
+                    break
+                self.at += 1
+                if not isinstance(self.peek(), Word):
+                    raise Unparsed
+                reads = reads or token.startswith("<")
+            else:
+                words.append(token)
+            self.at += 1
+        return words, reads
+
+
+def duration(text):
+    match = re.fullmatch(NUMBER + "([smhd]?)", text)
+    return float(match[1]) * UNITS[match[2]] if match else None
+
+
+def base(word):
+    name = re.split(r"[/\\]", word)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def unwrap(words):
+    """Strip assignments and wrappers. Return the inner words and any time limit."""
+    limit = FOREVER
+    while words:
+        name = base(words[0])
+        if name not in WRAPPERS:
+            if not ASSIGNMENT.match(words[0]) or words[0].runs:
+                break
+            words = words[1:]
+            continue
+        words = words[1:]
+        while words and words[0].startswith("-"):
+            option, words = words[0], words[1:]
+            if option == "--":
+                break
+            if option in WRAPPERS[name]:
+                words = words[1:]
+        if name == "timeout" and words:
+            limit = min(limit, duration(words[0]) or FOREVER)
+            words = words[1:]
+    return words, limit
+
+
+def script_of(words):
+    """The script that a shell or PowerShell command runs with -c, if any."""
+    name = base(words[0]) if words else ""
+    for i, word in enumerate(words[1:], 2):
+        if name in SHELLS and re.fullmatch(r"-[a-z]*c", word):
+            return words[i] if i < len(words) else None
+        if name in SHELLS and not word.startswith("-"):
+            return None
+        if name in POWERSHELLS and word.lower() in ("-c", "-command"):
+            return " ".join(words[i:])
+    return None
+
+
+def follows(args):
+    """True when these tail arguments follow a file with nothing to end it."""
+    follow = any(re.fullmatch(r"-[0-9a-zA-Z]*[fF]\d*|--follow(=.*)?", a) for a in args)
+    return follow and not any(a.startswith("--pid") for a in args)
+
+
+def measure_simple(words, reads, piped):
+    if not words:
+        return 0, INERT
+    if any(word.runs for word in words):
+        return 0, WORK
+    name, args = base(words[0]), words[1:]
+    if name == "sleep":
+        found = [FOREVER if a == "infinity" else duration(a) for a in args]
+        return (sum(found), INERT) if found and None not in found else (0, LOOK)
+    if name == "start-sleep":
+        value = duration(args[-1]) if args else None
+        scale = 1000 if any(a.lower().startswith("-m") for a in args) else 1
+        return (value / scale, INERT) if value is not None else (0, LOOK)
+    if name == "read":
+        match = re.search(rf"(?:^| )-[a-z]*t ?{NUMBER}(?: |$)", " ".join(args))
+        waits = match and not reads and not piped
+        return (float(match[1]), INERT) if waits else (0, WORK)
+    if name == "tail":
+        if follows(args):
+            return (0, WORK) if piped else (FOREVER, INERT)
+        return 0, WORK if any(a.startswith("--pid") for a in args) else LOOK
+    option, scale, pattern = INLINE.get(name.rstrip("3"), (None, 1, None))
+    if option and args[-2:-1] == [option]:
+        match = pattern.fullmatch(args[-1])
+        return (float(match[1]) / scale, INERT) if match else (0, WORK)
+    if name in INERT_COMMANDS:
+        return 0, INERT
+    return 0, LOOK if name in LOOK_COMMANDS else WORK
+
+
+def repeats(items):
+    """How often a for loop runs, or 1 when that is unknown."""
+    words = [item for item in items[2:] if isinstance(item, Word)]
+    match = re.fullmatch(
+        r"\$\(seq (?:(\d+) )?(\d+)\)|\{(\d+)\.\.(\d+)\}", " ".join(words)
+    )
+    if match:
+        first, last = int(match[1] or match[3] or 1), int(match[2] or match[4])
+        return abs(last - first) + 1
+    known = words and not any(re.search(r"[$`*?{]", word) for word in words)
+    return len(words) if known else 1
+
+
+def names(parts):
+    """Every command name in a parsed list, also inside loops and groups."""
+    for pipeline, _ in parts:
+        for node in pipeline:
+            if node[0] == "simple":
+                words = unwrap(node[1])[0] or node[1]
+                yield base(words[0]) if words else ""
+            elif node[0] == "group":
+                inner = list(names(node[1]))
+                yield from inner
+                # `test -f x || sleep 10` stops waiting once the test succeeds.
+                if "fallback" in node and "sleep" in inner:
+                    yield "break"
+            elif node[0] == "loop":
+                yield from names(node[3] + node[4])
+
+
+def measure_loop(keyword, items, condition, body):
+    waited, kind = measure(condition + body)
+    if kind == WORK or EXITS & set(names(condition + body)):
+        return 0, WORK
+    if keyword == "for":
+        count = repeats(items)
+    else:
+        # Only a condition that never changes makes this a plain timer.
+        constant = {":", "true", "sleep"} if keyword == "while" else {"false"}
+        if not set(names(condition)) <= constant:
+            return 0, WORK
+        count = FOREVER
+    # Short steps between looks are sampling, such as `free` once a second.
+    if not waited or (kind == LOOK and waited < MIN_SECONDS):
+        return 0, kind
+    return waited * count, kind
+
+
+def measure(parts):
+    """Return (seconds waited, kind) for a list, without judging it."""
+    total, kind = 0, INERT
+    for pipeline, background in parts:
+        found = [measure_node(node, len(pipeline) > 1) for node in pipeline]
+        total += 0 if background else max(waited for waited, _ in found)
+        kind = max([kind, WORK if background else INERT] + [k for _, k in found])
+    return total, kind
+
+
+def measure_node(node, piped=False):
+    if node[0] == "group":
+        return measure(node[1])
+    if node[0] == "loop":
+        return measure_loop(*node[1:])
+    if node[0] == "other":
+        return 0, WORK
+    words, limit = unwrap(node[1])
+    script = script_of(words)
+    if script is None:
+        waited, kind = measure_simple(words, node[2], piped)
+    else:
+        waited, kind = measure(Parser(script).parse())
+    return min(waited, limit), kind
+
+
+class Judge:
+    """Walk a command in order and remember what each wait comes after."""
+
+    def __init__(self, parts):
+        self.waited = 0
+        self.worked = False
+        # `recorder & sleep 90; kill %1` runs something for a set time.
+        self.kills = bool(KILL_COMMANDS & set(names(parts)))
+        self.asleep = 0  # longest `sleep N &`, which a later `wait` waits out
+        self.jobs = False
+
+    def after(self, waited, kind):
+        """Record one command; True when its wait is long enough to block."""
+        self.waited += waited
+        if self.worked:
+            blocked = self.waited >= SETTLE_SECONDS and not self.kills
+        else:
+            blocked = self.waited >= MIN_SECONDS
+        if kind != INERT:
+            self.waited = 0
+        self.worked = self.worked or kind == WORK
+        return blocked
+
+    def blocks(self, parts, limit=FOREVER):
+        for pipeline, background in parts:
+            if len(pipeline) == 1 and not background:
+                if self.blocks_node(pipeline[0], limit):
+                    return True
+                continue
+            waited, kind = measure([(pipeline, False)])
+            if background and kind == INERT:
+                self.asleep = max(self.asleep, waited)
+            elif background:
+                self.jobs = True
+                self.after(0, WORK)
+            elif self.after(0 if kind == WORK else min(waited, limit), kind):
+                return True
+        return False
+
+    def blocks_node(self, node, limit):
+        if node[0] == "group":
+            return self.blocks(node[1], limit)
+        if node[0] == "simple":
+            words, own_limit = unwrap(node[1])
+            limit = min(limit, own_limit)
+            script = script_of(words)
+            if script is not None:
+                return self.blocks(Parser(script).parse(), limit)
+            if words and words[0] == "wait" and not self.jobs:
+                return self.after(min(self.asleep, limit), INERT)
+        waited, kind = measure_node(node)
+        return self.after(min(waited, limit), kind)
+
+
+def waits_on_clock(command):
+    """True when the command should be blocked."""
+    try:
+        parts = Parser(command).parse()
+        return Judge(parts).blocks(parts)
+    except (Unparsed, RecursionError):
+        return False

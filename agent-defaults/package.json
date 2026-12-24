@@ -1,0 +1,12 @@
+{
+  "name": "agent-defaults",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "pi": {
+    "extensions": [
+      "./pi/timer-guard.js"
+    ]
+  }
+}

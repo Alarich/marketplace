@@ -56,6 +56,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [wsl-setup](wsl-setup/README.md) | Target layout, setup steps and a read-only checker for a WSL development machine. | yes | yes |
 | [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | no |
+| [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, and a guard that blocks commands that only wait out a clock. Also for Codex and Pi. | yes | yes |
 | [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes |
 
 ## Privacy

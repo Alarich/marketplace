@@ -1,0 +1,20 @@
+{
+  "name": "agent-defaults",
+  "version": "0.1.0",
+  "description": "General working rules for coding agents, installed on request, and a guard that blocks commands that only wait out a clock. Covers Claude Code, Copilot CLI, Codex and Pi.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/agent-defaults",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT",
+  "userConfig": {
+    "deny_permission_prompts": {
+      "type": "boolean",
+      "title": "Deny permission prompts",
+      "description": "Refuse every permission prompt and tell the agent to find a way that needs none. Off by default.",
+      "default": false
+    }
+  }
+}

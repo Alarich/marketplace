@@ -1,0 +1,140 @@
+"""Installing the rules never harms the user's own instruction files."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[2] / "agent-defaults"
+HOMES = ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+FILES = {
+    "claude": ".claude/rules/agent-defaults.md",
+    "copilot": ".copilot/instructions/agent-defaults.instructions.md",
+    "codex": ".codex/AGENTS.md",
+    "pi": ".pi/agent/AGENTS.md",
+}
+RULE = "Never wait with a fixed sleep"
+
+
+@pytest.fixture
+def run(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k not in HOMES}
+
+    def call(*args, **extra):
+        return subprocess.run(
+            [str(PLUGIN / "bin" / "agent-defaults"), *args],
+            env={**env, "HOME": str(tmp_path), **extra},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    return call
+
+
+@pytest.mark.parametrize("harness", FILES)
+def test_install_twice_then_uninstall(run, tmp_path, harness):
+    path = tmp_path / FILES[harness]
+    assert run("install", harness).returncode == 0
+    first = path.read_bytes()
+    assert first.decode().count(RULE) == 1
+    assert "already installed" in run("install", harness).stdout
+    assert path.read_bytes() == first
+    assert run("uninstall", harness).returncode == 0
+    assert not path.exists()
+    assert "not installed" in run("uninstall", harness).stdout
+
+
+@pytest.mark.parametrize("own", [b"# Mine\n\nKeep this.\n", b"# Mine\r\n", b"a\n\n"])
+def test_own_text_survives(run, tmp_path, own):
+    path = tmp_path / FILES["codex"]
+    path.parent.mkdir()
+    path.write_bytes(own)
+    path.chmod(0o600)
+    run("install", "codex")
+    assert path.read_bytes().startswith(own) and RULE in path.read_text()
+    assert path.stat().st_mode & 0o777 == 0o600
+    run("uninstall", "codex")
+    assert path.read_bytes() == own
+
+
+def outdate(path):
+    """Rewrite the block as an older, unedited version of the rules."""
+    import hashlib
+
+    lines = path.read_text().splitlines(keepends=True)
+    start = next(i for i, line in enumerate(lines) if "managed block" in line)
+    digest = hashlib.sha256(b"old rules\n").hexdigest()[:12]
+    marker = f"<!-- agent-defaults {digest}:" + lines[start].split(":", 1)[1]
+    path.write_text("".join([*lines[:start], marker, "old rules\n", lines[-1]]))
+
+
+def test_update_and_session_note(run, tmp_path):
+    path = tmp_path / FILES["codex"]
+    path.parent.mkdir()
+    path.write_text("mine\n")
+    assert run("check-session").stdout == ""
+    run("install", "codex")
+    assert run("check-session").stdout == ""
+    outdate(path)
+    note = json.loads(run("check-session").stdout)
+    assert "install codex" in note["additionalContext"]
+    assert "updated" in run("install", "codex").stdout
+    text = path.read_text()
+    assert text.startswith("mine\n") and RULE in text and "old rules" not in text
+
+
+def test_edited_block_is_left_alone(run, tmp_path):
+    path = tmp_path / FILES["claude"]
+    run("install", "claude")
+    edited = path.read_text().replace("Do small jobs yourself.", "My edit.")
+    path.write_text(edited)
+    for command in ("install", "uninstall"):
+        result = run(command, "claude")
+        assert result.returncode == 1 and "edited" in result.stderr
+        assert path.read_text() == edited
+    assert run("check-session").stdout == ""
+
+
+def test_symlink_is_left_alone(run, tmp_path):
+    shared = tmp_path / "AGENTS.md"
+    shared.write_text("shared\n")
+    path = tmp_path / FILES["codex"]
+    path.parent.mkdir()
+    path.symlink_to(shared)
+    result = run("install", "codex")
+    assert result.returncode == 1 and "symlink" in result.stderr
+    assert path.is_symlink() and shared.read_text() == "shared\n"
+
+
+def test_pi_uses_the_file_it_already_reads(run, tmp_path):
+    own = tmp_path / ".pi/agent/CLAUDE.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("mine\n")
+    run("install", "pi")
+    # A new AGENTS.md would hide the CLAUDE.md that Pi reads now.
+    assert RULE in own.read_text()
+    assert not (own.parent / "AGENTS.md").exists()
+
+
+def test_default_covers_only_clients_set_up_here(run, tmp_path):
+    (tmp_path / ".codex").mkdir()
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    run("install", CLAUDE_CONFIG_DIR=str(custom))
+    assert (custom / "rules/agent-defaults.md").exists()
+    assert (tmp_path / FILES["codex"]).exists()
+    assert not (tmp_path / ".copilot").exists() and not (tmp_path / ".pi").exists()
+
+
+def test_pi_override_file_gets_the_rules(run, tmp_path):
+    # Pi reads only the first of its instruction files that exists.
+    folder = tmp_path / ".pi/agent"
+    folder.mkdir(parents=True)
+    (folder / "AGENTS.md").write_text("hidden\n")
+    (folder / "AGENTS.override.md").write_text("mine\n")
+    assert run("install", "pi").returncode == 0
+    assert RULE in (folder / "AGENTS.override.md").read_text()
+    assert (folder / "AGENTS.md").read_text() == "hidden\n"

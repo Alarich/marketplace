@@ -1,0 +1,92 @@
+# agent-defaults
+
+General working rules for coding agents and a guard that blocks commands that only wait out a clock, for Claude Code, Copilot CLI, Codex and Pi.
+
+## Why
+
+Agents like to run `sleep 120; tail build.log`. That holds the turn when the job has already ended, and looks too early when it has not. A written rule helps a little. A hook that refuses the command works every time.
+
+## How it works
+
+**Timer guard.** A hook reads each shell command before it runs. It blocks a command that waits 10 seconds or more before doing anything, such as `sleep 118`, `ls; sleep 118`, `timeout 200 tail -f build.log` or a loop that nothing can end. After real work, such as starting a server, a pause may be there to let things settle, so only 60 seconds or more is blocked. The agent is told to use a background job or to wait for the result itself.
+
+It allows loops that end on a condition, `tail --pid`, background commands, and text that only mentions sleep. A command it cannot read counts as work. The full table is in [docs/timer-guard.md](docs/timer-guard.md).
+
+**Rules.** [rules.md](rules.md) holds 14 short rules, such as reporting once at the end, reading the error before retrying and not waiting with a fixed sleep. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
+
+## Install
+
+Claude Code
+
+```text
+/plugin marketplace add https://github.com/alarich/marketplace
+/plugin install agent-defaults@ai-dev-tools
+```
+
+GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add https://github.com/alarich/marketplace
+copilot plugin install agent-defaults@ai-dev-tools
+```
+
+Codex. It skips a plugin's hooks until you trust them, so open `/hooks` in a session afterwards. It asks again when an update changes them.
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add agent-defaults@ai-dev-tools
+```
+
+Pi, from a clone, because Pi installs a package from a folder or a whole repository:
+
+```sh
+git clone https://github.com/alarich/marketplace
+pi install "$PWD/marketplace/agent-defaults"
+```
+
+Register the marketplace once per client. Start a new session after installation. The guard needs `python3` and does nothing without it.
+
+## Usage
+
+The guard needs no commands. To add the rules, ask the agent to install the agent-defaults rules, or run the command from a clone:
+
+```sh
+agent-defaults/bin/agent-defaults install claude   # or copilot, codex, pi
+agent-defaults/bin/agent-defaults status
+agent-defaults/bin/agent-defaults uninstall claude
+```
+
+Without a name, each command covers every client that has a home folder on this machine.
+
+| Client | Where the rules go |
+| --- | --- |
+| Claude Code | `~/.claude/rules/agent-defaults.md` |
+| Copilot CLI | `~/.copilot/instructions/agent-defaults.instructions.md` |
+| Codex | a marked block at the end of `~/.codex/AGENTS.md` |
+| Pi | a marked block at the end of `~/.pi/agent/AGENTS.md`, or in `AGENTS.override.md` or `CLAUDE.md` if you use that |
+
+Text outside the block is never changed. Running `install` again updates the block. The command leaves a block that you edited alone, and a file that is a symlink. When a plugin update brings newer rules, a SessionStart hook has the agent ask whether to install them.
+
+Run `uninstall` before you remove the plugin.
+
+## Configuration
+
+There is no configuration file. The command follows `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR`.
+
+Claude Code has one option, `deny_permission_prompts`, off by default. When it is on, the plugin refuses every permission prompt and tells the agent to find a way that needs none. It suits unattended sessions. Anything you would have approved by hand is refused too. Turn it on with `/plugin configure agent-defaults@ai-dev-tools`.
+
+## Data
+
+The guard reads the command and stores nothing. The only files written are the instruction files in the table.
+
+## Limits
+
+- The guard is a reminder, not a security boundary. A sleep inside a script file, an `if` block or `ssh` is not seen.
+- Codex has its own `clock.sleep` tool and timers inside its JavaScript tool. The guard leaves both alone. `clock.sleep` ends early when you send a message.
+- In Claude Code the guard covers the Bash tool, not the PowerShell tool.
+- Codex reads only one global file. If `~/.codex/AGENTS.override.md` exists, it hides the rules in `AGENTS.md`.
+- Built-in Claude Code agents such as Explore and Plan skip user instructions.
+
+## Development
+
+Run `devtools/validate --plugin agent-defaults` from the marketplace root. `scripts/timers.py` decides, and `tests/agent-defaults/` lists every case. All four clients run the same `hooks/timer-guard`. It starts Python only when a command mentions something that can wait, so an ordinary command costs about 2 ms.

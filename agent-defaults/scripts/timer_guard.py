@@ -1,0 +1,42 @@
+"""Read a PreToolUse payload on stdin and print a denial if the command is a timer."""
+
+import json
+import sys
+
+from timers import waits_on_clock
+
+REASON = (
+    "Blocked: this command only waits out a clock. If you are told when a background "
+    "job ends, run the job in the background and do other work or end your turn. "
+    "Otherwise wait for the result itself, with a limit: "
+    'timeout 540 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log". '
+    "To look now, run the check without the wait."
+)
+
+
+def in_background(payload, tool_input):
+    """Claude Code sets run_in_background or uses Monitor. Copilot CLI has a mode."""
+    return (
+        payload.get("tool_name") == "Monitor"
+        or tool_input.get("run_in_background") is True
+        or tool_input.get("mode") == "async"
+    )
+
+
+def main():
+    payload = json.load(sys.stdin)
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict) or in_background(payload, tool_input):
+        return
+    command = tool_input.get("command")
+    if isinstance(command, str) and waits_on_clock(command):
+        decision = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": REASON,
+        }
+        print(json.dumps({"hookSpecificOutput": decision}))
+
+
+if __name__ == "__main__":
+    main()

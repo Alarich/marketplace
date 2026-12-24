@@ -1,0 +1,26 @@
+---
+name: agent-defaults
+description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex or Pi. Use when the user asks to add, update or remove these rules, or asks why a sleep command was blocked.
+---
+
+# agent-defaults
+
+Run the plugin's command. In Claude Code it is `${CLAUDE_PLUGIN_ROOT}/bin/agent-defaults`. If that variable is not expanded, the plugin root is two folders above this skill's folder.
+
+- `agent-defaults status` shows where the rules go and whether they are installed.
+- `agent-defaults install [claude|copilot|codex|pi]` adds or updates them.
+- `agent-defaults uninstall [claude|copilot|codex|pi]` removes them.
+
+Name the client the user means. Without a name, the command covers every client set up on this machine, so ask first. Install only when the user asked for it.
+
+The command reports "left alone" for a symlink or for rules that someone edited. Tell the user which file it is and what is in the way. Do not work around it.
+
+The rules are in `rules.md` in the plugin root. If the user's instructions already hold the same rules, say so before you install a second copy.
+
+## Blocked commands
+
+The plugin also blocks shell commands that only wait out a clock. Run the job in the background, or loop on the result with a time limit. `docs/timer-guard.md` in the plugin root lists what is blocked and allowed.
+
+## Setup and configuration
+
+There is no configuration file. Claude Code has one option, `deny_permission_prompts`, off by default. It refuses every permission prompt. The user turns it on with `/plugin configure agent-defaults@ai-dev-tools`.
