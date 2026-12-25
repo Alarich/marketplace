@@ -42,7 +42,7 @@ These are target boundaries for future cleanup, not a requirement to split all f
 ### session-archive
 
 - `config`: source/sink config, built-in harness definitions, and path validation.
-- `harnesses`: Claude Code/Pi/Codex/Copilot JSONL source enumeration plus OpenCode SQLite snapshot semantics.
+- `harnesses`: Claude Code/Pi/Codex/Copilot source enumeration, the folders beside each root (`HARNESS_PARTS`), and OpenCode, Copilot and Antigravity SQLite snapshot semantics.
 - `local`: local session enumeration and mirror writes.
 - `remote`: SSH probes, remote JSONL enumeration, and safe remote snapshot transfer.
 - `sync`: sync-leg orchestration, harness-scoped metadata, and safety caps.

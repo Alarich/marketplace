@@ -34,6 +34,7 @@ Expected behavior:
 - Local Claude Code JSONL enumeration.
 - SSH remote enumeration/download.
 - Gzipped mirror layout with `.size` sidecars.
+- Codex `archived_sessions`, Claude and Codex prompt histories, Copilot's session store and session files, and Antigravity conversations.
 - Per-host metadata and offline report.
 - `prune` as a dry run unless `--delete` is given.
 - Universal `--no-cache`, `--debug`, `--quiet`, report `--days`, and `--output` behavior.

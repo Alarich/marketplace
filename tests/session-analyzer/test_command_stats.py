@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "session-analyzer" / "lib"))
 import command_stats as stats  # noqa: E402
 from test_session_analyzer_flow import (  # noqa: E402
     config_for,
+    load_analyzer,
     run_analyzer,
     write_jsonl,
 )
@@ -192,3 +193,18 @@ def test_commands_report_from_an_archive(tmp_path):
     old = run_analyzer(config, "commands", *window, check=False)
     assert old.returncode == 2 and "sync" in old.stderr
     assert "sync` first" in run_analyzer(config, "report", *window).stdout
+
+
+def test_indexing_works_without_shared_memory(tmp_path, monkeypatch):
+    analyzer = load_analyzer()
+    archive = Path(__file__).parents[1] / "fixtures" / "archive"
+    profile = analyzer.profile_lib.DEFAULT_PROFILE
+    arguments = (archive, profile, tmp_path / "no-rules")
+    together = analyzer.scan_archive(*arguments)
+
+    def denied(_workers):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(analyzer, "ProcessPoolExecutor", denied)
+    assert analyzer.scan_archive(*arguments) == together
+    assert together.coverage

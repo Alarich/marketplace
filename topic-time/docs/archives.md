@@ -62,3 +62,7 @@ A keyword that contains `"`, `{`, `}` or a line break, or starts with `:`, can m
 The default is 8 processes, or the CPU count if lower. `--workers N` accepts 1 to 16. Small archives, and systems where processes cannot start, are read in one process. Sessions that the raw search ruled out give no `--debug` parser warnings. The `sessions_skipped_search` debug counter shows how many there were. The report's notice about models without a price names only models used in matching sessions.
 
 Measured on a busy 16-core machine with a 9 GB compressed archive of 9,551 sessions, against parsing every session with four processes: a rare phrase took 36 seconds instead of 11 minutes, and a search that matched 1,882 sessions took under 3 minutes instead of 14. The results were identical. `rg -z` took 33 to 37 seconds for the raw search alone, against 18 for the same search in Python with 8 processes, because it starts a `gzip` for every file. So topic-time does not use ripgrep.
+
+## Not read
+
+Topic-time does not read Antigravity conversations, prompt histories, or Copilot's session store and session files. `--debug` names an archived tool that it does not support.

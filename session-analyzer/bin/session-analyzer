@@ -3469,9 +3469,14 @@ def scan_archive(
         ADAPTER_REGISTRY[harness].scanner(archive_root, profile, projects_path)
         for harness in harnesses
     )
+    pool = None
     if len(harnesses) > 1 and multiprocessing.get_start_method() == "fork":
+        # Without usable shared memory there is no pool, so read one at a time.
+        with contextlib.suppress(OSError, ImportError, NotImplementedError):
+            pool = ProcessPoolExecutor(min(len(harnesses), os.cpu_count() or 1))
+    if pool is not None:
         # No harness needs another one's data, and reading takes nearly all the time.
-        with ProcessPoolExecutor(min(len(harnesses), os.cpu_count() or 1)) as pool:
+        with pool:
             futures = [
                 pool.submit(
                     ADAPTER_REGISTRY[harness].scanner,

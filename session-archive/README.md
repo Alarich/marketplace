@@ -16,11 +16,14 @@ Default roots per tool:
 | --- | --- | --- |
 | `claude-code` | `~/.claude/projects`, without `memory/` | `hosts/<host>/projects/` legacy layout |
 | `pi` | `~/.pi/agent/sessions` | `hosts/<host>/harnesses/pi/sessions/` |
-| `codex` | `~/.codex/sessions` | `hosts/<host>/harnesses/codex/sessions/` |
+| `codex` | `~/.codex/sessions` and `archived_sessions` | `hosts/<host>/harnesses/codex/sessions/` |
 | `copilot` | `~/.copilot/session-state` | `hosts/<host>/harnesses/copilot/sessions/<session>/events.jsonl.gz` |
 | `opencode` | `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` | `hosts/<host>/harnesses/opencode/latest/opencode.db.gz` |
+| `antigravity` | `~/.gemini/antigravity-cli/conversations` | `hosts/<host>/harnesses/antigravity/conversations/<id>.db.gz` |
 
 Raw stores are scoped by host and harness. A Claude session's folder, with its tool results, is archived too. Codex compresses older logs to `.jsonl.zst`; both forms share one archive entry. OpenCode is archived as one latest SQLite snapshot per host. If a new snapshot lacks sessions or messages that the old one had, the old one stays beside it ([details](docs/opencode-snapshots.md)).
+
+Prompt histories, Copilot's session store and session files, and Antigravity's brain folder are archived too ([details](docs/coverage.md)).
 
 If the archive volume treats different names as identical (for example, `Work` and `work`), sync skips the conflicting paths, continues with other sessions and exits with an error. Use a volume that distinguishes those names to preserve both.
 
@@ -78,7 +81,7 @@ The data folder, which is also the archive mirror (`hosts/` inside), is `~/.loca
 ~/.local/share/ai-dev-tools/session-archive/logs/
 ```
 
-Copilot's root is `session-state/`, not `~/.copilot`. Only each session's `events.jsonl` is mirrored, and `~/.copilot/config.json`, which holds GitHub auth tokens, is outside the root and never read. Like every harness, Copilot is archived by default once its root exists. Its logs include prompts, tool output and file contents. Set `{"copilot": {"enabled": false}}` under `harnesses` to opt out.
+Copilot's root is `session-state/`, not `~/.copilot`. Beside it, only `session-store.db` is read. `~/.copilot/config.json`, which holds GitHub auth tokens, is never read. Like every harness, Copilot is archived by default once its root exists. Its logs include prompts, tool output and file contents. Set `{"copilot": {"enabled": false}}` under `harnesses` to opt out.
 
 Keep real hosts, credentials, and archive contents out of git.
 

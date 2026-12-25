@@ -14,11 +14,11 @@ Dry run, nothing is deleted. Sessions on this machine that are archived and unch
 | Harness | Deleted as one session | Left alone |
 | --- | --- | --- |
 | `claude-code` | `<sid>.jsonl` and everything in `<sid>/` | The project's `memory/` folder |
-| `codex` | The rollout file, plain or `.zst` | Codex's own indexes |
+| `codex` | The rollout file, plain or `.zst`, also in `archived_sessions/` | Codex's own indexes and prompt history |
 | `pi` | The session file | |
-| `copilot` | `events.jsonl` | The session's other files, such as `workspace.yaml`, checkpoints, `session.db` and rewind snapshots, since they are not archived |
+| `copilot` | `events.jsonl` | The session's other files, such as `workspace.yaml`, checkpoints, `session.db` and rewind snapshots |
 
-A session's age is that of its newest file, including Copilot files that stay. OpenCode keeps all sessions in one database, so it is never pruned. Neither are sessions on SSH hosts.
+A session's age is that of its newest file, including Copilot files that stay. OpenCode and Antigravity keep sessions in databases, which are never pruned. Neither are sessions on SSH hosts.
 
 ## What is kept
 
