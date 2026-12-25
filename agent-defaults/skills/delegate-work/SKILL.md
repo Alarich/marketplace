@@ -50,6 +50,8 @@ An agent on another machine sees your brief and its own copy of the repository, 
 
 ## 5. Start the workers
 
+**In Claude Code**, start your harness's own subagents as `worker:worker` if the Agent tool lists it. It costs less, because it starts with only the instructions and tools that work needs. Use `general-purpose` only for a job that needs a skill, an MCP tool or subagents of its own, and a specialist type where one fits.
+
 **In T3 Code** (you have `delegate_task`, sometimes only after a tool search), T3 starts every worker, so it can show, stop and resume them. Its own instructions win over this skill. Don't use the commands below there.
 
 - Your own provider's model, on this machine, result needed now: your harness's subagent tool, waited for. Start parallel ones in one message.

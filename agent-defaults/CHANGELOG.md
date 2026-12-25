@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.1
+
+- `delegate-work` tells Claude Code to start its own subagents as `worker:worker` when the `worker` plugin is installed.
+
 ## 0.2.0
 
 - Adds the `delegate-work` skill, which splits work across subagents, AI subscriptions and your other machines, a hook that keeps the prompt cache of waiting Claude Code subagents alive, and shorter rules that validate only what changed and leave waiting to the guard, which now suggests waits of 4 minutes.
