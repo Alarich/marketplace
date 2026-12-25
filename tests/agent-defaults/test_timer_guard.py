@@ -87,6 +87,8 @@ ALLOWED = [
     "for f in a b; do ./send $f; sleep 20; done",
     "for i in $(seq 30); do free -m; sleep 1; done",
     "tail --pid=12 -f log",
+    "while ps -p 12 > /dev/null; do sleep 5; done",
+    "while tasklist.exe | grep -q App.exe; do sleep 5; done",
     "tail --pid 12 -f log",
     "tail -f log | grep -m1 done",
     "tail -n 50 log",
@@ -149,7 +151,7 @@ def test_hook_denies(tool_input):
     assert set(answer) == {"hookSpecificOutput"}
     decision = answer["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
-    assert len(decision["permissionDecisionReason"]) < 450
+    assert len(decision["permissionDecisionReason"]) < 600
 
 
 @pytest.mark.parametrize(

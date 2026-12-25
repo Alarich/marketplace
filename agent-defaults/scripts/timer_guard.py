@@ -10,6 +10,9 @@ REASON = (
     "job ends, run the job in the background and do other work or end your turn. "
     "Otherwise wait for the result itself, with a limit: "
     'timeout 540 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log". '
+    "If you did not start the process, run in the background: "
+    "while ps -p PID > /dev/null; do sleep 5; done "
+    "(Windows program: while tasklist.exe | grep -q NAME). "
     "To look now, run the check without the wait."
 )
 
