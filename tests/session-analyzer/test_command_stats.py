@@ -40,6 +40,7 @@ from test_session_analyzer_flow import (  # noqa: E402
         ("AbCd1234efgh5678IJKL90 x", ["(other)"]),
         ("git abcdef0123456789abcdef01", ["git"]),
         ("ls 'unclosed", ["ls"]),
+        ("find . ( -name a )", ["find"]),
     ],
 )
 def test_commands_are_named_without_their_arguments(text, names):

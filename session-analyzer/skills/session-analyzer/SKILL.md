@@ -1,6 +1,6 @@
 ---
 name: session-analyzer
-description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, and in which project - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, session quality, archive coverage or forensics, or wants to index sessions.
+description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, in which project, which arguments keep failing and how agents reacted - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, session quality, archive coverage or forensics, or wants to index sessions.
 argument-hint: "[sync|commands|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
 ---
 
@@ -66,6 +66,7 @@ For a question about session quality, cost or coverage, run `report` instead. Re
 
 - `session-analyzer sync`: build or update the index from the archive. It reads every session, so it can take minutes.
 - `session-analyzer commands`: which commands and tools take the most time, lose it, fail, are refused, are repeated blindly or are used most, and where.
+- `session-analyzer failures`: the sessions that lost the most to one command, arguments that keep going wrong, what agents did after a failure and whether it worked, and failed model requests.
 - `session-analyzer report`: routine quality and coverage report.
 - `session-analyzer forensics`: the report over 30 days with longer lists of lost time and refusals.
 - `session-analyzer calibrate`: compute local, private band thresholds into a private profile.
@@ -78,6 +79,8 @@ session-analyzer commands --days 7
 session-analyzer commands --days 30 --folder example-project --limit 20
 session-analyzer commands --command "git push"
 session-analyzer commands --harness codex
+session-analyzer failures --days 30
+session-analyzer failures --command "git push"
 session-analyzer report
 session-analyzer report --days 7
 session-analyzer report --days 30 --by-project
@@ -95,9 +98,9 @@ Pass `--profile PATH` when you want a non-default or private calibration profile
 |---|---|
 | `--days N` | Report or forensics window. |
 | `--end-date YYYY-MM-DD` | Anchor report window on a date other than today. |
-| `--limit N` | `commands` only. Rows per table, 10 by default. |
-| `--command NAME` | `commands` only. One command in detail: how it ends, where, and by day. |
-| `--folder NAME`, `--harness ID`, `--host NAME` | `commands` only. Narrow every table. |
+| `--limit N` | `commands` and `failures` only. Rows per table, 10 by default. |
+| `--command NAME` | One command: how it ends, where, and by day in `commands`, its cases, arguments and reactions in `failures`. |
+| `--folder NAME`, `--harness ID`, `--host NAME` | `commands` and `failures` only. Narrow every table. |
 | `--by-project` | `report` only. Repeat per-day and per-project breakdowns by detected project. |
 | `--project NAME` | Filter to one project label. Use synthetic or public examples in docs. |
 | `--min-volume N` | Require this many daily tool calls from harnesses that support the ratio. |
@@ -130,6 +133,13 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 - `grep`, `diff` and similar commands that exit with 1 because nothing matched are not failures.
 - **Refused** covers hooks, permission rules, auto mode, the sandbox and the user. The reason says which.
 - **Folder** is the project folder's own name. Worktrees count under their project.
+
+## Reading `failures`
+
+- **Worst cases** is one row per session and command: 3 or more failures before it worked, or 10 minutes lost. Open the session in the archive by its id to see what happened before you recommend a fix.
+- **Arguments that keep going wrong** lists options and words with at least half of their uses gone wrong. "Named in the error" is the strongest sign: the tool rejected that value. Suggest a line for the agent's instructions, or make the command accept the value.
+- **What the agent did next** is the first call after the failure. "Then worked" is the same command or tool succeeding within 20 calls. A reason with a low share there costs the most, so look at those first.
+- **Failed model requests** with one per session mean that the session never started. Many on one day point to a script or schedule that keeps calling a model that is used up or gone.
 
 ## Metric interpretation
 

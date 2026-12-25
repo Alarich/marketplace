@@ -7,4 +7,5 @@ tool="$REPO/session-analyzer/bin/session-analyzer"
 step "doctor" "$tool" doctor
 step "sync (local index)" "$tool" sync
 step "commands" "$tool" commands
+step "failures" "$tool" failures
 step "report" "$tool" report

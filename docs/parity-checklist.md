@@ -49,12 +49,12 @@ Public-safe layout:
 
 Expected behavior:
 
-- `sync`, `commands`, `report`, `forensics`, and `calibrate` subcommands.
+- `sync`, `commands`, `failures`, `report`, `forensics`, and `calibrate` subcommands.
 - Archive walk over Claude parent/subagent JSONL/JSONL.GZ sessions plus archived Pi, Codex and Copilot JSONL/JSONL.GZ harness namespaces and OpenCode SQLite snapshots (child sessions folded into their root).
 - SQLite index with `(host, harness, session_id)` metadata, daily aggregate quality metrics, supported-counter markers, skill/subagent usage, harness coverage, hashed error signatures, and command runs with their outcome, reason and times.
 - Private project classification and profile support in its config folder (`projects.json`, `profiles/default.json`).
 - Report windows with cost join from `<data home>/aiusage/aiusage.db`, project summaries, skill/subagent summaries, commands that lose time or are refused, and private-profile calibration.
-- No command arguments, raw prompt text, raw tool output, raw branch/session names, real cwd paths, raw archive paths, or raw databases in the index. Names of commands, scripts, skills and project folders are readable, so the index stays local.
+- Command arguments only when they fail at least 3 times and in 2 sessions, without paths or secrets. No raw prompt text, raw tool output, raw branch/session names, real cwd paths, raw archive paths, or raw databases in the index. Names of commands, scripts, skills and project folders are readable, so the index stays local.
 
 Public-safe layout:
 

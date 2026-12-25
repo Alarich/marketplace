@@ -18,6 +18,14 @@ In Copilot and OpenCode, a shell command that exits with a nonzero code is a too
 
 `commands` covers every harness. A run's time is the difference between the request and its result, except in Codex, which reports it. For a Codex script that runs shell commands, the commands inside are used, and the first nonzero exit code among them makes the run a failure. Commands that a person runs with `!` are left out. Refusals are recognised by the text that the harness writes, so a new wording counts as a failure until it is added to `lib/command_stats.py`.
 
+## Failures
+
+`failures` covers every harness, with these limits:
+
+- **Reactions:** a reaction is the next call that the same agent starts after the failure. Calls that were already running are skipped, and subagents are followed separately. "Then worked" means that the same command or tool succeeded within the next 20 calls, which says little for commands like `cat`.
+- **Arguments:** in a chain of commands, a failure counts against an argument only when the error names it, since nothing else shows which part failed. Failed tests and refusals of the whole call do not count.
+- **Model requests:** Claude Code, Pi, Copilot CLI and OpenCode log failed requests. Codex logs none that the index can count. Retries that a harness makes on its own are mostly not logged.
+
 ## Forks and copies
 
 History that a fork repeats counts once per host, and the fork keeps its own session row with what happened after the fork.

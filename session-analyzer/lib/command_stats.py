@@ -189,6 +189,8 @@ def _describe(words: list[str], depth: int) -> list[str]:
     if not words or words[0] in NOT_COMMANDS:
         return []
     name, rest = _name(words[0]), words[1:]
+    if name.startswith("-"):  # an option after an unescaped bracket
+        return []
     if name in WRAPPERS and rest:
         inner = _operands(rest, WRAPPERS[name])
         if name == "timeout":
@@ -460,6 +462,9 @@ class _Open:
     started: datetime | None
     session: str
     changes: int
+    stream: object
+    begun: int
+    command: str
 
 
 @dataclass
@@ -472,6 +477,7 @@ class CommandLog:
     _failed: dict[tuple[str, int], int] = field(default_factory=dict)
     _changes: Counter = field(default_factory=Counter)
     _names: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    _clock: int = 0  # counts every start and end
 
     def start(
         self,
@@ -485,7 +491,9 @@ class CommandLog:
         tool: str,
         command: object = None,
         started: datetime | None = None,
+        stream: object = None,
     ) -> None:
+        """`stream` tells apart agents that share a session."""
         names: tuple[str, ...] = ()
         text = command if isinstance(command, str) else ""
         if text:
@@ -502,7 +510,11 @@ class CommandLog:
             started,
             session,
             self._changes[session],
+            session if stream is None else stream,
+            self._clock,
+            text,
         )
+        self._clock += 1
         self._changes[session] += _may_change(tool, names, text)
 
     def finish(
@@ -520,6 +532,7 @@ class CommandLog:
         call = self._open.pop(key, None)
         if call is None:
             return
+        self._clock += 1
         outcome, reason = outcome_of(text, failed, code, call.names)
         if refused and outcome != REFUSED:
             outcome, reason = REFUSED, "permission rule"
@@ -545,17 +558,25 @@ class CommandLog:
         self._runs.append(
             (call.where, call.tool, call.names, outcome, reason, seconds, retry)
         )
+        self._finished(call, text, outcome, reason, seconds, ended)
+
+    def _finished(self, call, text, outcome, reason, seconds, ended) -> None:
+        """For a subclass that needs more than the grouped rows."""
+
+    def _usual(self) -> dict[str, float]:
+        """The typical time of each command that ran alone."""
+        alone: dict[str, list[float]] = defaultdict(list)
+        for _, _, names, _, _, seconds, _ in self._runs:
+            if len(names) == 1 and seconds is not None:
+                alone[names[0]].append(seconds)
+        return {name: median(times) for name, times in alone.items()}
 
     def rows(self) -> list[RunRow]:
         for call in self._open.values():
             self._runs.append((call.where, call.tool, call.names, UNKNOWN, "", None, 0))
         self._open.clear()
         # A chain has one time, so give it to the command that is usually slowest.
-        alone: dict[str, list[float]] = defaultdict(list)
-        for _, _, names, _, _, seconds, _ in self._runs:
-            if len(names) == 1 and seconds is not None:
-                alone[names[0]].append(seconds)
-        usual = {name: median(times) for name, times in alone.items()}
+        usual = self._usual()
         counts: Counter = Counter()
         retries: Counter = Counter()
         times: dict[tuple, list[float]] = defaultdict(list)
@@ -598,8 +619,10 @@ def _percent(part: int, whole: int) -> str:
     return f"{part / whole * 100:.0f}%" if whole else "-"
 
 
-def _table(head: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
-    """A table whose first column is text, and the others numbers or a last text."""
+def _table(
+    head: tuple[str, ...], rows: list[tuple[str, ...]], text: tuple[str, ...] = ()
+) -> list[str]:
+    """A table of numbers, with a first column, a last one and `text` ones of text."""
     text_last = head[-1] in ("Main reason", "Usually")
     widths = [max(len(row[i]) for row in [head, *rows]) for i in range(len(head))]
     lines = []
@@ -607,7 +630,14 @@ def _table(head: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
         cells = [row[0].ljust(widths[0])]
         for i, cell in enumerate(row[1:], 1):
             last = text_last and i == len(row) - 1
-            cells.append(cell if last else cell.rjust(widths[i]))
+            left = head[i] in text
+            cells.append(
+                cell
+                if last
+                else cell.ljust(widths[i])
+                if left
+                else cell.rjust(widths[i])
+            )
         lines.append("  " + "  ".join(cells).rstrip())
     return lines
 

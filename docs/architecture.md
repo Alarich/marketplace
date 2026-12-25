@@ -56,6 +56,7 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `sync`: archive indexing and aggregate metric extraction.
 - `report`: summary rendering.
 - `command_stats`: command names, outcomes, refusal reasons and the `commands` report.
+- `failure_stats`: worst cases, arguments that keep failing, reactions to failures, failed model requests and the `failures` report.
 - `forensics`: longer lists of lost time and refusals.
 - `profile_lib`: private profile classification helpers.
 

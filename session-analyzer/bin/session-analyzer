@@ -35,6 +35,7 @@ sys.path.insert(0, str(TOOL_ROOT / "lib"))
 sys.path.insert(0, str(TOOL_ROOT))
 import aidt_paths  # noqa: E402
 import command_stats  # noqa: E402
+import failure_stats  # noqa: E402
 
 CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
 from session_archive_layout import (  # noqa: E402
@@ -172,6 +173,28 @@ CREATE TABLE IF NOT EXISTS command_runs (
   seconds  TEXT NOT NULL,
   PRIMARY KEY (date, host, harness, folder, kind, name, outcome, reason)
 );
+CREATE TABLE IF NOT EXISTS failed_arguments (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, name TEXT NOT NULL, argument TEXT NOT NULL,
+  reason TEXT NOT NULL, runs INTEGER NOT NULL, named INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS failure_reactions (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, name TEXT NOT NULL, reason TEXT NOT NULL,
+  reaction TEXT NOT NULL, times INTEGER NOT NULL, fixed INTEGER NOT NULL,
+  steps TEXT NOT NULL, seconds TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS failure_cases (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, name TEXT NOT NULL, session TEXT NOT NULL,
+  reason TEXT NOT NULL, failures INTEGER NOT NULL, lost REAL NOT NULL,
+  lasted REAL NOT NULL, ending TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS failed_requests (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, session TEXT NOT NULL, reason TEXT NOT NULL,
+  count INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS supported_counters (
   harness TEXT NOT NULL,
   counter TEXT NOT NULL,
@@ -197,9 +220,16 @@ CREATE TABLE IF NOT EXISTS skill_sessions (
 );
 """
 
+FAILURE_TABLES = (
+    ("failed_arguments", "arguments"),
+    ("failure_reactions", "reactions"),
+    ("failure_cases", "cases"),
+    ("failed_requests", "requests"),
+)
+
 # Stored as SQLite's user_version once open_db has migrated and sanitized an
 # index. Raise it with any schema or sanitization change.
-INDEX_VERSION = 3
+INDEX_VERSION = 4
 
 HOOK_REJECT_PREFIXES = (
     "PreToolUse:",
@@ -396,6 +426,9 @@ class ScanResult:
     skills: list[SkillMetricSummary] = field(default_factory=list)
     errors: list[ErrorSignatureSummary] = field(default_factory=list)
     commands: list[command_stats.RunRow] = field(default_factory=list)
+    failures: failure_stats.FailureRows = field(
+        default_factory=failure_stats.FailureRows
+    )
     sources: list[SourceFileSummary] = field(default_factory=list)
     coverage: list[HarnessCoverage] = field(default_factory=list)
     warnings: list[AnalyzerWarning] = field(default_factory=list)
@@ -410,6 +443,7 @@ class ScanResult:
         self.skills.extend(other.skills)
         self.errors.extend(other.errors)
         self.commands.extend(other.commands)
+        self.failures.extend(other.failures)
         self.sources.extend(other.sources)
         self.coverage.extend(other.coverage)
         self.warnings.extend(other.warnings)
@@ -1684,7 +1718,7 @@ def scan_claude_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = command_stats.CommandLog()
+    commands = failure_stats.CallLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -1902,6 +1936,17 @@ def scan_claude_archive(
                 or not isinstance(content, list)
             ):
                 continue
+            if rec.get("isApiErrorMessage") and not copied:
+                commands.request_failed(
+                    rec.get("apiErrorStatus"),
+                    rec.get("error"),
+                    _content_text(content),
+                    host=host,
+                    harness=CLAUDE_HARNESS,
+                    session=sid,
+                    day=day,
+                    cwd=meta.raw_cwd,
+                )
             for block in content:
                 if not isinstance(block, dict):
                     continue
@@ -1959,6 +2004,7 @@ def scan_claude_archive(
                             if block.get("name") in ("Bash", "PowerShell")
                             else None,
                             started=ts,
+                            stream=path,
                         )
                     meta.tool_call_count += 1
                     _count_tool_call(
@@ -1976,6 +2022,7 @@ def scan_claude_archive(
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
     result.commands = commands.rows()
+    result.failures = commands.failures()
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, CLAUDE_HARNESS, hosts_seen)
     return result
@@ -2047,7 +2094,7 @@ def scan_pi_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = command_stats.CommandLog()
+    commands = failure_stats.CallLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -2213,6 +2260,15 @@ def scan_pi_archive(
                     )
                 else:
                     bucket["assistant_turns"] += 1
+                    if message.get("stopReason") == "error":
+                        commands.request_failed(
+                            message.get("errorMessage"),
+                            host=host,
+                            harness=PI_HARNESS,
+                            session=sid,
+                            day=day,
+                            cwd=meta.raw_cwd,
+                        )
                 _add_model_provider(meta, message.get("provider"), message.get("model"))
                 if bucket is not None:
                     tin, tout, tcc, tcr = _pi_usage(
@@ -2319,6 +2375,7 @@ def scan_pi_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.commands = commands.rows()
+    result.failures = commands.failures()
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, PI_HARNESS, hosts_seen)
     return result
@@ -2451,7 +2508,7 @@ def scan_codex_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = command_stats.CommandLog()
+    commands = failure_stats.CallLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -2777,6 +2834,7 @@ def scan_codex_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.commands = commands.rows()
+    result.failures = commands.failures()
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, CODEX_HARNESS, hosts_seen)
     return result
@@ -2925,7 +2983,7 @@ def scan_copilot_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = command_stats.CommandLog()
+    commands = failure_stats.CallLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -3052,6 +3110,17 @@ def scan_copilot_archive(
             if copied:
                 continue
             bucket = daily[(day, meta.project, host, COPILOT_HARNESS)]
+            if rtype == "session.error":
+                commands.request_failed(
+                    data.get("statusCode"),
+                    data.get("errorType"),
+                    data.get("message"),
+                    host=host,
+                    harness=COPILOT_HARNESS,
+                    session=sid,
+                    day=day,
+                    cwd=meta.raw_cwd,
+                )
             if rtype == "user.message":
                 # Subagent prompts carry an agent id, inserted text a source.
                 if (
@@ -3114,6 +3183,7 @@ def scan_copilot_archive(
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
     result.commands = commands.rows()
+    result.failures = commands.failures()
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, COPILOT_HARNESS, hosts_seen)
     return result
@@ -3196,7 +3266,7 @@ def scan_opencode_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = command_stats.CommandLog()
+    commands = failure_stats.CallLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -3318,6 +3388,19 @@ def scan_opencode_archive(
                     _add_model_provider(
                         meta, message.get("providerID"), message.get("modelID")
                     )
+                    error = _as_dict(message.get("error"))
+                    if error and error.get("name") != "MessageAbortedError":
+                        details = _as_dict(error.get("data"))
+                        commands.request_failed(
+                            details.get("statusCode"),
+                            error.get("name"),
+                            details.get("message"),
+                            host=host,
+                            harness=OPENCODE_HARNESS,
+                            session=root,
+                            day=day,
+                            cwd=cwd,
+                        )
                     tokens = message.get("tokens")
                     if not isinstance(tokens, dict):
                         if tokens is not None:
@@ -3423,6 +3506,7 @@ def scan_opencode_archive(
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
     result.commands = commands.rows()
+    result.failures = commands.failures()
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, OPENCODE_HARNESS, hosts_seen)
     return result
@@ -3773,6 +3857,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
         conn.execute("DELETE FROM skill_sessions")
         conn.execute("DELETE FROM error_signatures")
         conn.execute("DELETE FROM command_runs")
+        for table, _ in FAILURE_TABLES:
+            conn.execute(f"DELETE FROM {table}")
         conn.execute("DELETE FROM supported_counters")
         conn.execute("DELETE FROM harness_coverage")
         for harness in sorted(enabled_harnesses):
@@ -3916,6 +4002,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
             "INSERT INTO command_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             scan.commands,
         )
+        for table, part in FAILURE_TABLES:
+            rows = getattr(scan.failures, part)
+            if rows:
+                marks = ", ".join("?" * len(rows[0]))
+                conn.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES('commands_indexed', '1')"
         )
@@ -4263,6 +4354,74 @@ def render_commands(
     )
 
 
+# Options of `commands` and `failures`.
+COMMAND_OPTIONS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("--days", {"type": int, "default": 7}),
+    (
+        "--end-date",
+        {"help": "anchor report window on YYYY-MM-DD (default: today)"},
+    ),
+    ("--limit", {"type": int, "default": 10, "help": "rows per table"}),
+    ("--command", {"help": 'one command in detail, such as "git push"'}),
+    ("--folder", {"help": "only this project folder"}),
+    ("--harness", {"choices": SUPPORTED_HARNESSES}),
+    ("--host", {"help": "only this archived host"}),
+    (
+        "--output",
+        {
+            "nargs": "?",
+            "const": True,
+            "default": None,
+            "metavar": "PATH",
+            "help": "also save output to PATH, or data_dir/report/<date>_report.txt when PATH is omitted",
+        },
+    ),
+)
+
+
+def render_failures(
+    conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
+) -> str:
+    _ = profile
+    if args.limit < 1:
+        raise ValueError("--limit must be >= 1")
+    dates = _report_window(args)
+    filters = {
+        "folder": args.folder,
+        "harness": args.harness,
+        "host": args.host,
+        "name": args.command,
+    }
+    commands = _fetch_commands(conn, dates[0], dates[-1], filters)
+    failures = _fetch_failures(conn, dates, filters)
+    chosen = ", ".join(value for value in filters.values() if value)
+    title = f"Failures — {dates[0]} → {dates[-1]}" + (f" — {chosen}" if chosen else "")
+    return failure_stats.render(title, commands, failures, args.limit) + (
+        "\nA case is one command that went wrong 3 times or more in a session before it "
+        "worked, or\nthat lost 10 minutes. An argument is listed when at least half of "
+        "its uses went wrong.\nThe index keeps no argument that failed fewer than 3 "
+        "times.\n"
+    )
+
+
+def _fetch_failures(
+    conn: sqlite3.Connection, dates: list[str], filters: dict[str, str | None]
+) -> failure_stats.FailureRows:
+    result = failure_stats.FailureRows()
+    kinds = failure_stats.ROW_TYPES
+    for table, part in FAILURE_TABLES:
+        sql = f"SELECT * FROM {table} WHERE date BETWEEN ? AND ?"
+        params = [dates[0], dates[-1]]
+        if part == "requests" and filters.get("name"):
+            continue
+        for column, value in filters.items():
+            if value:
+                sql += f" AND {column}=?"
+                params.append(value)
+        setattr(result, part, [kinds[part](*row) for row in conn.execute(sql, params)])
+    return result
+
+
 def _command_summary(
     conn: sqlite3.Connection, dates: list[str], limit: int
 ) -> list[str]:
@@ -4272,13 +4431,18 @@ def _command_summary(
         return [f"Commands: {exc}"]
     lost = command_stats.lost_table(rows, limit)
     refused = command_stats.refused_table(rows, limit)
+    failures = _fetch_failures(conn, dates, {})
+    cases = failure_stats.case_table(failures.cases, limit)
+    requests = failure_stats.request_table(failures.requests, limit)
     return [
         "Commands (this window):",
         *(f"  {line}" for line in command_stats.headline(rows)),
         *(["", "Most time lost to failures and timeouts:", *lost] if lost[1:] else []),
         *(["", "Most refused:", *refused] if refused[1:] else []),
         "",
-        "Full breakdown: session-analyzer commands",
+        *(["Failures: worst cases", *cases, ""] if cases[1:] else []),
+        *(["Failed model requests:", *requests, ""] if requests[1:] else []),
+        "Full breakdown: session-analyzer commands, session-analyzer failures",
     ]
 
 
@@ -4592,7 +4756,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         )
         return 1
     print(text, end="")
-    if args.output is None and command_name != "commands":
+    if args.output is None and command_name not in ("commands", "failures"):
         _auto_save_report(data_dir, profile, args, text)
     elif args.output:
         try:
@@ -4800,27 +4964,19 @@ def main(argv: list[str] | None = None) -> int:
         "commands",
         help="Show which commands take the most time, fail, are refused or are used most",
     )
-    p_commands.add_argument("--days", type=int, default=7)
-    p_commands.add_argument(
-        "--end-date", help="anchor report window on YYYY-MM-DD (default: today)"
-    )
-    p_commands.add_argument("--limit", type=int, default=10, help="rows per table")
-    p_commands.add_argument(
-        "--command", help='one command in detail, such as "git push"'
-    )
-    p_commands.add_argument("--folder", help="only this project folder")
-    p_commands.add_argument("--harness", choices=SUPPORTED_HARNESSES)
-    p_commands.add_argument("--host", help="only this archived host")
-    p_commands.add_argument(
-        "--output",
-        nargs="?",
-        const=True,
-        default=None,
-        metavar="PATH",
-        help="also save output to PATH, or data_dir/report/<date>_report.txt when PATH is omitted",
-    )
+    for option, settings in COMMAND_OPTIONS:
+        p_commands.add_argument(option, **settings)
     p_commands.set_defaults(
         func=cmd_report, command_name="commands", render=render_commands, profile=None
+    )
+    p_failures = sub.add_parser(
+        "failures",
+        help="Show the worst failures, arguments that keep failing and how agents reacted",
+    )
+    for option, settings in COMMAND_OPTIONS:
+        p_failures.add_argument(option, **settings)
+    p_failures.set_defaults(
+        func=cmd_report, command_name="failures", render=render_failures, profile=None
     )
     p_forensics = sub.add_parser(
         "forensics", help="Show report with a longer list of what goes wrong"
@@ -4849,7 +5005,16 @@ def main(argv: list[str] | None = None) -> int:
     p_cal.add_argument("--min-volume", type=int, default=None)
     p_cal.add_argument("--dry-run", action="store_true")
     p_cal.set_defaults(func=cmd_calibrate)
-    for p in (p_paths, p_doctor, p_sync, p_report, p_commands, p_forensics, p_cal):
+    for p in (
+        p_paths,
+        p_doctor,
+        p_sync,
+        p_report,
+        p_commands,
+        p_failures,
+        p_forensics,
+        p_cal,
+    ):
         p.add_argument("--config", help="override the optional default config path")
     args = parser.parse_args(argv)
     if args.cmd is None:

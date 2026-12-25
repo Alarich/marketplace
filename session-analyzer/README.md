@@ -1,6 +1,6 @@
 # session-analyzer
 
-session-analyzer shows what goes wrong in your AI coding sessions: which commands waste time, fail or get refused, and where.
+session-analyzer shows what goes wrong in your AI coding sessions: which commands waste time, fail or get refused, where, and how the agents reacted.
 
 ## Why
 
@@ -11,6 +11,7 @@ You see what slows your agents down, and can fix the script, permission rule or 
 - It reads the archive mirror that the `session-archive` plugin writes, by default `~/.local/share/ai-dev-tools/session-archive`. It never reads live harness home directories.
 - `sync` indexes that copy into a SQLite database, `sessions.db`, of counts, times and names, never the text.
 - `commands` ranks shell commands and tools by time, time lost, failures with their reason, refusals and who refused them, blind repeats and use, and shows the folders they came from.
+- `failures` lists the sessions that lost the most to one command, arguments that keep going wrong, what the agent did after a failure and whether that worked, and failed model requests.
 - `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
 - The `session-analyzer` skill runs the commands for you. With a mirror in the default location, it runs from built-in defaults. Use `init` to create editable settings or `--config` with an existing file.
 
@@ -42,6 +43,7 @@ session-analyzer sync
 session-analyzer commands                       # the last 7 days
 session-analyzer commands --days 30 --folder app
 session-analyzer commands --command "git push"  # one command in detail
+session-analyzer failures --days 30             # what went wrong and what agents did next
 session-analyzer report
 session-analyzer forensics
 session-analyzer init  # creates the profile that calibrate updates
@@ -65,7 +67,7 @@ Config is `~/.config/ai-dev-tools/session-analyzer/config.json` by default. `AI_
 
 ## Data
 
-The index stores counters, times, harness coverage, hashed error signatures and names: commands with their subcommand, your scripts, tools, skills, subagents and project folders. Those names are readable, so keep the index and reports on your computer. It does not store command arguments, prompt text, tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
+The index stores counters, times, harness coverage, hashed error signatures and names: commands with their subcommand, your scripts, tools, skills, subagents and project folders. Those names are readable, so keep the index and reports on your computer. It also stores options and single words of commands that failed at least 3 times and in 2 sessions; paths are cut to their last part, and values that look like secrets are left out. It does not store other command arguments, prompt text, tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
 
 Local files:
 
