@@ -3,7 +3,8 @@
 *.swo
 *.swx
 *~
-/openspec/
+/openspec/*
+!/openspec/config.yaml
 **/skills/openspec-*/
 .pi/extensions/
 

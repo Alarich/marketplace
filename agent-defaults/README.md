@@ -12,6 +12,8 @@ Agents like to run `sleep 120; tail build.log`. That holds the turn when the job
 
 It allows loops that end on a condition, `tail --pid`, background commands, and text that only mentions sleep. A command it cannot read counts as work. The full table is in [docs/timer-guard.md](docs/timer-guard.md).
 
+**Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's git worktrees that are merged, clean and unused, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
+
 **Rules.** [rules.md](rules.md) holds 14 short rules, such as reporting once at the end, reading the error before retrying and not waiting with a fixed sleep. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
 
 ## Install
@@ -71,13 +73,13 @@ Run `uninstall` before you remove the plugin.
 
 ## Configuration
 
-There is no configuration file. The command follows `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR`.
+There is no configuration file. Worktree cleanup is a git setting. The command follows `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR`.
 
 Claude Code has one option, `deny_permission_prompts`, off by default. When it is on, the plugin refuses every permission prompt and tells the agent to find a way that needs none. It suits unattended sessions. Anything you would have approved by hand is refused too. Turn it on with `/plugin configure agent-defaults@ai-dev-tools`.
 
 ## Data
 
-The guard reads the command and stores nothing. The only files written are the instruction files in the table.
+The guard reads the command and stores nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The only other files written are the instruction files in the table.
 
 ## Limits
 

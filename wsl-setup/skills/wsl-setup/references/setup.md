@@ -125,6 +125,8 @@ Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr
 
 Then `systemctl --user daemon-reload && systemctl --user restart t3code`. The restart ends running tasks. After a start, the public address can take one to two minutes to answer, and T3 Code may log that it isn't reachable until then.
 
+To keep this computer's agent sessions in an archive on another one, it also needs an SSH server. The `session-archive` skill on that other computer has the steps.
+
 ## sleep
 
 PowerShell. This changes only the plugged-in settings of the current power plan:

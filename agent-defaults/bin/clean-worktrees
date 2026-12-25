@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Remove git worktrees that are finished, and list the ones that still hold something.
+
+A worktree is finished when every commit is in the default branch, nothing is
+uncommitted, the only ignored files are caches, no process runs in it and it has
+been idle for a while. Without --delete, this only shows what would happen.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+IDLE_HOURS = 48
+NAG_DAYS = 7
+SETTING = "agentDefaults.cleanWorktrees"
+# Ignored files that tools make again. Anything else ignored may be the only copy.
+CACHES = {
+    ".mypy_cache", ".next", ".pytest_cache", ".ruff_cache", ".tox", ".turbo",
+    ".venv", "__pycache__", "node_modules", "target", "venv",
+}  # fmt: skip
+
+
+def git(folder, *args, check=True):
+    # No optional locks: a status must not touch the index of a session at work.
+    result = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(folder), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        encoding="utf-8",
+        errors="surrogateescape",
+    )
+    if check and result.returncode:
+        raise RuntimeError(result.stderr.strip() or f"git {args[0]} failed")
+    return result.stdout if result.returncode == 0 else ""
+
+
+def common_dir(folder):
+    path = git(folder, "rev-parse", "--git-common-dir").rstrip("\n")
+    return Path(folder, path).resolve()
+
+
+def linked_worktrees(repo):
+    """The worktrees besides the main one, as dicts of git's own fields."""
+    found = []
+    for block in git(repo, "worktree", "list", "--porcelain").split("\n\n"):
+        fields = dict(
+            (line.split(" ", 1) + [""])[:2] for line in block.splitlines() if line
+        )
+        if fields:
+            found.append(fields)
+    return found[1:]
+
+
+def default_branches(repo):
+    """The remote's default branch and the local one, whichever exist."""
+    remote = git(
+        repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False
+    ).strip()
+    names = [remote.rsplit("/", 1)[-1]] if remote else ["main", "master"]
+    refs = ([remote] if remote else []) + [f"refs/heads/{name}" for name in names]
+    return [
+        ref
+        for ref in refs
+        if git(repo, "rev-parse", "-q", "--verify", ref, check=False)
+    ]
+
+
+def working_folders():
+    """The folder each visible process runs in."""
+    folders = set()
+    if Path("/proc/self/cwd").exists():
+        for entry in Path("/proc").glob("[0-9]*/cwd"):
+            try:
+                folders.add(os.readlink(entry))
+            except OSError:
+                pass
+        return folders
+    try:
+        output = subprocess.run(
+            ["lsof", "-a", "-d", "cwd", "-Fn"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            encoding="utf-8",
+            errors="surrogateescape",
+        ).stdout
+    except OSError:
+        return folders
+    return {line[1:] for line in output.splitlines() if line.startswith("n")}
+
+
+def last_used(path):
+    """When git's HEAD or a file at the top of the worktree last changed."""
+    own = Path(
+        path, git(path, "rev-parse", "--absolute-git-dir").rstrip("\n")
+    )  # absolute, so `path` only helps old git
+    marks = [own / "HEAD", own / "logs" / "HEAD", path, *path.iterdir()]
+    times = []
+    for mark in marks:
+        try:
+            times.append(mark.lstat().st_mtime)
+        except OSError:
+            pass
+    return max(times)
+
+
+def reason_to_keep(repo, tree, path, bases, folders, idle_seconds):
+    """Why a worktree must stay, and whether it is still in use; "" when finished."""
+    if "locked" in tree:
+        return "locked", True
+    if any(f == str(path) or f.startswith(f"{path}{os.sep}") for f in folders):
+        return "a process runs in it", True
+    if time.time() - last_used(path) < idle_seconds:
+        return "used recently", True
+    changed, precious = 0, set()
+    for line in git(path, "status", "--porcelain", "-z", "--ignored").split("\0"):
+        if line.startswith("!! "):
+            name = line[3:].rstrip("/").rsplit("/", 1)[-1]
+            if name not in CACHES and not name.endswith(".pyc"):
+                precious.add(name)
+        elif line:
+            changed += 1
+    if changed:
+        return "uncommitted changes", False
+    head = tree["HEAD"]
+    if not any(
+        git(repo, "merge-base", head, base, check=False).strip() == head
+        for base in bases
+    ):
+        return "commits that are not in the default branch", False
+    if precious:
+        names = sorted(precious)
+        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+        return f"ignored files: {', '.join(names[:3])}{more}", False
+    return "", False
+
+
+def clean(repo, delete, idle_hours):
+    """Remove finished worktrees. Returns (removed, kept) as lists of dicts."""
+    if delete:
+        # Records whose folder is gone. The delay spares a drive that is not mounted.
+        git(repo, "worktree", "prune", f"--expire={NAG_DAYS}.days.ago")
+    bases = default_branches(repo)
+    folders = working_folders()
+    removed, kept = [], []
+    for tree in linked_worktrees(repo):
+        path = Path(tree["worktree"])
+        row = {"path": str(path), "reason": "", "in_use": False, "days": 0}
+        if not path.is_dir():
+            kept.append(
+                {
+                    **row,
+                    "reason": "folder is missing, git drops the record after a week",
+                    "in_use": True,
+                }
+            )
+            continue
+        try:
+            row["reason"], row["in_use"] = reason_to_keep(
+                repo, tree, path, bases, folders, idle_hours * 3600
+            )
+            row["days"] = int((time.time() - last_used(path)) // 86400)
+            if not row["reason"] and delete:
+                # Never forced, so git itself still refuses anything unexpected.
+                git(repo, "worktree", "remove", str(path))
+        except (OSError, RuntimeError) as error:
+            row["reason"] = f"could not be checked or removed: {error}"
+        if row["reason"]:
+            kept.append(row)
+            continue
+        removed.append(row)
+        branch = tree.get("branch", "")
+        if delete and branch and branch not in bases:
+            # Deletes the branch only if it still points at the merged commit.
+            git(repo, "update-ref", "-d", branch, tree["HEAD"], check=False)
+    return removed, kept
+
+
+def hook(folder):
+    """SessionStart: report yesterday's leftovers, and clean in the background daily."""
+    if git(folder, "config", "--bool", SETTING, check=False).strip() != "true":
+        return
+    common = common_dir(folder)
+    report, stamp = common / "agent-defaults-worktrees", common / "agent-defaults-day"
+    try:
+        note = report.read_text()
+        report.unlink()
+    except OSError:
+        note = ""
+    if note:
+        output = {"hookEventName": "SessionStart", "additionalContext": note}
+        print(json.dumps({"additionalContext": note, "hookSpecificOutput": output}))
+    try:
+        if time.time() - stamp.stat().st_mtime < 20 * 3600:
+            return
+    except OSError:
+        pass
+    stamp.touch()
+    subprocess.Popen(
+        [sys.executable, __file__, "--delete", "--report", str(report), str(common)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=str(common),
+        start_new_session=True,
+    )
+
+
+def write_report(path, kept):
+    old = [k for k in kept if not k["in_use"] and k["days"] >= NAG_DAYS]
+    if not old:
+        return
+    lines = [f"- {k['path']}: {k['reason']}, idle {k['days']} days" for k in old[:10]]
+    more = [f"- and {len(old) - 10} more"] if len(old) > 10 else []
+    path.write_text(
+        "Old git worktrees of this repository still hold work, so the daily cleanup "
+        "kept them. Mention them to the user once, when you finish your task, and offer "
+        "to commit and push what matters. Don't remove them without the user's yes.\n"
+        + "\n".join(lines + more)
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("repo", nargs="*", help="repository folder (default: this one)")
+    parser.add_argument("--delete", action="store_true", help="remove finished ones")
+    parser.add_argument(
+        "--idle-hours",
+        type=float,
+        default=IDLE_HOURS,
+        metavar="N",
+        help=f"how long a worktree must be unused (default: {IDLE_HOURS})",
+    )
+    parser.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.hook:
+        hook(Path.cwd())
+        return 0
+    failed = False
+    for repo in args.repo or ["."]:
+        try:
+            removed, kept = clean(repo, args.delete, args.idle_hours)
+        except RuntimeError as error:
+            print(f"{repo}: {error}", file=sys.stderr)
+            failed = True
+            continue
+        for row in removed:
+            print(f"{'removed' if args.delete else 'finished'}  {row['path']}")
+        for row in kept:
+            print(f"kept      {row['path']}: {row['reason']}")
+        if args.report:
+            write_report(args.report, kept)
+        if removed and not args.delete:
+            print("Nothing was removed. Add --delete to remove the finished ones.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -197,7 +197,7 @@ def _tracked_forbidden(paths, plugin_folders):
     findings = []
     for rel in paths:
         parts = rel.parts
-        if parts[:1] == ("openspec",):
+        if parts[:1] == ("openspec",) and parts != ("openspec", "config.yaml"):
             findings.append(("tracked-openspec-artifact", rel))
         if "private" in parts:
             findings.append(("tracked-private-config", rel))

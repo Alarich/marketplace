@@ -1,6 +1,6 @@
 ---
 name: session-archive
-description: Sync and report on a local AI session archive mirror from configured local/SSH sources. Use whenever the user asks to archive sessions, sync session history, back up AI session files, check archive status, free disk space used by old AI sessions, or run session-archive.
+description: Sync and report on a local AI session archive mirror from configured local/SSH sources. Use whenever the user asks to archive sessions, sync session history, back up AI session files, check archive status, add another computer to the archive, free disk space used by old AI sessions, or run session-archive.
 argument-hint: "[sync|report|prune] [--days N]"
 ---
 
@@ -13,6 +13,8 @@ argument-hint: "[sync|report|prune] [--days N]"
 ## Setup and configuration
 
 Config lives at `<config home>/session-archive/config.json` (default `~/.config/ai-dev-tools/session-archive/config.json`; `session-archive paths` prints it). See [references/configuration.md](references/configuration.md) for every key, defaults, what to ask at setup, and a worked example. Local sync works without setup. When the user requests overrides, run `session-archive init` with consent, edit the file with their choices, then run `session-archive doctor`.
+
+To add another computer or its Windows side, follow [references/add-a-computer.md](references/add-a-computer.md).
 
 ## Readiness check
 

@@ -503,11 +503,20 @@ def test_public_audit_git_scope_ignores_private_runtime_dirs(tmp_path):
     assert "synthetic-hostname" in result.stderr
 
 
+def test_public_audit_allows_the_openspec_config(tmp_path):
+    audit = ROOT / "devtools" / "validate.d" / "10-public-audit"
+    assert run(["git", "init"], cwd=tmp_path).returncode == 0
+    (tmp_path / "openspec").mkdir()
+    (tmp_path / "openspec" / "config.yaml").write_text("schema: x\n", encoding="utf-8")
+    assert run(["git", "add", "."], cwd=tmp_path).returncode == 0
+    assert run([audit, "--root", tmp_path], cwd=tmp_path).returncode == 0
+
+
 @pytest.mark.parametrize(
     ("name", "rule"),
     [
         ("private/config.example.txt", "tracked-private-config"),
-        ("openspec/config.yaml", "tracked-openspec-artifact"),
+        ("openspec/project.md", "tracked-openspec-artifact"),
         ("openspec/nested change.md", "tracked-openspec-artifact"),
     ],
 )

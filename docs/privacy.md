@@ -8,7 +8,7 @@ Keep real Skill Guard rules in the user config home. The marketplace ignores and
 
 Drive Backup uploads the files its config lists to the user's Google Drive. Anyone who can open that Drive folder can read the ordinary backup, so keys and sign-ins belong under `private`, which is encrypted. The backup password never leaves the machine.
 
-Keep OpenSpec working files local, including `openspec/config.yaml`. The public audit rejects files under `openspec/` even if force-added.
+Keep OpenSpec working files local. The public audit rejects everything under `openspec/` except `openspec/config.yaml`, even if force-added.
 
 Keep these private:
 

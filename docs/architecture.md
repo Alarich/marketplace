@@ -17,7 +17,7 @@ Current primary executables (paths relative to the clone):
 | session-analyzer | `session-analyzer/bin/session-analyzer` |
 | topic-time | `topic-time/bin/topic-time` |
 | github-report | `github-report/bin/github-report` |
-| agent-defaults | `agent-defaults/bin/agent-defaults` |
+| agent-defaults | `agent-defaults/bin/agent-defaults`, `agent-defaults/bin/clean-worktrees` |
 | ccc | `ccc/bin/ccc` |
 | skill-guard | `skill-guard/bin/skill-guard` |
 | mission-keeper | `mission-keeper/bin/mission-keeper` |

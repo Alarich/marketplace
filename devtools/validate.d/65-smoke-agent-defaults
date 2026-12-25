@@ -9,6 +9,7 @@ echo "==> tool smoke: agent-defaults"
 
 plugin="$ROOT/agent-defaults"
 "$plugin/bin/agent-defaults" --help >/dev/null
+"$plugin/bin/clean-worktrees" --help >/dev/null
 
 status=0
 "$plugin/bin/agent-defaults" status no-such-client >/dev/null 2>&1 || status=$?
