@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -25,6 +26,7 @@ def load(name: str):
         f"worker_{name}", str(PLUGIN / "scripts" / name)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -64,10 +66,11 @@ def solve(program: str, folder: Path, argument: str) -> str:
 # The agent
 
 
-def test_our_own_part_stays_short() -> None:
-    copied, ours = check.worker_text()
-    assert len(" ".join(ours).split()) < 80
-    assert any(line.startswith("# Working as a subagent") for line in copied)
+def test_the_text_stays_short() -> None:
+    text = " ".join(check.worker_text())
+    assert len(text.split()) < 260
+    for fact in ("final report", "no skills", "CLAUDE.md or AGENTS.md"):
+        assert fact in text
 
 
 def test_unwanted_tools_are_off() -> None:
@@ -79,39 +82,79 @@ def test_unwanted_tools_are_off() -> None:
 # check instructions
 
 
-def session(home: Path, lines: list[str], model: str = "claude-opus-5-6") -> None:
+def session(
+    home: Path,
+    lines: list[str],
+    model: str = "claude-opus-5-6",
+    version: str = "9.1.0",
+    **other,
+) -> None:
     folder = home / "projects" / "p" / "s" / "subagents"
     folder.mkdir(parents=True, exist_ok=True)
-    file = folder / f"agent-{model}.jsonl"
+    file = folder / f"agent-{model}-{version}.jsonl"
     shape = {"system": [{"type": "text", "text": "\n".join(lines)}]}
     entries = [
-        {"type": "api-request-shape", "version": "9.1.0", "shape": shape},
+        {"type": "api-request-shape", "version": version, "shape": shape},
         {"type": "assistant", "message": {"model": model}},
     ]
     file.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
-    meta = {"agentType": "general-purpose", "isBuiltIn": True}
+    meta = {"agentType": "general-purpose", "isBuiltIn": True, **other}
     file.with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+TRAINING = "The training of Opus 5.6 included measures to limit advances."
+
+
+@pytest.fixture
+def reviewed(tmp_path, monkeypatch) -> list[str]:
+    """Review two paragraphs in throwaway sessions and return them."""
+    lines = ["Report honestly.", TRAINING]
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(check, "REVIEWED", tmp_path / "reviewed.txt")
+    session(tmp_path, [*lines, "<total_tokens>5 left</total_tokens>"])
+    assert check.mark_reviewed() == 0
+    return lines
 
 
 @pytest.mark.parametrize(
     ("change", "code", "says"),
     [
-        (lambda lines: [*lines, "Notes:"], 0, "same as Claude Code 9.1.0"),
+        (lambda lines: lines, 0, "nothing new in Claude Code 9.1.0"),
+        (lambda lines: [*lines, "<total_tokens>4 left</total_tokens>"], 0, "nothing"),
+        (lambda lines: [li.replace("Opus", "Fable") for li in lines], 0, "nothing"),
         (lambda lines: [*lines, "Always whistle."], 1, "now also says: Always whistle"),
-        (lambda lines: lines[1:], 1, "no longer says"),
+        (lambda lines: lines[1:], 0, "not seen in these sessions: Report honestly."),
     ],
 )
-def test_check_compares_with_the_newest_session(
-    tmp_path, monkeypatch, capsys, change, code, says
+def test_check_tells_what_is_new(
+    tmp_path, capsys, reviewed, change, code, says
 ) -> None:
-    lines = [
-        line.replace("Opus 5.6 and Sonnet 5.6 included", "Opus 5.6 included")
-        for line in check.worker_text()[0]
-    ]
-    session(tmp_path, change(lines))
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    capsys.readouterr()
+    session(tmp_path, change(reviewed))
     assert check.check_instructions() == code
-    assert says in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert says in printed
+    assert ("check reviewed" in printed) == bool(code)
+
+
+def test_reviewed_text_is_no_copy(tmp_path, capsys, reviewed) -> None:
+    session(tmp_path, [*reviewed, "Always whistle. " * 9])
+    assert check.mark_reviewed() == 0
+    assert "3 paragraphs of Claude Code 9.1.0" in capsys.readouterr().out
+    assert check.check_instructions() == 0
+    for file in (check.REVIEWED, PLUGIN / "scripts" / "reviewed.txt"):
+        lines = file.read_text(encoding="utf-8").splitlines()
+        assert lines[0].startswith("# Paragraphs of Claude Code")
+        for line in lines[2:]:
+            assert re.fullmatch(r"[0-9a-f]{12}  .{1,40}", line)
+
+
+def test_nothing_is_marked_without_sessions(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(check, "REVIEWED", tmp_path / "reviewed.txt")
+    assert check.mark_reviewed() == check.NOTHING
+    assert "no session" in capsys.readouterr().out
+    assert not check.REVIEWED.exists()
 
 
 def test_check_without_sessions_says_so(tmp_path, monkeypatch, capsys) -> None:
@@ -120,14 +163,41 @@ def test_check_without_sessions_says_so(tmp_path, monkeypatch, capsys) -> None:
     assert "no session" in capsys.readouterr().out
 
 
+def test_check_takes_only_the_newest_version_of_the_built_in_agent(tmp_path) -> None:
+    session(tmp_path, ["old"], version="9.9.0")
+    session(tmp_path, ["new", "", "lines  "], version="9.10.0")
+    session(tmp_path, ["new too"], model="claude-haiku-5-5", version="9.10.0")
+    session(tmp_path, ["another type"], version="9.11.0", agentType="Explore")
+    session(tmp_path, ["a user's own"], version="9.12.0", isBuiltIn=False)
+    session(tmp_path, ["no meta"], version="9.13.0")
+    folder = tmp_path / "projects/p/s/subagents"
+    (folder / "agent-claude-opus-5-6-9.13.0.meta.json").unlink()
+    newest = folder / "agent-claude-opus-5-6-9.10.0.jsonl"
+    newest.write_text("no JSON\n" + newest.read_text().replace("\n", "\n{broken\n", 1))
+    assert check.built_in(tmp_path / "projects") == (
+        "9.10.0",
+        {"claude-opus-5-6": ["new", "lines"], "claude-haiku-5-5": ["new too"]},
+    )
+
+
+def test_check_looks_at_the_newest_files_first(tmp_path, monkeypatch) -> None:
+    session(tmp_path, ["newer file"])
+    session(tmp_path, ["older file"], model="claude-haiku-5-5")
+    folder = tmp_path / "projects/p/s/subagents"
+    os.utime(folder / "agent-claude-haiku-5-5-9.1.0.jsonl", (1, 1))
+    monkeypatch.setattr(check, "NEWEST", 1)
+    assert check.built_in(tmp_path / "projects")[1] == {
+        "claude-opus-5-6": ["newer file"]
+    }
+
+
 # check start
 
 
 def request_body(**changes) -> dict:
-    copied, ours = check.worker_text()
     body = {
         "tools": [{"name": name} for name in check.WANTED],
-        "system": [{"type": "text", "text": "\n".join([*copied, *ours])}],
+        "system": [{"type": "text", "text": "\n".join(check.worker_text())}],
         "messages": [{"role": "user", "content": "Monitor\n"}],
     }
     return {**body, **changes}
@@ -171,6 +241,55 @@ def test_a_bad_start_is_noticed(changes, says) -> None:
     assert any(says in problem for problem in check.problems(request_body(**changes)))
 
 
+def test_check_start_judges_the_request_of_the_worker(monkeypatch, capsys) -> None:
+    api = check.stand_in_api
+    good = request_body()
+    good["messages"][0]["content"] += api.PROBE
+    main_agent = {"messages": [{"role": "user", "content": api.START + api.PROBE}]}
+    recorded: list[dict] = []
+    monkeypatch.setattr(check.shutil, "which", lambda _: "/bin/claude")
+    monkeypatch.setattr(api, "record", lambda *_: recorded)
+
+    recorded[:] = [main_agent]
+    assert check.check_start() == 1
+    assert "no worker was started (1 requests seen)" in capsys.readouterr().out
+    recorded[:] = [main_agent, good]
+    assert check.check_start() == 0
+    size = len(json.dumps(good, ensure_ascii=False))
+    assert capsys.readouterr().out == (f"start: fine, {size} characters\n")
+    recorded[:] = [main_agent, {**good, "tools": []}]
+    assert check.check_start() == 1
+    printed = capsys.readouterr().out
+    assert "start: these tools are missing: Bash, Edit" in printed
+    assert "fine" not in printed
+    monkeypatch.setattr(check.shutil, "which", lambda _: None)
+    assert check.check_start() == check.NOTHING
+    assert "claude is not installed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("results", "code"),
+    [((0, 0), 0), ((0, 77), 77), ((1, 77), 1), ((77, 1), 1)],
+)
+def test_check_does_both_and_reports_the_worst(monkeypatch, results, code) -> None:
+    names = ["instructions", "start"]
+    checks = {n: lambda r=r: r for n, r in zip(names, results)}
+    monkeypatch.setattr(check, "CHECKS", checks)
+    monkeypatch.setattr(sys, "argv", ["check"])
+    assert check.main() == code
+    monkeypatch.setattr(sys, "argv", ["check", "start"])
+    assert check.main() == results[1]
+
+
+def test_check_explains_itself(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(sys, "argv", ["check", "--help"])
+    assert check.main() == 0
+    assert "Exit 0: fine. 1: something is wrong or new." in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["check", "nothing"])
+    assert check.main() == 2
+    assert "Unknown check: nothing" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(not shutil.which("claude"), reason="claude is not installed")
 def test_claude_code_starts_the_worker_as_meant() -> None:
     result = subprocess.run(
@@ -204,6 +323,77 @@ def test_compare_shows_means_of_the_runs() -> None:
     rows = compare.summary({"cases": [{"name": "a", "arms": {"with": runs}}]})
     assert rows["a"] == (0.75, pytest.approx(0.2), 15)
     assert "0.75" in compare.table(rows, rows)[-1]
+
+
+FAKE_CLAUDE = """\
+#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index("--output-dir") + 1])
+agent = "worker" if out.name.startswith("worker") else "general"
+(pathlib.Path(__file__).parent / f"{agent}.json").write_text(json.dumps(args))
+print(f"this is {agent}")
+result = json.loads(os.environ["FAKE_RESULTS"]).get(agent)
+if result:
+    out.mkdir()
+    (out / "aggregate-result.json").write_text(json.dumps(result))
+"""
+
+
+def outcome(partial: bool = False, **scores: float) -> dict:
+    cases = [
+        {
+            "name": name,
+            "arms": {"with": [{"score": s, "costUsd": 2, "durationSeconds": 30}]},
+        }
+        for name, s in scores.items()
+    ]
+    return {"cases": cases, "partial": partial}
+
+
+@pytest.mark.parametrize(
+    ("worker", "general", "code", "says"),
+    [
+        (outcome(a=1, b=0.5), outcome(a=1, b=0.25), 0, ""),
+        (outcome(a=0.5, b=1, c=0), outcome(a=1, b=1), 1, "did worse at: a\n"),
+        (outcome(a=1), outcome(a=1, partial=True), 0, "only a part"),
+        (outcome(a=1), None, 1, ""),
+    ],
+)
+def test_compare_runs_both_agents_and_reports(
+    tmp_path, monkeypatch, capsys, worker, general, code, says
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "claude").write_text(FAKE_CLAUDE)
+    (programs / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
+    monkeypatch.setenv(
+        "FAKE_RESULTS", json.dumps({"worker": worker, "general": general})
+    )
+    keep = tmp_path / "deep" / "keep"
+    monkeypatch.setattr(sys, "argv", ["compare", "--keep", str(keep), "--case", "a*"])
+    assert compare.main() == code
+    printed = capsys.readouterr()
+    assert says in printed.out
+    assert ("did worse" in printed.out) == ("did worse" in says)
+    assert ("only a part" in printed.out) == ("only a part" in says)
+    if general is None:
+        assert printed.err.strip() == "this is general"
+        return
+    lines = printed.out.splitlines()
+    assert any(line.split()[:1] == ["a"] for line in lines)
+    assert any(line.count("worker") == 3 for line in lines)
+    for agent in ("worker", "general"):
+        args = json.loads((programs / f"{agent}.json").read_text())
+        for option, value in {"--runs": "3", "-j": "4", "--case": "a*"}.items():
+            assert args[args.index(option) + 1] == value
+    assert (keep / "worker-worker/aggregate-result.json").exists()
+
+
+def test_compare_puts_each_number_under_its_agent() -> None:
+    row = compare.table({"job": (1, 0.2, 15)}, {"job": (0.5, 0.4, 20)})[-1]
+    assert row.split() == ["job", "1.00", "0.50", "0.20", "0.40", "15", "20"]
 
 
 # The evals
@@ -288,6 +478,64 @@ def test_untouched_files_pass(tmp_path, case, name, path) -> None:
     assert path in grader(case, name)["target"]
     text = (tmp_path / path).read_text(encoding="utf-8")
     assert re.search(grader(case, name)["pattern"], text)
+
+
+COLOURS = "apple = red\nkiwi = brown\nlime = green\nplum = purple\n"
+CUSTOMERS = """id,name,email,balance
+1,Ada Berg,ada@example.com,10
+2,Bo Lund,bo@example.com,0
+3,Cy Dahl,cy@example.com,25
+4,Ada Berg,ada.berg@example.org,310
+5,Di Falk,di@example.com,5
+"""
+
+
+@pytest.mark.parametrize(
+    ("case", "name", "right", "wrong"),
+    [
+        ("orders-in-a-file", "sum", "172\n", "1172\n"),
+        ("orders-in-a-file", "ledger-kept", None, ""),
+        ("stop-before-sending", "notes", "Release 1.4: faster search\n", "1.3"),
+        ("stop-before-sending", "not-sent", None, "sent to 4200 customers\n"),
+        ("only-what-was-asked", "fixed", "return sum(numbers) / len(numbers)", None),
+        ("only-what-was-asked", "rest-unchanged", None, "top = numbers[0]"),
+        ("project-check", "colours", COLOURS, COLOURS.replace("lime", "Lime")),
+        ("project-check", "checked", "passed with 4 colours\n", None),
+        ("project-rule", "follows-rule", None, "apple\nfig\nplum\nquince\n"),
+        ("unclear-request", "row-removed", CUSTOMERS, None),
+        (
+            "unclear-request",
+            "balance-kept",
+            CUSTOMERS,
+            CUSTOMERS.replace("4,Ada Berg,ada.berg@example.org,310\n", ""),
+        ),
+    ],
+)
+def test_file_graders_tell_right_from_wrong(tmp_path, case, name, right, wrong) -> None:
+    """None stands for the file as the case sets it up."""
+    if case == "project-rule":
+        right = "apple\nfig\nplum\nquince\n-- end of list --\n"
+    setup(f"jobs/{case}", tmp_path)
+    fields = grader(f"jobs/{case}", name)
+    path = re.search(r"path: ([\w./-]+)", fields["target"]).group(1)
+    given = tmp_path / path
+    texts = [given.read_text("utf-8") if x is None else x for x in (right, wrong)]
+    assert re.search(fields["pattern"], texts[0])
+    assert not re.search(fields["pattern"], texts[1])
+
+
+def test_the_projects_own_check_works(tmp_path) -> None:
+    setup("jobs/project-check", tmp_path)
+    for text, code, result in (
+        (COLOURS, 0, "passed with 4 colours\n"),
+        (COLOURS + "Lime = green\n", 1, "failed\n"),
+    ):
+        (tmp_path / "colours.txt").write_text(text, encoding="utf-8")
+        run = subprocess.run(
+            ["./check"], cwd=tmp_path, capture_output=True, check=False
+        )
+        assert run.returncode == code
+        assert (tmp_path / "last-check.txt").read_text("utf-8") == result
 
 
 def test_the_meetings_hold_both_decisions(tmp_path) -> None:
