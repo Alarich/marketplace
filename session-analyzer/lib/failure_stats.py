@@ -487,7 +487,7 @@ def case_table(rows: list[CaseRow], limit: int) -> list[str]:
         worked = sum(case.ending == WORKED for case in cases)
         table.append(
             (
-                name, folder, min(case.date for case in cases), session[:8],
+                name, folder, min(case.date for case in cases), cs.session_label(session),
                 f"{sum(case.failures for case in cases):,}",
                 cs._duration(sum(case.lost for case in cases)),
                 f"{worked} of {len(cases)}",

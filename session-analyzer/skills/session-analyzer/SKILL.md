@@ -1,7 +1,7 @@
 ---
 name: session-analyzer
-description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, in which project, which arguments keep failing and how agents reacted - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, session quality, archive coverage or forensics, or wants to index sessions.
-argument-hint: "[sync|commands|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
+description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, in which project, which arguments keep failing, how agents reacted, which working rules they broke and what fills their context - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, broken rules, context use or compactions, session quality, archive coverage or forensics, or wants to index sessions.
+argument-hint: "[sync|commands|failures|rules|context|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
 ---
 
 # session-analyzer: what goes wrong in agent sessions
@@ -28,7 +28,7 @@ If `doctor` fails, stop and show its output. Fix the reported config issue using
 
 `session-analyzer` reads the configured session archive and writes aggregate metadata into the plugin's data folder. It indexes the archived sessions of every harness below using `(host, harness, session_id)` identity.
 
-The index stores session IDs, host labels, harness labels, redacted or project cwd labels, timestamps, event counts, quality counters, supported-counter markers, hashed error signatures, and readable names of commands, scripts, tools, skills, subagents and project folders. Do not paste those names into public places. It must not store command arguments, raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases, or generated raw archive contents.
+The index stores session IDs, host labels, harness labels, redacted or project cwd labels, timestamps, event counts, quality counters, supported-counter markers, hashed error signatures, and readable names of commands, scripts, tools, skills, subagents, project folders and files that one agent read at least 5 times. Do not paste those names into public places. It must not store command arguments, raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases, or generated raw archive contents.
 
 - Archive input: the session-archive plugin's mirror, by default `~/.local/share/ai-dev-tools/session-archive/`. `archive_root` in the config overrides it.
 - Runtime DB, index and profile outputs: the plugin's data folder, by default `~/.local/share/ai-dev-tools/session-analyzer/`
@@ -67,6 +67,8 @@ For a question about session quality, cost or coverage, run `report` instead. Re
 - `session-analyzer sync`: build or update the index from the archive. It reads every session, so it can take minutes.
 - `session-analyzer commands`: which commands and tools take the most time, lose it, fail, are refused, are repeated blindly or are used most, and where.
 - `session-analyzer failures`: the sessions that lost the most to one command, arguments that keep going wrong, what agents did after a failure and whether it worked, and failed model requests.
+- `session-analyzer rules`: how often agents broke working rules that the log can prove, against the same number of days before, where, and the worst sessions.
+- `session-analyzer context`: the largest tool results, compactions, files read again and again, where, and the worst sessions.
 - `session-analyzer report`: routine quality and coverage report.
 - `session-analyzer forensics`: the report over 30 days with longer lists of lost time and refusals.
 - `session-analyzer calibrate`: compute local, private band thresholds into a private profile.
@@ -81,6 +83,8 @@ session-analyzer commands --command "git push"
 session-analyzer commands --harness codex
 session-analyzer failures --days 30
 session-analyzer failures --command "git push"
+session-analyzer rules --days 30
+session-analyzer context --days 30 --folder example-project
 session-analyzer report
 session-analyzer report --days 7
 session-analyzer report --days 30 --by-project
@@ -98,9 +102,9 @@ Pass `--profile PATH` when you want a non-default or private calibration profile
 |---|---|
 | `--days N` | Report or forensics window. |
 | `--end-date YYYY-MM-DD` | Anchor report window on a date other than today. |
-| `--limit N` | `commands` and `failures` only. Rows per table, 10 by default. |
-| `--command NAME` | One command: how it ends, where, and by day in `commands`, its cases, arguments and reactions in `failures`. |
-| `--folder NAME`, `--harness ID`, `--host NAME` | `commands` and `failures` only. Narrow every table. |
+| `--limit N` | `commands`, `failures`, `rules` and `context` only. Rows per table, 10 by default. |
+| `--command NAME` | One command: how it ends, where, and by day in `commands`, its cases, arguments and reactions in `failures`, the rules it broke in `rules`, its result sizes in `context`. |
+| `--folder NAME`, `--harness ID`, `--host NAME` | `commands`, `failures`, `rules` and `context` only. Narrow every table. |
 | `--by-project` | `report` only. Repeat per-day and per-project breakdowns by detected project. |
 | `--project NAME` | Filter to one project label. Use synthetic or public examples in docs. |
 | `--min-volume N` | Require this many daily tool calls from harnesses that support the ratio. |
@@ -140,6 +144,22 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 - **Arguments that keep going wrong** lists options and words with at least half of their uses gone wrong. "Named in the error" is the strongest sign: the tool rejected that value. Suggest a line for the agent's instructions, or make the command accept the value.
 - **What the agent did next** is the first call after the failure. "Then worked" is the same command or tool succeeding within 20 calls. A reason with a low share there costs the most, so look at those first.
 - **Failed model requests** with one per session mean that the session never started. Many on one day point to a script or schedule that keeps calling a model that is used up or gone.
+
+## Reading `rules`
+
+- Name the rule with the highest share or most time lost, and suggest the fix: a line in the agent's instructions, or a hook when the line is already there and ignored.
+- **Share** is of the calls or replies that the rule applies to. Compare shares, not counts, with the window before, since the amount of work differs.
+- **Check piped into tail, head or grep**: the pipe replaces the exit status, so a failed check can look like a pass. Writing to a file, `pipefail`, `PIPESTATUS` and `grep -q` do not count.
+- **Failed call repeated unchanged** is **Repeated** from `commands`, as a share of failed calls.
+- **Slept a fixed time**: a sleep of 10 seconds or more before any other work, or `tail -f` without an end. Loops that check something do not count.
+- **Reply opened with flattery** looks at the first text after a prompt from the user.
+
+## Reading `context`
+
+- **Results over 20,000 characters**: suggest a filter, a range or a summary for the command at the top.
+- **Compactions**: many in one session point to work that could be split or handed to subagents. Tokens before and after show what each one dropped.
+- **Files read again and again**: one agent read the file 5 times or more, whole or in parts. A large file near the top may be worth splitting. **Nothing new** counts reads that returned text the agent had already read.
+- A dash means that the harness does not log the number, not zero. The report says which harness.
 
 ## Metric interpretation
 

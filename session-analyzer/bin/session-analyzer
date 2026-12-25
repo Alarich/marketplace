@@ -35,7 +35,9 @@ sys.path.insert(0, str(TOOL_ROOT / "lib"))
 sys.path.insert(0, str(TOOL_ROOT))
 import aidt_paths  # noqa: E402
 import command_stats  # noqa: E402
+import context_stats  # noqa: E402
 import failure_stats  # noqa: E402
+import rule_stats  # noqa: E402
 
 CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
 from session_archive_layout import (  # noqa: E402
@@ -195,6 +197,35 @@ CREATE TABLE IF NOT EXISTS failed_requests (
   folder TEXT NOT NULL, session TEXT NOT NULL, reason TEXT NOT NULL,
   count INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rule_checks (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, session TEXT NOT NULL, rule TEXT NOT NULL,
+  name TEXT NOT NULL, checked INTEGER NOT NULL, broken INTEGER NOT NULL,
+  seconds REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS result_sizes (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
+  results INTEGER NOT NULL, chars INTEGER NOT NULL, large INTEGER NOT NULL,
+  large_chars INTEGER NOT NULL, largest INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session_context (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, session TEXT NOT NULL, results INTEGER NOT NULL,
+  chars INTEGER NOT NULL, large INTEGER NOT NULL, large_chars INTEGER NOT NULL,
+  again INTEGER NOT NULL, again_chars INTEGER NOT NULL, lost INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS repeated_reads (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, session TEXT NOT NULL, file TEXT NOT NULL,
+  reads INTEGER NOT NULL, chars INTEGER NOT NULL, again INTEGER NOT NULL,
+  lost INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS compactions (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, session TEXT NOT NULL, tokens_before INTEGER,
+  tokens_after INTEGER, seconds REAL
+);
 CREATE TABLE IF NOT EXISTS supported_counters (
   harness TEXT NOT NULL,
   counter TEXT NOT NULL,
@@ -226,10 +257,16 @@ FAILURE_TABLES = (
     ("failure_cases", "cases"),
     ("failed_requests", "requests"),
 )
+CONTEXT_TABLES = (
+    ("result_sizes", "sizes"),
+    ("session_context", "loads"),
+    ("repeated_reads", "reads"),
+    ("compactions", "compactions"),
+)
 
 # Stored as SQLite's user_version once open_db has migrated and sanitized an
 # index. Raise it with any schema or sanitization change.
-INDEX_VERSION = 5
+INDEX_VERSION = 6
 
 HOOK_REJECT_PREFIXES = (
     "PreToolUse:",
@@ -429,6 +466,10 @@ class ScanResult:
     failures: failure_stats.FailureRows = field(
         default_factory=failure_stats.FailureRows
     )
+    rules: list[rule_stats.RuleRow] = field(default_factory=list)
+    context: context_stats.ContextRows = field(
+        default_factory=context_stats.ContextRows
+    )
     sources: list[SourceFileSummary] = field(default_factory=list)
     coverage: list[HarnessCoverage] = field(default_factory=list)
     warnings: list[AnalyzerWarning] = field(default_factory=list)
@@ -444,6 +485,8 @@ class ScanResult:
         self.errors.extend(other.errors)
         self.commands.extend(other.commands)
         self.failures.extend(other.failures)
+        self.rules.extend(other.rules)
+        self.context.extend(other.context)
         self.sources.extend(other.sources)
         self.coverage.extend(other.coverage)
         self.warnings.extend(other.warnings)
@@ -451,6 +494,26 @@ class ScanResult:
         self.malformed_files.update(other.malformed_files)
         self.record_counts.update(other.record_counts)
         self.file_count += other.file_count
+
+
+@dataclass
+class SessionLog(failure_stats.CallLog):
+    """The calls of one harness, seen by every report."""
+
+    rules: rule_stats.RuleLog = field(default_factory=rule_stats.RuleLog)
+    context: context_stats.ContextLog = field(default_factory=context_stats.ContextLog)
+
+    def _finished(self, call, text, outcome, reason, seconds, ended) -> None:
+        super()._finished(call, text, outcome, reason, seconds, ended)
+        retry = bool(self._runs[-1][-1])
+        self.rules.finished(call, outcome, seconds, retry)
+        self.context.finished(call, text, outcome)
+
+    def save(self, result: ScanResult) -> None:
+        result.commands = self.rows()
+        result.failures = self.failures()
+        result.rules = self.rules.rows()
+        result.context = self.context.rows()
 
 
 @dataclass(frozen=True)
@@ -1718,7 +1781,7 @@ def scan_claude_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = failure_stats.CallLog()
+    commands = SessionLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -1883,6 +1946,31 @@ def scan_claude_archive(
             ):
                 meta.user_prompt_count += 1
                 _count_prompt_text(bucket, text, profile)
+                commands.rules.prompted(path)
+            elif where == "assistant" and text and day:
+                if not rec.get("isApiErrorMessage"):
+                    commands.rules.replied(
+                        path,
+                        text,
+                        host=host,
+                        harness=CLAUDE_HARNESS,
+                        session=sid,
+                        day=day,
+                        cwd=meta.raw_cwd,
+                    )
+            if rec.get("subtype") == "compact_boundary":
+                details = _as_dict(rec.get("compactMetadata"))
+                commands.context.compacted(
+                    path,
+                    host=host,
+                    harness=CLAUDE_HARNESS,
+                    session=sid,
+                    day=day,
+                    cwd=meta.raw_cwd,
+                    before=details.get("preTokens"),
+                    after=details.get("postTokens"),
+                    seconds=_ms_seconds(details.get("durationMs")),
+                )
 
             if rec.get("type") == "user" and isinstance(content, list):
                 for block in content:
@@ -1897,7 +1985,7 @@ def scan_claude_archive(
                     details = rec.get("toolUseResult")
                     commands.finish(
                         result_key,
-                        text=_result_text(block) if block.get("is_error") else "",
+                        text=_result_text(block),
                         failed=bool(block.get("is_error")),
                         ended=ts,
                         background=isinstance(details, dict)
@@ -2005,6 +2093,8 @@ def scan_claude_archive(
                             else None,
                             started=ts,
                             stream=path,
+                            file=fp,
+                            differs=bool(tin.get("dangerouslyDisableSandbox")),
                         )
                     meta.tool_call_count += 1
                     _count_tool_call(
@@ -2021,8 +2111,7 @@ def scan_claude_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
-    result.commands = commands.rows()
-    result.failures = commands.failures()
+    commands.save(result)
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, CLAUDE_HARNESS, hosts_seen)
     return result
@@ -2094,7 +2183,7 @@ def scan_pi_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = failure_stats.CallLog()
+    commands = SessionLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -2212,9 +2301,19 @@ def scan_pi_archive(
                 continue
             if rtype == "session_info":
                 continue
+            if rtype == "compaction":
+                commands.context.compacted(
+                    sid,
+                    host=host,
+                    harness=PI_HARNESS,
+                    session=sid,
+                    day=day,
+                    cwd=meta.raw_cwd,
+                    before=rec.get("tokensBefore"),
+                )
+                continue
             if rtype in {
                 "branch_summary",
-                "compaction",
                 "model_change",
                 "thinking_level_change",
                 "custom",
@@ -2247,6 +2346,7 @@ def scan_pi_archive(
                     meta.text_event_count += 1
                     if bucket is not None:
                         _count_prompt_text(bucket, text, profile)
+                    commands.rules.prompted(sid)
                 continue
             if role == "assistant":
                 meta.assistant_event_count += 1
@@ -2284,6 +2384,16 @@ def scan_pi_archive(
                         cache_read_tokens=tcr,
                     )
                 content = message.get("content")
+                if day is not None:
+                    commands.rules.replied(
+                        sid,
+                        _content_text(content),
+                        host=host,
+                        harness=PI_HARNESS,
+                        session=sid,
+                        day=day,
+                        cwd=meta.raw_cwd,
+                    )
                 if isinstance(content, str) and content:
                     meta.text_event_count += 1
                 elif isinstance(content, list):
@@ -2325,6 +2435,7 @@ def scan_pi_archive(
                                 if name == "Bash" and isinstance(args, dict)
                                 else None,
                                 started=event_ts,
+                                file=fp,
                             )
                     if text_seen:
                         meta.text_event_count += 1
@@ -2374,8 +2485,7 @@ def scan_pi_archive(
 
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
-    result.commands = commands.rows()
-    result.failures = commands.failures()
+    commands.save(result)
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, PI_HARNESS, hosts_seen)
     return result
@@ -2397,6 +2507,8 @@ def _codex_content(payload: dict[str, Any]) -> str:
     return ""
 
 
+# In a script beside the shell commands, or in the arguments of one.
+CODEX_DIFFERS = re.compile(r"\bapply_patch\b|\bsandbox_permissions\b")
 CODEX_SHELL_TOOLS = {"exec_command", "shell", "shell_command", "container.exec"}
 CODEX_EXIT_CODE = re.compile(
     r"(?:Command: [\s\S]*?\n(?=Chunk ID: ))?"
@@ -2508,7 +2620,7 @@ def scan_codex_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = failure_stats.CallLog()
+    commands = SessionLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -2537,6 +2649,7 @@ def scan_codex_archive(
         fork_ts: datetime | None = None
         previous_info: str | None = None
         reports_writes = False
+        context_tokens: int | None = None  # after the last request
         # Tool name, day and project of each call; errors count where it started.
         calls: dict[str, tuple[str, str | None, str]] = {}
         for _line_no, rec in _iter_json_records(result, host, CODEX_HARNESS, path):
@@ -2663,7 +2776,18 @@ def scan_codex_archive(
                     meta.text_event_count += 1
                     if bucket is not None:
                         _count_prompt_text(bucket, text, profile)
+                    commands.rules.prompted(sid)
                 continue
+            if role == "assistant" and day:
+                commands.rules.replied(
+                    sid,
+                    text,
+                    host=host,
+                    harness=CODEX_HARNESS,
+                    session=sid,
+                    day=day,
+                    cwd=meta.raw_cwd,
+                )
             if (
                 role == "assistant"
                 or ptype in ("assistant_message", "assistant")
@@ -2676,6 +2800,10 @@ def scan_codex_archive(
                     bucket["assistant_turns"] += 1
                 continue
             if ptype == "token_count":
+                context_tokens = _as_dict(info.get("last_token_usage")).get(
+                    "total_tokens", context_tokens
+                )
+                commands.context.shrunk_to(sid, context_tokens)
                 if bucket is not None:
                     tin, tout, tcc, tcr, reports_writes = _codex_usage(
                         result,
@@ -2726,9 +2854,9 @@ def scan_codex_archive(
                 if isinstance(call_id, str):
                     calls[call_id] = (name, day, meta.project)
                     if day is not None:
+                        raw_input = payload.get("arguments") or payload.get("input")
                         tool, shell_text = command_stats.codex_command(
-                            payload.get("name") or tool_name,
-                            payload.get("arguments") or payload.get("input"),
+                            payload.get("name") or tool_name, raw_input
                         )
                         commands.start(
                             (path, call_id),
@@ -2740,6 +2868,7 @@ def scan_codex_archive(
                             tool=tool,
                             command=shell_text,
                             started=ts,
+                            differs=bool(CODEX_DIFFERS.search(str(raw_input))),
                         )
                 meta.tool_call_count += 1
                 if bucket is not None:
@@ -2793,6 +2922,18 @@ def scan_codex_archive(
                             )
                         ] += 1
                 continue
+            # Without an earlier request the log starts from a shortened history.
+            if rtype == "compacted" and context_tokens is not None:
+                commands.context.compacted(
+                    sid,
+                    host=host,
+                    harness=CODEX_HARNESS,
+                    session=sid,
+                    day=day,
+                    cwd=meta.raw_cwd,
+                    before=context_tokens,
+                )
+                continue
             if rtype in ("session_meta", "turn_context", "event_msg", "compacted"):
                 continue
             if rtype == "response_item" and ptype in (
@@ -2833,8 +2974,7 @@ def scan_codex_archive(
 
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
-    result.commands = commands.rows()
-    result.failures = commands.failures()
+    commands.save(result)
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, CODEX_HARNESS, hosts_seen)
     return result
@@ -2983,7 +3123,7 @@ def scan_copilot_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = failure_stats.CallLog()
+    commands = SessionLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -3075,6 +3215,8 @@ def scan_copilot_archive(
                         if call.name == "Bash"
                         else None,
                         started=ts,
+                        stream=(sid, rec.get("agentId")),
+                        file=(call.files or [None])[0],
                     )
                 continue
             if rtype == "tool.execution_complete":
@@ -3135,10 +3277,33 @@ def scan_copilot_archive(
                 _count_prompt_text(
                     bucket, text if isinstance(text, str) else "", profile
                 )
+                commands.rules.prompted((sid, None))
             elif rtype == "assistant.message":
                 if data.get("content"):
                     meta.text_event_count += 1
+                    commands.rules.replied(
+                        (sid, rec.get("agentId")),
+                        str(data["content"]),
+                        host=host,
+                        harness=COPILOT_HARNESS,
+                        session=sid,
+                        day=day,
+                        cwd=meta.raw_cwd,
+                    )
             elif rtype in ("session.usage_record", "session.compaction_complete"):
+                if rtype == "session.compaction_complete" and data.get("success"):
+                    metrics = _as_dict(data.get("attemptMetrics"))
+                    commands.context.compacted(
+                        (sid, rec.get("agentId")),
+                        host=host,
+                        harness=COPILOT_HARNESS,
+                        session=sid,
+                        day=day,
+                        cwd=meta.raw_cwd,
+                        before=data.get("preCompactionTokens"),
+                        after=data.get("postCompactionTokens"),
+                        seconds=_ms_seconds(metrics.get("durationMs")),
+                    )
                 if rtype == "session.usage_record":
                     # One per request; a reply can span several messages.
                     meta.assistant_event_count += 1
@@ -3182,8 +3347,7 @@ def scan_copilot_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
-    result.commands = commands.rows()
-    result.failures = commands.failures()
+    commands.save(result)
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, COPILOT_HARNESS, hosts_seen)
     return result
@@ -3226,6 +3390,12 @@ def _open_opencode_copy(snapshot: Path) -> sqlite3.Connection:
             signal.signal(signum, handler)
 
 
+def _ms_seconds(value: object) -> float | None:
+    if type(value) not in (int, float) or not 0 <= value <= 86_400_000:
+        return None
+    return value / 1000
+
+
 def _ms_ts(value: object) -> datetime | None:
     if type(value) not in (int, float):
         return None
@@ -3266,7 +3436,7 @@ def scan_opencode_archive(
 ) -> ScanResult:
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
-    commands = failure_stats.CallLog()
+    commands = SessionLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -3379,6 +3549,7 @@ def scan_opencode_archive(
                         texts = [part.get("text") for part in typed]
                         text = "\n".join(t for t in texts if isinstance(t, str))
                         _count_prompt_text(bucket, text, profile)
+                        commands.rules.prompted(sid)
                     continue
                 if role != "assistant":
                     continue
@@ -3427,6 +3598,21 @@ def scan_opencode_archive(
                         cache_creation_tokens=written,
                         cache_read_tokens=cached,
                     )
+                    summarizes = message.get("summary") is True
+                    if summarizes and times.get("completed") and not error:
+                        duration = _ms_ts(times["completed"])
+                        commands.context.compacted(
+                            sid,
+                            host=host,
+                            harness=OPENCODE_HARNESS,
+                            session=root,
+                            day=day,
+                            cwd=cwd,
+                            before=new + written + cached,
+                            seconds=(duration - ts).total_seconds()
+                            if duration
+                            else None,
+                        )
                 for part in parts:
                     ptype = part.get("type")
                     if ptype == "tool":
@@ -3468,6 +3654,8 @@ def scan_opencode_archive(
                             if call.name == "Bash"
                             else None,
                             started=_ms_ts(started_ms),
+                            stream=sid,
+                            file=(call.files or [None])[0],
                         )
                         commands.finish(
                             call_key,
@@ -3489,6 +3677,15 @@ def scan_opencode_archive(
                             bucket["redacted_blocks"] += 1
                     elif ptype == "text" and part.get("text"):
                         meta.text_event_count += 1
+                        commands.rules.replied(
+                            sid,
+                            str(part["text"]),
+                            host=host,
+                            harness=OPENCODE_HARNESS,
+                            session=root,
+                            day=day,
+                            cwd=cwd,
+                        )
         return count
 
     for raw_host, path in iter_opencode_snapshots(archive_root):
@@ -3505,8 +3702,7 @@ def scan_opencode_archive(
     result.sessions = _session_rows(sessions)
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
-    result.commands = commands.rows()
-    result.failures = commands.failures()
+    commands.save(result)
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, OPENCODE_HARNESS, hosts_seen)
     return result
@@ -3857,7 +4053,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
         conn.execute("DELETE FROM skill_sessions")
         conn.execute("DELETE FROM error_signatures")
         conn.execute("DELETE FROM command_runs")
-        for table, _ in FAILURE_TABLES:
+        conn.execute("DELETE FROM rule_checks")
+        for table, _ in (*FAILURE_TABLES, *CONTEXT_TABLES):
             conn.execute(f"DELETE FROM {table}")
         conn.execute("DELETE FROM supported_counters")
         conn.execute("DELETE FROM harness_coverage")
@@ -4002,13 +4199,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
             "INSERT INTO command_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             scan.commands,
         )
-        for table, part in FAILURE_TABLES:
-            rows = getattr(scan.failures, part)
+        for table, rows in (
+            *((table, getattr(scan.failures, part)) for table, part in FAILURE_TABLES),
+            *((table, getattr(scan.context, part)) for table, part in CONTEXT_TABLES),
+            ("rule_checks", scan.rules),
+        ):
             if rows:
                 marks = ", ".join("?" * len(rows[0]))
                 conn.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES('commands_indexed', '1')"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('context_indexed', '1')"
         )
         for cov in scan.coverage:
             conn.execute(
@@ -4318,10 +4521,10 @@ def _fetch_commands(
     return [command_stats.RunRow(*row) for row in conn.execute(sql, params)]
 
 
-def render_commands(
-    conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
-) -> str:
-    _ = profile
+def _selection(
+    args: argparse.Namespace, heading: str
+) -> tuple[list[str], dict[str, str | None], str]:
+    """Days, column filters and title that COMMAND_OPTIONS ask for."""
     if args.limit < 1:
         raise ValueError("--limit must be >= 1")
     dates = _report_window(args)
@@ -4331,20 +4534,29 @@ def render_commands(
         "host": args.host,
         "name": args.command,
     }
-    rows = _fetch_commands(conn, dates[0], dates[-1], filters)
     chosen = ", ".join(value for value in filters.values() if value)
-    title = f"Commands — {dates[0]} → {dates[-1]}" + (f" — {chosen}" if chosen else "")
+    title = f"{heading} — {dates[0]} → {dates[-1]}" + (f" — {chosen}" if chosen else "")
+    return dates, filters, title
+
+
+def _dates_before(dates: list[str]) -> list[str]:
+    """The first and last day of the window of the same length before this one."""
+    start = date.fromisoformat(dates[0])
+    if start.toordinal() <= len(dates):
+        return []
+    return [(start - timedelta(days=days)).isoformat() for days in (len(dates), 1)]
+
+
+def render_commands(
+    conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
+) -> str:
+    _ = profile
+    dates, filters, title = _selection(args, "Commands")
+    rows = _fetch_commands(conn, dates[0], dates[-1], filters)
     if args.command:
         return command_stats.render_command(rows, title, args.limit)
-    start = date.fromisoformat(dates[0])
-    before = []
-    if start.toordinal() > args.days:
-        before = _fetch_commands(
-            conn,
-            (start - timedelta(days=args.days)).isoformat(),
-            (start - timedelta(days=1)).isoformat(),
-            filters,
-        )
+    earlier = _dates_before(dates)
+    before = _fetch_commands(conn, *earlier, filters) if earlier else []
     text = command_stats.render_commands(rows, before, title, args.limit)
     return text + (
         "\nA chain of commands counts once, under the one that is usually slowest. "
@@ -4354,7 +4566,7 @@ def render_commands(
     )
 
 
-# Options of `commands` and `failures`.
+# Options of `commands`, `failures`, `rules` and `context`.
 COMMAND_OPTIONS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--days", {"type": int, "default": 7}),
     (
@@ -4383,19 +4595,9 @@ def render_failures(
     conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
 ) -> str:
     _ = profile
-    if args.limit < 1:
-        raise ValueError("--limit must be >= 1")
-    dates = _report_window(args)
-    filters = {
-        "folder": args.folder,
-        "harness": args.harness,
-        "host": args.host,
-        "name": args.command,
-    }
+    dates, filters, title = _selection(args, "Failures")
     commands = _fetch_commands(conn, dates[0], dates[-1], filters)
     failures = _fetch_failures(conn, dates, filters)
-    chosen = ", ".join(value for value in filters.values() if value)
-    title = f"Failures — {dates[0]} → {dates[-1]}" + (f" — {chosen}" if chosen else "")
     return failure_stats.render(title, commands, failures, args.limit) + (
         "\nA case is one command that went wrong 3 times or more in a session before it "
         "worked, or\nthat lost 10 minutes. An argument is listed when at least half of "
@@ -4408,18 +4610,81 @@ def _fetch_failures(
     conn: sqlite3.Connection, dates: list[str], filters: dict[str, str | None]
 ) -> failure_stats.FailureRows:
     result = failure_stats.FailureRows()
-    kinds = failure_stats.ROW_TYPES
     for table, part in FAILURE_TABLES:
-        sql = f"SELECT * FROM {table} WHERE date BETWEEN ? AND ?"
-        params = [dates[0], dates[-1]]
-        if part == "requests" and filters.get("name"):
-            continue
-        for column, value in filters.items():
-            if value:
-                sql += f" AND {column}=?"
-                params.append(value)
-        setattr(result, part, [kinds[part](*row) for row in conn.execute(sql, params)])
+        kind = failure_stats.ROW_TYPES[part]
+        setattr(result, part, _fetch_rows(conn, table, kind, dates, filters))
     return result
+
+
+def _fetch_rows(
+    conn: sqlite3.Connection,
+    table: str,
+    kind: Any,
+    dates: list[str],
+    filters: dict[str, str | None],
+) -> list[Any]:
+    """Rows of a table, or none when it has no names to filter by."""
+    if filters.get("name") and "name" not in kind._fields:
+        return []
+    sql = f"SELECT * FROM {table} WHERE date BETWEEN ? AND ?"
+    params = [dates[0], dates[-1]]
+    for column, value in filters.items():
+        if value:
+            sql += f" AND {column}=?"
+            params.append(value)
+    return [kind(*row) for row in conn.execute(sql, params)]
+
+
+def _require_commands(conn: sqlite3.Connection) -> None:
+    if not conn.execute("SELECT 1 FROM meta WHERE key='context_indexed'").fetchone():
+        raise ValueError(
+            "this index is from an older version, run `session-analyzer sync` first"
+        )
+
+
+def _fetch_context(
+    conn: sqlite3.Connection, dates: list[str], filters: dict[str, str | None]
+) -> context_stats.ContextRows:
+    result = context_stats.ContextRows()
+    for table, part in CONTEXT_TABLES:
+        kind = context_stats.ROW_TYPES[part]
+        setattr(result, part, _fetch_rows(conn, table, kind, dates, filters))
+    return result
+
+
+def _fetch_rules(
+    conn: sqlite3.Connection, dates: list[str], filters: dict[str, str | None]
+) -> list[rule_stats.RuleRow]:
+    return _fetch_rows(conn, "rule_checks", rule_stats.RuleRow, dates, filters)
+
+
+def render_rules(
+    conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
+) -> str:
+    _ = profile
+    _require_commands(conn)
+    dates, filters, title = _selection(args, "Rules")
+    earlier = _dates_before(dates)
+    before = _fetch_rules(conn, earlier, filters) if earlier else []
+    rows = _fetch_rules(conn, dates, filters)
+    return rule_stats.render(title, rows, before, args.limit) + (
+        "\nShare: of the calls or replies that the rule applies to. Before: the same "
+        "number of days\nbefore. Only clear cases count, so the real numbers are higher.\n"
+    )
+
+
+def render_context(
+    conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
+) -> str:
+    _ = profile
+    _require_commands(conn)
+    dates, filters, title = _selection(args, "Context")
+    rows = _fetch_context(conn, dates, filters)
+    return context_stats.render(title, rows, args.limit, args.command) + (
+        "\nSizes are characters of tool output, about 4 to a token; images are not "
+        "counted. Token\nnumbers are medians from the logs. A chain of commands counts "
+        "under the one that usually\nprints most.\n"
+    )
 
 
 def _command_summary(
@@ -4442,7 +4707,9 @@ def _command_summary(
         "",
         *(["Failures: worst cases", *cases, ""] if cases[1:] else []),
         *(["Failed model requests:", *requests, ""] if requests[1:] else []),
-        "Full breakdown: session-analyzer commands, session-analyzer failures",
+        *rule_stats.summary(_fetch_rules(conn, dates, {})),
+        *context_stats.summary(_fetch_context(conn, dates, {})),
+        "Full breakdown: session-analyzer commands, failures, rules or context",
     ]
 
 
@@ -4756,7 +5023,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         )
         return 1
     print(text, end="")
-    if args.output is None and command_name not in ("commands", "failures"):
+    if args.output is None and command_name in ("report", "forensics"):
         _auto_save_report(data_dir, profile, args, text)
     elif args.output:
         try:
@@ -4978,6 +5245,23 @@ def main(argv: list[str] | None = None) -> int:
     p_failures.set_defaults(
         func=cmd_report, command_name="failures", render=render_failures, profile=None
     )
+    p_rules = sub.add_parser(
+        "rules",
+        help="Show how often agents broke working rules that the logs can prove",
+    )
+    p_context = sub.add_parser(
+        "context",
+        help="Show what fills the context: large results, repeated reads, compactions",
+    )
+    for name, part, render in (
+        ("rules", p_rules, render_rules),
+        ("context", p_context, render_context),
+    ):
+        for option, settings in COMMAND_OPTIONS:
+            part.add_argument(option, **settings)
+        part.set_defaults(
+            func=cmd_report, command_name=name, render=render, profile=None
+        )
     p_forensics = sub.add_parser(
         "forensics", help="Show report with a longer list of what goes wrong"
     )
@@ -5012,6 +5296,8 @@ def main(argv: list[str] | None = None) -> int:
         p_report,
         p_commands,
         p_failures,
+        p_rules,
+        p_context,
         p_forensics,
         p_cal,
     ):

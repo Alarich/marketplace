@@ -57,6 +57,8 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `report`: summary rendering.
 - `command_stats`: command names, outcomes, refusal reasons and the `commands` report.
 - `failure_stats`: worst cases, arguments that keep failing, reactions to failures, failed model requests and the `failures` report.
+- `rule_stats`: working rules that a log can prove and the `rules` report.
+- `context_stats`: result sizes, repeated reads, compactions and the `context` report.
 - `forensics`: longer lists of lost time and refusals.
 - `profile_lib`: private profile classification helpers.
 

@@ -8,4 +8,6 @@ step "doctor" "$tool" doctor
 step "sync (local index)" "$tool" sync
 step "commands" "$tool" commands
 step "failures" "$tool" failures
+step "rules" "$tool" rules
+step "context" "$tool" context
 step "report" "$tool" report
