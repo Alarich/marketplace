@@ -1,6 +1,6 @@
 # agent-defaults
 
-General working rules for coding agents, a skill for splitting work, and a guard that blocks commands that only wait out a clock, for Claude Code, Copilot CLI, Codex and Pi.
+General working rules for coding agents, a skill for splitting work, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting subagents cached, for Claude Code, Copilot CLI, Codex and Pi.
 
 ## Why
 
@@ -11,6 +11,8 @@ Agents like to run `sleep 120; tail build.log`. That holds the turn when the job
 **Timer guard.** A hook reads each shell command before it runs. It blocks a command that waits 10 seconds or more before doing anything, such as `sleep 118`, `ls; sleep 118`, `timeout 200 tail -f build.log` or a loop that nothing can end. After real work, such as starting a server, a pause may be there to let things settle, so only 60 seconds or more is blocked. The agent is told to use a background job or to wait for the result itself.
 
 It allows loops that end on a condition, `tail --pid`, background commands, and text that only mentions sleep. A command it cannot read counts as work. The full table is in [docs/timer-guard.md](docs/timer-guard.md).
+
+**Warm subagents.** Claude Code only. A subagent loses its prompt cache after 5 minutes, so one that waits for a build pays for its whole context again. A hook moves its long commands to the background after 4 minutes and then asks it every 4 minutes, up to 10 times, whether it still waits. For longer waits the agent turns the questions off. See [docs/keep-warm.md](docs/keep-warm.md).
 
 **Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's git worktrees that are merged, clean and unused, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
 
@@ -77,11 +79,11 @@ Run `uninstall` before you remove the plugin.
 
 There is no configuration file. Worktree cleanup is a git setting. The command follows `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR`.
 
-Claude Code has one option, `deny_permission_prompts`, off by default. When it is on, the plugin refuses every permission prompt and tells the agent to find a way that needs none. It suits unattended sessions. Anything you would have approved by hand is refused too. Turn it on with `/plugin configure agent-defaults@ai-dev-tools`.
+Claude Code has two options. `keep_warm` is on by default. `deny_permission_prompts` is off. When it is on, the plugin refuses every permission prompt and tells the agent to find a way that needs none. It suits unattended sessions. Change them with `/plugin configure agent-defaults@ai-dev-tools`.
 
 ## Data
 
-The guard reads the command and stores nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The command writes the instruction files in the table. The skill's `quota` script reads local usage records, may send one short test request to Copilot, and remembers a used-up quota in `~/.cache/delegate-work/`.
+The guard reads the command, and the warm-up reads the subagent's transcript. Both store nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The command writes the instruction files in the table. The skill's `quota` script reads local usage records, may send one short test request to Copilot, and remembers a used-up quota in `~/.cache/delegate-work/`.
 
 ## Limits
 

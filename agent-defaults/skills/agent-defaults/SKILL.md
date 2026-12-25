@@ -21,6 +21,10 @@ The rules are in `rules.md` in the plugin root. If the user's instructions alrea
 
 The plugin also blocks shell commands that only wait out a clock. Run the job in the background, or loop on the result with a time limit. `docs/timer-guard.md` in the plugin root lists what is blocked and allowed.
 
+## Cache checks
+
+In Claude Code, a subagent that waits for a background command gets a "Cache check" every 4 minutes, which keeps its prompt cache alive. `docs/keep-warm.md` explains it.
+
 ## Setup and configuration
 
-There is no configuration file. Claude Code has one option, `deny_permission_prompts`, off by default. It refuses every permission prompt. The user turns it on with `/plugin configure agent-defaults@ai-dev-tools`.
+There is no configuration file. Claude Code has two options. `keep_warm`, on by default, controls the cache checks. `deny_permission_prompts`, off by default, refuses every permission prompt. The user changes them with `/plugin configure agent-defaults@ai-dev-tools`.

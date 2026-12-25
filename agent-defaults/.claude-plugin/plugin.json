@@ -1,7 +1,7 @@
 {
   "name": "agent-defaults",
   "version": "0.2.0",
-  "description": "General working rules for coding agents, installed on request, a skill for splitting work across subagents, AI subscriptions and machines, and a guard that blocks commands that only wait out a clock. Covers Claude Code, Copilot CLI, Codex and Pi.",
+  "description": "General working rules for coding agents, installed on request, a skill for splitting work across subagents, AI subscriptions and machines, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting Claude Code subagents cached. Covers Claude Code, Copilot CLI, Codex and Pi.",
   "author": {
     "name": "alarich",
     "url": "https://github.com/alarich"
@@ -15,6 +15,12 @@
       "title": "Deny permission prompts",
       "description": "Refuse every permission prompt and tell the agent to find a way that needs none. Off by default.",
       "default": false
+    },
+    "keep_warm": {
+      "type": "boolean",
+      "title": "Keep waiting subagents cached",
+      "description": "Ask a subagent that waits for a background command every 4 minutes, so that its prompt cache does not expire. On by default.",
+      "default": true
     }
   }
 }
