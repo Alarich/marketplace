@@ -20,6 +20,8 @@ In Copilot and OpenCode, a shell command that exits with a nonzero code is a too
 
 ## Failures
 
+`cache` covers Claude Code only: the other logs do not say how long a cache lasts.
+
 `failures` covers every harness, with these limits:
 
 - **Reactions:** a reaction is the next call that the same agent starts after the failure. Calls that were already running are skipped, and subagents are followed separately. "Then worked" means that the same command or tool succeeded within the next 20 calls, which says little for commands like `cat`.

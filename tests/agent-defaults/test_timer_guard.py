@@ -74,7 +74,7 @@ ALLOWED = [
     "./job & wait",
     "sleep 60 & ./job & wait",
     "until grep -q '^exit ' log; do sleep 2; done",
-    'timeout 540 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log"; tail log',
+    'timeout 240 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log"; tail log',
     "timeout 300 bash -c 'until ! (exec 3<>/dev/tcp/127.0.0.1/80); do sleep 20; done'",
     "until [ -s out ]; do sleep 15; done",
     "for i in $(seq 30); do curl -sf url && break; sleep 10; done",

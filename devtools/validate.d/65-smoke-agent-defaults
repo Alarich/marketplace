@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-defaults: help, argument errors and one blocked and one allowed command.
+# agent-defaults: help, argument errors, one blocked and one allowed command, and a shortened subagent command.
 # inputs: agent-defaults/
 # side by side: yes
 set -euo pipefail
@@ -22,3 +22,7 @@ answer "sleep 60" >"$workdir/blocked.out"
 expect grep -q '"deny"' "$workdir/blocked.out"
 answer "sleep 1; ls" >"$workdir/allowed.out"
 expect test ! -s "$workdir/allowed.out"
+
+echo '{"hook_event_name":"PreToolUse","agent_id":"a1","tool_input":{"command":"make","timeout":600000}}' |
+	"$plugin/hooks/keep-warm" >"$workdir/capped.out"
+expect grep -q '"timeout": 240000' "$workdir/capped.out"

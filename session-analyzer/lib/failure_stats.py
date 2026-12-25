@@ -351,6 +351,13 @@ class CallLog(cs.CommandLog):
         where = (day, host, harness, cs.folder_label(cwd))
         self._requests[(*where, session, request_reason(*details))] += 1
 
+    @property
+    def finished(self) -> list[Call]:
+        return self._calls
+
+    def usual(self) -> dict[str, float]:
+        return self._usual()
+
     def failures(self) -> FailureRows:
         usual = self._usual()
         reactions, cases = follow(

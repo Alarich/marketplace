@@ -1,0 +1,13 @@
+#!/bin/sh
+# PreToolUse (Bash) and SubagentStop hook: keep the prompt cache of a waiting
+# Claude Code subagent alive. The checks below leave every other agent and client
+# alone without starting Python. Every failure lets the agent go on as usual.
+input="$(cat)"
+[ "${CLAUDE_PLUGIN_OPTION_KEEP_WARM:-}" != false ] || exit 0
+case "$input" in *'"agent_id"'*) ;; *) exit 0 ;; esac
+case "$input" in
+  *'"background_tasks"'*'"shell"'* | *'"timeout"'* | *'exited with code'*) ;;
+  *) exit 0 ;;
+esac
+printf '%s' "$input" | python3 -E -S "${0%/*}/../scripts/keep_warm.py" 2>/dev/null
+exit 0

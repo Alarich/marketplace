@@ -57,7 +57,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [worker](worker/README.md) | A lean subagent for delegated work, with a third of the usual starting context. | yes | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | no |
 | [devtools-kit](devtools-kit/README.md) | Sets up the same `devtools/` in every repository: one gate that runs only what changed, a manual for agents, and optional coverage, mutation testing and linting. Also for Codex. | yes | yes |
-| [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, a skill for splitting work across agents and machines, and a guard that blocks commands that only wait out a clock. Also for Codex and Pi. | yes | yes |
+| [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, a skill for splitting work across agents and machines, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting Claude Code subagents cached. Also for Codex and Pi. | yes | yes |
 | [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes |
 
 ## Privacy

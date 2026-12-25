@@ -21,6 +21,7 @@ Agents are the main users. They can't see what a tool did, only what it says, an
 
 - **One gate.** Without options it runs everything, changes no tracked file and needs no network. A check that costs money or needs a live service is a command of its own, `devtools/validate-live`.
 - **Every configured linter, formatter check, type checker and test suite is an item.** What is not in the gate stops being true.
+- **It passes in a fresh clone.** Checks use only files that Git has, and make stand-ins for private or generated ones. Otherwise the gate works in one folder and fails in every worktree.
 - **All items run, then all failures are listed**, so an agent can fix them in one round.
 - **Nothing is skipped in silence.** An item that can't be executed, or whose program is missing, is a failure. Allowed skips are listed with a reason and counted. A passing item stays silent, except for lines with `note:`, `warning:` or `skipped:`.
 - **Every item has a time limit,** the full output is kept in a log, of which a failure shows the last 150 lines, and only one full run goes on in a checkout. Several agents would slow each other down and repeat work.

@@ -34,6 +34,7 @@ TOOL_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(TOOL_ROOT / "lib"))
 sys.path.insert(0, str(TOOL_ROOT))
 import aidt_paths  # noqa: E402
+import cache_stats  # noqa: E402
 import command_stats  # noqa: E402
 import context_stats  # noqa: E402
 import failure_stats  # noqa: E402
@@ -226,6 +227,17 @@ CREATE TABLE IF NOT EXISTS compactions (
   folder TEXT NOT NULL, session TEXT NOT NULL, tokens_before INTEGER,
   tokens_after INTEGER, seconds REAL
 );
+CREATE TABLE IF NOT EXISTS cache_losses (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
+  lifetime INTEGER NOT NULL, reason TEXT NOT NULL, waited TEXT NOT NULL,
+  pause TEXT NOT NULL, times INTEGER NOT NULL, tokens INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cache_use (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
+  lifetime INTEGER NOT NULL, requests INTEGER NOT NULL, written INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS supported_counters (
   harness TEXT NOT NULL,
   counter TEXT NOT NULL,
@@ -264,9 +276,14 @@ CONTEXT_TABLES = (
     ("compactions", "compactions"),
 )
 
+CACHE_TABLES = (
+    ("cache_losses", "losses", cache_stats.LossRow),
+    ("cache_use", "use", cache_stats.UseRow),
+)
+
 # Stored as SQLite's user_version once open_db has migrated and sanitized an
 # index. Raise it with any schema or sanitization change.
-INDEX_VERSION = 6
+INDEX_VERSION = 7
 
 HOOK_REJECT_PREFIXES = (
     "PreToolUse:",
@@ -470,6 +487,7 @@ class ScanResult:
     context: context_stats.ContextRows = field(
         default_factory=context_stats.ContextRows
     )
+    cache: cache_stats.CacheRows = field(default_factory=cache_stats.CacheRows)
     sources: list[SourceFileSummary] = field(default_factory=list)
     coverage: list[HarnessCoverage] = field(default_factory=list)
     warnings: list[AnalyzerWarning] = field(default_factory=list)
@@ -487,6 +505,7 @@ class ScanResult:
         self.failures.extend(other.failures)
         self.rules.extend(other.rules)
         self.context.extend(other.context)
+        self.cache.extend(other.cache)
         self.sources.extend(other.sources)
         self.coverage.extend(other.coverage)
         self.warnings.extend(other.warnings)
@@ -1782,6 +1801,7 @@ def scan_claude_archive(
     rules, default_project = load_project_rules(projects_path)
     result = ScanResult()
     commands = SessionLog()
+    cache = cache_stats.CacheLog()
     sessions: dict[tuple[str, str, str], SessionSummary] = {}
     daily: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(
         _counter_bucket
@@ -1841,6 +1861,9 @@ def scan_claude_archive(
                     default_project,
                 ),
             )
+            # An agent of its own inside a session, for what must not mix.
+            sidechain = is_subagent or bool(rec.get("isSidechain"))
+            stream = (path, sidechain)
             ts = _parse_ts(rec.get("timestamp"))
             if ts is None and rec.get("type") == "assistant":
                 _record_warning(
@@ -1903,6 +1926,22 @@ def scan_claude_archive(
                         }
                     counted_usage[response] = (tokens, usage_meta, usage_bucket)
                 _add_tokens(result, usage_meta, usage_bucket, **added)
+                if response:
+                    cache.request(
+                        (host, *response),
+                        usage,
+                        stream=stream,
+                        where=(
+                            day,
+                            host,
+                            CLAUDE_HARNESS,
+                            command_stats.folder_label(meta.raw_cwd),
+                        ),
+                        agent=cache_stats.SUBAGENT if sidechain else cache_stats.MAIN,
+                        model=msg.get("model"),
+                        version=rec.get("version"),
+                        clock=ts.timestamp(),
+                    )
             if record_id:
                 if copied:
                     # Later edits and results in a fork still depend on the
@@ -1946,11 +1985,11 @@ def scan_claude_archive(
             ):
                 meta.user_prompt_count += 1
                 _count_prompt_text(bucket, text, profile)
-                commands.rules.prompted(path)
+                commands.rules.prompted(stream)
             elif where == "assistant" and text and day:
                 if not rec.get("isApiErrorMessage"):
                     commands.rules.replied(
-                        path,
+                        stream,
                         text,
                         host=host,
                         harness=CLAUDE_HARNESS,
@@ -1961,7 +2000,7 @@ def scan_claude_archive(
             if rec.get("subtype") == "compact_boundary":
                 details = _as_dict(rec.get("compactMetadata"))
                 commands.context.compacted(
-                    path,
+                    stream,
                     host=host,
                     harness=CLAUDE_HARNESS,
                     session=sid,
@@ -2092,7 +2131,7 @@ def scan_claude_archive(
                             if block.get("name") in ("Bash", "PowerShell")
                             else None,
                             started=ts,
-                            stream=path,
+                            stream=stream,
                             file=fp,
                             differs=bool(tin.get("dangerouslyDisableSandbox")),
                         )
@@ -2112,6 +2151,7 @@ def scan_claude_archive(
     result.daily = _daily_rows(daily)
     result.skills = _skill_rows(skills)
     commands.save(result)
+    result.cache = cache.rows(commands.finished, commands.usual())
     result.errors = _error_rows(errors)
     result.coverage = _harness_coverage(result, CLAUDE_HARNESS, hosts_seen)
     return result
@@ -4054,7 +4094,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         conn.execute("DELETE FROM error_signatures")
         conn.execute("DELETE FROM command_runs")
         conn.execute("DELETE FROM rule_checks")
-        for table, _ in (*FAILURE_TABLES, *CONTEXT_TABLES):
+        for table, *_ in (*FAILURE_TABLES, *CONTEXT_TABLES, *CACHE_TABLES):
             conn.execute(f"DELETE FROM {table}")
         conn.execute("DELETE FROM supported_counters")
         conn.execute("DELETE FROM harness_coverage")
@@ -4202,6 +4242,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         for table, rows in (
             *((table, getattr(scan.failures, part)) for table, part in FAILURE_TABLES),
             *((table, getattr(scan.context, part)) for table, part in CONTEXT_TABLES),
+            *((table, getattr(scan.cache, part)) for table, part, _ in CACHE_TABLES),
             ("rule_checks", scan.rules),
         ):
             if rows:
@@ -4212,6 +4253,9 @@ def cmd_sync(args: argparse.Namespace) -> int:
         )
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES('context_indexed', '1')"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('cache_indexed', '1')"
         )
         for cov in scan.coverage:
             conn.execute(
@@ -4566,7 +4610,7 @@ def render_commands(
     )
 
 
-# Options of `commands`, `failures`, `rules` and `context`.
+# Options of `commands`, `failures`, `rules` and `context`. `cache` takes most of them.
 COMMAND_OPTIONS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--days", {"type": int, "default": 7}),
     (
@@ -4687,6 +4731,42 @@ def render_context(
     )
 
 
+def _fetch_cache(
+    conn: sqlite3.Connection, dates: list[str], filters: dict[str, str | None]
+) -> cache_stats.CacheRows:
+    if not conn.execute("SELECT 1 FROM meta WHERE key='cache_indexed'").fetchone():
+        raise ValueError(
+            "this index has no cache data yet, run `session-analyzer sync` first"
+        )
+    result = cache_stats.CacheRows()
+    for table, part, kind in CACHE_TABLES:
+        setattr(result, part, _fetch_rows(conn, table, kind, dates, filters))
+    return result
+
+
+def _cache_prices() -> dict[str, cache_stats.Price]:
+    return cache_stats.load_prices(AIUSAGE_DB.parent / "cache" / "litellm_pricing.json")
+
+
+def render_cache(
+    conn: sqlite3.Connection, args: argparse.Namespace, profile: dict
+) -> str:
+    _ = profile
+    if args.limit < 1:
+        raise ValueError("--limit must be >= 1")
+    dates = _report_window(args)
+    filters = {"folder": args.folder, "host": args.host}
+    found = _fetch_cache(conn, dates, filters)
+    chosen = ", ".join(value for value in filters.values() if value)
+    title = f"Cache — {dates[0]} → {dates[-1]}" + (f" — {chosen}" if chosen else "")
+    return cache_stats.render(title, found, _cache_prices(), args.limit) + (
+        "\nClaude Code only. Costs are API prices from aiusage's price list, not what a "
+        "subscription\ncharges, and ? means no price. With the other one: what the same "
+        "writes would have cost\nwith the other cache lifetime. Compacted contexts are "
+        "not counted as lost.\n"
+    )
+
+
 def _command_summary(
     conn: sqlite3.Connection, dates: list[str], limit: int
 ) -> list[str]:
@@ -4699,6 +4779,11 @@ def _command_summary(
     failures = _fetch_failures(conn, dates, {})
     cases = failure_stats.case_table(failures.cases, limit)
     requests = failure_stats.request_table(failures.requests, limit)
+    try:
+        found = _fetch_cache(conn, dates, {})
+        cache = cache_stats.headline(found, _cache_prices()) if found.use else []
+    except ValueError as exc:
+        cache = [str(exc)]
     return [
         "Commands (this window):",
         *(f"  {line}" for line in command_stats.headline(rows)),
@@ -4709,7 +4794,12 @@ def _command_summary(
         *(["Failed model requests:", *requests, ""] if requests[1:] else []),
         *rule_stats.summary(_fetch_rules(conn, dates, {})),
         *context_stats.summary(_fetch_context(conn, dates, {})),
-        "Full breakdown: session-analyzer commands, failures, rules or context",
+        *(
+            ["", "Claude Code cache:", *(f"  {line}" for line in cache), ""]
+            if cache
+            else []
+        ),
+        "Full breakdown: session-analyzer commands, failures, rules, context or cache",
     ]
 
 
@@ -5262,6 +5352,16 @@ def main(argv: list[str] | None = None) -> int:
         part.set_defaults(
             func=cmd_report, command_name=name, render=render, profile=None
         )
+    p_cache = sub.add_parser(
+        "cache",
+        help="Show what Claude Code sent again because its prompt cache was gone",
+    )
+    for option, settings in COMMAND_OPTIONS:
+        if option not in ("--command", "--harness"):
+            p_cache.add_argument(option, **settings)
+    p_cache.set_defaults(
+        func=cmd_report, command_name="cache", render=render_cache, profile=None
+    )
     p_forensics = sub.add_parser(
         "forensics", help="Show report with a longer list of what goes wrong"
     )
@@ -5298,6 +5398,7 @@ def main(argv: list[str] | None = None) -> int:
         p_failures,
         p_rules,
         p_context,
+        p_cache,
         p_forensics,
         p_cal,
     ):

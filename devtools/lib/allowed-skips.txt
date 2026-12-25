@@ -4,6 +4,7 @@
 82-pytest-other-plugins: none of the selected plugins has pytest tests here
 85-plugin-suites: no plugin is selected
 # devtools/smoke
+30-session-analyzer: the archive has no sessions yet
 70-skill-guard: not set up on this machine
 83-review: this is not a Git working tree
 95-drive-backup: not set up on this machine

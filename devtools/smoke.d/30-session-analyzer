@@ -1,14 +1,57 @@
 #!/usr/bin/env bash
-# session-analyzer: doctor, rebuild the local index from the mirror, reports.
-# time limit: 40m
+# session-analyzer: doctor, then index the newest sessions of each harness in a temp folder, and every report.
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
 tool="$REPO/session-analyzer/bin/session-analyzer"
 step "doctor" "$tool" doctor
-step "sync (local index)" "$tool" sync
+
+# The whole archive takes many minutes and tests nothing more. The live index stays as it is.
+python3 - "$SMOKE_TMP/data/session-archive" "$("$tool" doctor | sed -n 's/^ok archive-root: //p')" <<'PY'
+import shutil
+import sys
+from pathlib import Path
+
+sample, archive = Path(sys.argv[1]), Path(sys.argv[2]).expanduser()
+sample.mkdir(parents=True)
+names = set()
+for name, files in {
+    "claude-code": "projects/**/*.jsonl.gz",
+    "codex": "harnesses/codex/**/*.jsonl.gz",
+    "copilot": "harnesses/copilot/**/*.jsonl.gz",
+    "opencode": "harnesses/opencode/latest/opencode.db.gz",
+    "pi": "harnesses/pi/**/*.jsonl.gz",
+}.items():
+    found = [(path.stat(), path) for path in archive.glob(f"hosts/*/{files}")]
+    small = [(stat.st_mtime, path) for stat, path in found if stat.st_size < 5_000_000]
+    for _, path in sorted(small)[-5:]:
+        target = sample / path.relative_to(archive)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+        names.add(name)
+(sample.parent / "kinds").write_text("\n".join(sorted(names)))
+PY
+[[ -s "$SMOKE_TMP/data/kinds" ]] || skip "the archive has no sessions yet"
+export AI_DEV_TOOLS_CONFIG_HOME="$SMOKE_TMP/config" AI_DEV_TOOLS_DATA_HOME="$SMOKE_TMP/data"
+step "sync (newest sessions)" "$tool" sync
+every_harness_is_indexed() {
+  python3 - "$SMOKE_TMP/data" <<'PY'
+import sqlite3
+import sys
+from pathlib import Path
+
+data = Path(sys.argv[1])
+index = sqlite3.connect(str(data / "session-analyzer/sessions.db"))
+indexed = {name for (name,) in index.execute("SELECT DISTINCT harness FROM sessions")}
+missing = set((data / "kinds").read_text().split()) - indexed
+if missing:
+    sys.exit(f"no session indexed for {', '.join(sorted(missing))}")
+PY
+}
+step "every harness is indexed" every_harness_is_indexed
 step "commands" "$tool" commands
 step "failures" "$tool" failures
 step "rules" "$tool" rules
 step "context" "$tool" context
+step "cache" "$tool" cache
 step "report" "$tool" report
