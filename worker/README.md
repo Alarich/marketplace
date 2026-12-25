@@ -10,10 +10,10 @@ Claude Code starts each `general-purpose` subagent with the descriptions of all 
 
 The plugin adds one agent, `worker:worker`. Its description tells the main agent to prefer it.
 
-- **It keeps** files, the shell, the web, tools loaded on demand such as Monitor, your rules and the project's `CLAUDE.md`.
-- **It leaves out** the skill list, MCP tools and subagents of its own. A job that needs one of these goes to `general-purpose`, which stays as it is.
+- **It keeps** files, the shell, the web, tools loaded on demand such as Monitor.
+- **It leaves out** your own rules, which are written for the agent you talk to, and the skill list, MCP tools and subagents of its own. A job that needs one of these goes to `general-purpose`, which stays as it is.
 - **It carries Anthropic's instructions for subagents**, such as reporting failures as they are and not taking irreversible steps. Claude Code drops them for an agent with instructions of its own, so the worker holds a copy. `scripts/check` says when the copy is out of date.
-- **Two short paragraphs of its own** say what it lacks and which of your rules are not meant for it.
+- **Two short paragraphs of its own** say what it lacks, and tell it to read the project's `CLAUDE.md` or `AGENTS.md` before it changes something, because Claude Code can only leave out your rules and the project's together.
 
 ## Install
 

@@ -7,7 +7,7 @@ instructions  Compare agents/worker.md with the instructions that Claude Code ga
               general-purpose subagent in your newest sessions. Claude Code replaces those
               instructions when an agent has its own, so the worker carries a copy.
 start         Start a worker against a stand-in for the API, with throwaway settings, and
-              check what it is sent: its tools, no skill list, the project's rules.
+              check what it is sent: its tools, no skill list, no rules.
 
 Without an argument it does both. Exit 0: fine. 1: something is wrong. 77: could not check.
 """
@@ -160,8 +160,8 @@ def problems(body: dict) -> list[str]:
         found.append(f"it still has these tools: {', '.join(extra)}")
     if "SKILL-LIST-PROBE" in messages + system:
         found.append("it gets the list of skills")
-    if "PROJECT-RULE-PROBE" not in messages + system:
-        found.append("the project's CLAUDE.md doesn't reach it")
+    if "PROJECT-RULE-PROBE" in messages + system:
+        found.append("CLAUDE.md and your rules are loaded into it")
     if not re.search(r"^Monitor$", messages, re.M):
         found.append("Monitor can't be loaded, so it can't wait for slow programs")
     for line in [*worker_text()[0], *worker_text()[1]]:
@@ -190,7 +190,7 @@ def check_start() -> int:
         print(f"start: {line}")
     if not found:
         size = len(json.dumps(probes[0], ensure_ascii=False))
-        print(f"start: fine, {size} characters without your own rules")
+        print(f"start: fine, {size} characters")
     return 1 if found else 0
 
 
