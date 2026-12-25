@@ -1,5 +1,9 @@
 # review changelog
 
+## 2.0.0
+
+- Hands the review to one independent reviewer who traces each changed outcome to its consumer, reports P0–P3 findings with evidence in a saved report, and can review a folder.
+
 ## 1.0.3
 
 - Takes its argument from the message in clients that don't fill it in.

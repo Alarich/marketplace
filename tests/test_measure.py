@@ -215,6 +215,23 @@ def test_each_change_gets_the_tests_that_can_notice_it():
     assert mutate.tests_of({}, limit) == ()
 
 
+def test_only_a_run_that_tries_changes_needs_the_sandbox(tmp_path):
+    blocked = tmp_path / "bwrap"
+    blocked.write_text("#!/bin/sh\nexit 1\n")
+    blocked.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+    for word, code in (("--no-such-option", 2), ("devtools/lib/measure.py", 1)):
+        result = subprocess.run(
+            [ROOT / "devtools/mutate", word],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert result.returncode == code, result.stderr
+        assert ("bubblewrap is missing" in result.stderr) == (code == 1)
+
+
 needs_sandbox = pytest.mark.skipif(
     not mutate.can_sandbox(), reason="bubblewrap cannot make a sandbox here"
 )
