@@ -3,13 +3,49 @@
 # Resumes the latest interactive session in this directory, or starts a new one if there is none.
 #   -n  always start a new session
 #   -w  new session in a fresh git worktree (silently ignored outside a git repo, and for pi)
+#   --default-harness [claude|copilot|codex|pi]  save (or show) which one plain `ccc` opens
 # Wrapper flags are consumed anywhere before `--`; everything else passes through.
 # Interactive only: -p/--print/--prompt and codex exec/review are refused.
 # Permissions: Claude auto mode, Codex --approve-for-me, Copilot assisted mode (via
 # defaultPermissionMode in ~/.copilot/settings.json; there is no interactive flag). pi has none.
 # Copilot sessions resumed from before that setting keep their own mode: run /permissions assisted once.
 # Harness subcommands (ccc --codex login, ccc mcp list) pass straight through, without resume or flags.
-harness=claude
+
+# The saved default is in config.json, in the config home that all ai-dev-tools plugins share.
+case "${AI_DEV_TOOLS_CONFIG_HOME:-}" in
+  \~)   conf="$HOME" ;;
+  \~/*) conf="$HOME/${AI_DEV_TOOLS_CONFIG_HOME#\~/}" ;;
+  /*)   conf="$AI_DEV_TOOLS_CONFIG_HOME" ;;
+  *)
+    case "${XDG_CONFIG_HOME:-}" in
+      /*) conf="$XDG_CONFIG_HOME/ai-dev-tools" ;;
+      *)  conf="$HOME/.config/ai-dev-tools" ;;
+    esac ;;
+esac
+conf="$conf/ccc/config.json"
+saved=""
+setting='"default_harness"[[:space:]]*:[[:space:]]*"([^"]*)"'
+[[ -f $conf && $(<"$conf") =~ $setting ]] && saved="${BASH_REMATCH[1]}"
+
+if [[ ${1-} == --default-harness || ${1-} == --default-harness=* ]]; then
+  if [[ $1 == *=* ]]; then choice="${1#*=}"; shift; else choice="${2-}"; shift $(($# > 1 ? 2 : 1)); fi
+  if (($#)); then
+    echo "ccc: --default-harness takes one harness and nothing else" >&2
+    exit 2
+  fi
+  case "$choice" in
+    "") echo "${saved:-claude}" ;;
+    claude|copilot|codex|pi)
+      mkdir -p "${conf%/*}" && printf '{\n  "default_harness": "%s"\n}\n' "$choice" >"$conf" || exit 1
+      echo "ccc now opens $choice by default (saved in $conf)" ;;
+    *)
+      echo "ccc: unknown harness '$choice' (use claude, copilot, codex or pi)" >&2
+      exit 2 ;;
+  esac
+  exit
+fi
+
+harness=""
 new=0
 worktree=0
 args=()
@@ -26,6 +62,14 @@ while (($#)); do
   esac
   shift
 done
+if [[ -z $harness ]]; then
+  case "$saved" in
+    ""|claude|copilot|codex|pi) harness="${saved:-claude}" ;;
+    *)
+      echo "ccc: unknown harness '$saved' in $conf, opening claude" >&2
+      harness=claude ;;
+  esac
+fi
 
 # Interactive only: refuse the harnesses' one-shot modes. (Codex -p is --profile, so it stays.)
 for a in "${args[@]}"; do

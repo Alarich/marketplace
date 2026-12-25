@@ -124,7 +124,7 @@ run_in() {
   local dir="$1" path="$2"
   shift 2
   (cd "$dir" && HOME="${CCC_TEST_HOME:-$work/home}" GIT_CEILING_DIRECTORIES="$work" \
-    timeout 5 env PATH="$path" COPILOT_HOME="${CCC_TEST_COPILOT_HOME:-}" CODEX_HOME="${CCC_TEST_CODEX_HOME:-}" "$plugin/bin/ccc" "$@" 2>&1)
+    timeout 5 env -u AI_DEV_TOOLS_CONFIG_HOME -u XDG_CONFIG_HOME PATH="$path" COPILOT_HOME="${CCC_TEST_COPILOT_HOME:-}" CODEX_HOME="${CCC_TEST_CODEX_HOME:-}" "$plugin/bin/ccc" "$@" 2>&1)
 }
 run() { run_in "$work/proj" "$work/stub:/usr/bin:/bin" "$@"; }
 
@@ -170,6 +170,21 @@ check "copilot -w keeps other options and works without any" \
   '[[ $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" --copilot -w -i "fix it") == "copilot -i fix it --worktree" &&
       $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" --copilot -w) == "copilot --worktree" ]]'
 check "pi ignores -w" '[[ $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" --pi -w) == "pi -c" ]]'
+
+# Default harness: saved in config.json, and an explicit flag still wins.
+conf="$work/home/.config/ai-dev-tools/ccc/config.json"
+check "the default harness is claude" '[[ $(run --default-harness) == claude ]]'
+check "saving a default harness reports where" '[[ $(run --default-harness copilot) == *"opens copilot by default"*"$conf"* ]]'
+check "the saved file is JSON" '[[ $(python3 -c "import json,sys; print(json.load(open(sys.argv[1])))" "$conf") == "{'"'"'default_harness'"'"': '"'"'copilot'"'"'}" ]]'
+check "plain ccc opens the saved harness" '[[ $(run) == copilot && $(run --default-harness) == copilot ]]'
+check "a harness flag beats the saved default" '[[ $(run --pi) == "pi -c" && $(run --claude -n) == "claude --permission-mode auto" ]]'
+check "the saved harness decides which options are refused" 'refused -p hi && run --default-harness=codex >/dev/null && [[ $(run -n -p work) == "codex --approve-for-me -p work" ]]'
+check "an unknown harness is refused and changes nothing" \
+  'rc=0; msg="$(run --default-harness vim)" || rc=$?; [[ $rc == 2 && $msg == *"unknown harness"* && $(run --default-harness) == codex ]]'
+check "--default-harness takes nothing else" 'rc=0; run --default-harness pi -n >/dev/null || rc=$?; [[ $rc == 2 && $(run --default-harness) == codex ]]'
+printf '{"default_harness": "vim"}\n' >"$conf"
+check "a bad saved value opens claude and says so" '[[ $(run -n) == *"unknown harness '"'"'vim'"'"'"*"claude --permission-mode auto" ]]'
+rm "$conf"
 
 check "-- passes -n through and still resumes" '[[ $(run -- -n) == "claude --permission-mode auto -c -- -n" ]]'
 check "-- -p is not refused" '[[ $(run -- -p) == "claude --permission-mode auto -c -- -p" ]]'

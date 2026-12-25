@@ -1,10 +1,10 @@
 ---
 name: session-analyzer
-description: Build and inspect a public-safe metadata index over the local AI session archive, then report session quality and archive metadata. Use when the user asks to index sessions, inspect archive coverage, compare session quality, show weekly/session numbers, run forensics, or prepare topic-time metadata.
-argument-hint: "[sync|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
+description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, and in which project - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, session quality, archive coverage or forensics, or wants to index sessions.
+argument-hint: "[sync|commands|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
 ---
 
-# session-analyzer: public-safe session metadata and quality
+# session-analyzer: what goes wrong in agent sessions
 
 ## Running the tool
 
@@ -26,9 +26,9 @@ If `doctor` fails, stop and show its output. Fix the reported config issue using
 
 ## What this tool is
 
-`session-analyzer` reads the configured session archive and writes public-safe aggregate metadata into the plugin's data folder. It indexes the archived sessions of every harness below using `(host, harness, session_id)` identity.
+`session-analyzer` reads the configured session archive and writes aggregate metadata into the plugin's data folder. It indexes the archived sessions of every harness below using `(host, harness, session_id)` identity.
 
-The index stores session IDs, host labels, harness labels, redacted or project cwd labels, timestamps, event counts, quality counters, supported-counter markers, and hashed or sanitized error signatures. It must not store raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases, or generated raw archive contents.
+The index stores session IDs, host labels, harness labels, redacted or project cwd labels, timestamps, event counts, quality counters, supported-counter markers, hashed error signatures, and readable names of commands, scripts, tools, skills, subagents and project folders. Do not paste those names into public places. It must not store command arguments, raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases, or generated raw archive contents.
 
 - Archive input: the session-archive plugin's mirror, by default `~/.local/share/ai-dev-tools/session-archive/`. `archive_root` in the config overrides it.
 - Runtime DB, index and profile outputs: the plugin's data folder, by default `~/.local/share/ai-dev-tools/session-analyzer/`
@@ -57,22 +57,27 @@ If this skill is invoked without a more specific request, run:
 
 ```sh
 session-analyzer doctor
-session-analyzer report
+session-analyzer commands
 ```
 
-Reproduce stdout verbatim and add a one or two sentence interpretation. Do not stop after `doctor` unless it fails. If there is no index yet, run `session-analyzer sync` before retrying the report. Treat partial host or harness availability as a possible undercount caveat.
+For a question about session quality, cost or coverage, run `report` instead. Reproduce stdout verbatim and add a one or two sentence interpretation. Do not stop after `doctor` unless it fails. If there is no index yet, run `session-analyzer sync` before retrying the report. Treat partial host or harness availability as a possible undercount caveat.
 
 ## Subcommands
 
-- `session-analyzer sync`: build or update the public-safe aggregate index from the archive.
+- `session-analyzer sync`: build or update the index from the archive. It reads every session, so it can take minutes.
+- `session-analyzer commands`: which commands and tools take the most time, lose it, fail, are refused, are repeated unchanged or are used most, and where.
 - `session-analyzer report`: routine quality and coverage report.
-- `session-analyzer forensics`: report with top error signatures and deeper diagnostic detail.
+- `session-analyzer forensics`: the report over 30 days with longer lists of lost time and refusals.
 - `session-analyzer calibrate`: compute local, private band thresholds into a private profile.
 - `session-analyzer init`, `paths` and `doctor`: local setup and diagnostics.
 
 ## Stock invocations
 
 ```sh
+session-analyzer commands --days 7
+session-analyzer commands --days 30 --folder example-project --limit 20
+session-analyzer commands --command "git push"
+session-analyzer commands --harness codex
 session-analyzer report
 session-analyzer report --days 7
 session-analyzer report --days 30 --by-project
@@ -90,6 +95,9 @@ Pass `--profile PATH` when you want a non-default or private calibration profile
 |---|---|
 | `--days N` | Report or forensics window. |
 | `--end-date YYYY-MM-DD` | Anchor report window on a date other than today. |
+| `--limit N` | `commands` only. Rows per table, 10 by default. |
+| `--command NAME` | `commands` only. One command in detail: how it ends, where, and by day. |
+| `--folder NAME`, `--harness ID`, `--host NAME` | `commands` only. Narrow every table. |
 | `--by-project` | `report` only. Repeat per-day and per-project breakdowns by detected project. |
 | `--project NAME` | Filter to one project label. Use synthetic or public examples in docs. |
 | `--min-volume N` | Require this many daily tool calls from harnesses that support the ratio. |
@@ -111,6 +119,16 @@ Still stop for hard `doctor` failures, invalid config, unreadable archive roots,
 ## Rendering rule
 
 Reproduce the tool's stdout verbatim, then add one or two short factual observations about session count, host and harness coverage, missing archive or index state, notable quality shifts, or informational partial availability. Show tables as tables, not summarized into bullets.
+
+## Reading `commands`
+
+- After the tables, name the two or three things worth fixing and how: a slow script to speed up, a command that needs an allow rule, or an instruction agents keep breaking. Use `--command NAME` to check a suspect before you blame it.
+- A chain such as `git status && make test` is one call. Its time and outcome go to the command that is usually slowest, and the others only count under Most used.
+- Time runs from the request to the result, so it includes any wait for approval. Calls over 2 hours, background commands and refused calls have no time.
+- **Lost** is the time of calls that failed or timed out. A test run that fails for a good reason is in there too.
+- `grep`, `diff` and similar commands that exit with 1 because nothing matched are not failures.
+- **Refused** covers hooks, permission rules, auto mode, the sandbox and the user. The reason says which.
+- **Folder** is the project folder's own name. Worktrees count under their project.
 
 ## Metric interpretation
 

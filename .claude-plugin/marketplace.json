@@ -42,7 +42,7 @@
     {
       "name": "session-analyzer",
       "source": "./session-analyzer",
-      "description": "Public-safe metadata index and session-quality reports over the session-archive mirror. Needs the session-archive plugin; joins costs from aiusage when present."
+      "description": "Shows which commands waste time, fail or are refused in AI coding sessions, and where, along with session quality numbers. Needs the session-archive plugin; joins costs from aiusage when present."
     },
     {
       "name": "topic-time",

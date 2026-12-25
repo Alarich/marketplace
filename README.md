@@ -47,7 +47,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | --- | --- | --- | --- |
 | [aiusage](aiusage/README.md) | Daily token counts and API-rate cost of local AI coding tools, with week-over-week reports. | yes | yes |
 | [session-archive](session-archive/README.md) | Mirrors raw agent session files from this machine and SSH hosts into a local archive. | yes | yes |
-| [session-analyzer](session-analyzer/README.md) | Public-safe metadata index and session-quality reports over the archive. | yes | yes |
+| [session-analyzer](session-analyzer/README.md) | Which commands waste time, fail or get refused, and session-quality reports over the archive. | yes | yes |
 | [topic-time](topic-time/README.md) | Time spent on a topic or issue key, from the archive. | yes | yes |
 | [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes |
 | [mission-keeper](mission-keeper/README.md) | Experimental: a second model tells the agent when something you asked for isn’t being done, with proof. | yes | yes |

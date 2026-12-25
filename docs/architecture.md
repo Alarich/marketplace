@@ -55,7 +55,8 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `db`: SQLite schema and migrations.
 - `sync`: archive indexing and aggregate metric extraction.
 - `report`: summary rendering.
-- `forensics`: error/tool forensic reports.
+- `command_stats`: command names, outcomes, refusal reasons and the `commands` report.
+- `forensics`: longer lists of lost time and refusals.
 - `profile_lib`: private profile classification helpers.
 
 ### topic-time

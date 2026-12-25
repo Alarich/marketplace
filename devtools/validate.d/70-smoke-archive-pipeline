@@ -140,8 +140,8 @@ grep -q 'pi:1' "$workdir/session-analyzer-report.out"
 grep -q 'codex:1' "$workdir/session-analyzer-report.out"
 grep -q 'opencode:1' "$workdir/session-analyzer-report.out"
 session-analyzer/bin/session-analyzer forensics --config "$workdir/session-analyzer-smoke.json" --days 1 --end-date 2026-01-01 >"$workdir/session-analyzer-forensics.out"
-grep -q '^Top errors' "$workdir/session-analyzer-forensics.out"
-grep -q 'tool   Bash' "$workdir/session-analyzer-forensics.out"
+grep -q '^Most time lost to failures and timeouts:' "$workdir/session-analyzer-forensics.out"
+grep -Eq '^  false .*exit code 1' "$workdir/session-analyzer-forensics.out"
 if session-analyzer/bin/session-analyzer report \
   --config "$workdir/session-analyzer-smoke.json" \
   --profile "$workdir/no-such-profile.json" \

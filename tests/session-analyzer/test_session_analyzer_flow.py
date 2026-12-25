@@ -1725,12 +1725,15 @@ def test_report_keeps_blank_errors_and_counts_unique_skill_sessions(tmp_path):
         config, "report", "--days", "2", "--end-date", "2026-02-03", "--show-errors"
     )
     skill_lines = [
-        line.split() for line in report.stdout.splitlines() if ":target:sha256:" in line
+        line.split() for line in report.stdout.splitlines() if ":example" in line
     ]
     assert len(skill_lines) == 2
     assert {line[0].split(":")[0] for line in skill_lines} == {"Skill", "Agent"}
     assert all(line[1:] == ["2", "1"] for line in skill_lines)
-    assert "error:empty" in report.stdout
+    with sqlite3.connect(data / "sessions.db") as conn:
+        assert conn.execute("SELECT signature FROM error_signatures").fetchall() == [
+            ("error:empty",)
+        ]
 
 
 def test_pi_builtin_tools_calibrate_with_supported_counters(tmp_path):
@@ -3157,8 +3160,8 @@ def test_copilot_counts_prompts_replies_tokens_and_tools(tmp_path):
             success=False,
             error={"code": "denied", "message": "PRIVATE_REASON"},
         ),
-        *copilot_call(24, "task", {"agent_type": "PRIVATE_AGENT"}),
-        *copilot_call(26, "skill", {"skill": "PRIVATE_SKILL"}),
+        *copilot_call(24, "task", {"agent_type": "helper"}),
+        *copilot_call(26, "skill", {"skill": "example-skill"}),
         # Copilot itself fetches background results, without a model.
         copilot_event(
             28, "tool.execution_start", {"toolCallId": "x", "toolName": "read_agent"}
@@ -3307,7 +3310,7 @@ def test_opencode_counts_root_and_child_sessions(tmp_path):
                         open_call("edit", input={"filePath": "/private/open/b.py"}),
                         open_call("bash", metadata={"exit": 1}, output="PRIVATE_OUT"),
                         open_call("webfetch", "error", error="PRIVATE_ERROR"),
-                        open_call("task", input={"subagent_type": "PRIVATE_AGENT"}),
+                        open_call("task", input={"subagent_type": "helper"}),
                         open_call("bash", "running"),
                     ),
                     ("{not-json", []),

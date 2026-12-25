@@ -42,7 +42,8 @@ install -m 755 marketplace/ccc/bin/ccc ~/.local/bin/ccc
 ccc                 # resume the latest Claude Code session in this folder, or start one
 ccc -n              # always start a new session
 ccc -w              # new session in a fresh git worktree (ignored outside a repo, and for pi)
-ccc --copilot       # Copilot CLI; also --codex and --pi
+ccc --copilot       # Copilot CLI; also --codex, --pi and --claude
+ccc --default-harness copilot   # what plain ccc opens from now on
 ccc --codex login   # harness subcommands pass straight through
 ```
 
@@ -50,7 +51,7 @@ ccc reads its own flags anywhere before `--` and passes the rest to the harness.
 
 ## Configuration
 
-ccc has no configuration file. Put `~/.local/bin` on `PATH` after installing the launcher. Select a harness with `--copilot`, `--codex`, `--pi` or `--claude` (the default). Claude starts with auto mode enabled and Codex with `--approve-for-me`. Set `defaultPermissionMode` in Copilot’s settings if you want assisted mode. ccc prepends a Node heap setting and retains existing `NODE_OPTIONS`.
+Put `~/.local/bin` on `PATH` after installing the launcher. Plain `ccc` opens Claude Code until you save another default with `ccc --default-harness NAME` (`claude`, `copilot`, `codex` or `pi`). Without a name it prints the current one, and a harness flag always wins. The setting is `default_harness` in `~/.config/ai-dev-tools/ccc/config.json`; `AI_DEV_TOOLS_CONFIG_HOME` and `XDG_CONFIG_HOME` move it. Claude starts with auto mode enabled and Codex with `--approve-for-me`. Set `defaultPermissionMode` in Copilot’s settings if you want assisted mode. ccc prepends a Node heap setting and retains existing `NODE_OPTIONS`.
 
 ## Data
 

@@ -14,6 +14,10 @@ In every indexed harness, a tool error counts on the day its call started, or on
 
 In Copilot and OpenCode, a shell command that exits with a nonzero code is a tool error, as in Codex. `apply_patch` counts as one edit, or as one write when it only adds files. Listing a folder with the read tool counts as a read. An edit is blind when the read tool did not open that file earlier in the session, so a file read only through the shell counts as blind.
 
+## Commands
+
+`commands` covers every harness. A run's time is the difference between the request and its result, except in Codex, which reports it. For a Codex script that runs shell commands, the commands inside are used, and the first nonzero exit code among them makes the run a failure. Commands that a person runs with `!` are left out. Refusals are recognised by the text that the harness writes, so a new wording counts as a failure until it is added to `lib/command_stats.py`.
+
 ## Forks and copies
 
 History that a fork repeats counts once per host, and the fork keeps its own session row with what happened after the fork.

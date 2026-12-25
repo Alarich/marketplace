@@ -78,6 +78,7 @@ Keep the password in a password manager as well. Nobody can open the encrypted b
 - It never deletes old versions, so the Drive folder keeps growing.
 - A file that changes during a backup, such as a SQLite database in use, may be saved half-written. Use an earlier version of it.
 - It does not follow mounts of other file systems inside a listed folder.
+- A symlink is saved as a link. To back up what it points to, list that path.
 
 ## Development
 

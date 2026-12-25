@@ -1,16 +1,17 @@
 # session-analyzer
 
-session-analyzer builds a public-safe quality index and weekly report over your local AI session archive.
+session-analyzer shows what goes wrong in your AI coding sessions: which commands waste time, fail or get refused, and where.
 
 ## Why
 
-It shows how your agent sessions go, such as blind edits, frustration and blocked tools, without you reading them.
+You see what slows your agents down, and can fix the script, permission rule or instruction behind it, without reading the sessions.
 
 ## How it works
 
 - It reads the archive mirror that the `session-archive` plugin writes, by default `~/.local/share/ai-dev-tools/session-archive`. It never reads live harness home directories.
-- `sync` indexes that copy into a small SQLite database, `sessions.db`, of counts and metadata, never the text.
-- `report` prints week-by-week quality numbers. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
+- `sync` indexes that copy into a SQLite database, `sessions.db`, of counts, times and names, never the text.
+- `commands` ranks shell commands and tools by time, time lost, failures with their reason, refusals and who refused them, unchanged repeats and use, and shows the folders they came from.
+- `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
 - The `session-analyzer` skill runs the commands for you. With a mirror in the default location, it runs from built-in defaults. Use `init` to create editable settings or `--config` with an existing file.
 
 ## Install
@@ -38,6 +39,9 @@ Register the marketplace once per client. Start a new session after installation
 ```sh
 session-analyzer doctor
 session-analyzer sync
+session-analyzer commands                       # the last 7 days
+session-analyzer commands --days 30 --folder app
+session-analyzer commands --command "git push"  # one command in detail
 session-analyzer report
 session-analyzer forensics
 session-analyzer init  # creates the profile that calibrate updates
@@ -61,7 +65,7 @@ Config is `~/.config/ai-dev-tools/session-analyzer/config.json` by default. `AI_
 
 ## Data
 
-The index stores public-safe metadata, redacted cwd labels, counters, skill and subagent usage, supported-counter markers, harness coverage and hashed error signatures. It does not store raw prompt text, raw tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
+The index stores counters, times, harness coverage, hashed error signatures and names: commands with their subcommand, your scripts, tools, skills, subagents and project folders. Those names are readable, so keep the index and reports on your computer. It does not store command arguments, prompt text, tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
 
 Local files:
 

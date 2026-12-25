@@ -2,4 +2,4 @@
 
 ## 0.1.0
 
-- Offers consent-based launcher updates with backups and resumes sessions from the selected Copilot or Codex store.
+- Resumes or starts a session in Claude Code, Copilot CLI, Codex or pi, with a default harness you can save, and offers launcher updates with consent and backups.

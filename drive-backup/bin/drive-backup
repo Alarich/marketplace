@@ -81,9 +81,7 @@ load_sources() {
         echo "Skipped, no longer exists: $path" >&2
         continue
       fi
-      source_args+=("$path")
-      # restic stores a symlink as just the link, so add what it points to.
-      [[ ! -L $path ]] || source_args+=("$(readlink -f -- "$path")")
+      source_args+=("$path") # a symlink is saved as the link, not what it points to
     done <<<"$matches"
   done <"$work/sources.$repo"
   ((${#source_args[@]})) || { echo "Nothing to back up; add paths to $([[ $repo == repo ]] || echo private.)sources in the config" >&2; exit 1; }
@@ -165,38 +163,19 @@ set_password() {
   echo "Saved in $PASSWORD_FILE. Copy it into your password manager: without it the encrypted backup cannot be opened."
 }
 
-# The same path as the backup stores it when a folder above it is a symlink.
-stored_path() {
-  local path parent
-  path="$(realpath -ms -- "$1")"
-  parent="$(realpath -m -- "$(dirname -- "$path")")"
-  printf '%s\n' "${parent%/}/$(basename -- "$path")"
-}
-
 versions() {
-  local pattern="$1" stored
-  local patterns=()
+  local pattern="$1"
   # Names are matched anywhere; anything with a slash is a real path and may no longer exist.
-  if [[ $pattern == */* ]]; then
-    stored="$(literal "$(stored_path "$pattern")")"
-    pattern="$(literal "$(realpath -ms -- "$pattern")")"
-    [[ $stored == "$pattern" ]] || patterns+=("$stored")
-  fi
-  patterns+=("$pattern")
+  [[ $pattern == */* ]] && pattern="$(literal "$(realpath -ms -- "$pattern")")"
   # Snapshots first: one saved in between is then ignored.
   r --no-lock snapshots --json >"$work/snapshots"
-  r --no-lock find --json -- "${patterns[@]}" >"$work/found"
+  r --no-lock find --json -- "$pattern" >"$work/found"
   python3 "$HERE/versions.py" "$work/found" "$work/snapshots"
 }
 
 get() {
-  local snapshot="$1" path stored dest
+  local snapshot="$1" path dest
   path="$(realpath -ms -- "$2")"
-  stored="$(stored_path "$path")"
-  if [[ $stored != "$path" ]] &&
-    r --no-lock find --json --snapshot "$snapshot" -- "$(literal "$stored")" | grep -q '"matches":\['; then
-    path="$stored"
-  fi
   dest="${3:-$HOME/restored/$(date +%Y%m%d-%H%M%S)}"
   if [[ -e $dest || -L $dest ]] && ! is_empty_dir "$dest"; then
     echo "Refusing: $dest already exists and is not an empty folder" >&2
