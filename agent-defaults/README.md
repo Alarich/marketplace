@@ -1,6 +1,6 @@
 # agent-defaults
 
-General working rules for coding agents and a guard that blocks commands that only wait out a clock, for Claude Code, Copilot CLI, Codex and Pi.
+General working rules for coding agents, a skill for splitting work, and a guard that blocks commands that only wait out a clock, for Claude Code, Copilot CLI, Codex and Pi.
 
 ## Why
 
@@ -14,7 +14,9 @@ It allows loops that end on a condition, `tail --pid`, background commands, and 
 
 **Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's git worktrees that are merged, clean and unused, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
 
-**Rules.** [rules.md](rules.md) holds 14 short rules, such as reporting once at the end, reading the error before retrying and not waiting with a fixed sleep. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
+**Rules.** [rules.md](rules.md) holds 14 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
+
+**Delegation.** The `delegate-work` skill tells an agent when to hand work over, to which model and machine, how to start the worker inside and outside T3 Code, and how to check the result. It names the author's subscriptions and models, so adapt a copy if yours differ.
 
 ## Install
 
@@ -46,7 +48,7 @@ git clone https://github.com/alarich/marketplace
 pi install "$PWD/marketplace/agent-defaults"
 ```
 
-Register the marketplace once per client. Start a new session after installation. The guard needs `python3` and does nothing without it.
+Do this once on each machine when you set it up, then install the rules as shown below. Agents that you start on another machine read that machine's rules, not yours here. Register the marketplace once per client. Start a new session after installation. The guard needs `python3` and does nothing without it.
 
 ## Usage
 
@@ -79,7 +81,7 @@ Claude Code has one option, `deny_permission_prompts`, off by default. When it i
 
 ## Data
 
-The guard reads the command and stores nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The only other files written are the instruction files in the table.
+The guard reads the command and stores nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The command writes the instruction files in the table. The skill's `quota` script reads local usage records, may send one short test request to Copilot, and remembers a used-up quota in `~/.cache/delegate-work/`.
 
 ## Limits
 

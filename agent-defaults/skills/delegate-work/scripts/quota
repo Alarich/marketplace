@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Print the quota left per AI subscription. Usage: quota [--no-probe]
+
+Claude: the ccstatusline cache. Codex: the newest rate-limit record in its session logs.
+Neon has no meter: a one-word request shows whether it answers. An exhausted reply is
+remembered until its reset time. --no-probe skips that request."""
+
+import datetime as dt
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+CACHE = os.environ.get("DELEGATE_WORK_CACHE", f"{HOME}/.cache/delegate-work/neon.json")
+NOW = time.time()
+
+
+def when(ts):
+    return dt.datetime.fromtimestamp(ts).strftime("%a %d %b %H:%M")
+
+
+def line(name, left, note):
+    use = "unknown" if left is None else ("use" if left > 10 else "skip")
+    amount = "?" if left is None else f"{left:.0f}% left"
+    print(f"{name:7} {use:8} {amount:10} {note}")
+
+
+def claude():
+    files = glob.glob(f"{HOME}/.cache/ccstatusline/usage-*.json")
+    if not files:
+        return line("claude", None, "no ccstatusline cache")
+    path = max(files, key=os.path.getmtime)
+    with open(path) as fh:
+        data = json.load(fh)
+    used = [data[k] for k in ("weeklyUsage", "sessionUsage") if data.get(k) is not None]
+    reset = data.get("weeklyResetAt")
+    if not used or not reset:
+        return line("claude", None, "cache has no usage figures")
+    reset = dt.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()
+    if reset < NOW:
+        return line("claude", 100, "week has reset since the last reading")
+    age = (NOW - os.path.getmtime(path)) / 60
+    line(
+        "claude", 100 - max(used), f"week resets {when(reset)}, read {age:.0f} min ago"
+    )
+
+
+def codex():
+    files = glob.glob(f"{HOME}/.codex/sessions/*/*/*/*.jsonl")
+    files.sort(key=os.path.getmtime, reverse=True)
+    best = None
+    for path in files[:8]:
+        with open(path, errors="replace") as fh:
+            for raw in fh:
+                if '"rate_limits"' not in raw:
+                    continue
+                try:
+                    rec = json.loads(raw)
+                    lim = rec["payload"]["rate_limits"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if (
+                    lim
+                    and lim.get("limit_id", "codex") == "codex"
+                    and lim.get("primary")
+                ):
+                    if best is None or rec["timestamp"] > best[0]:
+                        best = (rec["timestamp"], lim)
+    if best is None:
+        return line("codex", None, "no recent rate-limit record")
+    windows = [w for w in (best[1].get("primary"), best[1].get("secondary")) if w]
+    live = [w for w in windows if (w.get("resets_at") or 0) > NOW]
+    if not live:
+        return line("codex", 100, "limits have reset since the last reading")
+    worst = max(live, key=lambda w: w["used_percent"])
+    line("codex", 100 - worst["used_percent"], f"resets {when(worst['resets_at'])}")
+
+
+def neon(probe):
+    try:
+        with open(CACHE) as fh:
+            until = json.load(fh)["until"]
+        if until > NOW:
+            return line("neon", 0, f"exhausted until {when(until)}")
+    except (OSError, ValueError, KeyError):
+        pass
+    if not probe:
+        return line("neon", None, "not probed")
+    cmd = [
+        "copilot",
+        "--model",
+        "antigravity/gemini-4-neon",
+        "--no-custom-instructions",
+        "--disable-builtin-mcps",
+        "--no-ask-user",
+        "-s",
+        "-p",
+        "Reply with exactly: READY",
+    ]
+    try:
+        run = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL
+        )
+    except FileNotFoundError:
+        return line("neon", 0, "copilot is not installed")
+    except subprocess.TimeoutExpired:
+        return line("neon", None, "no answer in 45 s")
+    text = run.stdout + run.stderr
+    if run.returncode == 0 and "READY" in text:
+        print(f"{'neon':7} {'use':8} {'available':10} no percentage is published")
+        return None
+    if re.search(r"429|quota|cooling|RESOURCE_EXHAUSTED", text, re.I):
+        m = re.search(r"Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", text)
+        secs = (
+            sum(int(v or 0) * f for v, f in zip(m.groups(), (3600, 60, 1))) if m else 0
+        )
+        until = NOW + (secs or 1800)
+        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+        with open(CACHE, "w") as fh:
+            json.dump({"until": until}, fh)
+        return line(
+            "neon",
+            0,
+            f"exhausted until {when(until)}"
+            + ("" if secs else " (no reset time given)"),
+        )
+    line("neon", None, " ".join(text.split())[:120] or f"exit {run.returncode}")
+
+
+if __name__ == "__main__":
+    if {"-h", "--help"} & set(sys.argv):
+        sys.exit(print(__doc__))
+    for check in (claude, codex, lambda: neon("--no-probe" not in sys.argv)):
+        try:
+            check()
+        except Exception as err:  # one unreadable source must not hide the others
+            print(f"unreadable source: {type(err).__name__}: {err}")

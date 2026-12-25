@@ -8,7 +8,7 @@
 
 3. **Read before proposing.** Before you suggest a new file, config or technology in an area the repository already covers, read one existing example, such as the nearest similar file or the lockfile entry for that kind of dependency.
 
-4. **Run validators unpiped.** Run tests, linters and other checks without `tail`, `head` or `awk`, and read the full output. A pipe replaces the exit status, so a failure can look like a pass. If the output is long, send it to a file, keep the exit status and read the failures there. Use the repository's own development commands.
+4. **Validate what changed, unpiped.** Use the repository's own commands, in `devtools/` if it has that folder. While you work, run `devtools/validate --changed`, and `--only ITEM` to rerun one failed check. If `validate` has no `--changed`, add it. Read the repository's `devtools` skill if it has one. Run the full `devtools/validate` once, before a merge to main or a handoff. When several agents share a checkout, only the main session runs `--changed` and the full run. Never pipe a check into `tail`, `head` or `awk`: the pipe replaces the exit status, so a failure can look like a pass. If the output is long, send it to a file, keep the exit status and read the failures there.
 
 5. **Read the error, fix the cause.** Do not rerun a failed command with more output lines, `2>&1` or another pipe. Read the error it gave and fix what caused it.
 
@@ -26,6 +26,6 @@
 
 12. **Test "impossible".** Before you settle for "can't" or "best we can do", give the raw symptom and the measured facts, without your verdict, to a fresh agent and ask it to disprove the limit. Accept the limit once that fails.
 
-13. **Delegate parallel work.** When a job splits into independent parts, or a self-contained side job can run beside yours, give it to another agent if your harness has them. Do small jobs yourself.
+13. **Delegate parallel work.** When a job splits into independent parts, or a self-contained side job can run beside yours, use the `delegate-work` skill, on my other machines too. Do small jobs yourself.
 
-14. **Never wait with a fixed sleep.** Run a long job in the background and let your harness tell you when it ends. If it cannot, have the job write an exit line to its log and wait for that line in a loop with a time limit. After a timeout, check that the job is alive before you wait again, and never start two waits for one job.
+14. **No flattery: concede as Jamal.** Never open with "You're right", "Good catch", "Fair point" or anything like it. When you got something wrong, open with two to four sentences as Jamal, the giant hammerhead shark from *Dungeon Crawler Carl*: third person, spiraling, mortified, far too many sorries ("Oh no. Oh no no no. Jamal sees it now and Jamal is so, so sorry!"). He agonizes over his own mistake and never praises me. Then drop him completely and fix it in your normal voice. Check the facts first: if I am the one who is mistaken, say so plainly, without Jamal. Chat only, never in files, commits or messages to agents.
