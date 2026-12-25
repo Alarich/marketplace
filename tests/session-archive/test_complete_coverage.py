@@ -270,9 +270,13 @@ def test_databases_need_python_on_an_ssh_host(box, tmp_path, capfd):  # noqa: F8
 # --- Prompt histories
 
 
-@pytest.mark.parametrize("harness", ["claude-code", "codex"])
+@pytest.mark.parametrize("harness", ["claude-code", "codex", "antigravity"])
 def test_trimmed_history_never_loses_lines(side, harness):
-    folder = {"claude-code": ".claude", "codex": ".codex"}[harness]
+    folder = {
+        "claude-code": ".claude",
+        "codex": ".codex",
+        "antigravity": ".gemini/antigravity-cli",
+    }[harness]
     source = side.home / folder / "history.jsonl"
     lines = [log({"prompt": n}) for n in range(6)]
     area = f"harnesses/{harness}/history/"
@@ -309,6 +313,7 @@ def test_antigravity_conversation_with_a_live_wal(side, tmp_path, monkeypatch):
     source = home / "conversations" / f"{SESSION}.db"
     source.parent.mkdir(parents=True)
     (home / "antigravity-oauth-token").write_text("synthetic")
+    side.write(home / "settings.json", b"{}")
     side.write(home / "brain" / SESSION / "logs/transcript.jsonl", b"{}\n")
     query = "SELECT count(*) FROM steps"
     name = f"conversations/{SESSION}.db.gz"

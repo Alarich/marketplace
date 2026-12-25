@@ -7,6 +7,7 @@ All paths are below `hosts/<host>/harnesses/`. Folders beside a harness root are
 | `~/.codex/archived_sessions/` | `codex/sessions/YYYY/MM/DD/`, like any other Codex log |
 | `~/.claude/history.jsonl` | `claude-code/history/history.jsonl.gz` |
 | `~/.codex/history.jsonl` | `codex/history/history.jsonl.gz` |
+| `~/.gemini/antigravity-cli/history.jsonl` | `antigravity/history/history.jsonl.gz` |
 | `~/.copilot/session-store.db` | `copilot/store/latest/session-store.db.gz` |
 | `~/.copilot/session-state/<session>/`, other than `events.jsonl` | `copilot/session-files/<session>/` |
 | `~/.gemini/antigravity-cli/conversations/<id>.db` | `antigravity/conversations/<id>.db.gz` |
@@ -18,7 +19,7 @@ session-analyzer, topic-time and aiusage read none of these except the Codex log
 - **Prompt histories** also hold prompts of sessions whose logs are gone.
 - **The Copilot store** also lists sessions whose folder is gone. `~/.copilot/config.json`, which holds tokens, is never read.
 - **Copilot session files** include plans, checkpoints, `workspace.yaml`, `session.db`, `files/` and `research/`. Left out are rewind snapshots and `*-survival-pending.json`, which hold copies of repository files, and lock files. Session folders not named by a UUID keep only their log.
-- **Antigravity's** `antigravity-oauth-token` is in the parent folder, which is never listed.
+- **Antigravity's** `antigravity-oauth-token` is in the parent folder, where only `history.jsonl` is read.
 
 ## Old versions
 

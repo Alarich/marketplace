@@ -89,7 +89,7 @@ COPILOT_EVENTS_DEPTH = 2  # <session-dir>/events.jsonl
 COPILOT_SKIPPED = re.compile(
     r"rewind-(file-)?snapshots|.*-survival-pending\.json|.*\.(lock|hold)"
 )
-# The token file is in the parent folder, which is never listed.
+# The token file is in the parent folder, where only history.jsonl is read.
 LOCAL_ANTIGRAVITY_ROOT = Path("~/.gemini/antigravity-cli/conversations").expanduser()
 REMOTE_ANTIGRAVITY_ROOT_SHELL = "$HOME/.gemini/antigravity-cli/conversations"
 CODEX_ROLLOUT = re.compile(
@@ -205,12 +205,14 @@ HARNESS_PARTS = {
     HARNESS_ANTIGRAVITY: (
         Part(patterns=("*.db", "*.db-wal"), max_depth=1),
         Part("../brain", ("*",)),
+        HISTORY,
     ),
 }
 # Files beside a root, with their folder in the archive.
 FILES_BESIDE = {
     (HARNESS_CLAUDE_CODE, "history.jsonl"): "history",
     (HARNESS_CODEX, "history.jsonl"): "history",
+    (HARNESS_ANTIGRAVITY, "history.jsonl"): "history",
     (HARNESS_COPILOT, "session-store.db"): "store/latest",
 }
 HARNESS_DEFINITIONS: dict[str, HarnessDefinition] = {
