@@ -143,6 +143,26 @@ def test_a_chain_goes_to_its_slowest_command_and_repeats_are_counted():
     assert rows["sleep", "ok"].seconds == "[]"
 
 
+@pytest.mark.parametrize(
+    ("between", "repeats"),
+    [
+        (None, 1),
+        ("grep -n x log 2>&1 >/dev/null | head", 1),
+        ("sed -n 1,5p a.py", 1),
+        ("sed -i s/a/b/ a.py", 0),
+        ("cat b.py > a.py", 0),
+        ("python3 fix.py", 0),
+    ],
+)
+def test_a_repeat_after_a_change_is_not_blind(between, repeats):
+    log = stats.CommandLog()
+    record(log, 1, "make test", 5, "Exit code 2", True)
+    if between:
+        record(log, 2, between, 1)
+    record(log, 3, "make test", 5, "Exit code 2", True)
+    assert sum(row.retries for row in log.rows()) == repeats
+
+
 def test_commands_report_from_an_archive(tmp_path):
     archive, data = tmp_path / "archive", tmp_path / "data"
     log = archive / "hosts/example/projects/-home-user-code-app/thread.jsonl"

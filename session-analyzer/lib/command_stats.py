@@ -102,6 +102,29 @@ FOLLOW = re.compile(r"-[a-zA-Z]*[fF]|--follow(=\w+)?")
 WAITING = {"sleep", "tail -f"}
 
 
+# Commands and tools that leave files alone. Any other call between a failure and
+# the same call again may have changed the outcome, so that is no blind repeat.
+READING = {
+    "(variable)", "[", "awk", "cat", "cd", "cut", "date", "diff", "du", "echo", "find",
+    "git diff", "git log", "git show", "git status", "grep", "head", "jq", "ls", "ps",
+    "pwd", "rg", "sed", "sleep", "sort", "stat", "tail", "tail -f", "test", "tr",
+    "uniq", "wc",
+}  # fmt: skip
+READING_TOOLS = {
+    "bashoutput", "glob", "grep", "ls", "read", "taskoutput", "view", "view_image",
+    "wait", "write_stdin",
+}  # fmt: skip
+WRITES = re.compile(
+    r"\bsed\s+(-\S+\s+)*(-[a-zA-Z]*i|--in-place)|(?<![0-9&>])>(?!\s*/dev/null|&)"
+)
+
+
+def _may_change(tool: str, names: tuple[str, ...], text: str) -> bool:
+    if not names:
+        return tool.lower() not in READING_TOOLS
+    return not READING.issuperset(names) or bool(WRITES.search(text))
+
+
 def _word(token: str) -> str:
     return re.sub(r"\\(.)", r"\1", token.replace('"', "").replace("'", ""))
 
@@ -436,6 +459,7 @@ class _Open:
     text: int
     started: datetime | None
     session: str
+    changes: int
 
 
 @dataclass
@@ -444,7 +468,9 @@ class CommandLog:
 
     _open: dict[object, _Open] = field(default_factory=dict)
     _runs: list[tuple] = field(default_factory=list)
-    _failed: set[tuple[str, int]] = field(default_factory=set)
+    # Failed calls, with how many calls that may change things had come by then.
+    _failed: dict[tuple[str, int], int] = field(default_factory=dict)
+    _changes: Counter = field(default_factory=Counter)
     _names: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def start(
@@ -475,7 +501,9 @@ class CommandLog:
             hash(text),
             started,
             session,
+            self._changes[session],
         )
+        self._changes[session] += _may_change(tool, names, text)
 
     def finish(
         self,
@@ -509,12 +537,11 @@ class CommandLog:
         retry = 0
         if call.names:
             same = (call.session, call.text)
-            retry = int(same in self._failed)
-            if outcome in (FAILED, TIMEOUT, REFUSED):
-                self._failed.add(same)
-            else:
-                self._failed.discard(same)
-                retry = 0
+            bad = outcome in (FAILED, TIMEOUT, REFUSED)
+            retry = int(bad and self._failed.get(same) == call.changes)
+            self._failed.pop(same, None)
+            if bad:
+                self._failed[same] = self._changes[call.session]
         self._runs.append(
             (call.where, call.tool, call.names, outcome, reason, seconds, retry)
         )
@@ -670,7 +697,7 @@ def headline(rows: list[RunRow]) -> list[str]:
         f"{_duration(total.lost)} went to calls that failed or timed out.",
         f"{total.outcomes[FAILED]:,} failed, {total.outcomes[TIMEOUT]:,} timed out, "
         f"{total.refused:,} were refused, and {total.retries:,} repeated a call that "
-        "had just gone wrong, unchanged.",
+        "had just gone wrong, with nothing changed in between, and it went wrong again.",
     ]
 
 
@@ -776,7 +803,7 @@ def render_commands(
         ),
     )
     section(
-        "Repeated unchanged after going wrong",
+        "Repeated with nothing changed, and went wrong again",
         _table(
             ("Command", "Repeats", "Main reason"),
             [

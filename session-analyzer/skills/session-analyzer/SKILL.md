@@ -65,7 +65,7 @@ For a question about session quality, cost or coverage, run `report` instead. Re
 ## Subcommands
 
 - `session-analyzer sync`: build or update the index from the archive. It reads every session, so it can take minutes.
-- `session-analyzer commands`: which commands and tools take the most time, lose it, fail, are refused, are repeated unchanged or are used most, and where.
+- `session-analyzer commands`: which commands and tools take the most time, lose it, fail, are refused, are repeated blindly or are used most, and where.
 - `session-analyzer report`: routine quality and coverage report.
 - `session-analyzer forensics`: the report over 30 days with longer lists of lost time and refusals.
 - `session-analyzer calibrate`: compute local, private band thresholds into a private profile.
@@ -125,6 +125,7 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 - After the tables, name the two or three things worth fixing and how: a slow script to speed up, a command that needs an allow rule, or an instruction agents keep breaking. Use `--command NAME` to check a suspect before you blame it.
 - A chain such as `git status && make test` is one call. Its time and outcome go to the command that is usually slowest, and the others only count under Most used.
 - Time runs from the request to the result, so it includes any wait for approval. Calls over 2 hours, background commands and refused calls have no time.
+- **Repeated** counts a call that went wrong twice in a row in one session with nothing between that could have changed a file. A test rerun after an edit is not in there.
 - **Lost** is the time of calls that failed or timed out. A test run that fails for a good reason is in there too.
 - `grep`, `diff` and similar commands that exit with 1 because nothing matched are not failures.
 - **Refused** covers hooks, permission rules, auto mode, the sandbox and the user. The reason says which.

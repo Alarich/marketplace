@@ -10,7 +10,7 @@ You see what slows your agents down, and can fix the script, permission rule or 
 
 - It reads the archive mirror that the `session-archive` plugin writes, by default `~/.local/share/ai-dev-tools/session-archive`. It never reads live harness home directories.
 - `sync` indexes that copy into a SQLite database, `sessions.db`, of counts, times and names, never the text.
-- `commands` ranks shell commands and tools by time, time lost, failures with their reason, refusals and who refused them, unchanged repeats and use, and shows the folders they came from.
+- `commands` ranks shell commands and tools by time, time lost, failures with their reason, refusals and who refused them, blind repeats and use, and shows the folders they came from.
 - `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
 - The `session-analyzer` skill runs the commands for you. With a mirror in the default location, it runs from built-in defaults. Use `init` to create editable settings or `--config` with an existing file.
 
