@@ -107,9 +107,9 @@ def install(path, text, state):
 
 
 def uninstall(path, text, state):
-    if state == "absent":
-        return "not installed"
     match = BLOCK.search(text)
+    if state == "absent" or not match:
+        return "not installed"
     before = text[: match.start()]
     # Drop the blank line that install put in front of the block.
     rest = (before[:-1] if before.endswith("\n\n") else before) + text[match.end() :]

@@ -3605,6 +3605,7 @@ def test_opencode_prompts_sent_at_the_same_time_are_not_copies(tmp_path, monkeyp
     from topic_time.adapters import opencode
 
     conn = opencode._connect(snapshot, [], None)
+    assert conn is not None
     assert opencode._copied_messages(conn, snapshot) == set()
 
 

@@ -209,6 +209,7 @@ def test_fork_without_cutoff_warns_and_omits_ambiguous_usage(tmp_path):
 def reader():
     loader = importlib.machinery.SourceFileLoader("codex_reader", str(READER))
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -493,6 +494,7 @@ def run_through_aiusage(root):
         "aiusage_compressed", str(READER.parents[1] / "bin" / "aiusage")
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     aiusage = importlib.util.module_from_spec(spec)
     sys.modules[loader.name] = aiusage
     loader.exec_module(aiusage)

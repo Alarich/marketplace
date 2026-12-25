@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "session-analyzer" / "lib"))
-import command_stats as stats  # noqa: E402
-from test_session_analyzer_flow import (  # noqa: E402
+import command_stats as stats
+from test_session_analyzer_flow import (
     config_for,
     load_analyzer,
     run_analyzer,

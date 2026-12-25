@@ -107,7 +107,12 @@ def parse_call(record: dict, date: str) -> dict | None:
     if not _text(record.get("id")):
         return None
     cost = record.get("cost_usd")
-    if type(cost) not in (int, float) or not math.isfinite(cost) or cost < 0:
+    if (
+        isinstance(cost, bool)
+        or not isinstance(cost, (int, float))
+        or not math.isfinite(cost)
+        or cost < 0
+    ):
         cost = None
     provider, model = _provider_and_model(record)
     return {

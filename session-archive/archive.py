@@ -33,7 +33,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, Iterator
+from typing import IO, Generator
 
 
 TOOL_ROOT = Path(__file__).resolve().parent
@@ -791,9 +791,12 @@ def _local_source_enabled(raw: dict[str, object]) -> bool:
 
 def _require_local_sink(raw: dict[str, object]) -> None:
     """Refuse a config that turns the mirror off, since every sync writes it."""
+    sinks = raw.get("sinks")
+    if not isinstance(sinks, list):
+        return
     local = [
         sink
-        for sink in raw.get("sinks") or []
+        for sink in sinks
         if sink.get("type") == "local" and not _provider_unavailable(sink)
     ]
     if local and not any(sink.get("enabled", True) for sink in local):
@@ -860,6 +863,7 @@ def _choose_ssh_socket(argv: list[str]) -> str:
             text=True,
             errors="replace",
             timeout=SSH_PROBE_TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -892,6 +896,7 @@ def _close_ssh(control_socket: str) -> None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
+                check=False,
             )
     shutil.rmtree(os.path.dirname(control_socket), ignore_errors=True)
 
@@ -921,6 +926,7 @@ def ssh_argv(ssh_prefix: str) -> list[str]:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=SSH_PROBE_TIMEOUT,
+                check=False,
             )
         if not os.path.exists(control_socket):
             _SSH_SOCKETS[ssh_prefix] = ""
@@ -1489,8 +1495,9 @@ def _with_wal_times(files: list[SourceFile]) -> list[SourceFile]:
     for source in files:
         wal = logs.get(f"{source.rel_path}-wal")
         if wal is not None:
-            times = (source.mtime_ns, wal.mtime_ns)
-            newest = None if None in times else max(times)
+            newest = None
+            if source.mtime_ns is not None and wal.mtime_ns is not None:
+                newest = max(source.mtime_ns, wal.mtime_ns)
             source = replace(source, mtime_ns=newest)
         merged.append(source)
     return merged
@@ -1532,8 +1539,8 @@ def _one_file_per_entry(planned: list[PlannedFile]) -> list[PlannedFile]:
     chosen: dict[Path, PlannedFile] = {}
     for item in planned:
         first = chosen.setdefault(item.final_path, item)
-        sizes = (first.source.size, item.source.size)
-        if None not in sizes and sizes[1] > sizes[0]:
+        size, first_size = item.source.size, first.source.size
+        if size is not None and first_size is not None and size > first_size:
             chosen[item.final_path] = item
     return list(chosen.values())
 
@@ -1840,7 +1847,7 @@ def _source_mtime_matches(local_gz_path: Path, mtime_ns: int) -> bool:
 
 
 @contextlib.contextmanager
-def _uncompressed(raw: BinaryIO, rel_path: str) -> Iterator[BinaryIO]:
+def _uncompressed(raw: IO[bytes], rel_path: str) -> Generator[IO[bytes], None, None]:
     if not rel_path.endswith(COMPRESSED_LOG):
         yield raw
         return
@@ -1970,7 +1977,7 @@ def promote_gzip_temps(final_path: Path, tmp_path: Path, tmp_sidecar: Path) -> N
 
 
 @contextlib.contextmanager
-def _open_local(rel_path: str, root: Path) -> Iterator[BinaryIO]:
+def _open_local(rel_path: str, root: Path) -> Generator[IO[bytes], None, None]:
     rel = _safe_relative_path(rel_path)
     source_path = root / rel
     if source_path.is_symlink() or not source_path.is_file():
@@ -1995,7 +2002,7 @@ def download_local(
 @contextlib.contextmanager
 def _fetched_local(
     rel_path: str, final_path: Path, root: Path
-) -> Iterator[tuple[Path, Path, int]]:
+) -> Generator[tuple[Path, Path, int], None, None]:
     with _open_local(rel_path, root) as source:
         tmp_path, tmp_sidecar, count = write_gzip_temps(source, final_path)
     try:
@@ -2070,7 +2077,7 @@ def _receive_remote_gzip(
 @contextlib.contextmanager
 def _fetched_remote(
     ssh_prefix: str, rel_path: str, final_path: Path, expected_size: int, root: str
-) -> Iterator[tuple[Path, Path, int]]:
+) -> Generator[tuple[Path, Path, int], None, None]:
     """A complete remote file as temporary gzip and size files beside final_path."""
     with _receive_remote_gzip(
         remote_cat_argv(ssh_prefix, rel_path, root), final_path, rel_path=rel_path
@@ -2575,7 +2582,7 @@ def _lastsync_is_fresh() -> bool:
         with os.fdopen(_regular_file(LASTSYNC_PATH), encoding="utf-8") as handle:
             raw = handle.read().strip()
         ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except Exception:
+    except (HostError, OSError, ValueError):
         return False
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
@@ -2674,8 +2681,8 @@ def _capture_stdout():
 
 
 def _emit_report(buf: str, output_arg, subcommand: str) -> int:
-    sys.__stdout__.write(buf)
-    sys.__stdout__.flush()
+    sys.stdout.write(buf)
+    sys.stdout.flush()
     try:
         path = _resolve_output_path(output_arg, subcommand)
         if path is not None:
@@ -2899,11 +2906,12 @@ def _list_host_slugs() -> list[str]:
 
 
 def _fmt_bytes(n: int) -> str:
+    size: float = n
     for unit in ("B", "KB", "MB", "GB"):
-        if abs(n) < 1024:
-            return f"{n:.1f}{unit}" if unit != "B" else f"{n}{unit}"
-        n = n / 1024  # type: ignore[assignment]
-    return f"{n:.1f}TB"
+        if abs(size) < 1024:
+            return f"{size:.1f}{unit}" if unit != "B" else f"{n}{unit}"
+        size /= 1024
+    return f"{size:.1f}TB"
 
 
 def _fmt_delta_int(cur: int, prev: int) -> str:
@@ -3317,9 +3325,9 @@ def _mirror_jsonl_harness(
                 source_path = Path(item.root) / source.rel_path
                 if source.compressed and _archive_holds(source_path, final_path):
                     # Compression left the content alone, so only the time is new.
-                    write_size_sidecar(
-                        final_path, source.size or gzip_uncompressed_size(final_path)
-                    )
+                    size = source.size or gzip_uncompressed_size(final_path)
+                    if size is not None:
+                        write_size_sidecar(final_path, size)
                     _write_source_mtime(final_path, source)
                     continue
                 if pruned_marker(final_path).is_file() and not _archive_holds(
@@ -3513,7 +3521,7 @@ def cmd_sync(_args: argparse.Namespace) -> int:
     with sync_lock():
         cleanup_tmp_files()
         max_workers = min(4, max(1, len(config.hosts)))
-        stats_by_host: list[HostStats | None] = [None] * len(config.hosts)
+        finished: dict[int, HostStats] = {}
         # Claude Desktop keeps copies of its SSH sessions, so a home that can
         # have them goes last, when the originals are archived.
         claude = config.harnesses[HARNESS_CLAUDE_CODE]
@@ -3526,6 +3534,8 @@ def cmd_sync(_args: argparse.Namespace) -> int:
             projects = _harness_local_path(host, claude)
             return int(any(projects.glob(f"{SSH_COPY_PREFIX}*")))
 
+        # Decided once, because the sync changes what it looks at.
+        rounds = [sync_round(host) for host in config.hosts]
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             for current_round in range(3):
                 future_by_index = {
@@ -3537,11 +3547,11 @@ def cmd_sync(_args: argparse.Namespace) -> int:
                         debug,
                     ): index
                     for index, host in enumerate(config.hosts)
-                    if sync_round(host) == current_round
+                    if rounds[index] == current_round
                 }
                 for future in as_completed(future_by_index):
-                    stats_by_host[future_by_index[future]] = future.result()
-        stats_by_host = [stats for stats in stats_by_host if stats is not None]
+                    finished[future_by_index[future]] = future.result()
+        stats_by_host = [finished[index] for index in range(len(config.hosts))]
         if (
             MIRROR_ROOT == DEFAULT_MIRROR_ROOT
             and _args.limit is None
@@ -3767,7 +3777,7 @@ def _parents(unit: PruneUnit) -> set[str]:
     return parents - {unit.session_id}
 
 
-def _claude_references(raw: BinaryIO) -> set[str]:
+def _claude_references(raw: IO[bytes]) -> set[str]:
     """Ids of the sessions whose saved tool results or subagents a log mentions.
 
     A fork copies such paths from its parent, whose folder they point into.

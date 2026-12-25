@@ -7,6 +7,7 @@ import argparse
 import contextlib
 import fcntl
 import fnmatch
+import functools
 import hashlib
 import io
 import json
@@ -1689,6 +1690,18 @@ class UserReportBuilder:
             "lines_added_filtered": 0,
             "lines_deleted_filtered": 0,
         }
+
+        def commit_lines(project: dict, commit: dict) -> tuple[int, int, int, int]:
+            """Added and deleted lines, then the same after filtering."""
+            if exclude_globs is None:
+                add, deletions, _reason = self._fetch_commit_stats(
+                    project, commit["id"], cache_base
+                )
+                return add, deletions, 0, 0
+            return self._commit_lines_filtered(
+                project, commit, cache_base, exclude_globs, exclude_threshold
+            )[:4]
+
         repo_rows = []
         for project, all_commits, unique in self._window_commits(
             projects, dates, cache_base
@@ -1702,36 +1715,12 @@ class UserReportBuilder:
             ]
             repo_add = repo_del = repo_filtered_add = repo_filtered_del = 0
             with ThreadPoolExecutor(max_workers=min(8, max(1, len(non_merge)))) as pool:
-                if filtering:
-                    futures = {
-                        pool.submit(
-                            self._commit_lines_filtered,
-                            project,
-                            commit,
-                            cache_base,
-                            exclude_globs,
-                            exclude_threshold,
-                        ): commit
-                        for commit in non_merge
-                    }
-                else:
-                    futures = {
-                        pool.submit(
-                            self._fetch_commit_stats,
-                            project,
-                            commit["id"],
-                            cache_base,
-                        ): commit
-                        for commit in non_merge
-                    }
+                futures = {
+                    pool.submit(commit_lines, project, commit): commit
+                    for commit in non_merge
+                }
                 for future in as_completed(futures):
-                    if filtering:
-                        add, deletions, filtered_add, filtered_del, _reason = (
-                            future.result()
-                        )
-                    else:
-                        add, deletions, _reason = future.result()
-                        filtered_add = filtered_del = 0
+                    add, deletions, filtered_add, filtered_del = future.result()
                     commit = futures[future]
                     repo_add += add
                     repo_del += deletions
@@ -3342,31 +3331,33 @@ def _run_report(args: argparse.Namespace, config: Config, provider: GhProvider) 
     output_path = _safe_output_path(
         config, args.output, login, args.days, run_date=run_date
     )
-    ready = {
-        "quality": bool(args.quality),
-        "exclude_globs": exclude_globs,
-        "exclude_threshold": exclude_threshold,
-        "run_date": run_date,
-    }
+    ready = functools.partial(
+        _reports_ready,
+        config,
+        login,
+        args.days,
+        quality=bool(args.quality),
+        exclude_globs=exclude_globs,
+        exclude_threshold=exclude_threshold,
+        run_date=run_date,
+    )
     needs_sync = (
         args.no_cache
         or not _is_fresh(
             config, login, args.days, bool(args.quality), run_date=run_date
         )
-        or not _reports_ready(config, login, args.days, **ready)
+        or not ready()
     )
     if needs_sync:
         try:
             rc = _run_sync(args, config, provider, login, run_date=run_date)
         except ProviderSearchCapError as exc:
-            if not _reports_ready(
-                config, login, args.days, allow_incomplete=True, **ready
-            ):
+            if not ready(allow_incomplete=True):
                 raise
             print(f"github-report: sync failed for {login}: {exc}", file=sys.stderr)
             rc = 1
         if rc != 0:
-            if _reports_ready(config, login, args.days, allow_incomplete=True, **ready):
+            if ready(allow_incomplete=True):
                 print(
                     "github-report: sync failed; rendering existing local reports",
                     file=sys.stderr,

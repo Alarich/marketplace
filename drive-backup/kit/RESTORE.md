@@ -65,7 +65,7 @@ Restored files keep their original path under the new folder, for example `~/res
     bash restore.sh --include /home/user/code/project ~/restored-one
     bash restore.sh --snapshot ID ~/restored-old
 
-If `tools/restic` is missing or does not run, install restic 0.17 or newer from https://restic.net and run `restore.sh` again. To restore without the script, use a new folder as the target:
+If `tools/restic` is missing or does not run, install restic 0.17 or newer from <https://restic.net> and run `restore.sh` again. To restore without the script, use a new folder as the target:
 
     restic --insecure-no-password --no-lock -r repo restore latest --target ~/restored --overwrite never
 

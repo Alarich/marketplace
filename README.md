@@ -75,7 +75,7 @@ Most plugins with settings use `~/.config/ai-dev-tools/<plugin>/config.json`. Mo
 
 ## Development
 
-Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
+Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/install` once for the pinned checkers; it needs [uv](https://docs.astral.sh/uv/). While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
 
 ## License
 

@@ -8,9 +8,10 @@ from datetime import datetime, timezone
 
 def instant(text):
     """Sortable moment for an RFC 3339 time, whatever its UTC offset or number of decimals."""
-    base, fraction, offset = re.fullmatch(
-        r"([^.Z+]+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text
-    ).groups()
+    match = re.fullmatch(r"([^.Z+]+?)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text)
+    if match is None:
+        raise ValueError(f"not an RFC 3339 time: {text!r}")
+    base, fraction, offset = match.groups()
     moment = datetime.fromisoformat(base + ("+00:00" if offset == "Z" else offset))
     return moment.astimezone(timezone.utc).isoformat(), (fraction or "").ljust(9, "0")
 

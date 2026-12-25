@@ -1,6 +1,6 @@
 {
   "name": "devtools-kit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Sets up and unifies devtools/ in a repository: one validate command with --changed, checks that load by themselves, a manual for agents, and optional coverage, mutation testing and linting.",
   "author": {
     "name": "alarich",

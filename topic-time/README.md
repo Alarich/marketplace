@@ -64,7 +64,6 @@ How your own time is estimated: [docs/human-time.md](docs/human-time.md).
 
 ## Configuration
 
-
 Config is `~/.config/ai-dev-tools/topic-time/config.json` and data is `~/.local/share/ai-dev-tools/topic-time/` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. Every key has a built-in default, `{}` is valid, and unknown keys warn instead of failing. `init --force` replaces an existing config only after the new file is written. `doctor` accepts a missing default config, checks configured log writability, and reports a missing archive separately. An explicit `--config` must resolve to a valid file. By default topic-time reads session-archive's data folder, session-analyzer's data folder, and aiusage's pricing cache when present. See [skills/topic-time/references/configuration.md](skills/topic-time/references/configuration.md) for every key and a worked example.
 
 Jira credentials never go in the config. `report` takes the server and login from `JIRA_BASE_URL` and `JIRA_EMAIL`, or else from the `jira` CLI's config file (`~/.config/.jira/.config.yml`), and the token only from `JIRA_API_TOKEN`. Subtask expansion runs the `jira` CLI with its own login. `worklogs` reads `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` and the optional `TEMPO_API_TOKEN` from the environment only. Keep real ticket prefixes, project names, people names, issue provider details, and classifier rules only in your config file, never in the repo.

@@ -53,7 +53,7 @@ SHAPE_COUNTERS = ["assistant_turns"]
 def _coerce_int(value: object, *, nonnegative: bool = False) -> int:
     if value in (None, ""):
         return 0
-    if type(value) not in (int, float, str):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise ValueError("invalid integer value")
     try:
         count = int(value)

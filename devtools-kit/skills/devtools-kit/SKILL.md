@@ -54,11 +54,12 @@ Keep the project's own good solutions. If it already has a runner that does what
 
 ## 4. Prove it
 
-Do all of this and read the output. A setup that only looks right is worse than none. If the full run takes minutes, do it once before your changes and once at the end, and prove the rest with `--only` and `--changed`.
+Do all of this and read the output. A setup that only looks right is worse than none. If the full run takes minutes, do it once before your changes and once at the end, and prove the rest with `--only` and `--changed`. Mutation testing has its own dangers, see [Options](references/options.md#mutation-testing).
 
 - `devtools/validate` passes in full, or fails only where the old checks failed too.
 - Everything the old commands checked is still checked. Go through your list from step 1.
 - **Break something on purpose for each important item** in a scratch copy or worktree, never in the user's files, and see `devtools/validate` fail and name that item.
+  - Run the unchanged copy first. If that control fails, a later failure proves nothing. Keep the logs outside the copy, for example with `DEVTOOLS_STATE`.
   - A copy is not isolated by itself. Tools that find things through the home folder check the original, and may write to shared state. Call them by path, redirect their state folders, and use made-up data for private data.
   - Break values too, not only code: a limit, a threshold, a price or a default that the instructions or comments call approved, measured or fixed. Lowering one is a small edit that no crash gives away.
   - **If the damage is not noticed, you found a gap.** Report it, list the files under `untested:` in `devtools/lib/inputs.txt` if no check loads them, name it in the manual, and ask before you add a test.

@@ -1,0 +1,35 @@
+# How much of the Python code the pytest tests must run, in percent of its lines and branches.
+# devtools/validate compares, and devtools/coverage lists what is open.
+changed = 90 # of the lines that differ from the last push or from main
+
+# Programs whose lines the counts can't see. Name why, and never add one only because it has no test.
+unmeasured = [
+    # Tests or smoke items run them, but from another folder, through a pipe or without a clean end.
+    "agent-defaults/scripts/timer_guard.py",
+    "aiusage/readers/fixture-reader.py",
+    "aiusage/readers/usage-log-reader.py",
+    "devtools-kit/kit/lib/related_tests.py",
+    "devtools-kit/kit/validate.d/05-devtools",
+    # devtools/validate runs these checks themselves.
+    "devtools/validate.d/16-plugin-claude-validate",
+    "devtools/validate.d/16-plugin-manifests",
+    "devtools/validate.d/16-plugin-shared-helpers",
+    "devtools/validate.d/16-plugin-tools",
+    "devtools/validate.d/55-common-smoke",
+    # It holds only a docstring.
+    "github-report/github_report/__init__.py",
+]
+
+# A part can't fall below its floor. Raise a floor when you add tests, and never lower one.
+[floors]
+agent-defaults = 87
+aiusage = 77
+drive-backup = 87
+github-report = 92
+html-report = 87
+session-analyzer = 75
+session-archive = 88
+shared = 77 # lib/, devtools/ and devtools-kit/
+topic-time = 81
+worker = 76
+wsl-setup = 74

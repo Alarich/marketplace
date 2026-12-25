@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Look for spelling mistakes in all files.
+# side by side: yes
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+devtools/lib/tool typos --format brief || {
+  echo "typos: correct the words above. A word that is right belongs in typos.toml, with its reason" >&2
+  exit 1
+}

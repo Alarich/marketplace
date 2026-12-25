@@ -103,8 +103,10 @@ class Client:
     def install(self, marketplace: Path, market: str, *plugins: str) -> None:
         """Register the marketplace folder and install plugins with the client's own commands."""
         verb = "add" if self.name == "codex" else "install"
-        commands = [("plugin", "marketplace", "add", str(marketplace))]
-        commands += [("plugin", verb, f"{plugin}@{market}") for plugin in plugins]
+        commands: list[tuple[str, ...]] = [
+            ("plugin", "marketplace", "add", str(marketplace)),
+            *(("plugin", verb, f"{plugin}@{market}") for plugin in plugins),
+        ]
         for command in commands:
             done = self.command(*command)
             if done.returncode != 0:

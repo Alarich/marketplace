@@ -8,7 +8,7 @@ import os
 import subprocess
 import urllib.error
 import urllib.request
-from http.client import IncompleteRead
+from http.client import HTTPMessage, IncompleteRead
 from pathlib import Path
 
 import pytest
@@ -31,6 +31,7 @@ def load_cli():
         "topic_time_provider_cli", str(TOPIC_TIME)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -295,7 +296,9 @@ def test_jira_lookup_body_timeout_is_recoverable(monkeypatch, lookup):
     def open_request(request, **_kwargs):
         request_url[:] = [request.full_url]
         if "/search/jql" in request.full_url:
-            raise urllib.error.HTTPError(request.full_url, 400, "bad", {}, None)
+            raise urllib.error.HTTPError(
+                request.full_url, 400, "bad", HTTPMessage(), None
+            )
         return Response()
 
     monkeypatch.setattr(urllib.request, "urlopen", open_request)

@@ -36,6 +36,7 @@ def git(folder, *args, check=True):
         stdin=subprocess.DEVNULL,
         encoding="utf-8",
         errors="surrogateescape",
+        check=False,
     )
     if check and result.returncode:
         raise RuntimeError(result.stderr.strip() or f"git {args[0]} failed")
@@ -90,6 +91,7 @@ def working_folders():
             stderr=subprocess.DEVNULL,
             encoding="utf-8",
             errors="surrogateescape",
+            check=False,
         ).stdout
     except OSError:
         return folders

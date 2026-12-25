@@ -394,12 +394,12 @@ def main(argv: list | None = None) -> int:
                 event_key,
                 date_iso,
                 [[provider_for_model(model), model, *counts]],
-                session=session_id if session else None,
+                session=session_id if session else None,  # noqa: B023
                 shape=shape_counts,
             )
 
         def emit_waiting(agent, model):
-            for event_key, date_iso, shape_counts in waiting.pop(agent, ()):
+            for event_key, date_iso, shape_counts in waiting.pop(agent, ()):  # noqa: B023
                 emit(
                     event_key,
                     date_iso,

@@ -69,7 +69,6 @@ How repositories are found, rate limits, and what counts as a review, approval o
 
 All settings live in `~/.config/ai-dev-tools/github-report/config.json`, and every key has a built-in default, so a working setup needs no edits: the user and host come from the signed-in `gh`. The full key list, the questions to ask at setup and a worked example are in [skills/github-report/references/configuration.md](skills/github-report/references/configuration.md); agents edit the file from that reference.
 
-
 `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders. Otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. Unknown keys are ignored with a one-line warning. A `--config` file or `paths` value inside the repo checkout is refused. Credentials stay with `gh auth login`. Do not put tokens in config.
 
 ## Data

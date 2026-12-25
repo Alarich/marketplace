@@ -373,14 +373,16 @@ def measure_simple(words, reads, piped):
         return (value / scale, INERT) if value is not None else (0, LOOK)
     if name == "read":
         match = re.search(rf"(?:^| )-[a-z]*t ?{NUMBER}(?: |$)", " ".join(args))
-        waits = match and not reads and not piped
-        return (float(match[1]), INERT) if waits else (0, WORK)
+        if match and not reads and not piped:
+            return float(match[1]), INERT
+        return 0, WORK
     if name == "tail":
         if follows(args):
             return (0, WORK) if piped else (FOREVER, INERT)
         return 0, WORK if any(a.startswith("--pid") for a in args) else LOOK
-    option, scale, pattern = INLINE.get(name.rstrip("3"), (None, 1, None))
-    if option and args[-2:-1] == [option]:
+    inline = INLINE.get(name.rstrip("3"))
+    if inline and args[-2:-1] == [inline[0]]:
+        _, scale, pattern = inline
         match = pattern.fullmatch(args[-1])
         return (float(match[1]) / scale, INERT) if match else (0, WORK)
     if name in INERT_COMMANDS:

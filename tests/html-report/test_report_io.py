@@ -60,6 +60,7 @@ def test_palette_rejects_fifo(tmp_path):
 
 def test_palette_keeps_original_when_replace_fails(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("palette", PALETTE)
+    assert spec and spec.loader
     palette = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(palette)
     report = tmp_path / "report.html"
@@ -318,6 +319,7 @@ def test_palette_init_expands_override_and_publishes_only_complete_palette(
     tmp_path, monkeypatch
 ):
     spec = importlib.util.spec_from_file_location("palette", PALETTE)
+    assert spec and spec.loader
     palette = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(palette)
     monkeypatch.setenv("HOME", str(tmp_path))

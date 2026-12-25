@@ -39,6 +39,7 @@ def seeded_prices(isolated_storage_homes):
 def load_aiusage():
     loader = importlib.machinery.SourceFileLoader("aiusage_cli", str(AIUSAGE_BIN))
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)
@@ -1418,6 +1419,7 @@ def load_copilot_reader():
     path = ROOT / "aiusage" / "readers" / "copilot-reader.py"
     loader = importlib.machinery.SourceFileLoader("copilot_reader", str(path))
     spec = importlib.util.spec_from_loader("copilot_reader", loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module

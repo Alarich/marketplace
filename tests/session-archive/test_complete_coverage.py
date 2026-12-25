@@ -26,6 +26,13 @@ SESSION = SID + "1"
 COPILOT_STORE = "harnesses/copilot/store/latest/session-store.db.gz"
 
 
+class Side(Sandbox):
+    """A sandbox that the `side` fixture set up for one way of reaching it."""
+
+    kind: str
+    host: str
+
+
 @pytest.fixture(params=["local", "home", "ssh", "ssh-shell"])
 def side(request, box, tmp_path):  # noqa: F811
     """The same source folders, reached in each supported way."""
@@ -52,7 +59,7 @@ def side(request, box, tmp_path):  # noqa: F811
     return box
 
 
-def entries(box: Sandbox, below: str) -> dict[str, bytes]:  # noqa: F811
+def entries(box: Side, below: str) -> dict[str, bytes]:  # noqa: F811
     prefix = f"{box.host}/{below}"
     return {
         name[len(prefix) :]: content

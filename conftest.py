@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import atexit
+import base64
+import json
 import os
 import shutil
+import sys
 import tempfile
 
 import pytest
@@ -30,6 +33,20 @@ for _name in ("DEVTOOLS_RUN", "DEVTOOLS_CHANGED", "DEVTOOLS_BASE", "DEVTOOLS_JOB
     os.environ.pop(_name, None)
 os.environ.pop("VALIDATE_PLUGIN_FOLDER", None)
 os.environ["DEVTOOLS_STATE"] = os.path.join(_SESSION_HOME, "devtools")
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item):
+    """For devtools/mutate, note which test ran a line, in programs that it starts too."""
+    settings = os.environ.get("COVERAGE_PROCESS_CONFIG")
+    if settings and "DEVTOOLS_MUTATE" in os.environ and "coverage" in sys.modules:
+        current = sys.modules["coverage"].Coverage.current()
+        if current is not None:
+            current.switch_context(item.nodeid)
+        values = {**json.loads(base64.b64decode(settings)), "context": item.nodeid}
+        packed = base64.b64encode(json.dumps(values).encode()).decode()
+        os.environ["COVERAGE_PROCESS_CONFIG"] = packed
+    yield
 
 
 @pytest.fixture

@@ -40,7 +40,8 @@ import sys
 import tempfile
 import time
 import zlib
-from typing import Iterator
+from types import FrameType
+from typing import Any, Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,6 +53,8 @@ from .model import (
     ParseCounters,
     SessionDescriptor,
     UsageBundle,
+    as_dict,
+    as_text,
     coerce_float,
     coerce_int,
     emit_warnings,
@@ -59,7 +62,7 @@ from .model import (
     surfaces,
 )
 
-from session_archive_layout import iter_opencode_snapshots, open_jsonl_binary  # noqa: E402  (model.py puts lib/ on sys.path)
+from session_archive_layout import iter_opencode_snapshots, open_jsonl_binary
 
 HARNESS = "opencode"
 ASK_USER_TOOL = "question"
@@ -263,7 +266,7 @@ def _copied_messages(conn: sqlite3.Connection, snapshot: Path) -> set[str]:
         message = _json(data)
         if message is None:
             continue
-        times = message.get("time") if isinstance(message.get("time"), dict) else {}
+        times = as_dict(message.get("time"))
         created, completed = times.get("created"), times.get("completed")
         if type(created) is not int:
             continue
@@ -292,7 +295,7 @@ def _message_events(
     line: int,
     parent_scope: bool,
 ) -> list[NormalizedEvent]:
-    times = message.get("time") if isinstance(message.get("time"), dict) else {}
+    times = as_dict(message.get("time"))
     created = _ms_ts(times.get("created", created_ms))
     role = message.get("role")
 
@@ -341,20 +344,18 @@ def _message_events(
         )
     for part in parts:
         ptype = part.get("type")
-        part_times = part.get("time") if isinstance(part.get("time"), dict) else {}
+        part_times = as_dict(part.get("time"))
         if ptype == "text" and not part.get("synthetic"):
-            text = part.get("text") if isinstance(part.get("text"), str) else ""
+            text = as_text(part.get("text"))
             ts = _ms_ts(part_times.get("end")) or completed
             events.append(event("assistant_text", ts, surfaces(text, "assistant")))
         elif ptype == "tool":
-            name = part.get("tool") if isinstance(part.get("tool"), str) else ""
-            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            name = as_text(part.get("tool"))
+            state = as_dict(part.get("state"))
             status = state.get("status")
             asks_user = name == ASK_USER_TOOL and status != "error"
             timing_name = ASK_USER_QUESTION if asks_user else name
-            state_times = (
-                state.get("time") if isinstance(state.get("time"), dict) else {}
-            )
+            state_times = as_dict(state.get("time"))
             call_id = part.get("callID")
             if not isinstance(call_id, str):
                 call_id = None
@@ -368,9 +369,7 @@ def _message_events(
                     tool_calls=() if call_id is None else ((call_id, timing_name),),
                 )
             )
-            output = state.get("output") if isinstance(state.get("output"), str) else ""
-            if not output and isinstance(state.get("error"), str):
-                output = state["error"]
+            output = as_text(state.get("output")) or as_text(state.get("error"))
             end = _ms_ts(state_times.get("end"))
             if end is not None:
                 events.append(
@@ -391,7 +390,7 @@ def _usage_bundle(message: dict) -> UsageBundle | None:
     tokens = message.get("tokens")
     if not isinstance(tokens, dict):
         return None
-    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    cache = as_dict(tokens.get("cache"))
     cost = coerce_float(message.get("cost"))
     return UsageBundle(
         input=coerce_int(tokens.get("input")),
@@ -485,7 +484,7 @@ def _open_snapshot(
     snapshot: Path, warnings: list[AdapterWarning]
 ) -> sqlite3.Connection | None:
     """Open a snapshot copy; SIGTERM/SIGHUP still run the cleanup below."""
-    previous: dict[int, object] = {}
+    previous: dict[int, Callable[[int, FrameType | None], Any] | int | None] = {}
     for signum in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(signum) == signal.SIG_IGN:
             continue  # e.g. started with nohup
@@ -562,7 +561,7 @@ def _ms_ts(value: object) -> datetime | None:
         return None
 
 
-def _json(data: object) -> dict | None:
+def _json(data: str | bytes) -> dict | None:
     try:
         value = json.loads(data)
     except (TypeError, ValueError, RecursionError):

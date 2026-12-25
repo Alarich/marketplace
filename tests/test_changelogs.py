@@ -10,6 +10,7 @@ LOADER = importlib.machinery.SourceFileLoader(
     "changelogs_check", str(ROOT / "devtools" / "validate.d" / "16-plugin-changelogs")
 )
 SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+assert SPEC
 CHECK = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(CHECK)
 

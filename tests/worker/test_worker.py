@@ -25,6 +25,7 @@ def load(name: str):
         f"worker_{name}", str(PLUGIN / "scripts" / name)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module

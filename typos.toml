@@ -1,0 +1,16 @@
+# The spelling check, devtools/validate.d/22-typos.
+[default]
+# Checksums and shortened commit names.
+extend-ignore-re = ['\b[0-9a-f]{7,64}\b']
+
+[default.extend-words]
+unparseable = "unparseable" # a usual spelling of "unparsable", and the name of a counter in the output of aiusage
+
+[default.extend-identifiers]
+authenticat = "authenticat" # the start of several words, in a search
+caf = "caf"                 # café, written with an escape
+ategory = "ategory"         # [Cc]ategory
+
+[files]
+# A job whose task is to correct a misspelled word.
+extend-exclude = ["worker/evals/jobs/missing-tool/"]

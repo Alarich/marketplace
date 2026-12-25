@@ -18,7 +18,7 @@ import os
 import stat
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, BinaryIO, Callable, Iterator
+from typing import IO, BinaryIO, Callable, Generator, Iterator
 
 CLAUDE_HARNESS = "claude-code"
 PI_HARNESS = "pi"
@@ -448,7 +448,7 @@ def iter_opencode_snapshots(archive_root: Path) -> Iterator[tuple[str, Path]]:
 
 
 @contextmanager
-def open_regular_file(path: Path) -> Iterator[BinaryIO]:
+def open_regular_file(path: Path) -> Generator[BinaryIO, None, None]:
     """Recheck the file at open time, even if discovery already validated it."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -466,7 +466,9 @@ def open_regular_file(path: Path) -> Iterator[BinaryIO]:
 
 
 @contextmanager
-def open_jsonl_binary(path: Path) -> Iterator[BinaryIO]:
+def open_jsonl_binary(
+    path: Path,
+) -> Generator[BinaryIO | gzip.GzipFile, None, None]:
     """Stream a plain or gzip JSONL file as bytes."""
     with open_regular_file(path) as raw:
         if path.name.endswith(".gz"):
@@ -478,7 +480,7 @@ def open_jsonl_binary(path: Path) -> Iterator[BinaryIO]:
 
 
 @contextmanager
-def open_jsonl(path: Path) -> Iterator[IO[str]]:
+def open_jsonl(path: Path) -> Generator[IO[str], None, None]:
     """Stream plain or gzip JSONL as text, replacing undecodable bytes."""
     with open_jsonl_binary(path) as raw:
         with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as stream:
