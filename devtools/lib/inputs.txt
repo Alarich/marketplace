@@ -1,0 +1,14 @@
+# Settings for `devtools/validate --changed`. Patterns are separated by spaces: folder/ is everything in it, * spans folders.
+# shared: a change here can affect every item, beside devtools/validate and devtools/lib/.
+shared:
+# unchecked: only the items that name no inputs read these, and those always run.
+unchecked: LICENSE AGENTS.md CLAUDE.md ROADMAP.md docs/
+# broad groups: test groups that say how a test runs, not what it is about. They select no other tests.
+broad groups:
+# @name: patterns that several items share. An item uses them with `# inputs: @name`.
+# Every plugin folder in .claude-plugin/marketplace.json. tests/test_validate_runner.py compares the two.
+@plugins: agent-defaults/ aiusage/ ccc/ devtools-kit/ drive-backup/ github-report/ html-report/ mission-keeper/ review/
+@plugins: session-analyzer/ session-archive/ skill-guard/ topic-time/ wsl-setup/
+@code: @plugins devtools/ lib/ tests/ conftest.py
+# What the plugin suites use.
+@suites: @plugins .claude-plugin/ lib/ tests/ conftest.py pytest.ini

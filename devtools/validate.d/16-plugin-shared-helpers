@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check the plugins' copies of the lib/ helpers are current (devtools/build --check)."""
+"""Check the plugins' copies of the lib/ helpers are current (devtools/build --check).
+
+inputs: .claude-plugin/ @code
+side by side: yes
+"""
 
 from __future__ import annotations
 

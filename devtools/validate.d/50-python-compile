@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Byte-compile every Python file to catch syntax errors.
+# inputs: .claude-plugin/ @code
+# side by side: yes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

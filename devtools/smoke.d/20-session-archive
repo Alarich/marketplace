@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # session-archive: doctor, sync into the local mirror, report.
+# time limit: 60m
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"

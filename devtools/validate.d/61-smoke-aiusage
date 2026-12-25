@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # aiusage: default paths, then sync and report over the fixture config.
+# inputs: aiusage/ tests/fixtures/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

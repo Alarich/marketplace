@@ -1,0 +1,11 @@
+# Items that may exit 77 because they have nothing to do here. The runner counts them and shows the reason.
+16-plugin-claude-validate: claude is not installed
+81-pytest-slow-plugins: none of these plugins is selected
+82-pytest-other-plugins: none of the selected plugins has pytest tests here
+85-plugin-suites: no plugin is selected
+# devtools/smoke
+60-mission-keeper: not set up on this machine
+70-skill-guard: not set up on this machine
+83-review: this is not a Git working tree
+95-drive-backup: not set up on this machine
+97-wsl-setup: this is not WSL

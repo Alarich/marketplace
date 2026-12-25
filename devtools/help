@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# List the development commands of this repository, with one line about each.
+#
+# Usage: devtools/help
+# Each command explains itself with --help. When to use which: .agents/skills/devtools/SKILL.md
+set -euo pipefail
+devtools="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ $# -gt 0 ]]; then
+  sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+  case "$1" in -h | --help) exit 0 ;; *) exit 2 ;; esac
+fi
+for file in "$devtools"/*; do
+  [[ -f "$file" && -x "$file" ]] || continue
+  printf 'devtools/%-20s %s\n' "${file##*/}" "$(sed -n -e '2s/^\(#\|\/\/\|"""\) *//p' "$file" | sed 's/"""$//')"
+done

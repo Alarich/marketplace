@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Shellcheck repository tooling, marketplace plugins and their suites.
+# inputs: .claude-plugin/ .githooks/ .shellcheckrc @code
+# needs: shellcheck (apt or brew install shellcheck)
+# side by side: yes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-if ! command -v shellcheck &>/dev/null; then
-  echo "==> shellcheck: missing required command 'shellcheck'" >&2
-  exit 1
-fi
-
-plugins="$(python3 devtools/lib/validate-plugins.py)"
+plugins="$(python3 devtools/lib/plugin-folders.py)"
 plugin_folders=()
 while IFS= read -r folder; do
   [[ -z "$folder" ]] || plugin_folders+=("$folder")

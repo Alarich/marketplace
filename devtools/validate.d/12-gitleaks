@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Scan the public git scope for secrets with gitleaks.
+# needs: gitleaks (version 8.18 or newer from https://github.com/gitleaks/gitleaks/releases)
+# side by side: yes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

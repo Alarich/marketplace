@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Copy the shared devtools files into a repository, and keep them up to date.
+
+Managed files are the same in every repository: the runner, the search for related tests, devtools/help and the check
+of the commands. Starter files belong to the repository once they are there: devtools/validate, the settings and the
+agent manual. A managed file that someone edited, or a file that was there before, is never replaced.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parents[1]
+KIT = PLUGIN / "kit"
+RECORD = "devtools/lib/kit.json"
+MANAGED = {
+    "devtools/lib/run_parts.py": "lib/run_parts.py",
+    "devtools/lib/related_tests.py": "lib/related_tests.py",
+    "devtools/help": "help",
+    "devtools/validate.d/05-devtools": "validate.d/05-devtools",
+}
+STARTERS = {
+    "devtools/validate": "validate",
+    "devtools/lib/inputs.txt": "lib/inputs.txt",
+    ".agents/skills/devtools/SKILL.md": "SKILL.md",
+}
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def version():
+    return json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"]
+
+
+def load_record(root):
+    path = root / RECORD
+    return json.loads(path.read_text()) if path.is_file() else {"files": {}}
+
+
+def state(root, name, record):
+    path = root / name
+    if not path.exists() and not path.is_symlink():
+        return "absent"
+    if path.is_symlink() or not path.is_file():
+        return "not a plain file"
+    if digest(path) == digest(KIT / MANAGED[name]):
+        same = record["files"].get(name) == digest(path) and os.access(path, os.X_OK)
+        return "current" if same else "not recorded"
+    if name not in record["files"]:
+        return "there before the kit"
+    return "outdated" if digest(path) == record["files"][name] else "edited"
+
+
+def copy(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    target.chmod(0o755 if os.access(source, os.X_OK) else 0o644)
+
+
+def install(root):
+    record = load_record(root)
+    left = 0
+    for name, source in MANAGED.items():
+        now = state(root, name, record)
+        if now in ("absent", "outdated", "not recorded"):
+            copy(KIT / source, root / name)
+            print(f"{'added' if now == 'absent' else 'updated'}: {name}")
+        elif now != "current":
+            left += 1
+            print(f"left alone, {now}: {name}. Compare it with {KIT / source}")
+            continue
+        (root / name).chmod(0o755)
+        record["files"][name] = digest(root / name)
+    for name, source in STARTERS.items():
+        if (root / name).exists():
+            print(f"kept: {name}")
+        else:
+            copy(KIT / source, root / name)
+            print(f"added: {name}. It is this repository's own from now on")
+    link = root / ".claude/skills/devtools"
+    if (
+        not link.exists()
+        and not link.is_symlink()
+        and not (root / ".claude/skills").is_symlink()
+    ):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to("../../.agents/skills/devtools")
+        print("added: .claude/skills/devtools, a link to the manual for Claude Code")
+    record["version"] = version()
+    (root / RECORD).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return 1 if left else 0
+
+
+def status(root):
+    record = load_record(root)
+    print(
+        f"kit {version()}, in this repository {record.get('version', 'not installed')}"
+    )
+    old = False
+    for name in MANAGED:
+        now = state(root, name, record)
+        old = old or now != "current"
+        print(f"  {now:20} {name}")
+    for name in STARTERS:
+        print(f"  {'its own' if (root / name).exists() else 'absent':20} {name}")
+    return 1 if old else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "command", choices=["install", "status"], help="install also updates"
+    )
+    parser.add_argument(
+        "repository", nargs="?", default=".", help="default: this folder"
+    )
+    args = parser.parse_args()
+    root = Path(args.repository).resolve()
+    if not root.is_dir():
+        parser.error(f"{root} is not a folder")
+    if root == Path.home() or root == Path("/"):
+        parser.error(f"{root} is not a repository")
+    return install(root) if args.command == "install" else status(root)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

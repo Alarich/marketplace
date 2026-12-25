@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # session-archive: paths resolves with no config.
+# inputs: session-archive/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

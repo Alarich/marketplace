@@ -1,62 +1,313 @@
-#!/usr/bin/env bash
-# Model-based privacy review of staged files; see help() below.
-set -euo pipefail
-
-DEVTOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-help() {
-  cat <<'EOF'
-devtools/pi-pii-review: ask a model whether the staged files leak private data.
+#!/usr/bin/env python3
+"""Ask a model whether the staged files leak private data.
 
 This repo is public. The pattern checks in devtools/validate catch known
 shapes; this review catches real-looking names, hosts, customers and secrets
 they miss. It is opt-in and not part of validate because it SENDS THE STAGED
 TEXT TO THE MODEL configured for the `pi` CLI.
+"""
 
-Usage: devtools/pi-pii-review [--max-bytes N]
-  --max-bytes N  refuse to send more than N bytes of staged text
-                 (default 180000, or $PI_PII_MAX_BYTES)
-  -h, --help     show this help
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import NoReturn
+
+DEFAULT_MAX_BYTES = 180_000
+CATEGORIES = (
+    "personal data",
+    "host or username",
+    "organization or project",
+    "credential",
+    "session or runtime data",
+)
+
+PROMPT = """You are a privacy/public-safety gate for a public git repository.
+
+Review ONLY the staged file paths and staged file contents below. Decide whether
+this commit appears to include private or personal data that should not be
+committed publicly.
+
+Flag real-looking:
+- personal names, emails, phone numbers, addresses
+- real hostnames, SSH aliases, usernames, local machine names
+- customer/project/company names, private ticket prefixes
+- credentials, tokens, API keys, private keys
+- raw AI session text, reports, databases, logs, archive mirrors, generated local state
+
+Allow synthetic examples and fixtures using words like example, synthetic,
+fixture, invalid, localhost, 127.0.0.1, example.com, example.invalid.
+Do not flag generic source code identifiers unless they clearly identify a real
+person/customer/private system.
+
+Allow the exact public GitHub handle `alarich` in marketplace owner metadata,
+author metadata and MIT license attribution. Also allow references to the
+official GitHub profile `github.com/alarich` and the official
+`github.com/alarich/marketplace` repository, including `alarich/marketplace`
+in marketplace install instructions. Allow GitHub REST API documentation links
+under `https://docs.github.com/en/rest/` and GitLab API documentation links
+under `https://docs.gitlab.com/api/` when citing those public interfaces.
+Keep flagging private usernames, unrelated paths, email addresses, similar
+names, credentials and any other private data, even when they contain the
+allowed handle or appear alongside an allowed reference.
+
+Allow published academic citations to Brysbaert (2019) and Dhakal et al. (2018)
+when used to cite those works. Allow `noreply@anthropic.com` as a public service
+sender or attribution address and `git@github.com` as the GitHub SSH Git
+endpoint. Allow the public Tempo API base URL `https://api.tempo.io/4`
+without exempting any worklog values, tenant URLs or credentials. Allow synthetic example and test addresses under `example.com`,
+`example.org`, `example.net` or `.invalid`, such as `dev@example.com` and
+`a@b.invalid`. Apply each exception only to the matching reference or address.
+Review the rest of the surrounding content, including synthetic fixture files,
+for private data under the same rules as any other staged content.
+
+Output exactly one status line first:
+PII_REVIEW: PASS
+or
+PII_REVIEW: FAIL
+
+If FAIL, add one line per flagged file, `<file path>: <category>`, using the
+exact path and one of these categories: {categories}.
+Do not repeat secrets or personal data verbatim.
+
+STAGED CONTENT START
+{content}
+STAGED CONTENT END
+"""
+
+
+NOTES = """\
 Env: PI_PII_ARGS  extra arguments for pi (e.g. a model choice).
 Enable in the pre-commit hook: git config hooks.piPiiReview true
 (or PI_PII_REVIEW=1 git commit for one commit).
 
-Changes: nothing; reads the git index, calls `pi` once.
+Changes: nothing; reads the git index of the current folder, calls `pi` once.
 Exit: 0 PASS or nothing staged, 1 FAIL, no verdict or pi failed, 2 misuse.
 Prints only flagged paths and fixed categories, never the model's own words.
 After FAIL: replace the flagged values with synthetic ones, git add, rerun.
+"""
 
-Items (devtools/pi-pii-review.d/):
-EOF
-  "$DEVTOOLS/lib/run-parts" --list pi-pii-review
-}
 
-misuse() {
-  echo "devtools/pi-pii-review: $1" >&2
-  echo >&2
-  help >&2
-  exit 2
-}
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        """Misuse prints the same text as --help."""
+        print(f"{self.prog}: {message}\n", file=sys.stderr)
+        self.print_help(sys.stderr)
+        self.exit(2)
 
-args=()
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    -h | --help)
-      help
-      exit 0
-      ;;
-    --max-bytes)
-      [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || misuse "--max-bytes needs a positive whole number"
-      args+=(--max-bytes "$2")
-      shift
-      ;;
-    --max-bytes=*)
-      [[ "${1#*=}" =~ ^[1-9][0-9]*$ ]] || misuse "--max-bytes needs a positive whole number"
-      args+=("$1")
-      ;;
-    *) misuse "unknown argument '$1'" ;;
-  esac
-  shift
-done
 
-exec "$DEVTOOLS/lib/run-parts" pi-pii-review ${args[@]+"${args[@]}"}
+def positive(text: str) -> int:
+    if not text.isdecimal() or int(text) == 0:
+        raise argparse.ArgumentTypeError("needs a positive whole number")
+    return int(text)
+
+
+def git(args: list[str], *, text: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args],
+        text=text,
+        capture_output=True,
+        check=False,
+    )
+
+
+def staged_paths() -> list[str]:
+    result = git(
+        ["diff", "--cached", "--raw", "--no-renames", "-z", "--diff-filter=ACMRT"],
+        text=False,
+    )
+    if result.returncode != 0:
+        print(result.stderr.decode("utf-8", errors="replace"), file=sys.stderr)
+        raise SystemExit(result.returncode)
+    records = result.stdout.rstrip(b"\0").split(b"\0") if result.stdout else []
+    return [
+        path.decode("utf-8", errors="surrogateescape")
+        for meta, path in zip(records[::2], records[1::2])
+        if meta.split()[1] != b"160000"  # Gitlinks name commits, not file blobs.
+    ]
+
+
+def staged_blob(path: str, max_bytes: int) -> bytes | None:
+    with subprocess.Popen(
+        ["git", "cat-file", "blob", f":0:{path}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as reader:
+        assert reader.stdout is not None
+        try:
+            prefix = reader.stdout.read(8192)
+            if b"\0" in prefix:
+                return None
+            data = bytearray(prefix)
+            while len(data) <= max_bytes:
+                chunk = reader.stdout.read(min(65536, max_bytes + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if len(data) > max_bytes:
+                raise SystemExit(
+                    f"pi-pii-review: staged text exceeds {max_bytes} available bytes, nothing sent"
+                )
+            if reader.wait() != 0:
+                raise SystemExit(
+                    f"pi-pii-review: cannot read staged blob for {path!r}, nothing sent"
+                )
+            return bytes(data)
+        finally:
+            if reader.poll() is None:
+                reader.kill()
+
+
+def display_path(path: str) -> str:
+    return path.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def build_content(paths: list[str], max_bytes: int) -> str:
+    parts: list[str] = []
+    skipped: list[str] = []
+    used = 0
+
+    def append(target: list[str], chunk: str) -> None:
+        nonlocal used
+        used += len(chunk.encode("utf-8"))
+        if used > max_bytes:
+            raise SystemExit(
+                f"pi-pii-review: staged text exceeds {max_bytes} bytes, nothing sent; "
+                "split the commit or raise PI_PII_MAX_BYTES after manual review"
+            )
+        target.append(chunk)
+
+    for path in paths:
+        data = staged_blob(path, max_bytes - used)
+        if data is None:
+            if not skipped:
+                append(skipped, "\n--- SKIPPED BINARY FILES ---\n")
+            append(skipped, f"{display_path(path)} (binary)\n")
+        else:
+            append(
+                parts,
+                f"\n--- FILE: {display_path(path)} ---\n"
+                + data.decode("utf-8", errors="replace"),
+            )
+    return "".join(parts + skipped).strip()
+
+
+def flagged_files(paths: list[str], answer: str) -> list[str]:
+    """Reduce Pi's answer to staged paths and fixed categories."""
+    flagged: list[str] = []
+    hidden = 0
+    names = sorted(map(display_path, paths), key=len, reverse=True)
+    for line in answer.splitlines():
+        line = line.replace("`", "").strip(" \t-*")
+        if not line:
+            continue
+        name = next((name for name in names if line.startswith(f"{name}:")), None)
+        if name is None:
+            hidden += 1
+            continue
+        reason = line[len(name) + 1 :].strip(" \t.").casefold()
+        flagged.append(f"{name}: {reason if reason in CATEGORIES else 'flagged'}")
+    if hidden or not flagged:
+        flagged.append(
+            f"({hidden} line(s) of Pi's answer hidden: not a staged path and category)"
+        )
+    return flagged
+
+
+def run_pi(prompt_path: Path) -> subprocess.CompletedProcess:
+    pi = shutil.which("pi")
+    if not pi:
+        raise SystemExit(
+            "pi-pii-review: missing required command 'pi'; install the pi CLI, "
+            "or turn the review off (git config hooks.piPiiReview false)"
+        )
+    extra_args = shlex.split(os.environ.get("PI_PII_ARGS", ""))
+    cmd = [pi, "--no-session", "--no-tools", *extra_args, "-p", f"@{prompt_path}"]
+    try:
+        return subprocess.run(
+            cmd, text=True, capture_output=True, check=False, timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(
+            "pi-pii-review: pi exceeded the 120-second deadline, so there is no verdict"
+        ) from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = Parser(
+        prog="devtools/pi-pii-review",
+        description=__doc__,
+        epilog=NOTES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--max-bytes",
+        type=positive,
+        metavar="N",
+        default=os.environ.get("PI_PII_MAX_BYTES", DEFAULT_MAX_BYTES),
+        help="refuse to send more than N bytes of staged text "
+        f"(default {DEFAULT_MAX_BYTES}, or $PI_PII_MAX_BYTES)",
+    )
+    args = parser.parse_args(argv)
+
+    paths = staged_paths()
+    if not paths:
+        print("pi-pii-review: nothing staged, nothing to review (git add first)")
+        return 0
+    content = build_content(paths, args.max_bytes)
+    if not content:
+        print("pi-pii-review: staged files hold no text, nothing to review")
+        return 0
+
+    print(
+        f"pi-pii-review: sending {len(paths)} staged file(s), "
+        f"{len(content.encode())} bytes, to pi for a privacy review",
+        flush=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="pi-pii-review-") as tmp:
+        prompt_path = Path(tmp) / "prompt.md"
+        prompt_path.write_text(
+            PROMPT.format(content=content, categories=", ".join(CATEGORIES)),
+            encoding="utf-8",
+        )
+        prompt_path.chmod(0o600)
+        result = run_pi(prompt_path)
+
+    # Pi may quote the private text it saw, so its own words are never printed.
+    if result.returncode != 0:
+        print(
+            f"pi-pii-review: pi exited {result.returncode}, so there is no verdict; "
+            "its output is hidden because it may quote staged text. Run pi with "
+            "PI_PII_ARGS and a harmless prompt to see a model or auth error, then rerun",
+            file=sys.stderr,
+        )
+        return 1
+    verdict, _, answer = (result.stdout or "").partition("\n")
+    if verdict == "PII_REVIEW: FAIL":
+        for line in flagged_files(paths, answer):
+            print(f"  {line}", file=sys.stderr)
+        print(
+            "pi-pii-review: FAIL; replace the flagged values with synthetic ones, "
+            "git add the files, then rerun devtools/pi-pii-review",
+            file=sys.stderr,
+        )
+        return 1
+    if verdict == "PII_REVIEW: PASS":
+        print("pi-pii-review: PASS; no private data found in the staged files")
+        return 0
+    print(
+        "pi-pii-review: the model gave no PASS/FAIL verdict, so the commit is "
+        "blocked; rerun, or pick another model through PI_PII_ARGS",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

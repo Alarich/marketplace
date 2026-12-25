@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # mission-keeper: paths, doctor, check and hook flows against a fake model.
+# inputs: mission-keeper/ tests/fixtures/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

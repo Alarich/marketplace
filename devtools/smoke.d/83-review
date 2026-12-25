@@ -26,9 +26,7 @@ for name in ("review", "review-hard", "review-and-repair"):
 PY
 }
 
-command -v python3 >/dev/null || skip "python3 not installed"
 step "review skills and named reviewer assets" review_assets
-command -v git >/dev/null || skip "git not installed"
 export GIT_OPTIONAL_LOCKS=0
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
   skip "working tree unavailable"

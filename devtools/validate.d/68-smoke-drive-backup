@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # drive-backup: init, paths and doctor without restic, rclone or a network.
+# inputs: drive-backup/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

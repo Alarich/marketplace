@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run the tests that belong to no single plugin, tests/test_*.py.
+# needs: pytest (uv tool install pytest)
+# side by side: yes
+# time limit: 20m
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+exec pytest -q tests/test_*.py

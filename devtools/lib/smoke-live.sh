@@ -31,10 +31,10 @@ step() {
   fi
 }
 
-# skip REASON: end the item as skipped.
+# skip REASON: end the item as skipped. devtools/lib/allowed-skips.txt says which items may.
 skip() {
   echo "  skipped: $1"
-  exit 0
+  exit 77
 }
 
 # need_config PLUGIN: skip when the plugin has no config and needs one.

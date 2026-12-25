@@ -1,0 +1,9 @@
+{
+  "files": {
+    "devtools/help": "9e9e5b6e3ce698da81a47d213d5db204e37d8607746bd2f70d7681e011b816a4",
+    "devtools/lib/related_tests.py": "72669a1a3b7d77699c8a18cd4e22b7656e11299d3d559c9edd9afc7b8fd41110",
+    "devtools/lib/run_parts.py": "7ce66763b93f8e49ac9e1eb503581b63de54d27f75a6bf1a8e2303c91956f0b8",
+    "devtools/validate.d/05-devtools": "3a6f1ebd728487d758d7471355b3b25804bee5bb1d87c5917e9a6151f14209ce"
+  },
+  "version": "0.1.0"
+}

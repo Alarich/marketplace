@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from runpy import run_path
@@ -18,23 +19,17 @@ VALIDATORS = ROOT / "devtools/validate.d"
     ],
 )
 def test_shared_helper_manifest_errors_after_matching_copy(tmp_path, rows, diagnostic):
-    for path in ("lib", "plugin"):
-        (tmp_path / path).mkdir()
+    for path in ("lib", "plugin", "devtools/lib"):
+        (tmp_path / path).mkdir(parents=True)
     for path in ("lib/source", "plugin/copy"):
         (tmp_path / path).write_text("current")
     (tmp_path / "plugin/stale").write_text("old")
-    (tmp_path / "manifest").write_text("lib/source -> plugin/copy\n" + rows)
+    shutil.copy2(ROOT / "devtools/build", tmp_path / "devtools/build")
+    (tmp_path / "devtools/lib/shared-helpers.txt").write_text(
+        "lib/source -> plugin/copy\n" + rows
+    )
     result = subprocess.run(
-        [
-            "bash",
-            "-ec",
-            'source "$1"; SHARED_HELPERS_LIST=manifest; build_helper lib/source --check',
-            "bash",
-            ROOT / "devtools/lib/shared-helpers.sh",
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
+        [tmp_path / "devtools/build", "--check"], capture_output=True, text=True
     )
     assert result.returncode == 1
     assert diagnostic in result.stderr

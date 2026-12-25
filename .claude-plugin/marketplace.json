@@ -73,6 +73,11 @@
       "name": "wsl-setup",
       "source": "./wsl-setup",
       "description": "Target layout, setup steps and a read-only checker for a Windows PC whose development happens in WSL, including always-on remote access, Docker, sign-ins and updates."
+    },
+    {
+      "name": "devtools-kit",
+      "source": "./devtools-kit",
+      "description": "Sets up and unifies devtools/ in a repository: one validate command with --changed, checks that load by themselves, a manual for agents, and optional coverage, mutation testing and linting."
     }
   ]
 }

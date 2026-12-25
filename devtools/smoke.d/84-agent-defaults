@@ -3,7 +3,6 @@
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
-command -v python3 >/dev/null || skip "python3 not installed"
 
 plugin="$REPO/agent-defaults"
 blocks() {

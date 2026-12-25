@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # github-report: paths, then doctor, sync and report against the fake gh provider.
+# inputs: github-report/ tests/fixtures/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

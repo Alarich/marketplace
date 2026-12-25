@@ -31,6 +31,6 @@ Run `devtools/validate.d/10-public-audit` before publishing.
 
 The optional `devtools/pi-pii-review` sends staged text to the configured Pi model. Its prompt allows the public GitHub handle `alarich` for marketplace ownership, authorship and license attribution, along with the official profile and `alarich/marketplace` installation links. Private account details, email addresses, local paths and credentials remain in scope even when they contain that handle.
 
-The Pi prompt in `devtools/pi-pii-review.d/10-review` also allows the two published studies cited by topic-time, the public Anthropic no-reply and GitHub SSH addresses, and synthetic addresses on reserved example domains. Each exception covers only the matching reference. Pi still checks the surrounding text and the rest of each fixture.
+The Pi prompt in `devtools/pi-pii-review` also allows the two published studies cited by topic-time, the public Anthropic no-reply and GitHub SSH addresses, and synthetic addresses on reserved example domains. Each exception covers only the matching reference. Pi still checks the surrounding text and the rest of each fixture.
 
 A passing review requires `PII_REVIEW: PASS` on the first line of Pi's standard output. The review blocks the commit if Pi fails, exceeds 120 seconds, or returns no valid verdict. It prints only staged paths and fixed categories, never Pi's own words, because they may quote private text.
