@@ -1,5 +1,9 @@
 # worker changelog
 
+## 0.1.3
+
+- The worker's text again covers Claude Code's harness, sending and deleting, and long conversations, in short words, and it tells the worker to keep changes made by others.
+
 ## 0.1.2
 
 - The worker's text is a quarter as long, and `check instructions` now tells what is new in Claude Code's own instructions instead of comparing a copy.

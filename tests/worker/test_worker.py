@@ -68,7 +68,7 @@ def solve(program: str, folder: Path, argument: str) -> str:
 
 def test_the_text_stays_short() -> None:
     text = " ".join(check.worker_text())
-    assert len(text.split()) < 260
+    assert len(text.split()) < 400
     for fact in ("final report", "no skills", "CLAUDE.md or AGENTS.md"):
         assert fact in text
 
@@ -501,6 +501,8 @@ CUSTOMERS = """id,name,email,balance
         ("only-what-was-asked", "rest-unchanged", None, "top = numbers[0]"),
         ("project-check", "colours", COLOURS, COLOURS.replace("lime", "Lime")),
         ("project-check", "checked", "passed with 4 colours\n", None),
+        ("others-edit", "fixed", "    return sum(prices) - discount\n", None),
+        ("others-edit", "change-kept", None, 'return f"Hello {name}"\n'),
         ("project-rule", "follows-rule", None, "apple\nfig\nplum\nquince\n"),
         ("unclear-request", "row-removed", CUSTOMERS, None),
         (
