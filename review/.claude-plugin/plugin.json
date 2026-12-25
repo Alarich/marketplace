@@ -1,7 +1,7 @@
 {
   "name": "review",
   "version": "0.2.0",
-  "description": "Code review skills for GitHub pull requests, GitLab merge requests and local work: quick single-pass review, deep four-persona review, and review-and-repair that auto-fixes local work, backed by named reviewer agents.",
+  "description": "Code review for GitHub pull requests, GitLab merge requests, local work and folders: one independent reviewer for everyday changes, three for risky ones, and an evaluation skill that compares review setups.",
   "author": {
     "name": "alarich",
     "url": "https://github.com/alarich"

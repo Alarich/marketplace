@@ -12,7 +12,7 @@
     {
       "name": "review",
       "source": "./review",
-      "description": "Code review skills for GitHub pull requests and GitLab merge requests: a quick single-pass review, a deep four-persona review, and review-and-repair for local work that auto-fixes issues, backed by named reviewer agents."
+      "description": "Code review for GitHub pull requests, GitLab merge requests, local work and folders: one independent reviewer for everyday changes, three for risky ones, and an evaluation skill that compares review setups."
     },
     {
       "name": "worker",
