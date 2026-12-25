@@ -27,6 +27,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 listing="$(mktemp)"
 trap 'rm -f -- "$listing"' EXIT
 devtools/lib/python-files >"$listing"
-xargs -0 devtools/lib/tool ruff format --quiet <"$listing"
-devtools/lib/tool rumdl fmt --no-cache --quiet .
+# xargs has exit codes of its own.
+xargs -0 devtools/lib/tool ruff format --quiet <"$listing" || exit 1
+devtools/lib/tool rumdl fmt --no-cache --quiet . || exit 1
 echo "devtools/format: ok"

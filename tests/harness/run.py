@@ -288,7 +288,7 @@ def main() -> int:
         if Client.installed(name):
             names.append(name)
         else:
-            print(f"  not installed, so not checked: {name}")
+            print(f"skipped: {name} is not installed, so it was not checked")
     if not names:
         return NOTHING
     with ThreadPoolExecutor(len(names)) as pool:

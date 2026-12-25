@@ -204,7 +204,7 @@ def make_copies(folder: Path, number: int) -> list[Path]:
 
 
 def tests_by_line(data: Path) -> dict[str, dict[int, set[str]]]:
-    """For each file, copies included, the tests that ran a line."""
+    """For each file, copies included, the tests that ran a line, and "" for its import."""
     counts = coverage.CoverageData(str(data / "counts"))
     counts.read()
     original = measure.copies()
@@ -213,7 +213,7 @@ def tests_by_line(data: Path) -> dict[str, dict[int, set[str]]]:
         name = os.path.relpath(path, ROOT)
         rows = found.setdefault(original.get(name, name), {})
         for line, tests in counts.contexts_by_lineno(path).items():
-            rows.setdefault(line, set()).update(test for test in tests if test)
+            rows.setdefault(line, set()).update(tests)
     return found
 
 
@@ -223,9 +223,11 @@ def tests_of(rows: dict[int, set[str]], change: Change) -> tuple[str, ...]:
     ran = [rows[n] for n in (change.line, change.statement) if n in rows]
     if not ran:
         return ()
-    tests = ran[0] or ran[-1]
-    # A line that only ran at import belongs to no test, so every test that uses the file may notice.
-    return tuple(sorted(tests or set().union(*rows.values())))
+    tests = ran[0]
+    # What ran at import, such as a constant, matters to every test that uses the file.
+    if "" in tests:
+        tests = set().union(*rows.values())
+    return tuple(sorted(tests - {""}))
 
 
 def can_sandbox() -> bool:

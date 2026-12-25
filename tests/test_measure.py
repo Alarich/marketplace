@@ -208,10 +208,10 @@ def test_each_change_gets_the_tests_that_can_notice_it():
     limit, seven = by_text["5  ->  6"], by_text["7  ->  8"]
     assert (seven.line, seven.statement) == (5, 3)
     # Line 1 ran at import only, and Python did not report line 5.
-    rows: dict[int, set[str]] = {1: set(), 3: {"t::b", "t::a"}, 9: {"t::c"}}
+    rows: dict[int, set[str]] = {1: {"", "t::a"}, 3: {"t::b", "t::a"}, 9: {"t::c"}}
     assert mutate.tests_of(rows, limit) == ("t::a", "t::b", "t::c")
     assert mutate.tests_of(rows, seven) == ("t::a", "t::b")
-    assert mutate.tests_of({1: set()}, seven) == ()
+    assert mutate.tests_of({1: {""}}, seven) == ()
     assert mutate.tests_of({}, limit) == ()
 
 
@@ -301,3 +301,10 @@ def test_mutate_lists_what_no_test_notices(repo, workplace, monkeypatch, capfd):
     monkeypatch.setattr(sys, "argv", ["mutate", "--all", "--sample", "1"])
     assert mutate.main() == 1
     assert "fail without any change" in capfd.readouterr().err
+
+
+def test_mutate_without_a_sandbox_changes_nothing(monkeypatch, capsys):
+    monkeypatch.setenv("PATH", "/nowhere")
+    monkeypatch.setattr(sys, "argv", ["mutate", "--all"])
+    assert mutate.main() == 1
+    assert "bubblewrap is missing" in capsys.readouterr().err
