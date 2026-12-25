@@ -1,7 +1,7 @@
 ---
 name: session-analyzer
-description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, in which project, which arguments keep failing, how agents reacted, which working rules they broke and what fills their context - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, broken rules, context use or compactions, session quality, archive coverage or forensics, or wants to index sessions.
-argument-hint: "[sync|commands|failures|rules|context|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
+description: Find what goes wrong in AI coding sessions from the local archive - which commands and tools waste the most time, fail, are refused, get repeated or are used most, in which project, which arguments keep failing, how agents reacted, which working rules they broke, what fills their context and what lost prompt caches cost - plus weekly session quality numbers. Use when the user asks about slow, failing, rejected or most used commands, wasted agent time, broken rules, context use or compactions, wasted or expired cache, session quality, archive coverage or forensics, or wants to index sessions.
+argument-hint: "[sync|commands|failures|rules|context|cache|report|forensics|calibrate] [--days N] [--by-project] [--project NAME]"
 ---
 
 # session-analyzer: what goes wrong in agent sessions
@@ -69,6 +69,7 @@ For a question about session quality, cost or coverage, run `report` instead. Re
 - `session-analyzer failures`: the sessions that lost the most to one command, arguments that keep going wrong, what agents did after a failure and whether it worked, and failed model requests.
 - `session-analyzer rules`: how often agents broke working rules that the log can prove, against the same number of days before, where, and the worst sessions.
 - `session-analyzer context`: the largest tool results, compactions, files read again and again, where, and the worst sessions.
+- `session-analyzer cache`: what agents sent again because their prompt cache was gone, why, and what it cost.
 - `session-analyzer report`: routine quality and coverage report.
 - `session-analyzer forensics`: the report over 30 days with longer lists of lost time and refusals.
 - `session-analyzer calibrate`: compute local, private band thresholds into a private profile.
@@ -85,6 +86,7 @@ session-analyzer failures --days 30
 session-analyzer failures --command "git push"
 session-analyzer rules --days 30
 session-analyzer context --days 30 --folder example-project
+session-analyzer cache --days 30
 session-analyzer report
 session-analyzer report --days 7
 session-analyzer report --days 30 --by-project
@@ -160,6 +162,14 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 - **Compactions**: many in one session point to work that could be split or handed to subagents. Tokens before and after show what each one dropped.
 - **Files read again and again**: one agent read the file 5 times or more, whole or in parts. A large file near the top may be worth splitting. **Nothing new** counts reads that returned text the agent had already read.
 - A dash means that the harness does not log the number, not zero. The report says which harness.
+
+## Reading `cache`
+
+- Covers the `claude-code` harness only. The main conversation's cache lasts 1 hour on a subscription and a subagent's 5 minutes, unless `promptCacheTtl` or `subagentPromptCacheTtl` says otherwise. Each use starts the time again.
+- **Wasted** is the price of writing lost context again, less the price of reading it. These are API prices, not what a subscription charges.
+- **With the other one** is what the same writes would have cost with the other lifetime. Suggest `subagentPromptCacheTtl` only when it is clearly lower: 1-hour writes cost more.
+- **What ran while it expired** names the call that filled at least half of the pause. "Nothing, or a background job" means that the agent was idle, for example until a person or another agent answered.
+- **Gone before it expired** has no cause in the log. A changed tool list, setting or old image can do it.
 
 ## Metric interpretation
 

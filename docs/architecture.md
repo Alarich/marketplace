@@ -56,6 +56,7 @@ These are target boundaries for future cleanup, not a requirement to split all f
 - `sync`: archive indexing and aggregate metric extraction.
 - `report`: summary rendering.
 - `command_stats`: command names, outcomes, refusal reasons and the `commands` report.
+- `cache_stats`: context that Claude Code sent again after losing its prompt cache, and the `cache` report.
 - `failure_stats`: worst cases, arguments that keep failing, reactions to failures, failed model requests and the `failures` report.
 - `rule_stats`: working rules that a log can prove and the `rules` report.
 - `context_stats`: result sizes, repeated reads, compactions and the `context` report.

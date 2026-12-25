@@ -11,4 +11,5 @@ step "commands" "$tool" commands
 step "failures" "$tool" failures
 step "rules" "$tool" rules
 step "context" "$tool" context
+step "cache" "$tool" cache
 step "report" "$tool" report

@@ -14,7 +14,8 @@ You can fix the script, permission rule or instruction that slows your agents do
 - `failures` lists the sessions that lost the most to one command, arguments that keep going wrong, what the agent did after a failure and whether that worked, and failed model requests.
 - `rules` counts broken working rules that a log can prove, such as a check piped into `tail`, and compares them with the days before.
 - `context` shows the largest tool results, compactions and files read again and again.
-- `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
+- `cache` shows what Claude Code sent again because its prompt cache was gone, why, and what that cost.
+- `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists. `cache` uses the prices saved there.
 - The `session-analyzer` skill runs the commands for you, from built-in defaults if the mirror is in its default location.
 
 ## Install
@@ -48,6 +49,7 @@ session-analyzer commands --command "git push"  # one command in detail
 session-analyzer failures --days 30             # what went wrong and what agents did next
 session-analyzer rules --days 30                # broken working rules
 session-analyzer context --days 30              # what fills the context
+session-analyzer cache --days 30                # context paid for twice
 session-analyzer report
 session-analyzer forensics
 session-analyzer init  # creates the profile that calibrate updates
@@ -88,13 +90,13 @@ The index is derived local state. To rebuild after a schema migration, or to rol
 session-analyzer sync
 ```
 
-Rebuilds leave the raw archives in session-archive's data folder unchanged.
+Rebuilds leave the raw archives unchanged.
 
 ## Limits
 
 Indexed: Claude Code, Pi, Codex, Copilot CLI and OpenCode archives. Not every harness records every counter, and ratio columns skip those that do not. Input paths, session identity, forks and unsupported counters: [docs/harness-coverage.md](docs/harness-coverage.md).
 
-Archive mirrors are often partial: not every host is online for every sync, and not every host has every harness. Incomplete or failed sync metadata, absent harnesses and missing cost joins are informational. The analyzer uses the local data it has. Treat those warnings as a possible undercount for hosts that were unreachable.
+Archive mirrors are often partial. Warnings about incomplete sync metadata, absent harnesses and missing costs are informational: treat them as a possible undercount.
 
 Sync warns about damaged records, unreadable session files and ambiguous fork history. If a previously indexed file or OpenCode snapshot becomes unreadable or is replaced by a nonregular entry, sync keeps the prior index and exits with an error. Re-run sync after repairing the file. Sync also keeps the prior index when a scan yields no sessions, when a previously indexed file is missing from the archive (for example an unmounted host folder), or when a damaged or empty file has fewer readable records than before. After removing files or changing `archive_root` on purpose, use `sync --allow-empty` to accept the smaller or empty index. An intact file that got shorter is indexed with a warning.
 
