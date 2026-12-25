@@ -10,7 +10,8 @@ PLUGIN = Path(__file__).resolve().parents[2] / "review"
 REVIEWER_TYPE = re.compile(r'"review:([a-z][a-z0-9-]*)"')
 SKILL_REVIEWERS = {
     "review": set(),
-    "review-hard": {"architect", "analyst", "qa-engineer", "simplifier"},
+    "review-hard": set(),
+    "review-evaluate": set(),
     "review-and-repair": {
         "architect",
         "qa-engineer",
@@ -32,6 +33,33 @@ def read_prompt(path):
     opening, frontmatter, body = path.read_text(encoding="utf-8").split("---\n", 2)
     assert not opening and body.strip(), path
     return frontmatter, body
+
+
+def read_skill(skill):
+    """The prompt with what it says about finding the target, for the skills that share it."""
+    folder = PLUGIN / "skills" / skill
+    _, body = read_prompt(folder / "SKILL.md")
+    targets = folder / "references/targets.md"
+    if targets.exists():
+        assert "(references/targets.md)" in body
+        body += targets.read_text(encoding="utf-8")
+    return body
+
+
+@pytest.mark.parametrize("name", ["targets.md", "grading.md", "links.md"])
+def test_review_skills_share_their_references(name):
+    one, hard = (
+        PLUGIN / "skills" / skill / "references" / name
+        for skill in ("review", "review-hard")
+    )
+    assert one.read_bytes() == hard.read_bytes()
+
+
+@pytest.mark.parametrize("skill", SKILL_REVIEWERS)
+def test_skill_links_resolve(skill):
+    for page in (PLUGIN / "skills" / skill).rglob("*.md"):
+        for link in re.findall(r"\]\((references/[^)#]+)", page.read_text("utf-8")):
+            assert (PLUGIN / "skills" / skill / link).is_file(), (page, link)
 
 
 @pytest.mark.parametrize("skill", SKILL_REVIEWERS)
@@ -60,7 +88,7 @@ def test_repair_links_to_packaged_reviewer_brief_and_output_template():
 
 @pytest.mark.parametrize("skill", ["review", "review-hard"])
 def test_review_targets_are_kept_through_diff_resolution(skill):
-    _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    body = read_skill(skill)
     assert "gh pr diff <n> -R <repo>" in body
     assert "glab mr diff <n> -R <repo>" in body
     assert "git fetch --no-tags -- <request-repository> refs/heads/<target>" in body
@@ -81,7 +109,7 @@ def test_repair_excludes_current_branch_when_choosing_its_diff_base():
 
 @pytest.mark.parametrize("skill", ["review", "review-hard"])
 def test_review_truncated_merged_diff_uses_historical_base(skill):
-    _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    body = read_skill(skill)
     assert "git diff <recorded-base> <head-sha>" in body
     assert "git merge-base --is-ancestor <head-sha> <base-sha>" in body
     assert "full recovery was unavailable" in body
@@ -89,15 +117,16 @@ def test_review_truncated_merged_diff_uses_historical_base(skill):
 
 @pytest.mark.parametrize("skill", ["review", "review-hard", "review-and-repair"])
 def test_review_branch_resolution_requires_source_repository(skill):
-    _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    body = read_skill(skill)
     assert "headRepositoryOwner" in body
     assert "source project ID" in body
 
 
-def test_review_hard_reviewer_receives_patch_with_deletions():
-    _, body = read_prompt(PLUGIN / "skills" / "review-hard" / "SKILL.md")
-    assert "including deleted files and removed lines" in body
+@pytest.mark.parametrize("skill", ["review", "review-hard"])
+def test_reviewers_receive_the_patch_with_deletions(skill):
+    body = " ".join(read_skill(skill).split())
     assert "Give each reviewer the patch itself" in body
+    assert "including deleted files and removed lines" in body
 
 
 def git(repo, *args):
@@ -150,7 +179,7 @@ def test_repair_uses_net_local_patch_and_shares_deleted_lines(tmp_path):
 
 @pytest.mark.parametrize("skill", ["review", "review-hard", "review-and-repair"])
 def test_staged_work_before_the_first_commit_can_be_reviewed(tmp_path, skill):
-    _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    body = read_skill(skill)
     command = re.search(r"`(?:<git>|git) (hash-object [^`]+)`", body)
     assert command, "no diff base for a repository without commits"
     git(tmp_path, "init", "-q")
@@ -167,7 +196,7 @@ def test_staged_work_before_the_first_commit_can_be_reviewed(tmp_path, skill):
 
 @pytest.mark.parametrize("skill", ["review", "review-hard"])
 def test_historical_request_diff_survives_merge(tmp_path, skill):
-    _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    body = read_skill(skill)
     git(tmp_path, "init", "-q")
     git(tmp_path, "checkout", "-qb", "main")
     old_file = tmp_path / "obsolete.txt"
@@ -231,19 +260,24 @@ def test_repair_checks_for_regression_before_fixing():
     assert fixing.index("fix nothing in this round") < fixing.index("Auto-fix, applied")
 
 
-def test_request_reviews_record_the_head_commit_for_complete_diffs():
-    _, hard = read_prompt(PLUGIN / "skills/review-hard/SKILL.md")
-    gather = hard.split("## Step 2", 1)[1].split("## Step 3", 1)[0]
-    assert "also when the diff is complete" in gather
-    assert "record `<head-sha>` and `<base-sha>`" in gather
-    _, quick = read_prompt(PLUGIN / "skills/review/SKILL.md")
-    process = quick.split("## Review process", 1)[1]
-    assert "`git show <head-sha>:<file>`" in process
+@pytest.mark.parametrize("skill", ["review", "review-hard"])
+def test_request_reviews_record_the_head_commit_for_complete_diffs(skill):
+    body = " ".join(read_skill(skill).split())
+    assert "also when the diff is complete" in body
+    assert "record `<head-sha>` and `<base-sha>`" in body
+    assert "`git show <head-sha>:<file>`" in body
 
 
-@pytest.mark.parametrize("skill", ["review-hard", "review-and-repair"])
-def test_reviewers_can_start_in_every_client(skill):
+@pytest.mark.parametrize("skill,count", [("review", "one"), ("review-hard", "three")])
+def test_report_reviews_need_independent_reviewers(skill, count):
     _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    body = " ".join(body.split())
+    assert f"Launch {count} independent reviewer" in body
+    assert "If no independent subagent can start, report the review as blocked" in body
+
+
+def test_repair_reviewers_can_start_in_every_client():
+    body = read_skill("review-and-repair")
     assert body.count("### How to start a reviewer\n") == 1
     section = body.split("### How to start a reviewer\n", 1)[1].split("\n### ", 1)[0]
     for part in (

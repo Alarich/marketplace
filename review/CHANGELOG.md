@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-- Works in Copilot CLI and Codex too, with the same reviewers.
+- Works in Copilot CLI and Codex too, and replaces `review` and `review-hard` with the tested ones from review-skills, which use independent reviewers, P0–P3 priorities and saved reports.
 
 ## 0.1.0
 
