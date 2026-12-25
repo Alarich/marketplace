@@ -128,6 +128,17 @@ def changes(source: bytes) -> list[Change]:
     return sorted(found)
 
 
+def can_sandbox() -> bool:
+    try:
+        probe = ["bwrap", "--ro-bind", "/", "/", "--unshare-all", "true"]
+        return (
+            subprocess.run(probe, stderr=subprocess.DEVNULL, check=False).returncode
+            == 0
+        )
+    except OSError:
+        return False
+
+
 def sandbox(place: Path, tests: list[str], limit: float) -> tuple[bool, str]:
     """Run tests in a copy. Whether they passed, and what they printed."""
     python = Path(sys.executable)
@@ -252,6 +263,14 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    # A changed program could end your processes or delete your files, so there is no way around a sandbox.
+    if not can_sandbox():
+        print(
+            "devtools/mutate: bubblewrap is missing or may not make a sandbox here. "
+            "On Linux: apt install bubblewrap",
+            file=sys.stderr,
+        )
+        return 1
 
     names = measure.product()
     lines: dict[str, set[int]] | None = None

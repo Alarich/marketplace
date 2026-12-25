@@ -23,9 +23,4 @@ for word in "$@"; do
       ;;
   esac
 done
-# Without a sandbox a changed program could end your processes or delete your files, so there is no way around it.
-if ! bwrap --ro-bind / / --unshare-all true 2>/dev/null; then
-  echo "devtools/mutate: bubblewrap is missing or may not make a sandbox here. On Linux: apt install bubblewrap" >&2
-  exit 1
-fi
 exec devtools/lib/tool python devtools/lib/mutate.py "$@"

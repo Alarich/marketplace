@@ -215,15 +215,8 @@ def test_each_change_gets_the_tests_that_can_notice_it():
     assert mutate.tests_of({}, limit) == ()
 
 
-def can_sandbox() -> bool:
-    if not shutil.which("bwrap"):
-        return False
-    probe = ["bwrap", "--ro-bind", "/", "/", "--unshare-all", "true"]
-    return subprocess.run(probe, stderr=subprocess.DEVNULL).returncode == 0
-
-
 needs_sandbox = pytest.mark.skipif(
-    not can_sandbox(), reason="bubblewrap cannot make a sandbox here"
+    not mutate.can_sandbox(), reason="bubblewrap cannot make a sandbox here"
 )
 
 
@@ -291,3 +284,10 @@ def test_mutate_lists_what_no_test_notices(repo, workplace, monkeypatch, capfd):
     monkeypatch.setattr(sys, "argv", ["mutate", "--all", "--sample", "1"])
     assert mutate.main() == 1
     assert "fail without any change" in capfd.readouterr().err
+
+
+def test_mutate_without_a_sandbox_changes_nothing(monkeypatch, capsys):
+    monkeypatch.setenv("PATH", "/nowhere")
+    monkeypatch.setattr(sys, "argv", ["mutate", "--all"])
+    assert mutate.main() == 1
+    assert "bubblewrap is missing" in capsys.readouterr().err
