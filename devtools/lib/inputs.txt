@@ -8,7 +8,7 @@ broad groups:
 # @name: patterns that several items share. An item uses them with `# inputs: @name`.
 # Every plugin folder in .claude-plugin/marketplace.json. tests/test_validate_runner.py compares the two.
 @plugins: agent-defaults/ aiusage/ ccc/ devtools-kit/ drive-backup/ github-report/ html-report/ review/
-@plugins: session-analyzer/ session-archive/ skill-guard/ topic-time/ wsl-setup/
+@plugins: session-analyzer/ session-archive/ skill-guard/ topic-time/ worker/ wsl-setup/
 @code: @plugins devtools/ lib/ tests/ conftest.py
 # What the plugin suites use.
 @suites: @plugins .claude-plugin/ lib/ tests/ conftest.py pytest.ini

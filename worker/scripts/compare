@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Run the job evals with the worker and with general-purpose, and compare them.
+
+Usage: compare [--runs N] [--model MODEL] [--case GLOB] [--jobs N] [--keep FOLDER]
+
+--runs   Runs of each job with each agent (3).
+--model  Model for the main agent and the subagent (claude-opus-5-6).
+--case   Only the jobs whose name fits, such as 'read-*'.
+--jobs   Runs at the same time for each agent, 1 to 8 (4).
+--keep   Keep both results in this folder.
+
+This calls models on your account: 3 runs of all jobs with both agents cost about as much as
+50 short tasks. It needs what `claude plugin eval` needs, on Linux also bubblewrap and socat.
+
+The evals run without your own skills, MCP servers and rules, so general-purpose starts
+smaller here than in your sessions. The comparison is about the quality of the work; the
+saving is larger in real use.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PLUGIN = Path(__file__).resolve().parents[1]
+WORKER, OTHER = "worker:worker", "general-purpose"
+
+
+def variant(folder: Path, agent: str) -> Path:
+    """Copy the plugin, with every job handed to agent."""
+    plugin = folder / agent.replace(":", "-") / "worker"
+    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("results"))
+    for file in (plugin / "evals" / "jobs").rglob("*.md"):
+        text = file.read_text(encoding="utf-8")
+        file.write_text(text.replace(WORKER, agent), encoding="utf-8")
+    return plugin
+
+
+def start(plugin: Path, out: Path, args: argparse.Namespace) -> subprocess.Popen:
+    command = ["claude", "plugin", "eval", str(plugin), "--tag", "jobs"]
+    command += ["--runs", str(args.runs), "--model", args.model, "-j", str(args.jobs)]
+    command += ["--ablation", "none", "--scaffold", "--trust-plugin", "--no-publish"]
+    command += ["--output-dir", str(out)]
+    if args.case:
+        command += ["--case", args.case]
+    command += ["--allow-tools", "Bash", "Write", "Edit"]
+    log = out.with_suffix(".txt").open("w", encoding="utf-8")
+    return subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+
+
+def summary(result: dict) -> dict[str, tuple[float, float, float]]:
+    """Return score, cost and seconds of each job, as means over its runs."""
+    rows = {}
+    for case in result["cases"]:
+        runs = case["arms"]["with"]
+        rows[case["name"]] = (
+            statistics.mean(run["score"] for run in runs),
+            statistics.mean(run["costUsd"] for run in runs),
+            statistics.mean(run["durationSeconds"] for run in runs),
+        )
+    return rows
+
+
+def table(worker: dict, other: dict) -> list[str]:
+    lines = [f"{'':24}{'score':>14}{'cost, $':>16}{'seconds':>14}"]
+    lines.append(f"{'':24}" + f"{'worker':>8}{'gen.':>6}" * 3)
+    for name in sorted(worker.keys() & other.keys()):
+        a, b = worker[name], other[name]
+        lines.append(
+            f"{name:24}{a[0]:8.2f}{b[0]:6.2f}{a[1]:8.2f}{b[1]:6.2f}{a[2]:8.0f}{b[2]:6.0f}"
+        )
+    return lines
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--model", default="claude-opus-5-6")
+    parser.add_argument("--case")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--keep", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="worker-compare-") as temporary:
+        folder = Path(temporary)
+        results = args.keep.resolve() if args.keep else folder / "out"
+        results.mkdir(parents=True, exist_ok=True)
+        outs = {a: results / a.replace(":", "-") for a in (WORKER, OTHER)}
+        runs = [start(variant(folder, a), out, args) for a, out in outs.items()]
+        for run in runs:
+            run.wait()
+        read = {}
+        for agent, out in outs.items():
+            file = out / "aggregate-result.json"
+            if not file.is_file():
+                print(out.with_suffix(".txt").read_text("utf-8"), file=sys.stderr)
+                return 1
+            read[agent] = json.loads(file.read_text(encoding="utf-8"))
+    if any(result.get("partial") for result in read.values()):
+        print("Not all runs were made, so this is only a part:")
+    rows = {agent: summary(result) for agent, result in read.items()}
+    print("\n".join(table(rows[WORKER], rows[OTHER])))
+    behind = [n for n, r in rows[WORKER].items() if r[0] < rows[OTHER].get(n, r)[0]]
+    if behind:
+        print(f"The worker did worse at: {', '.join(sorted(behind))}")
+    return 1 if behind else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

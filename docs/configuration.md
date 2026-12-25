@@ -49,6 +49,7 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `devtools-kit` | No plugin configuration. A repository's settings are in its own `devtools/`. | Writes into the repository you name. The copied commands keep logs in `~/.local/state/devtools/`. |
 | `wsl-setup` | No configuration. Run `doctor` inside WSL. | Stores nothing. Reads system, tool and Windows settings. |
 | `review` | No plugin setup file. Remote reviews need the appropriate authenticated provider CLI. | Reads Git and provider data. Repair can edit the working tree. |
+| `worker` | No setup file. | Stores nothing. Its check reads recent subagent sessions, and its evals write to `worker/evals/results/`. |
 | `report` | The `html-report/` plugin accepts an optional `<config home>/report/palette.css`. | Writes standalone files to the chosen destination. |
 
 By default, Session Analyzer and Topic Time read the mirror at `<data home>/session-archive`. AI Usage reads it too, at the path in Session Archive's `sinks` if one is set. Session Analyzer joins costs from `<data home>/aiusage/aiusage.db`. Topic Time can read analyzer data under `<data home>/session-analyzer` and pricing from `<data home>/aiusage/cache/litellm_pricing.json`. If you move a mirror or database independently, update the tools that read it. Changing a home override does not move your existing data.

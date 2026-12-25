@@ -1,0 +1,12 @@
+{
+  "name": "worker",
+  "version": "0.1.0",
+  "description": "A lean subagent for delegated work. It starts with about a third of the context of general-purpose, because it leaves out the skill list and the MCP tools, and it keeps Anthropic's instructions for subagents.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/worker",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

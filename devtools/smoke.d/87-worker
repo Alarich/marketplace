@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# worker: compare its instructions with this machine's sessions and look at a real start.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+
+rc=0
+"$REPO/worker/scripts/check" || rc=$?
+[[ $rc -ne 77 ]] || skip "no recent subagent session, or claude is missing"
+exit "$rc"

@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Check that the worker still gets what it should. Free: no model is called.
+
+Usage: check [instructions | start]
+
+instructions  Compare agents/worker.md with the instructions that Claude Code gave its own
+              general-purpose subagent in your newest sessions. Claude Code replaces those
+              instructions when an agent has its own, so the worker carries a copy.
+start         Start a worker against a stand-in for the API, with throwaway settings, and
+              check what it is sent: its tools, no skill list, the project's rules.
+
+Without an argument it does both. Exit 0: fine. 1: something is wrong. 77: could not check.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stand_in_api  # noqa: E402
+
+PLUGIN = Path(__file__).resolve().parents[1]
+AGENT = PLUGIN / "agents" / "worker.md"
+NOTHING = 77
+OUR_PART = "# This worker"
+NEWEST = 400  # session files to look at
+# How a paragraph can start that is right to leave out, and why.
+LEFT_OUT = {
+    "You are a Claude agent, built on": "Claude Code adds it to every agent",
+    "You are Claude Code, Anthropic's": "Claude Code adds it to every agent",
+    "x-anthropic-billing-header": "Claude Code adds it to every agent",
+    "Messages from the agent that launched you": "Claude Code adds it to every agent",
+    "Notes:": "Claude Code adds it to every agent",
+    "- Agent threads always have": "Claude Code adds it to every agent",
+    "- In your final response, share file paths": "Claude Code adds it to every agent",
+    "- Do NOT Write report": "Claude Code adds it to every agent",
+    "- You must treat information you learn": "Claude Code adds it to every agent",
+    "- For clear communication with the user": "Claude Code adds it to every agent",
+    "- Do not use a colon before tool calls": "Claude Code adds it to every agent",
+    "<total_tokens>": "a counter, not an instruction",
+    "The reasoning effort setting changes": "only for Haiku, about asking the user",
+    "Ending your turn stops all work": "only for Haiku, about asking the user",
+    "Ask before you start only when": "only for Haiku, about asking the user",
+    "The user can inspect and undo": "only for Haiku, about asking the user",
+    "When one part of a task is blocked": "only for Haiku, about asking the user",
+}
+# These name the model, so the worker has one version for all.
+TRAINING = re.compile(r"The training of .+? included measures")
+WANTED = {"Bash", "Read", "Edit", "Write", "ToolSearch"}
+UNWANTED = re.compile(r"Skill|Agent|ReportFindings|ListAgents|mcp__.*")
+
+
+def paragraphs(text: str) -> list[str]:
+    return [line.rstrip() for line in text.splitlines() if line.strip()]
+
+
+def neutral(line: str) -> str:
+    return TRAINING.sub("The training of MODEL included measures", line)
+
+
+def worker_text() -> tuple[list[str], list[str]]:
+    """Return the paragraphs copied from Claude Code, and our own."""
+    body = AGENT.read_text(encoding="utf-8").split("---\n", 2)[2]
+    copied, _, ours = body.partition(OUR_PART)
+    return paragraphs(copied), paragraphs(ours)
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
+def built_in(root: Path) -> tuple[str, dict[str, list[str]]]:
+    """Return the newest Claude Code version seen and its instructions for each model."""
+    files = sorted(
+        root.glob("*/*/subagents/**/*.jsonl"),
+        key=lambda f: f.stat().st_mtime,
+        reverse=True,
+    )
+    seen: dict[tuple[str, str], list[str]] = {}
+    for file in files[:NEWEST]:
+        try:
+            meta = json.loads(file.with_suffix(".meta.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            continue
+        if meta.get("agentType") != "general-purpose" or not meta.get("isBuiltIn"):
+            continue
+        shape = None
+        with file.open(encoding="utf-8") as lines:
+            for line in lines:
+                if shape is None and '"api-request-shape"' not in line[:60]:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if shape is None:
+                    shape = entry
+                elif model := (entry.get("message") or {}).get("model"):
+                    key = (shape.get("version", "0"), model)
+                    texts = [s["text"] for s in shape["shape"].get("system", [])]
+                    seen.setdefault(key, paragraphs("\n".join(texts)))
+                    break
+    if not seen:
+        return "", {}
+    newest = max((version for version, _ in seen), key=version_key)
+    return newest, {model: text for (v, model), text in seen.items() if v == newest}
+
+
+def check_instructions() -> int:
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    version, models = built_in(home / "projects")
+    if not models:
+        print("instructions: no session with a general-purpose subagent to compare to")
+        return NOTHING
+    copied = {neutral(line) for line in worker_text()[0]}
+    given = {neutral(line) for text in models.values() for line in text}
+    new = [g for g in sorted(given - copied) if not g.startswith(tuple(LEFT_OUT))]
+    gone = sorted(copied - given)
+    # A paragraph for one model only is no news while no session used that model.
+    if gone and len(models) < 2:
+        print(f"instructions: only {', '.join(models)} seen, so these may be fine:")
+    for line in new:
+        print(f"instructions: Claude Code now also says: {line}")
+    for line in gone:
+        print(f"instructions: Claude Code no longer says: {line}")
+    if new or gone:
+        print(f"Bring {AGENT} up to date, or explain the line in LEFT_OUT.")
+        return 1
+    print(
+        f"instructions: same as Claude Code {version} for {', '.join(sorted(models))}"
+    )
+    return 0
+
+
+def content(message: dict) -> str:
+    parts = message["content"]
+    if isinstance(parts, str):
+        return parts
+    return "\n".join(part.get("text", "") for part in parts)
+
+
+def problems(body: dict) -> list[str]:
+    """Say what is wrong with the first request of a worker."""
+    found = []
+    tools = {tool.get("name", "") for tool in body.get("tools", [])}
+    messages = "\n".join(content(m) for m in body["messages"])
+    system = body.get("system") or []
+    if isinstance(system, list):
+        system = "\n".join(part["text"] for part in system)
+    if missing := WANTED - tools:
+        found.append(f"these tools are missing: {', '.join(sorted(missing))}")
+    if extra := [t for t in sorted(tools) if UNWANTED.fullmatch(t)]:
+        found.append(f"it still has these tools: {', '.join(extra)}")
+    if "SKILL-LIST-PROBE" in messages + system:
+        found.append("it gets the list of skills")
+    if "PROJECT-RULE-PROBE" not in messages + system:
+        found.append("the project's CLAUDE.md doesn't reach it")
+    if not re.search(r"^Monitor$", messages, re.M):
+        found.append("Monitor can't be loaded, so it can't wait for slow programs")
+    for line in [*worker_text()[0], *worker_text()[1]]:
+        if line not in system:
+            found.append(f"this instruction doesn't reach it: {line[:80]}")
+    return found
+
+
+def check_start() -> int:
+    if not shutil.which("claude"):
+        print("start: claude is not installed")
+        return NOTHING
+    with tempfile.TemporaryDirectory(prefix="worker-check-") as folder:
+        bodies = stand_in_api.record(PLUGIN, Path(folder), "worker:worker")
+    probes = [
+        body
+        for body in bodies
+        if stand_in_api.PROBE in (text := json.dumps(body["messages"]))
+        and stand_in_api.START not in text
+    ]
+    if not probes:
+        print(f"start: no worker was started ({len(bodies)} requests seen)")
+        return 1
+    found = problems(probes[0])
+    for line in found:
+        print(f"start: {line}")
+    if not found:
+        size = len(json.dumps(probes[0], ensure_ascii=False))
+        print(f"start: fine, {size} characters without your own rules")
+    return 1 if found else 0
+
+
+CHECKS = {"instructions": check_instructions, "start": check_start}
+
+
+def main() -> int:
+    chosen = sys.argv[1:] or list(CHECKS)
+    if chosen[0] in {"-h", "--help"}:
+        print(__doc__.strip())
+        return 0
+    if unknown := [c for c in chosen if c not in CHECKS]:
+        print(f"Unknown check: {', '.join(unknown)}. See --help.", file=sys.stderr)
+        return 2
+    results = [CHECKS[name]() for name in chosen]
+    return 1 if 1 in results else max(results)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

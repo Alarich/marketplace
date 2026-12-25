@@ -15,6 +15,11 @@
       "description": "Code review skills for GitHub pull requests and GitLab merge requests: a quick single-pass review, a deep four-persona review, and review-and-repair for local work that auto-fixes issues, backed by named reviewer agents."
     },
     {
+      "name": "worker",
+      "source": "./worker",
+      "description": "A lean subagent for delegated work. It starts with about a third of the context of general-purpose, because it leaves out the skill list and the MCP tools, and it keeps Anthropic's instructions for subagents."
+    },
+    {
       "name": "skill-guard",
       "source": "./skill-guard",
       "description": "Tracks required workflow steps in Claude Code and GitHub Copilot CLI using your own private rules. Includes no active rules by default."
