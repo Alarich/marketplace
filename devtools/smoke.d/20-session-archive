@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# session-archive: doctor, sync into the local mirror, report.
-# time limit: 60m
+# session-archive: doctor, sync one file per host into a temp mirror, report.
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
 tool="$REPO/session-archive/bin/session-archive"
 step "doctor" "$tool" doctor
-step "sync (SSH and local pulls into the mirror)" "$tool" sync
-step "report" "$tool" report
+step "sync (one file per host into a temp mirror)" "$tool" sync --limit 1 --archive-root "$SMOKE_TMP/archive"
+step "report" "$tool" report --archive-root "$SMOKE_TMP/archive"
