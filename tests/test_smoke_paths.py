@@ -147,7 +147,7 @@ def test_live_smoke_accepts_only_skill_guard_legacy_rules(
         f'source "$(dirname "$0")/../lib/smoke-live.sh"\nneed_config {plugin}\necho ready',
     )
     result = run_smoke(item)
-    assert result.returncode == 0
+    assert result.returncode == (0 if ready else 77)
     assert ("ready" in result.stdout) == ready
     assert ("skipped" in result.stdout) != ready
 

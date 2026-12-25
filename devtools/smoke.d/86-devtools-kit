@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# devtools-kit: a temporary repository gets the kit and passes its own validate.
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+
+mkdir "$SMOKE_TMP/repo"
+step "install" "$REPO/devtools-kit/bin/devtools-kit" install "$SMOKE_TMP/repo"
+step "validate" env DEVTOOLS_STATE="$SMOKE_TMP/state" "$SMOKE_TMP/repo/devtools/validate"

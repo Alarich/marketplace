@@ -1,46 +1,108 @@
 #!/usr/bin/env bash
-# Prepare the marketplace for publishing; see help() below.
+# Copy the shared helpers into the plugins that use them, and the devtools kit into devtools/.
+#
+# Usage: devtools/build [--check]
+#   --check     write nothing, and fail if a copy is missing, differs or is unlisted (devtools/validate runs this)
+#   -h, --help  show this help
+#
+# A plugin is installed as its own folder only, so it needs its own copy of each helper in lib/. The copies are listed
+# in devtools/lib/shared-helpers.txt. The runner behind these commands is a copy too, from devtools-kit/kit/.
+# Edit the originals, never a copy. After a plugin's copy changed, bump the version in its plugin.json, add the
+# matching CHANGELOG.md entry, and commit both together.
+#
+# Changes only those copies, without a network. Exit: 0 ok, 1 a copy is wrong or a step failed, 2 wrong use.
 set -euo pipefail
 
-DEVTOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-help() {
-  cat <<'EOF'
-devtools/build: prepare the marketplace for publishing.
-
-Copies each shared helper from lib/ into the plugins that use it, so every
-plugin folder is self-contained (Claude Code installs only a plugin's own
-folder). The copy list is devtools/lib/shared-helpers.txt.
-
-Usage: devtools/build [--check]
-  (no options)  write the copies that are missing or differ
-  --check       write nothing; exit 1 if a copy is missing, differs or is
-                unlisted (devtools/validate runs this)
-  -h, --help    show this help
-
-Changes: only the copies listed in shared-helpers.txt. No network.
-Exit: 0 ok, 1 a copy is wrong or a step failed, 2 misuse.
-Next: edit helpers in lib/, never the copies. After build changes a copy,
-bump that plugin's plugin.json version, add the matching CHANGELOG.md entry,
-and commit lib/ and the copies together.
-
-Items (devtools/build.d/):
-EOF
-  "$DEVTOOLS/lib/run-parts" --list build
-}
-
-case "$#:${1:-}" in
+mode="${1:-}"
+case "$#:$mode" in
   0: | 1:--check) ;;
   1:-h | 1:--help)
     help
     exit 0
     ;;
   *)
-    echo "devtools/build: unexpected arguments: $*" >&2
-    echo >&2
+    printf 'devtools/build: unexpected arguments: %s\n\n' "$*" >&2
     help >&2
     exit 2
     ;;
 esac
 
-exec "$DEVTOOLS/lib/run-parts" --keep-going build "$@"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+list="devtools/lib/shared-helpers.txt"
+
+# Print "src dst" for every listed copy.
+listed_copies() {
+  local src arrow dst
+  while read -r src arrow dst || [[ -n "$src" ]]; do
+    [[ -z "$src" || "$src" == \#* ]] && continue
+    if [[ "$arrow" != "->" || -z "$dst" ]]; then
+      echo "build: bad line in $list: '$src $arrow $dst'; want 'lib/<helper> -> <plugin>/<path>'" >&2
+      return 1
+    fi
+    if [[ ! -f "$src" ]]; then
+      echo "build: $src is missing; it is listed in $list, so restore it or remove its lines there" >&2
+      return 1
+    fi
+    echo "$src $dst"
+  done <"$list"
+}
+
+copies="$(listed_copies)"
+status=0
+total=0
+changed=""
+listed=" "
+names=()
+while read -r src dst; do
+  total=$((total + 1))
+  listed+="$dst "
+  names+=(-o -name "${src##*/}")
+  if [[ -f "$dst" ]] && cmp -s "$src" "$dst" &&
+    { [[ ! -x "$src" && ! -x "$dst" ]] || [[ -x "$src" && -x "$dst" ]]; }; then
+    continue
+  fi
+  if [[ "$mode" == --check ]]; then
+    if [[ -f "$dst" ]]; then
+      echo "build: $dst differs from $src in content or executable mode" >&2
+    else
+      echo "build: $dst is missing (should be a copy of $src)" >&2
+    fi
+    status=1
+    continue
+  fi
+  mkdir -p "$(dirname "$dst")"
+  cp -p "$src" "$dst"
+  echo "build: copied $src -> $dst"
+  [[ " $changed " == *" ${dst%%/*} "* ]] || changed+="${changed:+ }${dst%%/*}"
+done <<<"$copies"
+
+found="$(find . \( -path ./.git -o -path ./.claude/worktrees -o -path ./lib -o -name node_modules -o -name data -o -name private -o -name logs \) -prune \
+  -o -type f \( "${names[@]:1}" \) -print | sort)" || exit 1
+while IFS= read -r copy; do
+  copy="${copy#./}"
+  if [[ -n "$copy" && "$listed" != *" $copy "* ]]; then
+    echo "build: unlisted copy $copy; add it to $list with its lib/ source so that build keeps it current, or delete it" >&2
+    status=1
+  fi
+done <<<"$found"
+
+# The kit's own command knows its files and whether somebody edited one.
+kit="devtools-kit/bin/devtools-kit"
+if ! kit_status="$("$kit" status .)"; then
+  if [[ "$mode" == --check ]]; then
+    printf '%s\nbuild: devtools/ differs from devtools-kit/kit/\n' "$kit_status" >&2
+    status=1
+  else
+    "$kit" install . || status=1
+  fi
+fi
+
+if [[ "$status" -ne 0 ]]; then
+  [[ "$mode" != --check ]] ||
+    echo "build: run devtools/build and commit the originals with the copies. It overwrites an edit made in a plugin's copy, so move that into lib/ first" >&2
+  exit 1
+fi
+[[ -z "$changed" ]] || echo "build: now bump plugin.json and CHANGELOG.md in: $changed"
+echo "build: ok, $total helper copies and the devtools kit are current"

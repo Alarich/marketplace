@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # wsl-setup: help, check list and argument errors, on any system.
+# inputs: wsl-setup/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

@@ -2,6 +2,8 @@
 # Archive pipeline smoke: session-archive sync, session-analyzer, topic-time.
 # One item on purpose: each stage reads the previous stage's output (the synced
 # archive, then the analyzer DB built from it).
+# inputs: session-archive/ session-analyzer/ topic-time/ tests/fixtures/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

@@ -101,13 +101,7 @@ jobs:
           git config --global user.email "ci@example.com"
 
       - name: devtools/validate
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            devtools/validate --keep-going
-          else
-            devtools/validate
-          fi
+        run: devtools/validate
 
       - name: Flag macOS failures during rollout
         if: failure() && matrix.advisory

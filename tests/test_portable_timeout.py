@@ -97,7 +97,17 @@ def test_plugin_suite_exposes_fallback_to_test_commands(tmp_path):
     (tools / "python3").symlink_to(sys.executable)
 
     suite_runner = Path("devtools/validate.d/85-plugin-suites")
-    for path in (suite_runner, TIMEOUT.relative_to(ROOT)):
+    marketplace = tmp_path / ".claude-plugin/marketplace.json"
+    marketplace.parent.mkdir()
+    marketplace.write_text('{"plugins": [{"name": "example", "source": "./example"}]}')
+    (tmp_path / "example").mkdir()
+    helpers = Path("devtools/lib")
+    for path in (
+        suite_runner,
+        TIMEOUT.relative_to(ROOT),
+        helpers / "plugin-folders.py",
+        helpers / "plugin_checks.py",
+    ):
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / path, target)

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run the pytest tests of all other plugins.
+# inputs: @suites
+# needs: pytest (uv tool install pytest)
+# side by side: yes
+# time limit: 20m
+exec "$(dirname "${BASH_SOURCE[0]}")/../lib/pytest-plugins" other

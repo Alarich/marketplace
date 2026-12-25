@@ -24,6 +24,12 @@ os.environ["AI_DEV_TOOLS_CONFIG_HOME"] = os.path.join(_SESSION_HOME, "config")
 os.environ["AI_DEV_TOOLS_DATA_HOME"] = os.path.join(_SESSION_HOME, "share")
 for _name in _UNSET:
     os.environ.pop(_name, None)
+# Tests that start devtools commands must not inherit the selection or the log
+# folder of the devtools/validate run that started them.
+for _name in ("DEVTOOLS_RUN", "DEVTOOLS_CHANGED", "DEVTOOLS_BASE", "DEVTOOLS_JOBS"):
+    os.environ.pop(_name, None)
+os.environ.pop("VALIDATE_PLUGIN_FOLDER", None)
+os.environ["DEVTOOLS_STATE"] = os.path.join(_SESSION_HOME, "devtools")
 
 
 @pytest.fixture

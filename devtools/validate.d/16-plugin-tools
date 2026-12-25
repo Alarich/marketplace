@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check each CLI plugin ships an executable bin/<name> and its skill."""
+"""Check each CLI plugin ships an executable bin/<name> and its skill.
+
+inputs: .claude-plugin/ @plugins
+side by side: yes
+"""
 
 from __future__ import annotations
 

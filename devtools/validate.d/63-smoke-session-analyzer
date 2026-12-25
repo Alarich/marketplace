@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # session-analyzer: paths defaults to the session-archive data root.
+# inputs: session-analyzer/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

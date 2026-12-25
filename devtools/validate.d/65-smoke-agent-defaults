@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # agent-defaults: help, argument errors and one blocked and one allowed command.
+# inputs: agent-defaults/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

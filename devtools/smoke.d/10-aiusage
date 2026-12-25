@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # aiusage: doctor, sync usage into the local DB, verify the weekly report.
+# time limit: 60m
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"

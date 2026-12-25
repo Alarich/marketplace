@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def privacy_prompt():
-    review = run_path(str(ROOT / "devtools" / "pi-pii-review.d" / "10-review"))
+    review = run_path(str(ROOT / "devtools/pi-pii-review"))
     return " ".join(review["PROMPT"].casefold().split())
 
 
@@ -84,7 +84,7 @@ def test_prompt_limits_published_citation_and_email_exceptions():
     ],
 )
 def test_requires_first_stdout_line_as_verdict(monkeypatch, stdout, stderr, expected):
-    main = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["main"]
+    main = run_path(str(ROOT / "devtools/pi-pii-review"))["main"]
     monkeypatch.setitem(main.__globals__, "staged_paths", lambda: ["sample.txt"])
     monkeypatch.setitem(
         main.__globals__, "build_content", lambda paths, limit: "sample"
@@ -112,7 +112,7 @@ def test_requires_first_stdout_line_as_verdict(monkeypatch, stdout, stderr, expe
     ],
 )
 def test_model_words_are_never_printed(monkeypatch, capsys, status, stdout):
-    main = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["main"]
+    main = run_path(str(ROOT / "devtools/pi-pii-review"))["main"]
     for name, fake in (
         ("staged_paths", lambda: ["a.txt", "b.txt"]),
         ("build_content", lambda paths, limit: "sample"),
@@ -134,7 +134,7 @@ def test_model_words_are_never_printed(monkeypatch, capsys, status, stdout):
 
 
 def test_staged_path_with_non_utf8_bytes(monkeypatch):
-    build = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["build_content"]
+    build = run_path(str(ROOT / "devtools/pi-pii-review"))["build_content"]
     monkeypatch.setitem(build.__globals__, "staged_blob", lambda path, limit: b"sample")
     assert (
         build(["sample\udcff.txt"], 100)
@@ -143,7 +143,7 @@ def test_staged_path_with_non_utf8_bytes(monkeypatch):
 
 
 def test_pi_deadline_reports_no_verdict(monkeypatch, tmp_path):
-    run_pi = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["run_pi"]
+    run_pi = run_path(str(ROOT / "devtools/pi-pii-review"))["run_pi"]
     monkeypatch.setattr(shutil, "which", lambda program: "/path/to/pi")
 
     def stalled(args, *, timeout, **kwargs):
@@ -179,21 +179,21 @@ def test_staged_type_change_reviews_the_new_contents(tmp_path, monkeypatch):
     file.unlink()
     file.write_text("changed type")
     subprocess.run(["git", "add", "example.txt"], check=True)
-    review = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))
+    review = run_path(str(ROOT / "devtools/pi-pii-review"))
     paths = review["staged_paths"]()
     assert paths == ["example.txt"]
     assert "changed type" in review["build_content"](paths, 100)
 
 
 def test_skipped_binary_paths_count_toward_limit(monkeypatch):
-    build = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["build_content"]
+    build = run_path(str(ROOT / "devtools/pi-pii-review"))["build_content"]
     monkeypatch.setitem(build.__globals__, "staged_blob", lambda path, limit: None)
     with pytest.raises(SystemExit, match="nothing sent"):
         build(["x" * 100], 50)
 
 
 def test_unreadable_staged_blob_aborts(monkeypatch, tmp_path):
-    blob = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["staged_blob"]
+    blob = run_path(str(ROOT / "devtools/pi-pii-review"))["staged_blob"]
     monkeypatch.chdir(tmp_path)
     subprocess.run(["git", "init", "-q"], check=True)
     with pytest.raises(SystemExit, match="cannot read staged blob"):
@@ -216,7 +216,7 @@ def test_stage_zero_prefix_and_gitlink(tmp_path, monkeypatch):
         ],
         check=True,
     )
-    review = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))
+    review = run_path(str(ROOT / "devtools/pi-pii-review"))
     paths = review["staged_paths"]()
     assert paths == ["0:item", "item"]
     assert "--- FILE: 0:item ---\n0:item" in review["build_content"](paths, 200)
@@ -227,6 +227,6 @@ def test_staged_blob_read_has_an_early_byte_limit(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q"], check=True)
     Path("example").write_bytes(b"x" * 100_000)
     subprocess.run(["git", "add", "example"], check=True)
-    blob = run_path(str(ROOT / "devtools/pi-pii-review.d/10-review"))["staged_blob"]
+    blob = run_path(str(ROOT / "devtools/pi-pii-review"))["staged_blob"]
     with pytest.raises(SystemExit, match="nothing sent"):
         blob("example", 200)

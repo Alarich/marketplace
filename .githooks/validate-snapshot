@@ -7,6 +7,7 @@ if [[ "$(git rev-parse --is-bare-repository)" == true ]]; then
 else
   ROOT="$(git rev-parse --show-toplevel)"
 fi
+git_dir="$(git rev-parse --absolute-git-dir)"
 GIT_LOCAL_VARS="$(git rev-parse --local-env-vars)"
 cd "$ROOT"
 
@@ -88,13 +89,18 @@ if [[ "$mode" == tree ]]; then
   # Use staged scanners even when their working copies have been removed.
   scan_public "$repo/devtools" "$ROOT"
 fi
+# The clone goes away, but a failure names its log, so the log is in the source's Git folder.
+logs="$git_dir/devtools-logs"
+mkdir -p "$logs"
+find "$logs" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} +
 (
   clear_git_env
   cd "$repo"
-  PUBLIC_AUDIT_FORBIDDEN_CONFIG="$private_rules" devtools/validate
+  DEVTOOLS_STATE="$logs/$$" PUBLIC_AUDIT_FORBIDDEN_CONFIG="$private_rules" devtools/validate
 )
 status=$?
 [[ "$status" -eq 0 ]] || exit "$status"
+rm -rf -- "${logs:?}/$$"
 if [[ "$mode" == tree ]] && [[ "${PI_PII_REVIEW:-}" == 1 || "$(git config --bool hooks.piPiiReview 2>/dev/null || true)" == true ]]; then
   "$repo/devtools/pi-pii-review"
 fi

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Every tool's init creates its config and data folders in the default homes.
+# inputs: aiusage/ session-archive/ session-analyzer/ topic-time/ github-report/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

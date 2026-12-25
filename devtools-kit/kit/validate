@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Check the repository. Required in full before a merge or handoff.
+#
+# Usage: devtools/validate [--changed | --only ITEM] [--fail-fast]
+# While you work, use --changed. After a failure, fix the cause and rerun that item with --only.
+# It changes no tracked file, needs no network and calls no paid service.
+# Never pipe it into tail or head: the pipe hides the exit status. Failures are printed, the rest is in the log.
+# kind: checks
+set -euo pipefail
+exec python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/run_parts.py" validate "$@"

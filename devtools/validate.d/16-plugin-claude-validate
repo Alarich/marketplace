@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run claude plugin validate over the marketplace when claude is on PATH."""
+"""Run claude plugin validate over the marketplace when claude is on PATH.
+
+inputs: .claude-plugin/ @plugins
+side by side: yes
+"""
 
 from __future__ import annotations
 
@@ -35,7 +39,7 @@ def main() -> int:
                     "claude plugin validate failed:\n" + result.stdout + result.stderr
                 )
     else:
-        print("    skipped: claude not installed (claude plugin validate)")
+        return 77  # A skip, allowed in devtools/lib/allowed-skips.txt.
     return report(errors)
 
 

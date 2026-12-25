@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Fail on private data or forbidden file classes in the public git scope."""
+"""Fail on private data or forbidden file classes in the public git scope.
+
+side by side: yes
+"""
 
 import argparse
 import gzip

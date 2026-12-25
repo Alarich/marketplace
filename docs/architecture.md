@@ -18,6 +18,7 @@ Current primary executables (paths relative to the clone):
 | topic-time | `topic-time/bin/topic-time` |
 | github-report | `github-report/bin/github-report` |
 | agent-defaults | `agent-defaults/bin/agent-defaults`, `agent-defaults/bin/clean-worktrees` |
+| devtools-kit | `devtools-kit/bin/devtools-kit` |
 | ccc | `ccc/bin/ccc` |
 | skill-guard | `skill-guard/bin/skill-guard` |
 | drive-backup | `drive-backup/bin/drive-backup` |

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Check the skill symlinks and each tool SKILL.md (plugin paths, readiness check).
+# inputs: .agents/ .claude/ .codex/ .pi/ @plugins
+# side by side: yes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -8,7 +10,8 @@ cd "$ROOT"
 echo "==> skills"
 
 # Each tool skill lives in its plugin; .agents/skills/<tool> links to it so
-# repo-local Codex and Pi sessions keep finding it.
+# repo-local Codex and Pi sessions keep finding it. Only devtools, the manual of
+# this repository's own commands, is a real folder there (05-devtools checks it).
 expected=(session-archive aiusage session-analyzer topic-time github-report drive-backup wsl-setup)
 
 if [[ ! -d .agents/skills ]]; then

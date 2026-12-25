@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check that every marketplace plugin README uses the same eight sections."""
+"""Check that every marketplace plugin README uses the same eight sections.
+
+inputs: .claude-plugin/ README.md @plugins
+side by side: yes
+"""
 
 from __future__ import annotations
 

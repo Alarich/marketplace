@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # topic-time: paths with absolute, relative and default archive roots, and worklogs --help.
+# inputs: topic-time/ tests/fixtures/
+# side by side: yes
 set -euo pipefail
 
 # shellcheck source=devtools/lib/smoke-env.sh

@@ -15,7 +15,7 @@ FILES = {
     "codex": ".codex/AGENTS.md",
     "pi": ".pi/agent/AGENTS.md",
 }
-RULE = "Never wait with a fixed sleep"
+RULE = "Validate what changed, unpiped"
 
 
 @pytest.fixture

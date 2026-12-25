@@ -31,7 +31,9 @@ DEFAULT_CLI_PLUGINS = {
 }
 JSON_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS
 CLI_PLUGINS = (
-    CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS | {"agent-defaults", "ccc", "wsl-setup"}
+    CONFIGURED_PLUGINS
+    | DEFAULT_CLI_PLUGINS
+    | {"agent-defaults", "ccc", "devtools-kit", "wsl-setup"}
 )
 # Commands for people only, which an agent does not need explained.
 NO_SKILL_PLUGINS = {"ccc"}

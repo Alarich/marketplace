@@ -7,13 +7,14 @@ from timers import waits_on_clock
 
 REASON = (
     "Blocked: this command only waits out a clock. If you are told when a background "
-    "job ends, run the job in the background and do other work or end your turn. "
-    "Otherwise wait for the result itself, with a limit: "
+    "job ends, run it in the background and go on, or end your turn. Otherwise run it as: "
+    'rc=0; cmd > "$log" 2>&1 || rc=$?; echo "exit $rc" >> "$log". '
+    "Wait once, with a limit: "
     'timeout 540 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log". '
     "If you did not start the process, run in the background: "
     "while ps -p PID > /dev/null; do sleep 5; done "
     "(Windows program: while tasklist.exe | grep -q NAME). "
-    "To look now, run the check without the wait."
+    "After a timeout, check that the job is alive. To look now, leave out the wait."
 )
 
 

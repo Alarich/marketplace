@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import re
 import runpy
 import shutil
-import stat
 import subprocess
 from pathlib import Path
 
@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DEVTOOLS = ROOT / "devtools"
 VALIDATE = DEVTOOLS / "validate"
-COMMANDS = ("validate", "build", "pi-pii-review")
+COMMANDS = ("validate", "build", "smoke", "pi-pii-review")
 
 
 def test_repository_commands_use_devtools_only():
@@ -44,16 +44,14 @@ def run(argv, cwd=ROOT, **kwargs):
 
 
 def item_names(command):
-    return sorted(
-        p.name for p in (DEVTOOLS / f"{command}.d").iterdir() if p.name[:2].isdigit()
-    )
+    return sorted(p.name for p in DEVTOOLS.glob(f"{command}.d/[0-9][0-9]-*"))
 
 
 @pytest.mark.parametrize("command", COMMANDS)
-def test_help_exits_zero_and_lists_items_from_the_folder(command):
+def test_help_exits_zero_and_lists_items(command):
     result = run([DEVTOOLS / command, "--help"])
     assert result.returncode == 0, result.stderr
-    assert f"Usage: devtools/{command}" in result.stdout
+    assert f"usage: devtools/{command}" in result.stdout.lower()
     assert "Exit:" in result.stdout
     for name in item_names(command):
         assert name in result.stdout
@@ -64,28 +62,13 @@ def test_misuse_prints_help_on_stderr_and_exits_two(command):
     result = run([DEVTOOLS / command, "--no-such-option"])
     assert result.returncode == 2
     assert result.stdout == ""
-    assert "unexpected" in result.stderr or "unknown" in result.stderr
-    assert f"Usage: devtools/{command}" in result.stderr
-
-
-def test_validate_only_rejects_unknown_item_with_help():
-    result = run([VALIDATE, "--only", "no-such-item"])
-    assert result.returncode == 2
-    assert "no item named 'no-such-item'" in result.stderr
-    assert "Usage: devtools/validate" in result.stderr
-
-
-def test_validate_only_runs_one_item():
-    result = run([VALIDATE, "--only", "plugin-shared-helpers"])
-    assert result.returncode == 0, result.stderr
-    assert "shared-helper copies" in result.stdout
-    assert "==> public-audit" not in result.stdout
-    assert "validate: ok (1 selected item(s) passed" in result.stdout
+    assert re.match(rf"devtools/{command}: un\w+ arguments?\b", result.stderr)
+    assert f"usage: devtools/{command}" in result.stderr.lower()
 
 
 @pytest.fixture
 def validate_tree(tmp_path):
-    """Provide validation items that record their selection without running checks."""
+    """Items with the real names and inputs that only record that they ran, in the file ran."""
     devtools = tmp_path / "devtools"
     shutil.copytree(
         DEVTOOLS / "lib", devtools / "lib", ignore=shutil.ignore_patterns("__pycache__")
@@ -105,27 +88,15 @@ def validate_tree(tmp_path):
     parts.mkdir()
     for name in item_names("validate"):
         item = parts / name
+        text = (DEVTOOLS / "validate.d" / name).read_text()
+        inputs = re.search(r"^(?:# )?(inputs: .*)", text, re.M)
         item.write_text(
-            '#!/usr/bin/env bash\nprintf "%s %s\\n" "${0##*/}" "${VALIDATE_PLUGIN_FOLDER:-all}"\n'
+            f"#!/usr/bin/env bash\n# {name}\n"
+            + (f"# {inputs.group(1)}\n" if inputs else "")
+            + 'printf "%s %s\\n" "${0##*/}" "${VALIDATE_PLUGIN_FOLDER:-all}" >>ran\n'
         )
         item.chmod(0o755)
     return devtools / "validate"
-
-
-@pytest.mark.parametrize("keep_going", [False, True])
-def test_validation_failure_still_fails_advisory_run(validate_tree, keep_going):
-    first = validate_tree.parent / "validate.d/10-public-audit"
-    first.write_text("#!/usr/bin/env bash\nexit 1\n")
-    args = [validate_tree]
-    if keep_going:
-        args.append("--keep-going")
-    result = run(
-        [*args, "--only", "public-audit", "--only", "gitleaks"],
-        cwd=validate_tree.parents[1],
-    )
-    assert result.returncode == 1
-    assert "10-public-audit" in result.stderr
-    assert ("12-gitleaks all" in result.stdout) == keep_going
 
 
 @pytest.mark.parametrize(
@@ -134,12 +105,14 @@ def test_validation_failure_still_fails_advisory_run(validate_tree, keep_going):
 )
 def test_validate_plugin_selects_its_checks(validate_tree, selection, folder):
     result = run([validate_tree, "--plugin", selection])
-    assert result.returncode == 0, result.stderr
-    assert f"16-plugin-manifests {folder}" in result.stdout
-    assert f"80-pytest {folder}" in result.stdout
-    assert f"85-plugin-suites {folder}" in result.stdout
-    smoke_items = [line for line in result.stdout.splitlines() if "-smoke-" in line]
-    assert smoke_items == (["61-smoke-aiusage aiusage"] if folder == "aiusage" else [])
+    assert result.returncode == 0, result.stdout + result.stderr
+    ran = (validate_tree.parents[1] / "ran").read_text().splitlines()
+    smoke = {"61-smoke-aiusage"} if folder == "aiusage" else set()
+    assert ran == [
+        f"{name} {folder}"
+        for name in item_names("validate")
+        if name != "80-pytest-shared" and ("-smoke-" not in name or name in smoke)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -147,7 +120,8 @@ def test_validate_plugin_selects_its_checks(validate_tree, selection, folder):
     [
         ("--plugin", "missing"),
         ("--plugin",),
-        ("--plugin", "report", "--only", "pytest"),
+        ("--plugin", "report", "--only", "ruff-lint"),
+        ("--changed", "--plugin", "aiusage"),
     ],
 )
 def test_validate_plugin_rejects_misuse(arguments):
@@ -157,28 +131,82 @@ def test_validate_plugin_rejects_misuse(arguments):
     assert "Usage: devtools/validate" in result.stderr
 
 
-@pytest.fixture
-def changed_tree(validate_tree):
-    """A committed main branch, and a branch whose items print the selection."""
+def plugin_folders():
+    return runpy.run_path(str(DEVTOOLS / "lib/plugin-folders.py"))
+
+
+@pytest.fixture(autouse=True)
+def devtools_modules(monkeypatch):
+    monkeypatch.syspath_prepend(str(DEVTOOLS / "lib"))
+
+
+FOLDERS = ["aiusage", "html-report", "session-archive", "topic-time"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "folders"),
+    [
+        (["html-report/page.py"], {"html-report"}),
+        (["tests/html-report/test_new.py"], {"html-report"}),
+        (["aiusage/tool.py"], {"aiusage", "topic-time"}),
+        (["session-archive/a.py"], {"aiusage", "session-archive", "topic-time"}),
+        (["docs/guide.md", "AGENTS.md", "tests/test_readmes.py"], set()),
+        (["html-report/page.py", "docs/guide.md"], {"html-report"}),
+        (["lib/helper.py"], set(FOLDERS)),
+        (["tests/fixtures/new.json"], set(FOLDERS)),
+        (["conftest.py"], set(FOLDERS)),
+        (["html-report/page.py", "new-folder/x"], set(FOLDERS)),
+    ],
+)
+def test_changed_files_select_the_affected_plugins(changed, folders):
+    assert plugin_folders()["select"](changed, FOLDERS) == folders
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "missing"),
+    [
+        ("aiusage/lib/new.py", "20 40 50 61 82 85", "05 55 66"),
+        ("html-report/README.md", "16 17", "05 55 61"),
+        ("lib/aidt_paths.py", "16 20 55 81 82 85", "17 61"),
+        ("tests/test_new.py", "20 30 50", "17 61"),
+        ("tests/fixtures/aiusage/prices.json", "61 81 82 85", "17 62"),
+        (".githooks/pre-push", "40", "20 82 85"),
+        ("devtools/validate.d/40-shellcheck", "05 20 40", "17 61 82"),
+        (".agents/skills/devtools/SKILL.md", "05 15", "20 82"),
+        ("docs/guide.md", "", "05 16 20 82 85"),
+    ],
+)
+def test_a_change_runs_the_items_that_read_it(name, expected, missing):
+    runner = runpy.run_path(str(DEVTOOLS / "lib/run_parts.py"))
+    items = runner["load_items"]("validate")
+    chosen, everything = runner["select"](
+        "validate", items, [name], runner["settings"]()
+    )
+    assert everything is None
+    numbers = {item[:2] for item in chosen}
+    assert numbers >= {"10", "12", "80", *expected.split()}
+    assert not numbers & set(missing.split())
+
+
+@pytest.mark.parametrize("name", ["devtools/lib/x.sh", ".gitignore", "new-plugin/x.py"])
+def test_a_shared_or_unknown_file_runs_everything(name):
+    runner = runpy.run_path(str(DEVTOOLS / "lib/run_parts.py"))
+    items = runner["load_items"]("validate")
+    chosen, everything = runner["select"](
+        "validate", items, [name], runner["settings"]()
+    )
+    assert name in everything and len(chosen) == len(items)
+
+
+def test_validate_changed_hands_the_changes_to_the_plugin_tests(validate_tree):
     root = validate_tree.parents[1]
-    for name in ("80-pytest", "85-plugin-suites"):
-        item = root / "devtools/validate.d" / name
-        item.write_text(
-            "#!/usr/bin/env bash\n"
-            'echo "${0##*/}:" ${VALIDATE_CHANGED_FOLDERS-everything}\n'
-        )
-    (root / "docs").mkdir()
-    (root / "docs/guide.md").write_text("guide\n")
-    (root / "aiusage/tool.py").write_text("")
-    (root / "html-report/page.py").write_text("")
-    config = root / "empty-git-config"
-    config.touch()
-    env = {
-        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-        "GIT_CONFIG_GLOBAL": str(config),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-    }
+    item = root / "devtools/validate.d/82-pytest-other-plugins"
+    item.write_text(
+        "#!/usr/bin/env bash\n# inputs: @suites\n"
+        "python3 devtools/lib/plugin-folders.py --to-test other >folders\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
     def git(*args):
         identity = ["-c", "user.name=Example", "-c", "user.email=dev@example.com"]
@@ -190,65 +218,41 @@ def changed_tree(validate_tree):
     git("add", "-A")
     git("commit", "-q", "-m", "start")
     git("checkout", "-q", "-b", "work")
-    return root, git, lambda: run([validate_tree, "--changed"], cwd=root, env=env)
+    (root / "html-report/page.py").write_text("")
+    result = run([validate_tree, "--changed"], cwd=root, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (root / "folders").read_text() == "html-report\n"
+    assert "in full before" in result.stdout
 
 
-@pytest.mark.parametrize(
-    ("name", "folders"),
-    [
-        ("aiusage/tool.py", " aiusage"),
-        ("tests/html-report/test_new.py", " html-report"),
-        ("docs/guide.md", ""),
-        ("AGENTS.md", ""),
-        ("lib/helper.py", " aiusage html-report"),
-        ("tests/fixtures/new.json", " aiusage html-report"),
-    ],
-)
-@pytest.mark.parametrize("commit", [False, True])
-def test_validate_changed_selects_affected_plugins(changed_tree, name, folders, commit):
-    root, git, validate = changed_tree
-    (root / name).parent.mkdir(parents=True, exist_ok=True)
-    (root / name).write_text("changed\n")
-    if commit:
-        git("add", "-A")
-        git("commit", "-q", "-m", "change")
-    result = validate()
-    assert result.returncode == 0, result.stderr
-    assert f"80-pytest:{folders}\n" in result.stdout
-    assert f"85-plugin-suites:{folders}\n" in result.stdout
-    # Every item still runs, and the last line does not pass for the full gate.
-    assert "10-public-audit all" in result.stdout
-    last = result.stdout.splitlines()[-1]
-    assert last.startswith(f"validate: ok ({len(item_names('validate'))} items passed;")
-    assert "run 'devtools/validate' in full" in last
+def test_every_test_file_is_in_one_item():
+    def group(name):
+        result = run(["python3", DEVTOOLS / "lib/plugin-folders.py", "--to-test", name])
+        assert result.returncode == 0, result.stderr
+        return [
+            path
+            for folder in result.stdout.split()
+            for path in (ROOT / "tests" / folder).glob("test_*.py")
+        ]
+
+    shared = list((ROOT / "tests").glob("test_*.py"))
+    listed = shared + group("slow") + group("other")
+    assert sorted(listed) == sorted((ROOT / "tests").rglob("test_*.py"))
 
 
-def test_validate_changed_counts_deleted_and_moved_files(changed_tree):
-    root, git, validate = changed_tree
-    git("mv", "aiusage/tool.py", "docs/tool.md")
-    (root / "html-report/page.py").unlink()
-    assert "80-pytest: aiusage html-report\n" in validate().stdout
+def test_devtools_lists_name_what_exists():
+    config = runpy.run_path(str(DEVTOOLS / "lib/run_parts.py"))["settings"]()
+    market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    folders = {entry["source"][2:] for entry in market["plugins"]}
+    assert set(config["@plugins"]) == {f"{folder}/" for folder in folders}
+    assert plugin_folders()["SLOW"] <= folders
+    skips = (DEVTOOLS / "lib/allowed-skips.txt").read_text().splitlines()
+    names = {line.split(":")[0] for line in skips if not line.startswith("#")}
+    assert names <= {*item_names("validate"), *item_names("smoke")}
 
 
-def test_validate_changed_tests_everything_without_a_base(changed_tree):
-    _, git, validate = changed_tree
-    git("branch", "-D", "main")
-    result = validate()
-    assert "80-pytest: aiusage html-report\n" in result.stdout
-    assert "no base to compare with" in result.stderr
-
-
-@pytest.mark.parametrize("other", [("--plugin", "aiusage"), ("--only", "pytest")])
-def test_validate_changed_rejects_other_selections(other):
-    result = run([VALIDATE, "--changed", *other])
-    assert result.returncode == 2
-    assert "--changed chooses the tests itself" in result.stderr
-
-
-def test_changed_plugins_lists_every_plugin_that_tests_use(monkeypatch):
-    monkeypatch.syspath_prepend(str(DEVTOOLS / "lib"))
-    path = DEVTOOLS / "lib" / "changed-plugins.py"
-    used_by = runpy.run_path(str(path))["USED_BY"]
+def test_used_by_lists_every_plugin_that_tests_use():
+    used_by = plugin_folders()["USED_BY"]
     folders = {
         entry["source"][2:]
         for entry in json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())[
@@ -282,53 +286,6 @@ def test_plugin_suites_requires_each_marketplace_plugin_to_have_tests(validate_t
     assert "aiusage:" not in result.stderr
 
 
-def fake_command(tmp_path):
-    """A devtools tree with run-parts and a demo command of three items."""
-    lib = tmp_path / "devtools" / "lib"
-    lib.mkdir(parents=True)
-    shutil.copy2(DEVTOOLS / "lib" / "run-parts", lib / "run-parts")
-    parts = tmp_path / "devtools" / "demo.d"
-    parts.mkdir()
-    for name, body in (
-        ("10-first", "echo first ran"),
-        ("20-broken", "echo broken ran; exit 3"),
-        ("30-last", "echo last ran"),
-    ):
-        item = parts / name
-        item.write_text(f"#!/usr/bin/env bash\n# The {name} item.\n{body}\n")
-        item.chmod(0o755)
-    return lib / "run-parts"
-
-
-def test_run_parts_lists_items_with_descriptions(tmp_path):
-    result = run([fake_command(tmp_path), "--list", "demo"])
-    assert result.returncode == 0, result.stderr
-    assert "10-first" in result.stdout
-    assert "The 20-broken item." in result.stdout
-
-
-def test_run_parts_stops_at_failure_and_names_the_rerun_command(tmp_path):
-    result = run([fake_command(tmp_path), "demo"])
-    assert result.returncode == 1
-    assert "last ran" not in result.stdout
-    assert "FAILED at 20-broken (exit 3)" in result.stderr
-    assert "devtools/demo --only 20-broken" in result.stderr
-
-
-def test_run_parts_only_runs_selected_items(tmp_path):
-    result = run([fake_command(tmp_path), "--only", "last", "demo"])
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[0] == "last ran"
-    assert "first ran" not in result.stdout
-    assert "demo: ok (1 selected item(s) passed" in result.stdout
-
-
-def test_run_parts_misuse_prints_usage(tmp_path):
-    result = run([fake_command(tmp_path)])
-    assert result.returncode == 2
-    assert "usage: devtools/lib/run-parts" in result.stderr
-
-
 def shared_helper_copies():
     text = (DEVTOOLS / "lib" / "shared-helpers.txt").read_text(encoding="utf-8")
     pairs = []
@@ -343,11 +300,8 @@ def shared_helper_copies():
 @pytest.fixture
 def build_tree(tmp_path):
     """A copy of what devtools/build reads and writes, so drift stays in tmp."""
-    (tmp_path / "devtools").mkdir()
-    shutil.copy2(DEVTOOLS / "build", tmp_path / "devtools" / "build")
-    shutil.copytree(DEVTOOLS / "build.d", tmp_path / "devtools" / "build.d")
-    shutil.copytree(DEVTOOLS / "lib", tmp_path / "devtools" / "lib")
-    shutil.copytree(ROOT / "lib", tmp_path / "lib")
+    for folder in ("devtools", "lib", "devtools-kit"):
+        shutil.copytree(ROOT / folder, tmp_path / folder)
     for _, dst in shared_helper_copies():
         (tmp_path / dst).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / dst, tmp_path / dst)
@@ -373,7 +327,8 @@ def test_build_check_flags_a_drifted_copy_and_build_repairs_it(build_tree):
 
     result = run([build], cwd=build_tree)
     assert result.returncode == 0, result.stderr
-    assert f"copied {src} -> 1 of" in result.stdout
+    assert f"copied {src} -> {dst}\n" in result.stdout
+    assert "bump plugin.json" in result.stdout
     assert (build_tree / dst).read_bytes() == (build_tree / src).read_bytes()
     assert run([build, "--check"], cwd=build_tree).returncode == 0
 
@@ -398,53 +353,43 @@ def test_build_check_flags_an_unlisted_copy(build_tree):
     assert "shared-helpers.txt" in result.stderr
 
 
-def test_validate_rejects_non_executable_numbered_check(validate_tree):
-    check = validate_tree.parent / "validate.d" / "99-temp-non-executable-test"
-    check.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    check.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
-    env = {**os.environ, "VALIDATE_STOP_AFTER_EXEC_CHECK": "1"}
-    result = run([validate_tree], env=env)
+def test_build_keeps_the_devtools_kit_current(build_tree):
+    build = build_tree / "devtools/build"
+    check = [build, "--check"]
+    original = build_tree / "devtools-kit/kit/lib/run_parts.py"
+    copy = build_tree / "devtools/lib/run_parts.py"
+    original.write_text(original.read_text() + "# newer\n")
+    result = run(check)
     assert result.returncode == 1
-    assert "non-executable check" in result.stderr
+    assert re.search(r"outdated +devtools/lib/run_parts.py", result.stderr)
+    assert run([build]).returncode == 0
+    assert copy.read_bytes() == original.read_bytes()
+    assert run(check).returncode == 0
+
+    # An edit in the copy is reported and never overwritten.
+    copy.write_text("mine\n")
+    assert re.search(r"edited +devtools/lib/run_parts.py", run(check).stderr)
+    assert run([build]).returncode == 1
+    assert copy.read_text() == "mine\n"
 
 
-def test_run_parts_rejects_dangling_item(tmp_path):
-    runner = fake_command(tmp_path)
-    (tmp_path / "devtools/demo.d/40-dangling").symlink_to("missing")
-    result = run([runner, "--check-only", "demo"])
-    assert result.returncode == 1
-    assert "40-dangling" in result.stderr
+def test_kit_record_matches_the_files():
+    record = json.loads((DEVTOOLS / "lib/kit.json").read_text())
+    assert record["files"] == {
+        name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+        for name in record["files"]
+    }
 
 
-def test_run_parts_orders_and_deduplicates_selected_items(tmp_path):
-    runner = fake_command(tmp_path)
-    result = run(
-        [runner, "--only", "last", "--only", "10-first", "--only", "first", "demo"]
-    )
-    assert result.returncode == 0
-    assert result.stdout.splitlines()[:2] == ["first ran", "last ran"]
-
-
-def test_validate_rejects_regex_selection_before_cleanup(validate_tree):
-    cache = validate_tree.parent.parent / "__pycache__"
-    cache.mkdir()
-    result = run([validate_tree, "--only", ".*"])
-    assert result.returncode == 2
-    assert cache.is_dir()
-
-
-def test_validate_exec_check_can_pass_without_running_all_checks():
-    env = dict(os.environ)
-    env["VALIDATE_STOP_AFTER_EXEC_CHECK"] = "1"
-    result = subprocess.run(
-        [str(VALIDATE)],
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode == 0
+def test_validate_rejects_a_dangling_or_missing_item(validate_tree):
+    items = validate_tree.parent / "validate.d"
+    (items / "99-dangling").symlink_to("missing")
+    result = run([validate_tree])
+    assert result.returncode == 1 and "99-dangling" in result.stderr
+    shutil.rmtree(items)
+    items.mkdir()
+    result = run([validate_tree])
+    assert result.returncode == 1 and "no items named" in result.stderr
 
 
 def test_public_audit_fixture_mode_rejects_forbidden_content():
@@ -762,17 +707,6 @@ runpy.run_path(str(script), run_name="__main__")
     assert "synthetic traversal failure" in result.stderr
 
 
-def test_targeted_validation_skips_unselected_broken_items(validate_tree):
-    broken = validate_tree.parent / "validate.d/12-gitleaks"
-    broken.chmod(0o644)
-    result = run([validate_tree, "--only", "public-audit"])
-    assert result.returncode == 0, result.stderr
-    assert "10-public-audit" in result.stdout
-    result = run([validate_tree, "--only", "gitleaks"])
-    assert result.returncode == 1
-    assert "non-executable check" in result.stderr
-
-
 def test_build_repairs_lost_executable_mode(build_tree):
     _, dst = next(
         pair for pair in shared_helper_copies() if pair[0] == "lib/setup-check"
@@ -804,12 +738,13 @@ def test_plugin_listing_keeps_nested_paths_and_rejects_bad_names(validate_tree):
     (checkout / "plugins/widget").mkdir(parents=True)
     entry = {"name": "widget", "source": "./plugins/widget"}
     manifest.write_text(json.dumps({"plugins": [entry]}))
-    helper = validate_tree.parent / "lib/validate-plugins.py"
+    helper = validate_tree.parent / "lib/plugin-folders.py"
+    named = ["python3", helper, "--named", "widget"]
     assert run(["python3", helper]).stdout == "plugins/widget\n"
-    assert run(["python3", helper, "widget"]).stdout == "plugins/widget\n"
+    assert run(named).stdout == "plugins/widget\n"
     entry["name"] = ["widget"]
     manifest.write_text(json.dumps({"plugins": [entry]}))
-    result = run(["python3", helper, "widget"])
+    result = run(named)
     assert result.returncode == 1
     assert "name must be a nonempty string" in result.stderr
     assert "Traceback" not in result.stderr

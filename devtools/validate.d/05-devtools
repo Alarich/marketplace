@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# Check that every devtools command can run, explains itself and is in the agent manual.
+# inputs: devtools/ .agents/skills/devtools/
+# side by side: yes
+"""The manual is .agents/skills/devtools/SKILL.md. Agents find commands through it, so a command it leaves out is lost,
+and one that no longer exists sends them the wrong way."""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DEVTOOLS = ROOT / "devtools"
+MANUAL = ROOT / ".agents/skills/devtools/SKILL.md"
+# Command-line parsers that answer --help by themselves, before the work starts.
+PARSERS = re.compile(
+    r"--help|run_parts\.py|\b(argparse|click|typer|docopt|commander|yargs|clap)\b"
+)
+
+MUTATION = re.compile(
+    r"^(?!\s*(?:#|//)).*(?:devtools/mutate\b|\b(?:mutmut|cosmic-ray|cargo[ -]mutants|stryker|infection)\s)",
+    re.M,
+)
+
+sys.path.insert(0, str(DEVTOOLS / "lib"))
+import run_parts  # noqa: E402
+
+
+def stale_inputs():
+    """Inputs that match no file. After a rename, --changed would leave their item out without a word.
+
+    An ending such as *.toml may have no file yet."""
+    try:
+        listed = run_parts.git(
+            "ls-files", "-z", "--cached", "--others", "--exclude-standard"
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return  # without Git, --changed runs everything
+    names = [name for name in listed.split("\0") if name]
+    config = run_parts.settings()
+    for folder in sorted(DEVTOOLS.glob("*.d")):
+        for path in sorted(folder.iterdir()):
+            if path.is_file() and re.match(r"\d\d-", path.name):
+                for pattern in run_parts.expand(run_parts.Item(path).inputs, config):
+                    if re.fullmatch(r"\*\.\w+", pattern):
+                        continue
+                    if not any(run_parts.matches(name, [pattern]) for name in names):
+                        yield f"{path.relative_to(ROOT)}: no file matches its input {pattern}"
+
+
+def unknown_skips():
+    path = DEVTOOLS / "lib/allowed-skips.txt"
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        if ":" in line and not line.startswith("#"):
+            command, _, item = line.split(":", 1)[0].strip().rpartition("/")
+            if not any(DEVTOOLS.glob(f"{command or '*'}.d/{item}")):
+                yield f"{path.relative_to(ROOT)} names {item}, which does not exist"
+
+
+def describes(path):
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return len(lines) > 1 and re.match(r'(#|//|""")\s*\S', lines[1])
+
+
+def main():
+    faults = []
+    commands = sorted(
+        path for path in DEVTOOLS.iterdir() if path.is_file() and "." not in path.name
+    )
+    for path in commands:
+        name = path.relative_to(ROOT).as_posix()
+        if not os.access(path, os.X_OK):
+            faults.append(f"{name} is not executable. Run: chmod +x {name}")
+            continue
+        if not describes(path):
+            faults.append(f"{name}: line 2 must be a comment that says what it does")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not PARSERS.search(text):
+            # It is not started to find out: a command that ignores --help would do its work.
+            faults.append(f"{name} has no --help")
+            continue
+        try:
+            shown = subprocess.run(
+                [str(path), "--help"],
+                cwd=str(ROOT),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            if shown.returncode or not shown.stdout.strip():
+                faults.append(f"{name} --help must print its help and exit 0")
+        except subprocess.TimeoutExpired:
+            faults.append(
+                f"{name} --help did not end within 20 seconds. Does it start the work?"
+            )
+    for folder in sorted(DEVTOOLS.glob("*.d")):
+        name = folder.relative_to(ROOT).as_posix()
+        if not (DEVTOOLS / folder.name[:-2]).is_file():
+            faults.append(f"{name} has no command devtools/{folder.name[:-2]}")
+        for item in sorted(folder.iterdir()):
+            if (
+                item.is_file()
+                and re.match(r"\d\d-", item.name)
+                and not item.name.endswith("~")
+            ):
+                own = item.relative_to(ROOT).as_posix()
+                if not os.access(item, os.X_OK):
+                    faults.append(f"{own} is not executable. Run: chmod +x {own}")
+                elif not describes(item):
+                    faults.append(
+                        f"{own}: line 2 must be a comment that says what it does"
+                    )
+                own_text = item.resolve() == Path(__file__).resolve()
+                if (
+                    folder.name == "validate.d"
+                    and not own_text
+                    and MUTATION.search(
+                        item.read_text(encoding="utf-8", errors="replace")
+                    )
+                ):
+                    faults.append(
+                        f"{own}: mutation testing is devtools/mutate, never a part of validate"
+                    )
+    manual = MANUAL.read_text(encoding="utf-8") if MANUAL.is_file() else ""
+    if not manual:
+        faults.append(
+            f"{MANUAL.relative_to(ROOT)} is missing. It tells agents which command to use when"
+        )
+    else:
+        named = set(re.findall(r"devtools/([\w-]+)(?![\w/-])(?!\.\w)", manual))
+        real = {path.name for path in commands}
+        for name in sorted(real - named):
+            faults.append(
+                f"{MANUAL.relative_to(ROOT)} does not say when to use devtools/{name}"
+            )
+        for name in sorted(named - real - {"lib"}):
+            faults.append(
+                f"{MANUAL.relative_to(ROOT)} names devtools/{name}, which does not exist"
+            )
+    faults += [*stale_inputs(), *unknown_skips()]
+    for fault in faults:
+        print(fault)
+    return 1 if faults else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

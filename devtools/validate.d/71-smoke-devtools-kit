@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# devtools-kit: help, argument errors, and a fresh repository that passes its own validate.
+# inputs: devtools-kit/
+# side by side: yes
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: devtools-kit"
+
+kit="$ROOT/devtools-kit/bin/devtools-kit"
+"$kit" --help >/dev/null
+
+status=0
+"$kit" nonsense >/dev/null 2>&1 || status=$?
+expect test "$status" -eq 2
+
+mkdir "$workdir/repo"
+"$kit" install "$workdir/repo" >/dev/null
+DEVTOOLS_STATE="$workdir/state" "$workdir/repo/devtools/validate" >"$workdir/validate.out"
+expect grep -q '^validate: ok' "$workdir/validate.out"

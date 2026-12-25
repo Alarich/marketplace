@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# Run each plugin's own test suite. Python tool suites run under pytest (80-pytest).
+# Run each plugin's own test suite. Python tool suites run under pytest (80 to 82).
+# It is alone, because the drive-backup suite starts four tests at a time itself.
+# inputs: @suites
+# needs: node (https://nodejs.org, version 20 or newer)
+# needs: bats (apt install bats, or brew install bats-core)
+# needs: jq (apt or brew install jq)
+# time limit: 25m
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -22,20 +28,7 @@ if ! command -v timeout >/dev/null 2>&1; then
   export PATH="$ROOT/devtools/lib/portable:$PATH"
 fi
 
-if [[ -n "${VALIDATE_PLUGIN_FOLDER:-}" ]]; then
-  folders=("$VALIDATE_PLUGIN_FOLDER")
-else
-  if [[ -n "${VALIDATE_CHANGED_FOLDERS+set}" ]]; then
-    inventory="$VALIDATE_CHANGED_FOLDERS"
-    unset VALIDATE_CHANGED_FOLDERS
-  else
-    inventory="$(python3 "$ROOT/devtools/lib/validate-plugins.py")"
-  fi
-  folders=()
-  while IFS= read -r folder; do
-    [[ -z "$folder" ]] || folders+=("$folder")
-  done <<< "$inventory"
-fi
+folders="$(python3 devtools/lib/plugin-folders.py --to-test)"
 
 run_suite() {
   local plugin="$1" rerun
@@ -51,7 +44,7 @@ run_suite() {
 
 status=0
 shopt -s nullglob
-for plugin in ${folders[@]+"${folders[@]}"}; do
+while IFS= read -r plugin; do
   suite_dir="tests/$plugin"
   python_tests=("$suite_dir"/test_*.py)
   if [[ ! -f "$suite_dir/run.sh" && -z "${python_tests[0]:-}" ]]; then
@@ -60,8 +53,8 @@ for plugin in ${folders[@]+"${folders[@]}"}; do
     continue
   fi
   if [[ -f "$suite_dir/run.sh" ]]; then
-    run_suite "$plugin" bash "$suite_dir/run.sh" || status=1
+    run_suite "$plugin" bash "$suite_dir/run.sh" </dev/null || status=1
   fi
-done
+done <<<"$folders"
 
 exit "$status"

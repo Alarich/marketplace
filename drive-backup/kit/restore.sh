@@ -113,8 +113,8 @@ if ((check)); then
   fi
 fi
 ((!list && !check)) || exit 0
-r restore "$snapshot" --target "$dest" --overwrite never --verify "${include[@]}"
-for path in "${wanted[@]}"; do
+r restore "$snapshot" --target "$dest" --overwrite never --verify ${include[@]+"${include[@]}"} # Bash 3.2 calls an empty list unbound
+for path in ${wanted[@]+"${wanted[@]}"}; do
   [[ -e $dest$path || -L $dest$path ]] || { echo "Not in this version of the backup: $path" >&2; exit 1; }
 done
 echo "Restored to $dest"
