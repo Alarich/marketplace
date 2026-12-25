@@ -37,6 +37,7 @@ def load_analyzer():
         "session_analyzer_mod", str(SESSION_ANALYZER)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)

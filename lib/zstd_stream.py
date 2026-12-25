@@ -14,7 +14,7 @@ import io
 import os
 import shutil
 import subprocess
-from typing import BinaryIO, Iterator
+from typing import IO, Generator
 
 MAGIC = b"\x28\xb5\x2f\xfd"
 HEADER_BYTES = 18  # the longest frame header
@@ -84,7 +84,7 @@ def decoder() -> str | None:
     return "command" if shutil.which("zstd") else None
 
 
-def _library_chunks(raw: BinaryIO) -> Iterator[bytes]:
+def _library_chunks(raw: IO[bytes]) -> Generator[bytes, None, None]:
     library = _library()
     assert library is not None
     stream = library.ZSTD_createDStream()
@@ -97,7 +97,9 @@ def _library_chunks(raw: BinaryIO) -> Iterator[bytes]:
             data = raw.read(CHUNK)
             if not data:
                 break
-            source = _Buffer(ctypes.cast(data, ctypes.c_void_p), len(data), 0)
+            source = _Buffer(
+                ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p), len(data), 0
+            )
             # A full output buffer may leave more behind than the input shows.
             full = False
             while source.pos < source.size or full:
@@ -116,7 +118,7 @@ def _library_chunks(raw: BinaryIO) -> Iterator[bytes]:
         library.ZSTD_freeDStream(stream)
 
 
-def _command_chunks(raw: BinaryIO) -> Iterator[bytes]:
+def _command_chunks(raw: IO[bytes]) -> Generator[bytes, None, None]:
     with contextlib.suppress(OSError):  # a pipe cannot seek
         os.lseek(raw.fileno(), 0, os.SEEK_SET)
     process = subprocess.Popen(
@@ -125,19 +127,20 @@ def _command_chunks(raw: BinaryIO) -> Iterator[bytes]:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
-    assert process.stdout is not None
+    output = process.stdout
+    assert output is not None
     try:
-        yield from iter(lambda: process.stdout.read(CHUNK), b"")
+        yield from iter(lambda: output.read(CHUNK), b"")
         if process.wait():
             raise ZstdError("damaged or truncated zstd file")
     finally:
-        process.stdout.close()
+        output.close()
         if process.poll() is None:
             process.kill()
             process.wait()
 
 
-def _python_chunks(raw: BinaryIO) -> Iterator[bytes]:
+def _python_chunks(raw: IO[bytes]) -> Generator[bytes, None, None]:
     from compression import zstd
 
     try:
@@ -148,7 +151,7 @@ def _python_chunks(raw: BinaryIO) -> Iterator[bytes]:
 
 
 class _Reader(io.RawIOBase):
-    def __init__(self, chunks: Iterator[bytes]) -> None:
+    def __init__(self, chunks: Generator[bytes, None, None]) -> None:
         self._chunks = chunks
         self._rest = b""
 
@@ -168,7 +171,7 @@ class _Reader(io.RawIOBase):
         super().close()
 
 
-def open_zstd(raw: BinaryIO) -> io.BufferedReader:
+def open_zstd(raw: IO[bytes]) -> io.BufferedReader:
     """Stream the content of an open zstd file, whose position must be its start.
 
     Reading raises ZstdError for a damaged or truncated file.

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Install the pinned checkers and the test runner that devtools/validate needs.
+#
+# Usage: devtools/install
+# Puts the Python packages of devtools/lib/requirements.txt into a folder of their own below ~/.cache/ai-dev-tools-dev
+# (or $XDG_CACHE_HOME), which all checkouts share. It changes nothing in the repository and nothing else on the machine.
+# Needs uv and, for a version that is not there yet, a network. Run it again after requirements.txt changed.
+#
+# Exit: 0 ok, 1 something could not be installed, 2 wrong use.
+set -euo pipefail
+
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+case "$#:${1:-}" in
+  0:) ;;
+  1:-h | 1:--help)
+    help
+    exit 0
+    ;;
+  *)
+    printf 'devtools/install: unexpected arguments: %s\n\n' "$*" >&2
+    help >&2
+    exit 2
+    ;;
+esac
+if ! command -v uv >/dev/null 2>&1; then
+  echo "devtools/install: uv is missing. Install it from https://docs.astral.sh/uv/ or with: python3 -m pip install uv" >&2
+  exit 1
+fi
+
+lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+env="$("$lib/tool" --folder)"
+if [[ ! -f "$env/ready" ]]; then
+  mkdir -p "$(dirname "$env")"
+  # Built elsewhere and moved, so that another checkout never uses half of it. Programs in it are started by module or
+  # by their real path, and --relocatable keeps their first lines right after the move.
+  part="$(mktemp -d "$env.XXXXXX")"
+  trap 'rm -rf -- "$part"' EXIT
+  uv venv --quiet --relocatable --clear --python 3.12 "$part"
+  uv pip install --quiet --python "$part/bin/python" -r "$lib/requirements.txt"
+  touch "$part/ready"
+  mv "$part" "$env" 2>/dev/null || [[ -f "$env/ready" ]]
+fi
+echo "devtools/install: ok, the tools are in $env"

@@ -2,14 +2,12 @@
 
 Usage: plugin-folders.py                 every plugin folder
        plugin-folders.py --named NAME    the folder of one plugin, by marketplace name or source folder
-       plugin-folders.py --to-test [slow | other]
-                                         the folders whose tests this run of devtools/validate needs
+       plugin-folders.py --to-test         the folders whose tests this run of devtools/validate needs
 
 --to-test prints the folder that `validate --plugin` chose (VALIDATE_PLUGIN_FOLDER),
 or with `validate --changed` the folders that the files listed in DEVTOOLS_CHANGED can
 affect, or else all. A changed plugin also selects the plugins that use it. Any other file
-can affect all of them, so it selects all. slow and other are two halves that take about
-as long, so that they can run at the same time. Exit 77 means that there is nothing to test.
+can affect all of them, so it selects all. Exit 77 means that there is nothing to test.
 """
 
 from __future__ import annotations
@@ -28,11 +26,11 @@ USED_BY = {
     "session-archive": {"aiusage", "session-analyzer", "topic-time"},
     "topic-time": {"aiusage"},
 }
-# The first half. Every plugin that is not named here is in the other one.
-SLOW = {"aiusage", "github-report"}
-# Documentation, shared tests, which always run, and the tests with real clients, which
-# devtools/smoke runs. No plugin test uses these.
-NO_PLUGIN = re.compile(r"docs/.*|[^/]*\.md|tests/test_[^/]*\.py|tests/harness/.*")
+# Documentation, shared tests, which always run, the commands, and the tests with real
+# clients, which devtools/smoke runs. No plugin test uses these.
+NO_PLUGIN = re.compile(
+    r"docs/.*|[^/]*\.md|tests/(test_[^/]*\.py|harness/.*)|devtools/(?!lib/).*"
+)
 NOTHING = 77
 
 
@@ -70,10 +68,8 @@ def main(args: list[str]) -> int:
         if len(names) != 1:
             return 2
         folders = [names.pop()]
-    elif args in (["--to-test"], ["--to-test", "slow"], ["--to-test", "other"]):
+    elif args == ["--to-test"]:
         wanted = to_test(folders)
-        if len(args) == 2:
-            wanted = wanted & SLOW if args[1] == "slow" else wanted - SLOW
         folders = [folder for folder in folders if folder in wanted]
         if not folders:
             print("nothing to test here for these changes", file=sys.stderr)

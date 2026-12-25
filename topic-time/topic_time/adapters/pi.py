@@ -15,6 +15,8 @@ from .model import (
     SessionDescriptor,
     TextSurface,
     UsageBundle,
+    as_dict,
+    as_text,
     coerce_float,
     emit_warnings,
     open_jsonl_binary,
@@ -23,7 +25,7 @@ from .model import (
     stringify_values,
 )
 from .discovery import iter_harness_jsonl_files
-from session_archive_layout import pi_parent_path  # noqa: E402
+from session_archive_layout import pi_parent_path
 
 HARNESS = "pi"
 
@@ -341,8 +343,7 @@ def _record_to_event(
     ts = _entry_ts(record)
     rtype = record.get("type")
     if rtype == "session_info":
-        name = record.get("name") if isinstance(record.get("name"), str) else ""
-        name = name.strip()
+        name = as_text(record.get("name")).strip()
         if name:
             session.name = name
             return NormalizedEvent(
@@ -436,7 +437,7 @@ def _assistant_tool_name(names: list[str]) -> str:
 def _assistant_event(
     record: dict, path: Path, line_no: int, session: NormalizedSession
 ) -> NormalizedEvent:
-    message = record.get("message") if isinstance(record.get("message"), dict) else {}
+    message = as_dict(record.get("message"))
     surfaces: list[TextSurface] = []
     tool_names: list[str] = []
     tool_calls: list[tuple[str, str]] = []

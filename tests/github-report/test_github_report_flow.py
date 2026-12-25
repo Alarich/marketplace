@@ -23,6 +23,7 @@ def load_github_report():
         "github_report_cli", str(GITHUB_REPORT)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)
@@ -1678,7 +1679,7 @@ def test_rebuild_fetches_activity_even_with_same_day_search_cache(tmp_path):
     config = module.load_config(str(write_config(tmp_path)))
 
     class ChangingProvider(module.GhProvider):
-        results = []
+        results: list = []
 
         def search(self, *args):
             return self.results, False
@@ -1762,7 +1763,7 @@ def test_commit_file_filter_reads_later_pages(tmp_path):
     config = module.load_config(str(write_config(tmp_path)))
 
     class PagedProvider(module.GhProvider):
-        pages = []
+        pages: list = []
 
         def api(self, endpoint):
             self.pages.append(endpoint)
@@ -1794,7 +1795,7 @@ def test_pr_discussion_notes_refresh_after_an_earlier_nonempty_result(tmp_path):
     config = module.load_config(str(write_config(tmp_path)))
 
     class NotesProvider(module.GhProvider):
-        users = ["example-review-bot"]
+        users: list = ["example-review-bot"]
 
         def api_paginated(self, endpoint, **kwargs):
             return (

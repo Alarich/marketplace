@@ -405,7 +405,8 @@ def _middle(values: list[float]) -> str:
 
 
 def reaction_tables(rows: list[ReactionRow], limit: int) -> list[tuple[str, list[str]]]:
-    def summary(key) -> dict[str, tuple[int, int, list[float], Counter]]:
+    def summary(key) -> dict[str, list]:
+        """Runs, those that worked later, the calls until then and the reactions."""
         groups: dict[str, list] = defaultdict(lambda: [0, 0, [], Counter()])
         for row in rows:
             group = groups[key(row)]

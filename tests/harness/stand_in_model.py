@@ -121,7 +121,7 @@ class StandInModel:
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def log_message(self, *_: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
             def reply(self, kind: str, text: str, status: int = 200) -> None:

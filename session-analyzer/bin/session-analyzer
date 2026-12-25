@@ -27,7 +27,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Generator, Iterator, Sequence
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TOOL_ROOT = SCRIPT_DIR.parent
@@ -791,7 +791,8 @@ def _token_count(result: ScanResult, host: str, harness: str, value: object) -> 
             except ValueError:
                 value = float(value)
         if (
-            type(value) in (int, float)
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
             and 0 <= value <= SQLITE_INT_MAX
             and value == int(value)
         ):
@@ -1161,7 +1162,7 @@ def _migrate_source_files_table(conn: sqlite3.Connection, archive_root: Path) ->
         "records": "0",
     }
 
-    def legacy_source_key(raw_path: str) -> str:
+    def legacy_source_key(raw_path: str) -> str | None:
         if raw_path.startswith("archive-path:sha256:"):
             return raw_path
         path = Path(raw_path)
@@ -1469,7 +1470,7 @@ def _add_source(
 
 def _iter_json_records(
     result: ScanResult, host: str, harness: str, path: Path
-) -> Iterator[tuple[int, dict[str, Any]]]:
+) -> Generator[tuple[int, dict[str, Any]], None, None]:
     count = 0
     try:
         with open_jsonl_binary(path) as handle:
@@ -1879,7 +1880,7 @@ def scan_claude_archive(
                 _set_session_cwd(meta, cwd, slug, rules, default_project)
             project = meta.project
             day = _day(ts)
-            msg = rec.get("message") if isinstance(rec.get("message"), dict) else {}
+            msg = _as_dict(rec.get("message"))
             content = msg.get("content")
             _add_model_provider(meta, msg.get("provider"), msg.get("model"))
             record_id = rec.get("uuid")
@@ -1899,7 +1900,7 @@ def scan_claude_archive(
                     message_id,
                 )
             usage = msg.get("usage")
-            if isinstance(usage, dict) and day and (response or not copied):
+            if isinstance(usage, dict) and ts and day and (response or not copied):
                 tokens = {
                     name: _token_count(result, host, CLAUDE_HARNESS, usage.get(source))
                     for name, source in (
@@ -2059,6 +2060,7 @@ def scan_claude_archive(
 
             if (
                 day is None
+                or bucket is None
                 or rec.get("type") != "assistant"
                 or not isinstance(content, list)
             ):
@@ -2390,7 +2392,7 @@ def scan_pi_archive(
                 continue
             if role == "assistant":
                 meta.assistant_event_count += 1
-                if bucket is None:
+                if day is None or bucket is None:
                     _record_warning(
                         result,
                         host,
@@ -2608,12 +2610,12 @@ def _codex_usage(
     reports_writes: bool,
 ) -> tuple[int, int, int, int, bool]:
     """Input, output, cache writes and reads, and whether the file reports writes."""
-    info = payload.get("info") if isinstance(payload.get("info"), dict) else payload
-    ltu = (
-        info.get("last_token_usage")
-        if isinstance(info.get("last_token_usage"), dict)
-        else info
-    )
+    info = payload.get("info")
+    if not isinstance(info, dict):
+        info = payload
+    ltu = info.get("last_token_usage")
+    if not isinstance(ltu, dict):
+        ltu = info
     cached_input = _token_count(
         result, host, CODEX_HARNESS, ltu.get("cached_input_tokens")
     )
@@ -2693,9 +2695,9 @@ def scan_codex_archive(
         # Tool name, day and project of each call; errors count where it started.
         calls: dict[str, tuple[str, str | None, str]] = {}
         for _line_no, rec in _iter_json_records(result, host, CODEX_HARNESS, path):
-            rec_payload = (
-                rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
-            )
+            rec_payload = rec.get("payload")
+            if not isinstance(rec_payload, dict):
+                rec_payload = rec
             if first_record:
                 first_record = False
                 if rec.get("type") == "session_meta" and rec_payload.get(
@@ -2760,9 +2762,7 @@ def scan_codex_archive(
                 )
             _touch_session(meta, ts)
             day = _day(ts)
-            payload = (
-                rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
-            )
+            payload = rec_payload
             rtype = rec.get("type")
             ptype = payload.get("type")
             cwd = payload.get("cwd") or rec.get("cwd")
@@ -2779,7 +2779,7 @@ def scan_codex_archive(
             provider = (
                 payload.get("provider") or rec.get("provider") or current_provider
             )
-            info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+            info = _as_dict(payload.get("info"))
             model = (
                 info.get("model")
                 or info.get("model_name")
@@ -3431,13 +3431,15 @@ def _open_opencode_copy(snapshot: Path) -> sqlite3.Connection:
 
 
 def _ms_seconds(value: object) -> float | None:
-    if type(value) not in (int, float) or not 0 <= value <= 86_400_000:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not 0 <= value <= 86_400_000:
         return None
     return value / 1000
 
 
 def _ms_ts(value: object) -> datetime | None:
-    if type(value) not in (int, float):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         return datetime.fromtimestamp(value / 1000, tz=timezone.utc)
@@ -3496,7 +3498,7 @@ def scan_opencode_archive(
         path: Path,
         table: str,
         key: str,
-        value: str,
+        value: object,
     ) -> Iterator[tuple[object, object, dict[str, Any]]]:
         """Id, row time and parsed data of a session's messages or a message's parts."""
         if not _table_exists(conn, table):
@@ -3553,7 +3555,11 @@ def scan_opencode_archive(
                     [times.get("completed"), message.get("tokens")], sort_keys=True
                 )
                 copied = bool(seen[identity]) and (
-                    (type(created) is type(started) is int and created < started)
+                    (
+                        type(created) is int
+                        and type(started) is int
+                        and created < started
+                    )
                     or (
                         type(times.get("completed")) is int
                         and finished in seen[identity]
@@ -3650,7 +3656,7 @@ def scan_opencode_archive(
                             cwd=cwd,
                             before=new + written + cached,
                             seconds=(duration - ts).total_seconds()
-                            if duration
+                            if duration and ts
                             else None,
                         )
                 for part in parts:
@@ -5137,7 +5143,7 @@ def cmd_forensics(args: argparse.Namespace) -> int:
     return cmd_report(args)
 
 
-def _percentile(values: list[float], p: float) -> float:
+def _percentile(values: Sequence[float], p: float) -> float:
     if not values:
         return 0.0
     vals = sorted(values)

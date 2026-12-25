@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
 from statistics import median
-from typing import Collection, Iterable, Iterator, NamedTuple
+from typing import Collection, Iterable, Iterator, NamedTuple, Sequence
 
 OK, FAILED, TIMEOUT = "ok", "failed", "timeout"
 REFUSED, CANCELLED, BACKGROUND, UNKNOWN = (
@@ -497,7 +497,7 @@ class CommandLog:
         session: str,
         day: str,
         cwd: str | None,
-        tool: str,
+        tool: object,
         command: object = None,
         started: datetime | None = None,
         stream: object = None,
@@ -509,6 +509,7 @@ class CommandLog:
         `differs` when the call can end differently than the same command before: it
         also edits a file, or runs with other permissions.
         """
+        name = tool_name(tool)
         names: tuple[str, ...] = ()
         text = command if isinstance(command, str) else ""
         if text:
@@ -520,7 +521,7 @@ class CommandLog:
         self._changes[session] += differs
         self._open[key] = _Open(
             (day, host, harness, folder_label(cwd)),
-            tool_name(tool),
+            name,
             names,
             hash(text),
             started,
@@ -532,7 +533,7 @@ class CommandLog:
             file if isinstance(file, str) else "",
         )
         self._clock += 1
-        self._changes[session] += _may_change(tool, names, text)
+        self._changes[session] += _may_change(name, names, text)
 
     def finish(
         self,
@@ -637,7 +638,7 @@ def _percent(part: int, whole: int) -> str:
 
 
 def _table(
-    head: tuple[str, ...], rows: list[tuple[str, ...]], text: tuple[str, ...] = ()
+    head: tuple[str, ...], rows: Sequence[tuple[str, ...]], text: tuple[str, ...] = ()
 ) -> list[str]:
     """A table of numbers, with a first column, a last one and `text` ones of text."""
     text_last = head[-1] in ("Main reason", "Usually")

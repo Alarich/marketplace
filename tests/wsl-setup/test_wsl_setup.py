@@ -39,6 +39,7 @@ GOOD_WINDOWS = {
 def tool():
     loader = importlib.machinery.SourceFileLoader("wsl_setup", str(TOOL))
     spec = importlib.util.spec_from_loader("wsl_setup", loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:

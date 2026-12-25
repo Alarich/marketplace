@@ -12,6 +12,7 @@ def load_checker():
         "readmes_check", str(ROOT / "devtools" / "validate.d" / "17-readmes")
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module

@@ -268,7 +268,8 @@ def check_client(name: str) -> list[Checks]:
 
         def play(check: Callable[[Client, Checks, Path], None]) -> Checks:
             checks = Checks(name)
-            check(client, checks, configs / check.__name__)
+            own = getattr(check, "__name__", "check")
+            check(client, checks, configs / own)
             return checks
 
         with ThreadPoolExecutor(AT_ONCE) as pool:

@@ -210,9 +210,9 @@ def test_worklogs_preserve_partial_results_on_read_failure_or_premature_end(
         def fake_page(_server, _key, start_at, _auth):
             if start_at == 0:
                 return {"total": 2, "worklogs": [{"id": "1"}]}
-            if isinstance(failure, TimeoutError):
-                raise failure
-            return failure
+            if isinstance(failure, TimeoutError):  # noqa: B023
+                raise failure  # noqa: B023
+            return failure  # noqa: B023
 
         monkeypatch.setattr(worklogs, "_fetch_page", fake_page)
         result = worklogs.fetch_all_worklogs(

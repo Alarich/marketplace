@@ -19,7 +19,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
-from typing import Iterable, Iterator, Tuple
+from typing import Any, Iterable, Iterator, Tuple
 
 from topic_time import human
 from topic_time.parallel import Workers
@@ -37,7 +37,7 @@ from topic_time.adapters.claude import (
     is_subagent_log,
     logged_cwd,
 )
-from topic_time.adapters.model import (  # noqa: E402
+from topic_time.adapters.model import (
     ArchiveSafetyError,
     NormalizedEvent,
     NormalizedSession,
@@ -46,13 +46,14 @@ from topic_time.adapters.model import (  # noqa: E402
     USER_DECISION_TOOLS,
     SearchedText,
     SessionDescriptor,
+    TextSurface,
     emit_warnings,
     fmt_iso,
     parse_ts as _parse_ts,
     read_jsonl,
 )
-import aidt_paths  # noqa: E402
-from session_archive_layout import (  # noqa: E402
+import aidt_paths
+from session_archive_layout import (
     iter_host_dirs,
     iter_legacy_claude_jsonl_files,
     open_jsonl_binary,
@@ -703,9 +704,9 @@ def per_day_gaps_bracketed(
 
     Rounds each day's sum, not each gap, like `active_seconds_bracketed`.
     """
-    out: dict[str, float] = {}
     if len(events) <= 1:
-        return out
+        return {}
+    out: dict[str, float] = {}
     for i in range(1, len(events)):
         prev = events[i - 1]
         curr = events[i]
@@ -1215,7 +1216,7 @@ def _is_human_input(event: NormalizedEvent) -> bool:
 
 
 def _session_cache_key(row: dict) -> tuple[str, str, str]:
-    return (row.get("host"), row.get("harness", "claude-code"), row.get("sid"))
+    return (row["host"], row.get("harness", "claude-code"), row["sid"])
 
 
 def _candidate_events(
@@ -1343,7 +1344,8 @@ def _snapshot_may_match(raw_search: RawSearch, descriptor: SessionDescriptor) ->
         return True
 
 
-def _batches(files: Iterable[tuple[int, Path, int]]) -> Iterator[list]:
+def _batches(files: Iterable[tuple[Any, Any, int]]) -> Iterator[list]:
+    """Pairs of a number and an item, split by the weight that follows them."""
     batch: list = []
     size = 0
     for number, item, weight in files:
@@ -1426,6 +1428,9 @@ def _searched(event: NormalizedEvent, keywords_lower: list[str]) -> NormalizedEv
         return event
     surfaces = []
     for surface in event.text_surfaces:
+        if isinstance(surface, SearchedText):
+            surfaces.append(surface)
+            continue
         text = surface.text
         if not text:
             continue
@@ -1437,8 +1442,9 @@ def _searched(event: NormalizedEvent, keywords_lower: list[str]) -> NormalizedEv
             matched = tuple(
                 k for k in keywords_lower if _keyword_index(lowered, k) >= 0
             )
-            if matched:
-                snippet = _build_snippet(text, _first_match(lowered, list(matched)))
+            first = _first_match(lowered, list(matched))
+            if first is not None:
+                snippet = _build_snippet(text, first)
         prompt = surface.where == "prompt" and event.parent_scope
         surfaces.append(
             SearchedText(
@@ -2541,7 +2547,7 @@ def run_report(
             for c, matched in cand_matched:
                 if kw_lower not in matched:
                     continue
-                session_key = (c.get("host"), c.get("harness", "claude-code"), c["sid"])
+                session_key = _session_cache_key(c)
                 row = kept_rows_by_session.get(session_key)
                 if row is None:
                     continue
@@ -2604,8 +2610,7 @@ def run_report(
         ]
 
         for c, matched in cand_matched:
-            sid = c["sid"]
-            session_key = (c.get("host"), c.get("harness", "claude-code"), sid)
+            session_key = _session_cache_key(c)
             if session_key not in kept_rows_by_session:
                 continue
             row = kept_rows_by_session[session_key]
@@ -2875,7 +2880,11 @@ def run_show(
         if event.ts is None or not event.parent_scope:
             continue
         for surface in event.text_surfaces:
-            if surface.where == "prompt" and surface.text:
+            if (
+                isinstance(surface, TextSurface)
+                and surface.where == "prompt"
+                and surface.text
+            ):
                 prompts.append((event.ts, surface.text))
     prompts.sort(key=lambda item: item[0])
     count = len(prompts)

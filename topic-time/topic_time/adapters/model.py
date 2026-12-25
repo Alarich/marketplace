@@ -35,6 +35,8 @@ __all__ = [
     "TextSurface",
     "USER_DECISION_TOOLS",
     "UsageBundle",
+    "as_dict",
+    "as_text",
     "coerce_float",
     "coerce_int",
     "emit_warnings",
@@ -228,6 +230,16 @@ def fmt_iso(dt: datetime | None) -> str | None:
     return (
         dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     )
+
+
+def as_dict(value: object) -> dict:
+    """The value if it is an object, else an empty one."""
+    return value if isinstance(value, dict) else {}
+
+
+def as_text(value: object) -> str:
+    """The value if it is a string, else an empty one."""
+    return value if isinstance(value, str) else ""
 
 
 def coerce_int(value: object) -> int:

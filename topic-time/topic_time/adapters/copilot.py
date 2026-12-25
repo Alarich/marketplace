@@ -33,6 +33,8 @@ from .model import (
     SessionDescriptor,
     TextSurface,
     UsageBundle,
+    as_dict,
+    as_text,
     coerce_int,
     emit_warnings,
     open_jsonl_binary,
@@ -182,11 +184,11 @@ def parse_descriptor(
 def _start_fields(
     record: dict, session_dir: str
 ) -> tuple[str, str | None, datetime | None]:
-    data = record.get("data") if isinstance(record.get("data"), dict) else {}
+    data = as_dict(record.get("data"))
     sid = data.get("sessionId")
     if not isinstance(sid, str) or not sid.strip():
         sid = session_dir
-    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    context = as_dict(data.get("context"))
     cwd = context.get("cwd") if isinstance(context.get("cwd"), str) else None
     start_ts = parse_ts(data.get("startTime")) or parse_ts(record.get("timestamp"))
     return sid, cwd, start_ts
@@ -338,16 +340,14 @@ def parse_session_file(
                 session.events.append(usage_event)
             continue
         if rtype == "user.message":
-            text = data.get("content") if isinstance(data.get("content"), str) else ""
+            text = as_text(data.get("content")).strip()
             session.events.append(
                 NormalizedEvent(
                     ts=parse_ts(record.get("timestamp")),
                     source_path=path,
                     line=line_no,
                     kind="user_prompt",
-                    text_surfaces=(
-                        (TextSurface(text.strip(), "prompt"),) if text.strip() else ()
-                    ),
+                    text_surfaces=(TextSurface(text, "prompt"),) if text else (),
                     parent_scope=agent is None,
                 )
             )

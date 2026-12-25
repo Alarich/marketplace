@@ -1,8 +1,9 @@
 """Installing never harms what is there, and the self-check notices what agents would miss."""
 
 import subprocess
+from pathlib import Path
 
-from conftest import PLUGIN
+PLUGIN = Path(__file__).resolve().parents[2] / "devtools-kit"
 
 
 def status(repo):

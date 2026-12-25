@@ -72,7 +72,6 @@ These metrics explain the shape of cost and process. They are not task-success o
 
 ## Configuration
 
-
 Config is `~/.config/ai-dev-tools/aiusage/config.json` and data is `~/.local/share/ai-dev-tools/aiusage/` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. When the default config file is absent, aiusage uses built-in defaults without creating it. Override only the keys you need. To add a usage log, give a `tools` entry a `reader` and a `path`; the default tools stay on. An explicit `--config` path must exist, and unknown keys warn. `init --force` overwrites an existing config. The tool reads only this machine unless SSH hosts are configured. See [skills/aiusage/references/configuration.md](skills/aiusage/references/configuration.md) for every key and a worked example.
 
 ## Data
