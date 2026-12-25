@@ -129,7 +129,7 @@ Reproduce the tool's stdout verbatim, then add one or two short factual observat
 - A chain such as `git status && make test` is one call. Its time and outcome go to the command that is usually slowest, and the others only count under Most used.
 - Time runs from the request to the result, so it includes any wait for approval. Calls over 2 hours, background commands and refused calls have no time.
 - **Repeated** counts a call that went wrong twice in a row in one session with nothing between that could have changed a file. A test rerun after an edit is not in there.
-- **Lost** is the time of calls that failed or timed out. A test run that fails for a good reason is in there too.
+- **Lost** is the time of calls that failed or timed out. A test run that fails for a good reason is in there too. A wait (`sleep`, `tail -f`) that reaches its own limit is not: it counts as waiting.
 - `grep`, `diff` and similar commands that exit with 1 because nothing matched are not failures.
 - **Refused** covers hooks, permission rules, auto mode, the sandbox and the user. The reason says which.
 - **Folder** is the project folder's own name. Worktrees count under their project.

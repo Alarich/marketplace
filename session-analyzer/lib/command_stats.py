@@ -396,9 +396,12 @@ def outcome_of(
         match = EXIT_CODE.search(text[:400])
         code = int(match[1]) if match else None
     sample = text[:3000] + "\n" + text[-3000:]
-    if code in (124, 137, 143) or TIMED_OUT.search(text[:300] + "\n" + text[-300:]):
-        return TIMEOUT, "timed out or stopped"
     names = list(names)
+    if code in (124, 137, 143) or TIMED_OUT.search(text[:300] + "\n" + text[-300:]):
+        # A wait that reaches its limit did what it was for: nothing failed.
+        if WAITING.intersection(names) and READING.issuperset(names):
+            return OK, ""
+        return TIMEOUT, "timed out or stopped"
     if code == 1 and names and names[-1] in STATUS_ONE_IS_OK:
         return OK, ""
     for pattern, reason in FAILURES:

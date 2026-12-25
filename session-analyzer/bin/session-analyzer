@@ -229,7 +229,7 @@ FAILURE_TABLES = (
 
 # Stored as SQLite's user_version once open_db has migrated and sanitized an
 # index. Raise it with any schema or sanitization change.
-INDEX_VERSION = 4
+INDEX_VERSION = 5
 
 HOOK_REJECT_PREFIXES = (
     "PreToolUse:",

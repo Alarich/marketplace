@@ -77,6 +77,21 @@ def test_no_match_is_not_a_failure():
 
 
 @pytest.mark.parametrize(
+    ("text", "outcome"),
+    [
+        ("timeout 590 tail -n 0 -f job.log", "ok"),
+        ("timeout 540 bash -c 'until grep -q x log; do sleep 2; done'", "ok"),
+        ("timeout 60 make test", "timeout"),
+        ("sleep 5; timeout 60 make test", "timeout"),
+        ("timeout 5 grep -r x /", "timeout"),
+    ],
+)
+def test_a_wait_that_reaches_its_limit_did_not_fail(text, outcome):
+    names = stats.command_names(text)
+    assert stats.outcome_of("Exit code 124", True, names=names)[0] == outcome
+
+
+@pytest.mark.parametrize(
     ("cwd", "label"),
     [
         ("/home/user/code/app/src/deep", "app"),
