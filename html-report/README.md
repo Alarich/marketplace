@@ -36,9 +36,11 @@ The current templates fit wide report content on mobile and reflow deck tables f
 The templates work with the bundled palette. To customize colours, initialize a user palette with Python 3.8 or later and edit it:
 
 ```bash
-python3 html-report/scripts/palette.py init   # creates a copy if absent and prints its path
-python3 html-report/scripts/palette.py path   # prints the palette in effect
+python3 <plugin root>/scripts/palette.py init   # creates a copy if absent and prints its path
+python3 <plugin root>/scripts/palette.py path   # prints the palette in effect
 ```
+
+Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/report/<version>/`.
 
 The user palette is looked up in this order (Linux and macOS; Windows is not supported):
 

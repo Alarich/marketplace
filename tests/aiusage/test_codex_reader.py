@@ -534,3 +534,14 @@ def test_unreadable_compressed_session_makes_the_scan_incomplete(tmp_path):
     # The reader alone, without the helper that aiusage sends, says so too.
     alone = json.loads(run(tmp_path).stdout)["warnings"]
     assert alone == ["incomplete scan: compressed sessions without a zstd decoder=1"]
+
+
+def test_archived_threads_are_read_once(tmp_path):
+    root = tmp_path / "sessions"
+    session(root, token(), name="rollout-a.jsonl")
+    folder = tmp_path / "archived_sessions"
+    folder.mkdir()
+    for name in ("rollout-a.jsonl", "rollout-b.jsonl"):  # a is being moved
+        (folder / name).write_text(json.dumps(token()) + "\n")
+    report = json.loads(run(root).stdout)
+    assert report["daily"][0]["messages"] == 2

@@ -380,6 +380,7 @@ def load_config(
         raw,
         {
             "local",
+            "local_name",
             "sources",
             "harnesses",
             "hosts",
@@ -414,7 +415,9 @@ def load_config(
         hosts.append(fixture_host)
         seen[fixture_host.slug] = f"fixture source {fixture_host.name!r}"
     if local_enabled:
-        local_name = socket.gethostname()
+        local_name = raw.get("local_name", socket.gethostname())
+        if not isinstance(local_name, str) or not local_name.strip():
+            raise ConfigError("config field 'local_name' must be a non-empty string")
         local_slug = slugify_host(local_name)
         if local_slug in seen:
             raise ConfigError(f"host name collision for slug {local_slug!r}")
@@ -477,6 +480,8 @@ def load_config(
     overrides: list[str] = []
     if local_enabled is not True:
         overrides.append("local")
+    if "local_name" in raw:
+        overrides.append("local_name")
     if external:
         overrides.append("hosts")
     if any(h.fixture for h in hosts):
@@ -3168,10 +3173,20 @@ def cmd_sync(_args: argparse.Namespace) -> int:
         cleanup_tmp_files()
         max_workers = min(4, max(1, len(config.hosts)))
         stats_by_host: list[HostStats | None] = [None] * len(config.hosts)
+        # Claude Desktop keeps copies of its SSH sessions, so a home that can
+        # have them goes last, when the originals are archived.
+        claude = config.harnesses[HARNESS_CLAUDE_CODE]
+
+        def sync_round(host: Host) -> int:
+            if host.home is not None:
+                return 2
+            if not host.local or host.fixture:
+                return 0
+            projects = _harness_local_path(host, claude)
+            return int(any(projects.glob(f"{SSH_COPY_PREFIX}*")))
+
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            # Another home can hold copies of the other hosts' sessions, so it
-            # goes last, when the originals are archived.
-            for is_home in (False, True):
+            for current_round in range(3):
                 future_by_index = {
                     pool.submit(
                         process_host,
@@ -3181,7 +3196,7 @@ def cmd_sync(_args: argparse.Namespace) -> int:
                         debug,
                     ): index
                     for index, host in enumerate(config.hosts)
-                    if (host.home is not None) == is_home
+                    if sync_round(host) == current_round
                 }
                 for future in as_completed(future_by_index):
                     stats_by_host[future_by_index[future]] = future.result()

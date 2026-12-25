@@ -22,6 +22,8 @@ As root in the distribution (`wsl -d <distro> -u root`):
 useradd -m -s /bin/bash -G sudo <user>
 ```
 
+The new user has no password, so `sudo` can't work yet. Ask the user to run `wsl -d <distro> -u root passwd <user>` and type one; never ask for it in the chat.
+
 `/etc/wsl.conf`:
 
 ```ini

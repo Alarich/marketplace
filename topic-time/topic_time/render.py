@@ -470,7 +470,7 @@ def _render_session_table(report: dict) -> str:
     body: list = []
     for r in kept:
         row = [
-            (r.get("sid") or "")[:8],
+            r.get("sid") or "",  # whole, as `show` and `time` need it
             r.get("host") or "?",
         ]
         if show_harness:

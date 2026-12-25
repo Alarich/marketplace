@@ -39,13 +39,13 @@ Run each command separately, not chained, so that simple read-only git commands 
 1. `<git> rev-parse --is-inside-work-tree`. If not a repo: `Not a git repository. Nothing to review.` → stop.
 2. `<git> branch --show-current`. If empty: detached HEAD, skip branch context, review only uncommitted changes.
 3. `<git> rev-parse --verify HEAD`. If it fails, nothing is committed yet: run `<git> hash-object -t tree /dev/null` and use the empty tree ID it prints in place of `HEAD` in the `diff` commands below. There is no parent branch to find.
-4. `<git> diff HEAD --name-only` and `<git> status --short`. If both empty AND on main/master/develop: `No changes to review.` → stop.
+4. `<git> diff HEAD --name-only` and `<git> status --short`. If both are empty and the branch is main/master/develop, run `<git> rev-list --count @{upstream}..HEAD`. If it prints 0 or fails (no upstream): `No changes to review.` → stop.
 
 ### 1.2 Branch context
 
 Each step is a separate tool call, with no chained pipes or loops.
 
-1. If on a feature branch with commits, find the parent via nearest merge-base. Exclude the current branch from every candidate set. Check `main`/`master`/`develop` first, each as a local branch and as a remote-tracking one (such as `origin/main`), then other local branches. Leave out any of those other branches that already contains HEAD (`<git> merge-base --is-ancestor HEAD <candidate>` succeeds): it is a backup of this branch or stacked on it, not its parent. For each candidate, run `<git> merge-base HEAD <candidate>`, then `<git> rev-list --count <merge-base>..HEAD`. Smallest distance wins. Stop early when the answer is obvious.
+1. If on a feature branch with commits, find the parent via nearest merge-base. Exclude the current branch from every candidate set. Check `main`/`master`/`develop` first, each as a local branch and as a remote-tracking one (such as `origin/main`), then other local branches. Leave out any of those other branches that already contains HEAD (`<git> merge-base --is-ancestor HEAD <candidate>` succeeds): it is a backup of this branch or stacked on it, not its parent. For each candidate, run `<git> merge-base HEAD <candidate>`, then `<git> rev-list --count <merge-base>..HEAD`. Smallest distance wins. Stop early when the answer is obvious. On main/master/develop with unpushed commits, use `<git> merge-base HEAD @{upstream}` as the base.
 2. Run `<git> diff <merge-base> --` for the net tracked patch, including branch commits and current edits. With no branch base, use `<git> diff HEAD --` (or the empty tree ID before the first commit), and if the branch has commits, say that they were not reviewed because no parent branch was found. Add relevant untracked files from `git status --short`.
 3. Request description, read-only. Take the host from `git remote get-url origin`.
    - **GitHub** when the host is `github.com` or `gh auth status --hostname <host>` succeeds: `gh pr list --head <branch> --json number,title,url,headRepository,headRepositoryOwner`, then `gh pr view <n> --json title,body,baseRefName`.

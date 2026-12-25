@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import Counter
 
 import pytest
@@ -152,3 +153,42 @@ def test_spent_graphql_quota_does_not_turn_into_rest_calls(tmp_path, monkeypatch
     project = {"id": "1001", "full_name": "example-org/example-repo"}
     with pytest.raises(module.ProviderRateLimitError):
         builder._prefetch_discussion([(project, 1, None)], comments=True)
+
+
+@pytest.mark.parametrize(
+    ("message", "failures", "sleeps", "works"),
+    [
+        ("gh: Bad Gateway (HTTP 502)", 1, [2], True),
+        ("read: connection reset by peer", 2, [2, 8], True),
+        ("gh: Bad Gateway (HTTP 502)", 9, [2, 8], False),
+        ("gh: Validation Failed (HTTP 422)", 1, [], False),
+    ],
+)
+def test_transient_failures_are_retried(tmp_path, message, failures, sleeps, works):
+    module = load_github_report()
+    count = tmp_path / "count"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f"#!/bin/sh\necho x >> '{count}'\n"
+        f"[ $(wc -l < '{count}') -gt {failures} ] && echo '{{\"id\": 1}}' && exit 0\n"
+        f"echo '{message}' >&2\nexit 1\n"
+    )
+    gh.chmod(0o755)
+    provider = module.GhProvider(str(gh), 5)
+    slept = []
+    provider.sleep = slept.append
+    if works:
+        assert provider.api("user") == {"id": 1}
+    else:
+        with pytest.raises(module.ProviderError):
+            provider.api("user")
+    assert slept == sleeps
+
+
+def test_cached_report_shows_when_it_was_collected(tmp_path):
+    config = write_config(tmp_path)
+    command = ("report", "--user", "dev-one", "--days", "7")
+    assert run_cli(config, *command).returncode == 0
+    collected = report_json(config, "dev-one")["metadata"]["generated_at"][:19]
+    time.sleep(1.1)
+    assert f"*Generated: {collected}Z*" in run_cli(config, *command).stdout

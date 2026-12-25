@@ -60,7 +60,11 @@ from session_archive_layout import (  # noqa: E402
     slug_to_cwd,
 )
 
-_CMD_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
+# Skills and custom commands are logged with their message first.
+_CMD_NAME_RE = re.compile(
+    r"(?:<command-message>[^<]*</command-message>\s*)?"
+    r"<command-name>(/[^<]+)</command-name>"
+)
 # A ticket-shaped key. Branch attribution only
 # trusts keywords matching this shape — common short keywords like "main",
 # "app", "web", "test", "report" would otherwise substring-match everyday
@@ -2867,7 +2871,8 @@ def run_show(
     events = _event_tuples(session)
     prompts: list[tuple[datetime, str]] = []
     for event in session.events:
-        if event.ts is None:
+        # The main agent, not the person, writes a subagent's prompts.
+        if event.ts is None or not event.parent_scope:
             continue
         for surface in event.text_surfaces:
             if surface.where == "prompt" and surface.text:

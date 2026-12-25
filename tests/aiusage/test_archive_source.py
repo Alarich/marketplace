@@ -518,3 +518,37 @@ def test_a_compressed_live_log_is_the_original(machine, monkeypatch):
             source.zstd_stream.MAGIC + b"\xe0" + stated.to_bytes(8, "little")
         )
         assert file.has_live_original("codex") is same
+
+
+def test_reading_the_archive_leaves_the_database_unlocked(machine, monkeypatch):
+    aiusage = load_aiusage()
+    machine.archived("laptop", "claude", "p/a.jsonl", [claude("r1", 100, 30)], 30)
+    conn = aiusage.open_db(machine.tmp / "a.db")
+    conn.execute(
+        "INSERT INTO archive_files (tool, file, size, mtime_ns, since) "
+        "VALUES ('claude', 'x', 1, 1, '20200101')"
+    )
+    conn.commit()
+    locked = []
+
+    def collect(*_args):
+        locked.append(conn.in_transaction)
+        return None, {}, ["stop"]
+
+    monkeypatch.setattr(aiusage, "_missed_archive_read", lambda *_: True)
+    monkeypatch.setattr(aiusage, "_collect_requests", collect)
+    host = aiusage.HostCfg(name="laptop", ssh="ssh laptop", enabled=True)
+    since = day(60).replace("-", "")
+    aiusage._sync_archived_tool(
+        conn,
+        machine.archive,
+        "claude",
+        [host],
+        [host],
+        since,
+        "20991231",
+        dict,
+        None,
+        True,
+    )
+    assert locked == [False]

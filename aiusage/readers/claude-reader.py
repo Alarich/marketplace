@@ -253,6 +253,10 @@ def _is_prompt_text(text: str) -> bool:
             "<command-message>",
             "<system-reminder>",
             "<task-notification>",
+            "<bash-input>",
+            "<bash-stdout>",
+            "<bash-stderr>",
+            "[Request interrupted by user",
         )
     )
 
@@ -668,13 +672,9 @@ def main(argv: list | None = None) -> int:
             req_id = r.get("requestId")
             msg_id = msg.get("id")
             key = None
-            if (
-                isinstance(req_id, str)
-                and req_id
-                and isinstance(msg_id, str)
-                and msg_id
-            ):
-                key = (req_id, msg_id)
+            if isinstance(msg_id, str) and msg_id:
+                # Some gateways and cloud providers return no request id.
+                key = (req_id if isinstance(req_id, str) else "", msg_id)
                 if key in requests_by_key:
                     dedup_dropped += 1
                     # The first copy keeps its date, so a response never moves

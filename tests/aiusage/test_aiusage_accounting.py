@@ -871,3 +871,61 @@ def test_report_no_sync_skips_collection(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM ingest_log").fetchone()[0] == 0
     conn.close()
     assert not (tmp_path / "aiusage.db.lastsync").exists()
+
+
+def test_claude_reader_counts_a_response_without_request_id_once(tmp_path):
+    root = tmp_path / "projects"
+    usage = {"input_tokens": 10, "output_tokens": 5}
+    records = [
+        assistant("", "msg-1", usage=usage, uuid="a"),
+        assistant("", "msg-1", usage=usage, uuid="b"),
+        assistant("", "msg-2", usage=usage, uuid="c"),
+    ]
+    for record in records:
+        del record["requestId"]
+    write_jsonl(root / "proj" / "session-one.jsonl", records)
+    row = daily_by_model(run_reader(CLAUDE_READER, root))["claude-opus-test"]
+    assert (row["input_tokens"], row["output_tokens"]) == (20, 10)
+
+
+def test_claude_reader_counts_only_typed_prompts(tmp_path):
+    root = tmp_path / "projects"
+    write_jsonl(
+        root / "proj" / "session-one.jsonl",
+        [
+            user("typed"),
+            user("<bash-input>ls</bash-input>"),
+            user("<bash-stdout>x</bash-stdout><bash-stderr></bash-stderr>"),
+            user([{"type": "text", "text": "[Request interrupted by user]"}]),
+            assistant("r", "m", usage={"input_tokens": 1}, minute=1),
+        ],
+    )
+    shape = shape_by_model(run_reader(CLAUDE_READER, root))["claude-opus-test"]
+    assert shape["user_prompts"] == 1
+
+
+def test_auto_sync_passes_quiet_on(tmp_path, monkeypatch):
+    aiusage = load_aiusage()
+    seen = []
+    monkeypatch.setattr(
+        aiusage,
+        "sync_run",
+        lambda *_args, **options: seen.append(options["quiet"]) or 0,
+    )
+    monkeypatch.setattr(sys, "argv", ["aiusage"])
+    config = tmp_path / "config.json"
+    config.write_text('{"local_name": "laptop"}')
+    assert [host.name for host in aiusage.load_config(config).hosts] == ["laptop"]
+    for flags in ([], ["--quiet"]):
+        aiusage.main(
+            [
+                "report",
+                "--config",
+                str(config),
+                "--db",
+                str(tmp_path / "a.db"),
+                "--no-cache",
+                *flags,
+            ]
+        )
+    assert seen == [False, True]

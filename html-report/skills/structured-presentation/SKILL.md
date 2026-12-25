@@ -145,7 +145,7 @@ Every check passes before publishing.
 Static checks (pass the deck and the template version):
 
 ```bash
-python3 - deck.html 0.5 <<'EOF'
+python3 - deck.html 0.1.0 <<'EOF'
 import re, sys
 from datetime import datetime
 from html import unescape

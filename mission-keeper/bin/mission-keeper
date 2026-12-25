@@ -116,11 +116,11 @@ exec perl -e '
                 or return;
             return unless -f $log;
             my $lines = 0;
-            for (1 .. 8) {
-                my $count = sysread($log, my $chunk, 8192);
+            for (1 .. 64) {
+                my $count = sysread($log, my $chunk, 65536);
                 return unless defined $count;
                 last if !$count || ($lines += $chunk =~ tr/\n/\n/) >= 50;
-                return if $_ == 8;
+                return if $_ == 64;
             }
         }
 

@@ -2527,3 +2527,43 @@ def test_stats_since_and_rated_alerts(tmp_path: Path) -> None:
     assert result["verdicts"]["ALERT"] == 4
     assert mk.stats(data)["rated"]["rated"] == 4
     assert run_cli(*args[:-1], "March").returncode == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "You've hit your usage limit. Try again later.",
+        "You've hit your limit \u00b7 resets 3pm",
+        "Codex error: The usage limit has been reached",
+    ],
+)
+def test_usage_limits_are_quota_failures(text):
+    assert mk.retry_class(text) == "quota"
+
+
+def test_checker_error_on_stdout_is_shown(tmp_path):
+    checker = fake_checker(tmp_path, 'echo "Not logged in"; exit 1')
+    with pytest.raises(RuntimeError, match="exited 1: Not logged in"):
+        mk.run_model([str(checker)], tmp_path, 5, None)
+
+
+def test_idle_gate_accepts_a_long_log_start(tmp_path, monkeypatch):
+    config = write_config(tmp_path, fake_checker(tmp_path, 'echo "ON TRACK"'))
+    config.write_text(
+        config.read_text().replace('"interval_min": 0', '"interval_min": 10')
+    )
+    project = make_project(tmp_path)
+    log = tmp_path / "session.jsonl"
+    lines = (FIXTURES / "session.jsonl").read_text().splitlines()
+    lines.insert(1, json.dumps({"type": "attachment", "text": "x" * 300_000}))
+    log.write_text("\n".join(lines) + "\n")
+    calls = tmp_path / "python-calls"
+    script(
+        tmp_path / "python3", f"echo call >> '{calls}'\nexec '{sys.executable}' \"$@\""
+    )
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.delenv("MISSION_KEEPER_SKIP_GATE", raising=False)
+    idle = event(project, hook_event_name="PostToolUse", transcript_path=str(log))
+    for _ in range(3):
+        assert run_cli("--config", str(config), "hook", stdin=idle).returncode == 0
+    assert calls.read_text().splitlines() == ["call"]

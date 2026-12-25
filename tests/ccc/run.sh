@@ -136,11 +136,11 @@ refused() {
 }
 
 check "bash syntax" 'bash -n "$plugin/bin/ccc"'
-check "claude resumes in auto mode" '[[ $(run) == "claude --enable-auto-mode -c" ]]'
-check "-n starts a new claude session" '[[ $(run -n) == "claude --enable-auto-mode" ]]'
+check "claude resumes in auto mode" '[[ $(run) == "claude --permission-mode auto -c" ]]'
+check "-n starts a new claude session" '[[ $(run -n) == "claude --permission-mode auto" ]]'
 check "pi resumes with -c" '[[ $(run --pi) == "pi -c" ]]'
 check "harness subcommands pass through" '[[ $(run --codex login) == "codex login" ]]'
-check "a quoted prompt is not a harness subcommand" '[[ $(run "mcp plugin") == "claude --enable-auto-mode -c mcp plugin" ]]'
+check "a quoted prompt is not a harness subcommand" '[[ $(run "mcp plugin") == "claude --permission-mode auto -c mcp plugin" ]]'
 printf '#!/bin/sh\nprintf "%%s\\n" "$NODE_OPTIONS"\n' >"$work/stub/node-env"
 chmod +x "$work/stub/node-env"
 mv "$work/stub/pi" "$work/stub/pi-args"
@@ -155,9 +155,9 @@ check "pi -p is refused" 'refused --pi -p x'
 check "codex exec is refused" 'refused --codex exec x'
 check "codex -p (profile) is not refused" '[[ $(run --codex -n -p work) == "codex --approve-for-me -p work" ]]'
 
-check "-w outside a git repo is dropped and still resumes" '[[ $(run -w) == "claude --enable-auto-mode -c" ]]'
+check "-w outside a git repo is dropped and still resumes" '[[ $(run -w) == "claude --permission-mode auto -c" ]]'
 check "-w inside a git repo starts a new worktree session" \
-  '[[ $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" -w) == "claude -w --enable-auto-mode" ]]'
+  '[[ $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" -w) == "claude -w --permission-mode auto" ]]'
 check "codex -w follows -C from outside the repository" \
   '[[ $(run --codex -w -C "$work/repo") == "codex --approve-for-me --worktree -C $work/repo" ]]'
 check "codex -w skips a nonrepository -C even from inside Git" \
@@ -171,8 +171,8 @@ check "copilot -w keeps other options and works without any" \
       $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" --copilot -w) == "copilot --worktree" ]]'
 check "pi ignores -w" '[[ $(run_in "$work/repo" "$work/stub:/usr/bin:/bin" --pi -w) == "pi -c" ]]'
 
-check "-- passes -n through and still resumes" '[[ $(run -- -n) == "claude --enable-auto-mode -c -- -n" ]]'
-check "-- -p is not refused" '[[ $(run -- -p) == "claude --enable-auto-mode -c -- -p" ]]'
+check "-- passes -n through and still resumes" '[[ $(run -- -n) == "claude --permission-mode auto -c -- -n" ]]'
+check "-- -p is not refused" '[[ $(run -- -p) == "claude --permission-mode auto -c -- -p" ]]'
 
 check "a missing harness exits 127" \
   'rc=0; msg="$(run_in "$work/proj" "$work/empty")" || rc=$?; [[ $rc == 127 && $msg == *"is not installed or not on PATH"* ]]'

@@ -30,7 +30,6 @@ Keep Windows thin. Every program that starts with it takes memory from WSL.
 [wsl2]
 memory=26GB
 swap=16GB
-processors=8
 vmIdleTimeout=-1
 
 [general]

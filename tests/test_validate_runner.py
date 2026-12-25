@@ -378,6 +378,15 @@ def test_build_check_flags_a_drifted_copy_and_build_repairs_it(build_tree):
     assert run([build, "--check"], cwd=build_tree).returncode == 0
 
 
+def test_build_check_ignores_claude_worktrees(build_tree):
+    src, _ = shared_helper_copies()[0]
+    copy = build_tree / ".claude/worktrees/x/lib" / Path(src).name
+    copy.parent.mkdir(parents=True)
+    shutil.copy2(build_tree / src, copy)
+    result = run([build_tree / "devtools" / "build", "--check"], cwd=build_tree)
+    assert result.returncode == 0, result.stderr
+
+
 def test_build_check_flags_an_unlisted_copy(build_tree):
     src, _ = shared_helper_copies()[0]
     stray = build_tree / "new-plugin" / "lib" / Path(src).name

@@ -115,9 +115,10 @@ def test_claude_decision_answer_can_be_in_first_file(tmp_path):
     assert (answer.human_input, answer.tool_name) == (True, "AskUserQuestion")
 
 
+@pytest.mark.parametrize("message", ["", "<command-message>goal</command-message>\n"])
 @pytest.mark.parametrize("as_blocks", [False, True])
-def test_claude_searches_command_arguments(as_blocks):
-    prompt = (
+def test_claude_searches_command_arguments(as_blocks, message):
+    prompt = message + (
         "<command-name>/goal</command-name>\n<command-args>Example goal</command-args>"
     )
     content = [{"type": "text", "text": prompt}] if as_blocks else prompt
@@ -204,7 +205,7 @@ def test_claude_request_usage_counts_once_across_blocks_and_files(tmp_path):
         False,
         True,
         True,
-        True,
+        False,
         False,
     ]
     assert events[1].kind == "assistant_tool" and events[1].model == "demo"

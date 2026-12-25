@@ -585,3 +585,37 @@ def test_desktop_copies_of_ssh_sessions_are_archived_only_without_an_original(
         f"win/projects/ssh-{SID}2/{SID}2.jsonl.gz": main,
         f"win/projects/ssh-{SID}2/agent-a.jsonl.gz": agent,
     }
+
+
+@pytest.mark.parametrize("copies", [True, False])
+def test_local_desktop_copies_wait_for_the_ssh_hosts(
+    box, tmp_path, monkeypatch, copies
+):
+    folder = f"ssh-{SID}1" if copies else "p"
+    box.write(box.claude / folder / f"{SID}1.jsonl", log({"n": 1}))
+    box.settings["hosts"] = [
+        {"name": "win", "home": str(tmp_path / "other")},
+        {"name": "remote", "ssh": "ssh remote"},
+    ]
+    rounds = []
+
+    class Pool(box.archive.ThreadPoolExecutor):
+        def submit(self, _function, host, *_args):
+            rounds.append(host.slug)
+            return super().submit(box.archive.HostStats, "")
+
+    monkeypatch.setattr(box.archive, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(box.archive, "print_sync_summary", lambda *_: None)
+    box.run("sync")
+    assert rounds == (["remote", "box", "win"] if copies else ["box", "remote", "win"])
+
+
+def test_local_name_replaces_the_hostname(box):
+    box.write(box.codex / f"{ROLLOUT}1.jsonl", log({"n": 1}))
+    box.settings["local_name"] = "My Laptop"
+    assert box.run("sync") == 0
+    assert [name.split("/")[0] for name in box.archived()] == ["my-laptop"]
+    box.settings["local_name"] = " "
+    box.config.write_text(json.dumps(box.settings))
+    with pytest.raises(box.archive.ConfigError, match="local_name"):
+        box.archive.load_config(box.config)

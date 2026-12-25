@@ -29,7 +29,11 @@ from .discovery import iter_legacy_claude_jsonl_files
 from session_archive_layout import is_claude_subagent_path  # noqa: E402
 
 HARNESS = "claude-code"
-_CMD_NAME_RE = re.compile(r"<command-name>(/[^<]+)</command-name>")
+# Skills and custom commands are logged with their message first.
+_CMD_NAME_RE = re.compile(
+    r"(?:<command-message>[^<]*</command-message>\s*)?"
+    r"<command-name>(/[^<]+)</command-name>"
+)
 _CMD_ARGS_RE = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
 
 
@@ -656,9 +660,9 @@ def _request_key(record: dict) -> tuple[str, str] | None:
     message = record.get("message")
     request_id = record.get("requestId")
     message_id = message.get("id") if isinstance(message, dict) else None
-    if isinstance(request_id, str) and isinstance(message_id, str):
-        if request_id and message_id:
-            return request_id, message_id
+    if isinstance(message_id, str) and message_id:
+        # Some gateways and cloud providers return no request id.
+        return request_id if isinstance(request_id, str) else "", message_id
     return None
 
 

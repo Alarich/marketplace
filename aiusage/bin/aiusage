@@ -371,7 +371,16 @@ def load_config(path: Path | None = None) -> Config:
         raise ConfigError("Config must be a JSON object")
 
     _warn_unknown_keys(
-        data, {"local", "hosts", "external", "tools", "pricing", "logging"}
+        data,
+        {
+            "local",
+            "local_name",
+            "hosts",
+            "external",
+            "tools",
+            "pricing",
+            "logging",
+        },
     )
 
     local_enabled = data.get("local", True)
@@ -391,7 +400,9 @@ def load_config(path: Path | None = None) -> Config:
     hosts: list[HostCfg] = []
     seen_host: set[str] = set()
     if local_enabled:
-        local_name = socket.gethostname()
+        local_name = data.get("local_name", socket.gethostname())
+        if not isinstance(local_name, str) or not local_name.strip():
+            raise ConfigError("Config 'local_name' must be a non-empty string")
         hosts.append(HostCfg(name=local_name, ssh="", enabled=True))
         seen_host.add(local_name)
 
@@ -3066,19 +3077,20 @@ def _unseen_archive_files(
     present: list[HostCfg],
     since: str,
     read_all: bool,
+    restart: bool,
 ) -> tuple[list[archive_source.ArchivedFile], list[archive_source.ArchivedFile], bool]:
     """Pick the archived files that can matter for the synced dates.
 
     Returns (files to read, files settled by this sync, whether to read any). A
     file is settled once a sync from the same or an earlier date covered it.
     """
-    known = {
-        file: rest
-        for file, *rest in conn.execute(
+    known = {}
+    if not restart:
+        rows = conn.execute(
             "SELECT file, size, mtime_ns, since FROM archive_files WHERE tool=?",
             (tool,),
         )
-    }
+        known = {file: rest for file, *rest in rows}
     oldest = datetime.strptime(since, "%Y%m%d").timestamp() - 86400
     recent = time.time() - archive_source.RECENT_SECS
     slugs = {archive_source.host_slug(host.name): host for host in present}
@@ -3190,11 +3202,10 @@ def _sync_archived_tool(
 ) -> tuple[int, str]:
     failures: Counter = Counter()
     files = archive_source.list_files(root, tool, failures)
-    if any(_missed_archive_read(conn, tool, host.name) for host in present):
-        # Its live logs were never compared with the archive.
-        conn.execute("DELETE FROM archive_files WHERE tool=?", (tool,))
+    # The live logs of a host that was away were never compared with the archive.
+    restart = any(_missed_archive_read(conn, tool, host.name) for host in present)
     readable, settled, needed = _unseen_archive_files(
-        conn, tool, files, present, since, replaced is not None
+        conn, tool, files, present, since, replaced is not None, restart
     )
     written = 0
     started = _now_iso()
@@ -3235,6 +3246,8 @@ def _sync_archived_tool(
             written,
             None,
         )
+    if restart:  # only now, because reading takes long and a write locks the database
+        conn.execute("DELETE FROM archive_files WHERE tool=?", (tool,))
     conn.executemany(
         "INSERT OR REPLACE INTO archive_files (tool, file, size, mtime_ns, since) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -5044,7 +5057,15 @@ def _maybe_auto_sync(args, cfg, conn, *, lastsync_path: Path | None) -> None:
         )
     try:
         with _route_stdout_for_sync(quiet=not verbose):
-            rc = sync_run(cfg, conn, since, until, None, refresh_pricing=False)
+            rc = sync_run(
+                cfg,
+                conn,
+                since,
+                until,
+                None,
+                refresh_pricing=False,
+                quiet=bool(getattr(args, "quiet", False)),
+            )
     except Exception as e:
         print(
             f"WARNING: aiusage auto-sync failed: {e}; rendering against existing local state",

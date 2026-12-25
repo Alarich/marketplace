@@ -50,6 +50,7 @@ PROVIDER = "openai"
 MAX_SQLITE_INT = (1 << 63) - 1
 WARN_THRESHOLD = 0.05
 COMPRESSED_LOG = ".jsonl.zst"
+ARCHIVED_FOLDER = "archived_sessions"
 # Token_count events that fire before the first turn_context get attributed
 # to this model name with isFallback=true. Matches ccusage's behavior — see
 # apps/codex/src/data-loader.ts LEGACY_FALLBACK_MODEL.
@@ -140,6 +141,35 @@ def _session_files(root: str, until: date, issues: Counter):
     def onerror(_error):
         issues["directory scan failures"] += 1
 
+    def logs(directory, names):
+        listed = set(names)
+        for name in sorted(names):
+            # Codex compresses older logs in place. While both forms exist,
+            # the plain one counts.
+            if name.endswith(COMPRESSED_LOG):
+                if name[: -len(".zst")] in listed:
+                    continue
+            elif not name.endswith(".jsonl"):
+                continue
+            path = os.path.join(directory, name)
+            try:
+                metadata = os.lstat(path)
+            except OSError:
+                issues["file stat failures"] += 1
+                continue
+            if not stat.S_ISREG(metadata.st_mode):
+                if not stat.S_ISLNK(metadata.st_mode):
+                    issues["non-regular session files"] += 1
+                continue
+            found.add(name.split(".jsonl")[0])
+            yield path, metadata.st_ino
+
+    def archive_error(error):
+        if not isinstance(error, FileNotFoundError):  # most people have none
+            onerror(error)
+
+    found: set[str] = set()
+
     # Prune future directory branches before opening them. Older directories
     # can hold resumed sessions with records anywhere in the requested window.
     limit = date.fromordinal(min(until.toordinal() + 1, date.max.toordinal()))
@@ -167,26 +197,16 @@ def _session_files(root: str, until: date, issues: Counter):
             date(*map(int, parts))
         except ValueError:
             continue
-        listed = set(names)
-        for name in sorted(names):
-            # Codex compresses older logs in place. While both forms exist,
-            # the plain one counts.
-            if name.endswith(COMPRESSED_LOG):
-                if name[: -len(".zst")] in listed:
-                    continue
-            elif not name.endswith(".jsonl"):
-                continue
-            path = os.path.join(directory, name)
-            try:
-                metadata = os.lstat(path)
-            except OSError:
-                issues["file stat failures"] += 1
-                continue
-            if not stat.S_ISREG(metadata.st_mode):
-                if not stat.S_ISLNK(metadata.st_mode):
-                    issues["non-regular session files"] += 1
-                continue
-            yield path, metadata.st_ino
+        yield from logs(directory, names)
+
+    # Archiving a thread moves its log here, without the date folders.
+    archived = os.path.join(os.path.dirname(os.path.abspath(root)), ARCHIVED_FOLDER)
+    if os.path.basename(os.path.abspath(root)) == "sessions":
+        for directory, dirs, names in os.walk(archived, onerror=archive_error):
+            dirs.clear()
+            yield from logs(
+                directory, [n for n in names if n.split(".jsonl")[0] not in found]
+            )
 
 
 def _session_lines(path: str, issues: Counter):

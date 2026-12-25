@@ -205,7 +205,7 @@ case "$harness" in
     export ENABLE_TOOL_SEARCH=auto:5
     export MCP_TIMEOUT=3000
     export CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1
-    pre=(--enable-auto-mode)
+    pre=(--permission-mode auto)
     ((worktree)) && pre=(-w "${pre[@]}")   # -w takes an optional name: keep a flag after it
     ((new)) || pre+=(-c)   # -c starts fresh when the directory has no session
     exec claude "${pre[@]}" "${args[@]}"

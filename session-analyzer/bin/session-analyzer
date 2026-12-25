@@ -188,7 +188,12 @@ HOOK_REJECT_PREFIXES = (
     "PreToolUse:",
     "PostToolUse:",
     "Do not use",
-    "Permission for this action has been denied",
+    "Permission for this action ",
+    "Permission for this command ",
+    "Permission to use ",
+    "Auto-denied:",
+    "The user doesn't want to ",
+    "<tool_use_error>File is in a directory that is denied by ",
 )
 HOOK_REJECT_CONTAINS: tuple[str, ...] = ()
 DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -1250,6 +1255,10 @@ INSERTED_PROMPT_PREFIXES = (
     "<command-message>",
     "<system-reminder>",
     "<task-notification>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "[Request interrupted by user",
 )
 
 
@@ -1726,10 +1735,16 @@ def scan_claude_archive(
             copied = record_id in seen_records
             request_id, message_id = rec.get("requestId"), msg.get("id")
             response = None
-            if rec.get("type") == "assistant" and all(
-                isinstance(value, str) and value for value in (request_id, message_id)
+            if (
+                rec.get("type") == "assistant"
+                and isinstance(message_id, str)
+                and message_id
             ):
-                response = (request_id, message_id)
+                # Some gateways and cloud providers return no request id.
+                response = (
+                    request_id if isinstance(request_id, str) else "",
+                    message_id,
+                )
             usage = msg.get("usage")
             if isinstance(usage, dict) and day and (response or not copied):
                 tokens = {

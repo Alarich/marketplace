@@ -230,7 +230,9 @@ def test_provider_wrapper_handles_pagination_and_failures():
         raise AssertionError("provider failure did not raise")
 
     try:
-        module.GhProvider(str(FAKE_GH), 1).api("slow")
+        slow = module.GhProvider(str(FAKE_GH), 1)
+        slow.sleep = lambda _seconds: None
+        slow.api("slow")
     except module.ProviderError as exc:
         assert "timed out" in str(exc)
     else:

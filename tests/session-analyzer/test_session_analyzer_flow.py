@@ -850,6 +850,8 @@ def test_claude_inserted_text_is_not_a_user_prompt(tmp_path):
             prompt([{"type": "text", "text": reminder}]),
             prompt("<task-notification>this is wrong</task-notification>"),
             prompt("<command-name>/example</command-name>"),
+            prompt("<bash-stdout>this is wrong</bash-stdout>"),
+            prompt([{"type": "text", "text": "[Request interrupted by user]"}]),
         ],
     )
     run_analyzer(config_for(tmp_path, archive, data), "sync")
@@ -3497,3 +3499,17 @@ def test_disabling_copilot_or_opencode_deletes_its_rows(tmp_path, harness):
     for table in tables:
         rows = indexed(data, f"SELECT DISTINCT harness FROM {table}")
         assert rows and (harness,) not in rows
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("The user doesn't want to proceed with this tool use.", "hook"),
+        ("Permission to use Bash with command x has been denied.", "hook"),
+        ("Permission for this action was denied by the classifier", "hook"),
+        ("Auto-denied: the user does not accept permission prompts", "hook"),
+        ("EACCES: permission denied, mkdir", "tool"),
+    ],
+)
+def test_denied_calls_are_not_tool_errors(text, kind):
+    assert load_analyzer().classify_error(text) == kind

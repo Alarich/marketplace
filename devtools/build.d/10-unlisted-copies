@@ -15,7 +15,7 @@ while read -r src dst; do
   names+=(-o -name "$(basename "$src")")
 done <<<"$copies"
 
-found="$(find . \( -path ./.git -o -path ./lib -o -name node_modules -o -name data -o -name private -o -name logs \) -prune \
+found="$(find . \( -path ./.git -o -path ./.claude/worktrees -o -path ./lib -o -name node_modules -o -name data -o -name private -o -name logs \) -prune \
   -o -type f \( "${names[@]:1}" \) -print | sort)"
 status=0
 while IFS= read -r copy; do

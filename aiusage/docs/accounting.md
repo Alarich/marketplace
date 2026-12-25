@@ -75,7 +75,7 @@ Cost uses the log's `cost_usd` when every call of a date, provider and model has
 
 ## Claude
 
-The Claude reader deduplicates streamed lines on `(requestId, message.id)`. Older Claude Code versions logged a placeholder count first and the final count on a later line, so the reader keeps the copy with the most tokens, on the date of the first copy. A complete sync raises stored days that counted the placeholder, while their logs exist. The reader then:
+The Claude reader deduplicates streamed lines on `(requestId, message.id)`, or on `message.id` alone when a gateway returns no request id. Older Claude Code versions logged a placeholder count first and the final count on a later line, so the reader keeps the copy with the most tokens, on the date of the first copy. A complete sync raises stored days that counted the placeholder, while their logs exist. The reader then:
 
 - Bills the top-level `usage` numbers to the executor model. Claude Code nests advisor calls in `usage.iterations`. Each iteration whose type is not `message` or `fallback_message` is billed under its own `model`, so advisor tokens are counted once, under the advisor model. When another model takes over a request, the top-level numbers repeat its `fallback_message` iteration. The first model's attempt is not counted.
 - Emits `cache_creation_1h_tokens`, the 1-hour-TTL share of `cache_creation_tokens`, summed from the `message` iterations, or from `usage.cache_creation` when that is larger. It is stored as `daily_usage.cache_create_1h_tokens`, a subset of `cache_create_tokens`. It is priced with LiteLLM's `cache_creation_input_token_cost_above_1hr`, or 2x the input rate when that field is missing. The rest is priced at the 5-minute rate.
@@ -93,7 +93,7 @@ Codex compresses older logs in place, from `.jsonl` to `.jsonl.zst`. The reader 
 
 The reader uses event dates for accounting and reads earlier context to determine the model. A resumed session can live in an older directory. The reader includes those files even when their modification times were preserved during a restore. A narrow report can therefore still require reading a long history.
 
-The Codex reader counts each `token_count` record's `last_token_usage` once. `output_tokens` already include `reasoning_output_tokens`, so reasoning is not added again. A malformed usage record inside the requested dates makes the scan incomplete.
+The Codex reader also reads `archived_sessions`, where Codex moves the threads you archive. It counts each `token_count` record's `last_token_usage` once. `output_tokens` already include `reasoning_output_tokens`, so reasoning is not added again. A malformed usage record inside the requested dates makes the scan incomplete.
 
 OpenAI charges 1.25 times the input price for cache writes since GPT-5.6. The reader uses Codex's `cache_write_input_tokens` when it is above 0. Codex can log 0 for every request. Until a session reports a write, the reader therefore counts all uncached input of a GPT-5.6 or later request as cache writes, if its prompt has at least 1,024 tokens. This is slightly high, because OpenAI writes only up to the last cache breakpoint, which the log does not show. Reports print a note when they include such estimates. Rows stored before this rule keep their old split until a `--reingest`.
 

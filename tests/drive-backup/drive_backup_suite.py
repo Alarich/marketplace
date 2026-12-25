@@ -201,6 +201,18 @@ class DriveBackupTests(unittest.TestCase):
         self.run_cmd(TOOL, "get", "latest", target, self.root / "gone", ok=False)
         self.run_cmd(TOOL, "versions", self.src / "never", ok=False)
 
+    def test_a_path_below_a_linked_source_is_found(self):
+        (self.root / "linked").symlink_to(self.src)
+        self.configure(sources=[f"{self.root}/linked"])
+        self.run_cmd(TOOL, "backup")
+        path = self.root / "linked/app/main.py"
+        listing = self.run_cmd(TOOL, "versions", path).stdout
+        self.assertIn(str(self.src / "app/main.py"), listing)
+        out = self.root / "out"
+        self.run_cmd(TOOL, "get", "latest", path, out)
+        self.assertEqual((out / "main.py").read_text(), path.read_text())
+        self.run_cmd(TOOL, "get", "latest", path.with_name("no"), out / "x", ok=False)
+
     def test_deleted_source_is_skipped_and_stays_in_history(self):
         (self.root / "linked").symlink_to(self.src / "rootvenv")
         self.configure(

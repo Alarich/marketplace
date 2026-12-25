@@ -62,6 +62,14 @@ UNAVAILABLE_STATUSES = {403, 404, 409, 451}
 GONE_STATUSES = {404, 451}
 HTTP_STATUS_RE = re.compile(r"\(HTTP (\d{3})\)")
 RATE_LIMIT_RE = re.compile(r"rate limit", re.IGNORECASE)
+TRANSIENT_WAITS_SECS = (2, 8)
+# Shared by all requests of a run, so an outage is not hammered.
+TRANSIENT_MAX_RETRIES_PER_RUN = 10
+TRANSIENT_RE = re.compile(
+    r"connection (?:reset|refused|timed out)|unexpected EOF|: EOF\b|i/o timeout"
+    r"|TLS handshake timeout|error connecting to|stream error",
+    re.IGNORECASE,
+)
 PRIMARY_RATE_LIMIT_RE = re.compile(r"API rate limit exceeded", re.IGNORECASE)
 # GitHub adds events to the feed up to 6 hours late, so a cached day is final
 # only when it was read this long after it ended.
@@ -141,6 +149,10 @@ class ProviderRateLimitError(ProviderError):
     def __init__(self, message: str, status: int | None, primary: bool):
         super().__init__(message, status)
         self.primary = primary
+
+
+class ProviderTransientError(ProviderError):
+    """A server or connection failure that a repeated request can get past."""
 
 
 class ProviderUnavailableError(ProviderError):
@@ -738,6 +750,7 @@ class GhProvider:
         self.run_memo: dict[Any, Any] = {}
         self._memo_lock = threading.Lock()
         self._memo_key_locks: dict[Any, threading.Lock] = {}
+        self._transient_retries = 0
 
     def memoized(self, key: Any, compute: Callable[[], Any]) -> Any:
         """Compute a value once per run, even when threads ask at the same time."""
@@ -780,7 +793,7 @@ class GhProvider:
                     check=False,
                 )
         except subprocess.TimeoutExpired as exc:
-            raise ProviderError(f"provider timed out for {endpoint}") from exc
+            raise ProviderTransientError(f"provider timed out for {endpoint}") from exc
         except UnicodeDecodeError as exc:
             raise ProviderError(
                 f"provider returned invalid UTF-8 for {endpoint}"
@@ -816,6 +829,8 @@ class GhProvider:
                 return reply
             if status in UNAVAILABLE_STATUSES:
                 raise ProviderUnavailableError(message, status)
+            if (status or 0) >= 500 or (status is None and TRANSIENT_RE.search(text)):
+                raise ProviderTransientError(message, status)
             raise ProviderError(message, status)
         try:
             return json.loads(result.stdout or "null")
@@ -859,9 +874,21 @@ class GhProvider:
 
     def _run(self, args: list[str], *, endpoint: str) -> Any:
         attempt = 0
+        failures = 0
         while True:
             try:
                 return self._run_once(args, endpoint=endpoint)
+            except ProviderTransientError:
+                with self._pause_lock:
+                    if (
+                        endpoint == "graphql"  # REST calls take over
+                        or failures >= len(TRANSIENT_WAITS_SECS)
+                        or self._transient_retries >= TRANSIENT_MAX_RETRIES_PER_RUN
+                    ):
+                        raise
+                    self._transient_retries += 1
+                self.sleep(TRANSIENT_WAITS_SECS[failures])
+                failures += 1
             except ProviderRateLimitError as exc:
                 wait = self._rate_limit_pause(endpoint, exc, attempt)
                 if wait is None:
@@ -2745,9 +2772,11 @@ def render_report(
     prefixes = ["", "", "", "", "", "", "+", "-", ""]
     current = _load_report(config, login, days, run_date=today)
     prior = _load_report(config, login, days, previous=True, run_date=today)
+    # When the numbers were collected, which a cached report can predate.
+    generated_at = (current or {}).get("metadata", {}).get("generated_at")
     lines = [
         f"# {login} — Productivity Report",
-        f"*Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}*",
+        f"*Generated: {(generated_at or _now_iso())[:19]}Z*",
     ]
     if any(
         (report or {}).get("metadata", {}).get("incomplete")

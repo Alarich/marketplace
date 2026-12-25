@@ -664,3 +664,29 @@ def test_prompts_to_subagents_are_not_the_persons_prompts():
     assert (row["user_prompt_match_count"], row["user_prompt_count"]) == (1, 2)
     assert row["match_count"] == 2
     assert row["last_prompt"] == "pricing next"
+
+
+def test_show_leaves_out_prompts_written_for_subagents(monkeypatch):
+    descriptor = SessionDescriptor("claude-code", "host", "s", "", (SOURCE,))
+    session = NormalizedSession(
+        "claude-code",
+        "host",
+        "s",
+        "",
+        (SOURCE,),
+        events=[
+            _normalized(0, "user_prompt", "typed"),
+            replace(_normalized(5, "user_prompt", "brief"), parent_scope=False),
+        ],
+    )
+    monkeypatch.setattr(report, "_discover_descriptors", lambda _: [descriptor])
+    monkeypatch.setattr(report, "parse_session_descriptor", lambda *a, **k: session)
+    assert [row["text"] for row in report.run_show("s", 5)["samples"]] == ["typed"]
+
+
+def test_session_table_prints_the_whole_id():
+    from topic_time.render import _render_session_table
+
+    sid = "00000000-0000-4000-8000-000000000001"
+    row = {"sid": sid, "host": "h", "confidence": "high", "active_min": 1}
+    assert sid in _render_session_table({"per_session": [row]})

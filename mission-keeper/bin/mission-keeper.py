@@ -839,7 +839,7 @@ class StageFailure(RuntimeError):
 
 
 MODEL_RETRY = {
-    "quota": r"individual quota|quota (?:has been )?(?:reached|exceeded|exhausted)|insufficient_quota|quota_exceeded",
+    "quota": r"individual quota|quota (?:has been )?(?:reached|exceeded|exhausted)|insufficient_quota|quota_exceeded|usage limit|hit your (?:[\w-]+ ){0,3}limit",
     "rate limit": r"\b429\b|rate[-_ ]limit|too many requests",
     "unknown model": r"unknown model|model[_ ]not[_ ]found|invalid model|model\b[^\n]{0,80}(?:does not exist|not supported|not found)",
     "unavailable model": r"\b(?:502|503|504)\b|model[_ ]unavailable|model\b[^\n]{0,80}(?:unavailable|not available|overloaded)|service unavailable",
@@ -918,7 +918,9 @@ def run_model(argv: list[str], workdir: Path, timeout: int, stdin: str | None) -
     if process.returncode != 0:
         details = stderr.strip()
         diagnostic = details if retry_class(details) else stdout
-        message = f"exited {process.returncode}: {details[:500]}"
+        # `claude -p` reports its own failures on stdout.
+        shown = mask(details or stdout.strip())
+        message = f"exited {process.returncode}: {shown[:500]}"
         if re.search(
             r"timed out|\btimeout\b|deadline exceeded", details or diagnostic, re.I
         ):
