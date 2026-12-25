@@ -129,7 +129,7 @@ def request_body(**changes) -> dict:
     body = {
         "tools": [{"name": name} for name in check.WANTED],
         "system": [{"type": "text", "text": "\n".join([*copied, *ours])}],
-        "messages": [{"role": "user", "content": "PROJECT-RULE-PROBE\nMonitor\n"}],
+        "messages": [{"role": "user", "content": "Monitor\n"}],
     }
     return {**body, **changes}
 
@@ -147,9 +147,12 @@ def test_a_good_start_has_no_problems() -> None:
             "still has these tools: Skill, mcp__a__b",
         ),
         ({"system": "Something else."}, "instruction doesn't reach it"),
-        ({"messages": [{"role": "user", "content": "Monitor"}]}, "CLAUDE.md"),
         (
-            {"messages": [{"role": "user", "content": "PROJECT-RULE-PROBE"}]},
+            {"messages": [{"role": "user", "content": "PROJECT-RULE-PROBE\nMonitor"}]},
+            "CLAUDE.md",
+        ),
+        (
+            {"messages": [{"role": "user", "content": "Something"}]},
             "Monitor can't be loaded",
         ),
         (
@@ -157,7 +160,7 @@ def test_a_good_start_has_no_problems() -> None:
                 "messages": [
                     {
                         "role": "user",
-                        "content": "PROJECT-RULE-PROBE\nMonitor\nSKILL-LIST-PROBE",
+                        "content": "Monitor\nSKILL-LIST-PROBE",
                     }
                 ]
             },
