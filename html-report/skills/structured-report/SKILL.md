@@ -1,7 +1,7 @@
 ---
 name: structured-report
-version: 0.1.0
-description: Renders content that already exists as a standalone, indexed HTML page from a versioned template and publishes it as an Artifact. Use when an unstyled written deliverable is wanted (analysis, write-up, handover, runbook, assessment, research answer); it is the default for those. Not for other named formats, apps, tools, dashboards, or a page that is just one copyable block. Gathers nothing itself; research first, then render.
+version: 0.1.1
+description: Renders content that already exists as a standalone, indexed HTML page from a versioned template and publishes it as an Artifact where the client can. Use when an unstyled written deliverable is wanted (analysis, write-up, handover, runbook, assessment, research answer); it is the default for those. Not for other named formats, apps, tools, dashboards, or a page that is just one copyable block. Gathers nothing itself; research first, then render.
 when_to_use: "Trigger phrases: 'write this up', 'make a page', 'make an artifact', 'put it on a page', 'something I can send the team', 'handover', 'runbook', 'assessment', 'status page', 'write-up'."
 argument-hint: "[TOPIC or REPORT-PATH to update]"
 ---
@@ -12,7 +12,7 @@ argument-hint: "[TOPIC or REPORT-PATH to update]"
 
 Produce one self-contained `.html` file from a versioned template. The layout is a sticky left index (`nav.toc`) beside a flexible `main` content column, centred together in `.wrap`. Under 880px the index collapses to a top bar.
 
-`$ARGUMENTS` carries what the report should cover, or the path of an existing report to update.
+`$ARGUMENTS` carries what the report should cover, or the path of an existing report to update. If that shows a literal placeholder, take it from the user's message.
 
 ## When this is the default
 
@@ -40,7 +40,7 @@ The template ships inside this plugin, next to this `SKILL.md`. When the skill r
 ${CLAUDE_PLUGIN_ROOT}/skills/structured-report/template.html
 ```
 
-Claude Code exports `${CLAUDE_PLUGIN_ROOT}` for the active plugin. Expand it (e.g. `cat "${CLAUDE_PLUGIN_ROOT}/skills/structured-report/template.html"`) to read the template before copying it as the skeleton.
+If that variable appears unexpanded, the plugin root is the folder two levels above this skill's real folder, after resolving symlinks such as `.agents/skills/<name>` (`<plugin root>/skills/structured-report/`). Put that absolute path in its place in every path and command below.
 
 ## Template version
 
@@ -57,16 +57,15 @@ There is one template, `template.html`. Every change to it bumps its version. Th
 7. **Fill the footer** with the template version and the real generation datetime (see Rules).
 8. **Save** with a descriptive kebab-case filename.
 9. **Apply the palette:** `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/palette.py" apply FILE.html` (see Palette). Without python3, replace the entire CSS between the palette markers in the first style block with the contents of the bundled `theme/palette.css`, followed by the current user palette if present. Rebuild that block on every run. To open the file locally, see Opening a local file below.
-10. **Publish as a shareable Claude artifact** (see Sharing) as the final step. These reports exist to circulate, so a hosted link is the preferred deliverable. If the `Artifact` tool isn't available, hand back the local file path instead.
+10. **Hand it over** (see Sharing) as the final step. With the `Artifact` tool, publish it as a shareable Claude artifact: these reports exist to circulate, so a hosted link is the preferred deliverable. Without that tool, the absolute path of the file is the deliverable.
 
 ## Sharing
 
-Claude Code has no auto-artifact panel, unlike the claude.ai chat product. When the `Artifact` tool is available, every report this skill produces is published: call it with the `.html` file path as the final step. It publishes to claude.ai and returns a `claude.ai/code/artifact/<id>` URL; hand that URL back as the primary result.
+When the `Artifact` tool is available, every report this skill produces is published: call it with the `.html` file path as the final step. It publishes to claude.ai and returns a `claude.ai/code/artifact/<id>` URL; hand that URL back as the primary result. In a client without the tool, hand back the absolute path of the `.html` file. That is a complete result, not a failure. The publishing rules below then don't apply.
 
 - **Publish by default; don't ask.** The report is self-contained HTML, which is what the Artifact tool takes. Skip publishing only when the user opts out ("local file only", "don't publish") or when the sensitive-material exception below applies.
 - **Except when the material is sensitive.** Publishing uploads the document to claude.ai and gives it a URL. An explicit `/structured-report` carries consent to that; a request this skill auto-routed ("write this up") does not. So when the content is something the user treated as confidential (incident detail, customer or personal data, security findings, anything they marked internal), save the file locally, hand back the path, and offer the hosted link instead of taking it. This matches the platform rule that sensitive material is built as a file and the person decides whether it gets a URL.
 - **Opening a local file:** work out the platform first, then open the saved file directly; no copy is needed. WSL (`$WSL_DISTRO_NAME` is set, or `/proc/version` mentions microsoft): the browser runs on Windows, so pass a file URL with the distro in it, `cmd.exe /c start chrome "file://wsl.localhost/$WSL_DISTRO_NAME$(realpath FILE.html)"` (`explorer.exe` with the same URL uses the default browser); a backslash `\\wsl.localhost\...` path passed to `start` does not open. macOS: `open FILE.html`. Other Linux with a desktop: `xdg-open FILE.html`. No display (SSH, container, headless): don't try; give the path.
-- **Without the tool, don't fail.** Some plugin and host contexts don't expose the `Artifact` tool. Then return the saved local file path as the deliverable and tell the user it wasn't published, and why.
 - **Default-private.** The artifact is private to the user's claude.ai account; they share it with teammates or their org from claude.ai's own share control.
 - **Stable link on update.** Re-publishing the same file path redeploys to the same URL, so the share link survives edits. To update an artifact from a fresh session, pass its URL to the Artifact tool.
 - **Self-contained by rule** (see Rules). The artifact host's CSP allows scripts from `cdnjs.cloudflare.com` and `cdn.jsdelivr.net/npm` and stylesheets from Google Fonts, and blocks every other external source. The template needs none of them, and inlining keeps the saved local file identical to the published page, offline included.
@@ -105,7 +104,7 @@ The template already styles these:
 
 ## Figures
 
-Generate figures with `${CLAUDE_PLUGIN_ROOT}/skills/structured-report/scripts/report_components.py`. `--help` lists the components, and `COMPONENT --json '{…}'` prints the snippet for literal, hand-written values. Whenever a value comes from source material, write the JSON to a file with the Write tool and pass `--json-file PATH`: an apostrophe inside inline `--json` ends the shell quote, and crafted text could run as a command. The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It emits inline SVG or HTML styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block alone. Never pull in external JS or CSS for a chart. The script needs python3 3.8 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep it inline.
+Generate figures with `${CLAUDE_PLUGIN_ROOT}/skills/structured-report/scripts/report_components.py`. `--help` lists the components, and `COMPONENT --json '{…}'` prints the snippet for literal, hand-written values. Whenever a value comes from source material, write the JSON to a file with your file-writing tool, not a shell command, and pass `--json-file PATH`: an apostrophe inside inline `--json` ends the shell quote, and crafted text could run as a command. The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It emits inline SVG or HTML styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block alone. Never pull in external JS or CSS for a chart. The script needs python3 3.8 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep it inline.
 
 A figure earns its place only when it encodes a relation the prose would need a paragraph for:
 

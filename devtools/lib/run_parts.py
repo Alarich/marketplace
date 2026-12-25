@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import NoReturn
 
 LIB = Path(__file__).resolve().parent
 DEVTOOLS = LIB.parent
@@ -58,7 +59,7 @@ running_lock = threading.Lock()
 ending = threading.Event()  # an interrupt came, so nothing starts any more
 
 
-def fail(text, code=1):
+def fail(text, code=1) -> NoReturn:
     print(text, file=sys.stderr)
     sys.exit(code)
 
@@ -402,8 +403,9 @@ def side_by_side():
         free = re.search(
             r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M
         )
-        jobs = min(jobs, max(1, int(free.group(1)) // 1000000))
-    except (OSError, AttributeError):
+        if free:
+            jobs = min(jobs, max(1, int(free.group(1)) // 1000000))
+    except OSError:
         pass
     return jobs
 

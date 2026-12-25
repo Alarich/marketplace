@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Check the layout of the Markdown files, and that links between files lead somewhere (fix: devtools/format).
+# inputs: *.md .rumdl.toml
+# side by side: yes
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+exec devtools/lib/tool rumdl check --no-cache .

@@ -198,8 +198,9 @@ function createEngine(guards) {
     }
   }
 
-  function starts(matches, change) {
+  function starts(matches, change, onlyNew = false) {
     for (const guard of guards) {
+      if (onlyNew && open.has(guard.name)) continue;
       if (guard.rule.start.some(matches)) startPhase(guard.name, change);
     }
   }
@@ -212,12 +213,13 @@ function createEngine(guards) {
     starts(matches, labelFrom(trimmed.split(/\s+/).slice(1).join(' ')));
   }
 
-  function recordSkill(name, args) {
+  // read: Codex read the skill's file. Reading it again is not a new start.
+  function recordSkill(name, args, read = false) {
     const candidates = skillCandidates(name);
     const matches = (entry) => candidates.some((candidate) => startsWord(candidate, entry));
     slashTransitions(matches);
     creditSkill(name);
-    starts(matches, labelFrom(args));
+    starts(matches, labelFrom(args), read);
   }
 
   function recordBash(command) {
@@ -245,7 +247,7 @@ function createEngine(guards) {
   function apply(event) {
     if (!event || typeof event !== 'object') return;
     if (event.kind === 'prompt') recordPrompt(event.text || '');
-    else if (event.kind === 'skill') recordSkill(event.name || '', event.args);
+    else if (event.kind === 'skill') recordSkill(event.name || '', event.args, event.read === true);
     else if (event.kind === 'bash') recordBash(event.command || '');
     else if (event.kind === 'turn') recordTurn();
   }

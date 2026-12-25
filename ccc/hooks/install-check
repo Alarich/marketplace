@@ -51,8 +51,13 @@ main() {
     state="The ccc launcher is not installed at $target."
     action="run: mkdir -p '${target%/*}' and then: install -m 755 '$source' '$target'. Then check that 'command -v ccc' finds it; if it does not, tell them to add ~/.local/bin to PATH."
   fi
-  note="The ai-dev-tools plugin 'ccc' ships ccc, a launcher that resumes or starts an interactive Claude Code, Copilot CLI, Codex or pi session in the current folder. $state Ask the user once, at the start of this session, whether to install it. If they agree, $action If they decline, recommend disabling the plugin so it stops asking: /plugin disable ccc@ai-dev-tools (Copilot CLI: copilot plugin disable ccc@ai-dev-tools). Do not install it without their consent."
-  printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" "$note"
+  note="The ai-dev-tools plugin 'ccc' ships ccc, a launcher that resumes or starts an interactive Claude Code, Copilot CLI, Codex or pi session in the current folder. $state Ask the user once, at the start of this session, whether to install it. If they agree, $action If they decline, recommend disabling the plugin so it stops asking: /plugin disable ccc@ai-dev-tools (Copilot CLI: copilot plugin disable ccc@ai-dev-tools; Codex: codex plugin remove ccc@ai-dev-tools). Do not install it without their consent."
+  # Only Copilot CLI reads the top-level field. Codex rejects output that has it.
+  top=""
+  if [ -n "${COPILOT_PLUGIN_ROOT:-}" ] && [ "$COPILOT_PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+    top="\"additionalContext\":\"$note\","
+  fi
+  printf '{%s"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$top" "$note"
 }
 
 main "$@" 2>/dev/null

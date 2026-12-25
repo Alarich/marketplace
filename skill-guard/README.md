@@ -1,6 +1,6 @@
 # skill-guard
 
-A Claude Code and GitHub Copilot CLI plugin that tracks whether the agent called the steps a skill requires.
+A plugin for Claude Code, GitHub Copilot CLI and Codex that tracks whether the agent called the steps a skill requires.
 
 ## Why
 
@@ -21,7 +21,7 @@ Ran before the missing steps: /example-workflow:publish
 This is a mandatory rule based on skill usage expectations. Call the missing steps before ending.
 ```
 
-Reminders repeat up to three times per missing step. Calling the start skill again opens a fresh phase with fresh counts. Copilot CLI queues advisory reminders for the next ordinary prompt and also shows missing steps in status. With `enforce: true`, its turn-end hook can ask Copilot to continue.
+Reminders repeat up to three times per missing step. Calling the start skill again opens a fresh phase with fresh counts. In Codex a reminder continues the turn, as `enforce` does. Copilot CLI queues advisory reminders for the next ordinary prompt and also shows missing steps in status. With `enforce: true`, its turn-end hook can ask Copilot to continue.
 
 At each turn end the hook also checks that every required skill and script exists on this machine. It drops the ones that don't and lists them as "not available here", so a project without `devtools/validate` gets a reduced guard instead of a reminder it can never satisfy. Matching rules, requirement resolution and phase tracking: [docs/guards.md](docs/guards.md).
 
@@ -41,7 +41,14 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install skill-guard@ai-dev-tools
 ```
 
-Register the marketplace once per client. Start a new session after installation.
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add skill-guard@ai-dev-tools
+```
+
+Codex runs a plugin's hooks only after you trust them in `/hooks`, and asks again when an update changes them. Register the marketplace once per client. Start a new session after installation.
 
 Skill Guard uses one `jq` call per configured append to select events and uses `flock` for session locking, with Perl as a fallback on systems such as macOS. Stop evaluation also requires `node`. `SessionStart` reports missing tools.
 
@@ -68,7 +75,7 @@ All guard fields, defaults and a worked example: [skills/skill-guard/references/
 
 ## Data
 
-The log and state live in `sessions/<session_id>.events.jsonl` and `.state.json` under the plugin data directory. Claude Code uses `CLAUDE_PLUGIN_DATA` and Copilot CLI can supply `COPILOT_PLUGIN_DATA`. The plugin accepts an absolute path to a `skill-guard` or `skill-guard-*` folder. The fallback is `<data home>/skill-guard/`, normally `~/.local/share/ai-dev-tools/skill-guard/`. `AI_DEV_TOOLS_DATA_HOME` or `XDG_DATA_HOME` can move this fallback.
+The log and state live in `sessions/<session_id>.events.jsonl` and `.state.json` under the plugin data directory. Claude Code and Codex supply `CLAUDE_PLUGIN_DATA`, Copilot CLI `COPILOT_PLUGIN_DATA`. The plugin accepts an absolute path to a `skill-guard` or `skill-guard-*` folder. The fallback is `<data home>/skill-guard/`, normally `~/.local/share/ai-dev-tools/skill-guard/`. `AI_DEV_TOOLS_DATA_HOME` or `XDG_DATA_HOME` can move this fallback.
 
 A Bash command is logged only when it contains the first word of a bash step or transition in your rules (`devtools/validate` for `{"bash": "devtools/validate --changed"}`). **Such a command line is kept verbatim**, so it can hold a token passed on that line. The directory is created `0700` and the files `0600` whatever your umask. Appending, Stop, and pruning take turns updating the session directory. A hook skips its update if it cannot acquire the lock within two seconds. `SessionStart` keeps each log and its reminder state together until both have gone seven days without a write.
 
@@ -78,6 +85,7 @@ Set `SKILL_GUARD_DEBUG=1` to see hook failures on stderr. Otherwise every failur
 
 - Transitions run outside the harness, such as a command in another terminal, are not seen.
 - A skill invoked under a different name than configured, or a validator run through a wrapper script, is not recognised. The reminder says what was not seen.
+- Codex does not report skill use. Skill Guard sees `$plugin:skill` in your prompt and shell commands that print an installed `SKILL.md`, so it can miss a skill that the model picks another way.
 - Skills from a plugin loaded with `claude --plugin-dir` are not found, so a requirement served only by such a plugin is dropped as "not available here". Details and other behaviour observed on Claude Code 2.1.283: [docs/guards.md](docs/guards.md#observed-on-claude-code-21283).
 
 ## Development

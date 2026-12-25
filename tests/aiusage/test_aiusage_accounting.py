@@ -57,6 +57,7 @@ def load_aiusage():
         "aiusage_accounting_cli", str(AIUSAGE_BIN)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)

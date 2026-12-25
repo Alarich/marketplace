@@ -10,21 +10,31 @@ Use these commands instead of working a procedure out by hand. `devtools/help` l
 | When | Command |
 |---|---|
 | You want to see what exists | `devtools/help` |
+| A new machine, or a tool "is not installed" | `devtools/install` |
 | While you work | `devtools/validate --changed` |
 | You work on one plugin and want only its tests | `devtools/validate --plugin NAME` |
 | One check failed | fix the cause, then `devtools/validate --only ITEM` |
 | Before a handoff, commit or push | `devtools/validate`, once |
+| Python or Markdown layout is wrong | `devtools/format` |
+| Coverage failed, or you want to know which lines no test runs | `devtools/coverage PATH` |
+| You want to know whether the tests would notice a mistake | `devtools/mutate PATH` |
 | Validation feels slow | `devtools/validate --timings` |
 | You changed a helper in `lib/` or a file in `devtools-kit/kit/` | `devtools/build` |
 | You changed a plugin and want to see it work with the real setup | `devtools/smoke --only NAME`, or all without a name |
+| You changed a hook, or how a skill finds its files | `devtools/smoke --only 05-harnesses` |
 | A model should look for private data in the staged files, which patterns can miss | `devtools/pi-pii-review` |
 
 ## Special here
 
 - `devtools/smoke` uses the real configuration and data of this machine. It pulls from the configured hosts and reads from GitHub, writes only local data and never calls a model. A plugin that is not set up is skipped. It is no part of `validate`, so run it by hand.
+- `05-harnesses` is the exception in `smoke`: it installs every plugin in each supported client, for real but with throwaway profiles and a stand-in model, and checks hooks and skills there. It touches none of your setup. `tests/harness/run.py NAME` checks one client.
 - `devtools/pi-pii-review` sends the staged text to the model behind the `pi` command, which can cost money. It is no part of `validate`, and an opt-in setting adds it to the pre-commit hook.
 - The pre-commit and pre-push hooks run the full `validate` in a temporary clone of what is staged or pushed, so a commit takes as long as the full run. After a failure the full output stays for a day in the folder that the report names, inside the Git folder.
-- `81-pytest-slow-plugins` and `82-pytest-other-plugins` share the plugin tests, so that they run at the same time. `SLOW` in `devtools/lib/plugin-folders.py` names the plugins of the first. The second takes all others, a new plugin included.
+- The checkers and pytest have pinned versions in `devtools/lib/requirements.txt`. Items start them with `devtools/lib/tool NAME`, never from the `PATH`.
+- The pytest tests run twice in the full run. `80` and `81` start the programs with the `python3` of the machine, which may be as old as 3.8. `90-coverage` runs them with 3.12, which can count the lines, and compares with `devtools/lib/coverage.toml`. Changed lines need the share named there, and no part may fall below its floor. Raise a floor when you add tests, and never lower one.
+- `25-ty` checks types for Python 3.8 with the settings in `ty.toml`. Fix the cause of a finding. `# ty: ignore[RULE]` is only for one that is wrong, with the reason.
+- `22-typos` reads all files. A word that is right goes into `typos.toml`.
+- `devtools/mutate` changes the code and runs it, so it works only in a sandbox (bubblewrap, Linux). Never take that away, because a changed program could end your processes or delete your files. A file takes minutes, so give it a path, or `--sample 50`.
 - `85-plugin-suites` runs `tests/<plugin folder>/run.sh` of each plugin that has one.
 - `devtools/lib/run_parts.py`, `devtools/lib/related_tests.py`, `devtools/help` and `devtools/validate.d/05-devtools` are copies. Edit them in `devtools-kit/kit/` and run `devtools/build`.
 

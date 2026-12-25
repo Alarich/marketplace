@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "session-analyzer" / "lib"))
-import failure_stats as stats  # noqa: E402
-from test_session_analyzer_flow import (  # noqa: E402
+import failure_stats as stats
+from test_session_analyzer_flow import (
     config_for,
     run_analyzer,
     write_jsonl,
@@ -214,3 +214,10 @@ def test_failures_report_from_an_archive(tmp_path):
     conn.close()
     for private in ("PRIVATE_OUT", "PRIVATE_MESSAGE", "/private", "/home/user"):
         assert private not in dump
+
+
+@pytest.mark.parametrize("tool", [None, 7, "Read"])
+def test_a_call_without_a_usable_tool_name_is_still_counted(tool):
+    log = stats.CallLog()
+    Session(log).run(tool=tool)
+    assert len(log.finished) == 1

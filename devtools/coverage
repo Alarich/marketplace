@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# List the lines of Python code that no test runs.
+#
+# Usage: devtools/coverage [PATH...]
+#   PATH   a plugin folder or a file, such as topic-time or lib/zstd_stream.py. Without one: everything
+# It runs the pytest tests of these parts and prints each file with its share and its open lines, the worst last.
+# devtools/validate checks the same counts against devtools/lib/coverage.toml, so use this to see where tests are missing.
+# Code that only a shell suite or a smoke item runs is listed as open. It changes no file and needs no network.
+#
+# Exit: 0 ok, 1 a test failed or a tool is missing, 2 wrong use.
+set -euo pipefail
+
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+paths=()
+for path in "$@"; do
+  case "$path" in
+    -h | --help)
+      help
+      exit 0
+      ;;
+    -*)
+      printf 'devtools/coverage: unknown argument: %s\n\n' "$path" >&2
+      help >&2
+      exit 2
+      ;;
+  esac
+  paths+=("${path%/}")
+done
+exec devtools/lib/tool python devtools/lib/measure.py gaps ${paths[@]+"${paths[@]}"}

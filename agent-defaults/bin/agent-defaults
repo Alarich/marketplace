@@ -7,12 +7,15 @@ changed, and a block that someone edited is left alone.
 
 import argparse
 import hashlib
-import json
 import os
 import re
 import sys
 import tempfile
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from session_note import print_note  # noqa: E402
 
 RULES = Path(__file__).resolve().parents[1] / "rules.md"
 BLOCK = re.compile(
@@ -104,9 +107,9 @@ def install(path, text, state):
 
 
 def uninstall(path, text, state):
-    if state == "absent":
-        return "not installed"
     match = BLOCK.search(text)
+    if state == "absent" or not match:
+        return "not installed"
     before = text[: match.start()]
     # Drop the blank line that install put in front of the block.
     rest = (before[:-1] if before.endswith("\n\n") else before) + text[match.end() :]
@@ -127,8 +130,7 @@ def check_session():
         f"{', '.join(old)}. Ask the user once whether to update them. If they agree, run: "
         f"'{Path(__file__).resolve()}' install {' '.join(old)}"
     )
-    output = {"hookEventName": "SessionStart", "additionalContext": note}
-    print(json.dumps({"additionalContext": note, "hookSpecificOutput": output}))
+    print_note(note)
 
 
 def main():

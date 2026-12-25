@@ -29,11 +29,18 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install github-report@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add github-report@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`github-report` below means the executable `<plugin root>/bin/github-report`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/github-report/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/github-report/`.
+`github-report` below means the executable `<plugin root>/bin/github-report`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/github-report/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/github-report/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/github-report/<version>/` in Codex.
 
 ```sh
 github-report init
@@ -61,7 +68,6 @@ How repositories are found, rate limits, and what counts as a review, approval o
 ## Configuration
 
 All settings live in `~/.config/ai-dev-tools/github-report/config.json`, and every key has a built-in default, so a working setup needs no edits: the user and host come from the signed-in `gh`. The full key list, the questions to ask at setup and a worked example are in [skills/github-report/references/configuration.md](skills/github-report/references/configuration.md); agents edit the file from that reference.
-
 
 `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders. Otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. Unknown keys are ignored with a one-line warning. A `--config` file or `paths` value inside the repo checkout is refused. Credentials stay with `gh auth login`. Do not put tokens in config.
 

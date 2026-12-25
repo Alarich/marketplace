@@ -99,6 +99,8 @@ def copy_blobs(root: Path, entries: list, destination: Path) -> list:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     ) as reader:
+        requests, blobs = reader.stdin, reader.stdout
+        assert requests is not None and blobs is not None
         for mode, oid, name in entries:
             relative = Path(os.fsdecode(name))
             if relative.is_absolute() or ".." in relative.parts:
@@ -107,9 +109,9 @@ def copy_blobs(root: Path, entries: list, destination: Path) -> list:
             submodule = mode == b"160000"
             size = 0
             if not submodule:
-                reader.stdin.write(oid + b"\n")
-                reader.stdin.flush()
-                header = reader.stdout.readline().split()
+                requests.write(oid + b"\n")
+                requests.flush()
+                header = blobs.readline().split()
                 if len(header) != 3 or header[:2] != [oid, b"blob"]:
                     raise ValueError(f"cannot read Git blob for {relative}")
                 size = int(header[2])
@@ -127,15 +129,15 @@ def copy_blobs(root: Path, entries: list, destination: Path) -> list:
             with handle:
                 remaining = size
                 while remaining:
-                    data = reader.stdout.read(min(remaining, 1024 * 1024))
+                    data = blobs.read(min(remaining, 1024 * 1024))
                     if not data:
                         raise ValueError(f"incomplete Git blob for {relative}")
                     handle.write(data)
                     remaining -= len(data)
-            if not submodule and reader.stdout.read(1) != b"\n":
+            if not submodule and blobs.read(1) != b"\n":
                 raise ValueError(f"incomplete Git blob for {relative}")
             copied.append(target)
-        reader.stdin.close()
+        requests.close()
         if reader.wait():
             raise ValueError("Git blob read failed")
     return copied

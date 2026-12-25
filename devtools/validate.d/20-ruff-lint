@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Lint the Python files under devtools/lib/python-roots with ruff.
 # inputs: .claude-plugin/ @code
-# needs: ruff (uv tool install ruff==0.15.5)
 # side by side: yes
 set -euo pipefail
 
@@ -23,7 +22,7 @@ if [[ -z "${python_files[0]:-}" ]]; then
   exit 1
 fi
 
-if ! ruff check "${python_files[@]}"; then
-  echo "ruff lint: fix the findings above (many: ruff check --fix <file>)" >&2
+if ! devtools/lib/tool ruff check "${python_files[@]}"; then
+  echo "ruff lint: fix the findings above (many: devtools/lib/tool ruff check --fix <file>)" >&2
   exit 1
 fi

@@ -197,7 +197,9 @@ def main() -> int:
             else:
                 say(f"Not found: {item}")
         if with_crontab:
-            listed = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+            listed = subprocess.run(
+                ["crontab", "-l"], capture_output=True, text=True, check=False
+            )
             if listed.returncode == 0:
                 (new / "crontab").write_text(listed.stdout, encoding="utf-8")
             elif (target / "crontab").exists():

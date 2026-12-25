@@ -80,7 +80,7 @@ def plugin_dirs(
         entries = marketplace_entries(errors) or []
     found = []
     for entry in entries:
-        name = entry.get("name")
+        name = entry["name"]
         source = entry.get("source", "")
         if not isinstance(source, str) or not source or "\0" in source:
             errors.append(f"{name}: source {source!r} is not a folder in this repo")

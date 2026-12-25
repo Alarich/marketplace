@@ -21,3 +21,7 @@ Skill Guard's log append at 38 ms is the slowest common hook.
 ## Sessions from Windows computers without WSL
 
 **session-archive.** Every other computer is reached over SSH, as `session-archive/skills/session-archive/references/add-a-computer.md` describes. A Windows computer whose SSH server opens PowerShell or `cmd` is not, because listing and copying need a POSIX shell.
+
+## A lean worker for Copilot CLI, Codex and Pi
+
+**worker.** Find out what is best in each client. First measure what a subagent there starts with: instructions, skill list, tools and MCP tools. Then, only where the waste is large, build a lean agent in that client's own format and compare it with the client's default on the jobs in `worker/evals/`. The current worker can't be reused as it is, because its tool list and copied instructions belong to Claude Code. This needs Codex and Copilot quota.

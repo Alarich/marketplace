@@ -79,7 +79,7 @@ gh auth login --hostname github.com --git-protocol https --web --skip-ssh-key
 gh auth setup-git
 ```
 
-`gh auth login` prints a code for https://github.com/login/device, which the user can enter on any device. Without a keyring in Linux, gh keeps the token in `~/.config/gh/hosts.yml`, readable by this user only. Add `-s workflow` if the user pushes GitHub Actions files.
+`gh auth login` prints a code for <https://github.com/login/device>, which the user can enter on any device. Without a keyring in Linux, gh keeps the token in `~/.config/gh/hosts.yml`, readable by this user only. Add `-s workflow` if the user pushes GitHub Actions files.
 
 ## agents
 

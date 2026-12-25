@@ -42,6 +42,11 @@ DATA_ROOT = aidt_paths.data_dir(TOOL_NAME)
 REPORT_DIR = DATA_ROOT / "report"
 DEFAULT_LOG_DIR = DATA_ROOT / "logs"
 
+DEFAULT_THRESHOLDS = {
+    "density_threshold": 0.03,
+    "user_density_threshold": 0.2,
+    "human_cutoff_min": 10,
+}
 DEFAULT_CONFIG = {
     "harnesses": {
         "claude-code": {"enabled": True},
@@ -55,11 +60,7 @@ DEFAULT_CONFIG = {
         "expand": False,
     },
     "classifier_rules": [],
-    "defaults": {
-        "density_threshold": 0.03,
-        "user_density_threshold": 0.2,
-        "human_cutoff_min": 10,
-    },
+    "defaults": DEFAULT_THRESHOLDS,
     "logging": {
         "enabled": False,
     },
@@ -159,7 +160,7 @@ def _config_overrides(
         overrides.append("classifier_rules")
     defaults_cfg = cfg.get("defaults")
     if isinstance(defaults_cfg, dict):
-        for key, default_val in DEFAULT_CONFIG["defaults"].items():
+        for key, default_val in DEFAULT_THRESHOLDS.items():
             if key in defaults_cfg and defaults_cfg[key] != default_val:
                 overrides.append(f"defaults.{key}")
     if logging_enabled:
@@ -596,7 +597,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         before_raw=args.before,
         # Whole minutes print and serialize as ints (10, not 10.0).
         human_cutoff_min=int(human_cutoff)
-        if human_cutoff is not None and human_cutoff.is_integer()
+        if human_cutoff is not None and human_cutoff % 1 == 0
         else human_cutoff,
         workers=args.workers,
     )

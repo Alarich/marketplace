@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Check ruff formatting of the Python files (fix: ruff format <file>).
+# Check ruff formatting of the Python files (fix: devtools/format).
 # inputs: .claude-plugin/ @code
-# needs: ruff (uv tool install ruff==0.15.5)
 # side by side: yes
 set -euo pipefail
 
@@ -23,7 +22,7 @@ if [[ -z "${python_files[0]:-}" ]]; then
   exit 1
 fi
 
-if ! ruff format --check "${python_files[@]}"; then
-  echo "ruff format: run ruff format <file> on each file listed above" >&2
+if ! devtools/lib/tool ruff format --check "${python_files[@]}"; then
+  echo "ruff format: run devtools/format" >&2
   exit 1
 fi

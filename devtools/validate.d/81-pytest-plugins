@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Run the pytest tests of the slow or the other plugins, for devtools/validate.d/81 and 82.
+# Run the pytest tests of the plugins, or with --changed of those that the changes can affect.
+# inputs: @suites
+# side by side: yes
+# time limit: 20m
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-folders="$(python3 devtools/lib/plugin-folders.py --to-test "$1")"
+folders="$(python3 devtools/lib/plugin-folders.py --to-test)"
 paths=()
 shopt -s nullglob
 while IFS= read -r folder; do
@@ -12,4 +15,4 @@ if [[ -z "${paths[0]:-}" ]]; then
   echo "these plugins have no pytest tests: $folders"
   exit 77
 fi
-exec pytest -q "${paths[@]}"
+exec devtools/lib/pytest "${paths[@]}"

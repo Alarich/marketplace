@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.2
+
+- Warns about what goes wrong with coverage, mutation testing, formatters and browsers, and asks for a control run before faults are planted.
+
 ## 0.1.1
 
 - Shows the setup as a dry run on request, and proves that the checks pass in a fresh clone and notice changed limits.

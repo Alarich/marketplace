@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('child_process');
 const path = require('path');
-const { userRules, dataDir, isCopilot } = require('../../skill-guard/scripts/paths.cjs');
+const { userRules, dataDir, isCopilot, isCodex } = require('../../skill-guard/scripts/paths.cjs');
 
 const HOME = '/h';
 const shell = (env) => execFileSync('bash', ['-c', '. "$0"; printf "%s\\n%s" "$SG_RULES" "$SG_DATA"', path.join(__dirname, '..', '..', 'skill-guard', 'scripts', 'paths.sh')], {
@@ -40,6 +40,21 @@ for (const [env, copilot] of [
   assert.equal(isCopilot(full), copilot, JSON.stringify(env));
   assert.equal(shell(full)[1], dataDir(full), JSON.stringify(env));
 }
+
+// Codex sets the unprefixed paths too. So does Copilot, but only for the root.
+const codexHook = { CLAUDE_PLUGIN_ROOT: '/r', PLUGIN_ROOT: '/r', CLAUDE_PLUGIN_DATA: '/d/skill-guard-m', PLUGIN_DATA: '/d/skill-guard-m' };
+for (const [env, codex] of [
+  [codexHook, true],
+  [{ ...codexHook, COPILOT_CLI: '1' }, true],
+  [{ ...codexHook, PLUGIN_DATA: undefined }, false],
+  [{ CLAUDE_PLUGIN_ROOT: '/r', CLAUDE_PLUGIN_DATA: '/d/skill-guard-m', CODEX_THREAD_ID: 't' }, false],
+  [{ CODEX_THREAD_ID: 't' }, true],
+  [{ CODEX_THREAD_ID: 't', COPILOT_CLI: '1' }, false],
+  [{}, false],
+]) {
+  assert.equal(isCodex({ HOME, ...env }), codex, JSON.stringify(env));
+}
+assert.equal(dataDir({ HOME, ...codexHook }), '/d/skill-guard-m');
 
 // Without HOME both sides use the account's home, and absolute homes need none.
 const runnerHome = process.env.HOME;

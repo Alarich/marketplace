@@ -21,6 +21,20 @@ Claude Code
 /plugin install report@ai-dev-tools
 ```
 
+GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add https://github.com/alarich/marketplace
+copilot plugin install report@ai-dev-tools
+```
+
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add report@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
@@ -40,7 +54,7 @@ python3 <plugin root>/scripts/palette.py init   # creates a copy if absent and p
 python3 <plugin root>/scripts/palette.py path   # prints the palette in effect
 ```
 
-Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/report/<version>/`.
+The plugin root is `~/.claude/plugins/cache/ai-dev-tools/report/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/report/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/report/<version>/` in Codex.
 
 The user palette is looked up in this order (Linux and macOS; Windows is not supported):
 
@@ -52,7 +66,7 @@ A user palette may set only the tokens it changes, for example `:root{--accent:#
 
 ## Data
 
-Each skill writes standalone HTML to the chosen file. The plugin keeps no managed database or history. Publishing through the Artifact tool uploads the file to Claude. Request local-only output to keep it on disk.
+Each skill writes standalone HTML to the chosen file. The plugin keeps no managed database or history. Where the client has the Artifact tool, as Claude Code does, the skill publishes the file, which uploads it to Claude. Request local-only output to keep it on disk. In other clients you get the path of the file.
 
 ## Limits
 

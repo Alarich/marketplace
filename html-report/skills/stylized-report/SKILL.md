@@ -1,7 +1,7 @@
 ---
 name: stylized-report
-version: 0.1.0
-description: Renders data that already exists as a linear, figure-led HTML report from a versioned template, with key figures, inline SVG charts, a recommendations table and a method section, and publishes it as an Artifact. Use for data-led reads whose argument is carried by figures (survey results, metrics, management summaries) or when the user names this style. Not for method documents, runbooks or handovers, which go to structured-report. Gathers nothing itself; research and verify the numbers first, then render.
+version: 0.1.1
+description: Renders data that already exists as a linear, figure-led HTML report from a versioned template, with key figures, inline SVG charts, a recommendations table and a method section, and publishes it as an Artifact where the client can. Use for data-led reads whose argument is carried by figures (survey results, metrics, management summaries) or when the user names this style. Not for method documents, runbooks or handovers, which go to structured-report. Gathers nothing itself; research and verify the numbers first, then render.
 when_to_use: "Trigger phrases: 'survey results', 'metrics report', 'management summary', 'show the numbers', 'make it visual', 'charts', 'stylized report', 'data report'."
 argument-hint: "[TOPIC or REPORT-PATH to update]"
 ---
@@ -12,7 +12,7 @@ argument-hint: "[TOPIC or REPORT-PATH to update]"
 
 Produce one self-contained `.html` file from a versioned template. The page is a linear column: a header, a sticky chapter bar, numbered sections, key figures, figures paired with their reading, a recommendations table and a closing method section. There is no index rail; the chapter bar is the navigation.
 
-`$ARGUMENTS` carries what the report should cover, or the path of an existing report to update.
+`$ARGUMENTS` carries what the report should cover, or the path of an existing report to update. If that shows a literal placeholder, take it from the user's message.
 
 ## When to use it
 
@@ -32,6 +32,8 @@ ${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/template.html
 ${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/scripts/report_components.py
 ${CLAUDE_PLUGIN_ROOT}/scripts/palette.py
 ```
+
+If that variable appears unexpanded, the plugin root is the folder two levels above this skill's real folder, after resolving symlinks such as `.agents/skills/<name>` (`<plugin root>/skills/stylized-report/`). Put that absolute path in its place in every path and command below.
 
 ## Template version
 
@@ -59,7 +61,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/scripts/report_components.
 
 `--json` takes the keyword names `--help` lists for each component, or a JSON array of the positional arguments. Besides the figures, the script builds the page furniture: `chapter_bar` for the chapter bar and `numbered_heading` for each section heading. It prints an HTML or inline-SVG snippet to paste into the page.
 
-Whenever any value comes from source material (answers, tickets, quotes), write the JSON to a file with the Write tool and pass `--json-file PATH`. An apostrophe inside inline `--json '…'` ends the shell quote, and crafted text could run as a command. Inline `--json` is for literal, hand-written values only.
+Whenever any value comes from source material (answers, tickets, quotes), write the JSON to a file with your file-writing tool, not a shell command, and pass `--json-file PATH`. An apostrophe inside inline `--json '…'` ends the shell quote, and crafted text could run as a command. Inline `--json` is for literal, hand-written values only.
 
 The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It sizes the label column from the longest label, and wraps or ellipsizes labels so they never overflow. Wrap each chart with `figure` so the footnote sits under it. `--demo` prints a page with every component, to help pick a variant. The classes it emits are styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block as it is. The script needs python3 3.8 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep everything inline.
 
@@ -105,7 +107,7 @@ Pick one option per slot and keep it for the whole page. Each line says when it 
 7. Fill the recommendations table and the method section, then the footer.
 8. Save with a descriptive kebab-case filename.
 9. Apply the palette: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/palette.py" apply FILE.html` (see Palette). Without python3, replace the entire CSS between the palette markers in the first style block with the contents of the bundled `theme/palette.css`, followed by the current user palette if present. Rebuild that block on every run.
-10. Publish (see Sharing).
+10. Publish it, or hand back its path (see Sharing).
 
 ## Palette
 
@@ -122,12 +124,11 @@ Use an absolute config path or a leading `~/` in `AI_DEV_TOOLS_CONFIG_HOME`. The
 
 ## Sharing
 
-When the `Artifact` tool is available, publish the saved `.html` as the final step and hand back the URL.
+When the `Artifact` tool is available, publish the saved `.html` as the final step and hand back the URL. In a client without the tool, hand back the absolute path of the file. That is a complete result, not a failure. The publishing rules below then don't apply.
 
 - **Publish by default,** unless the user opts out ("local file only").
 - **Opening a local file:** work out the platform first, then open the saved file directly; no copy is needed. WSL (`$WSL_DISTRO_NAME` is set, or `/proc/version` mentions microsoft): the browser runs on Windows, so pass a file URL with the distro in it, `cmd.exe /c start chrome "file://wsl.localhost/$WSL_DISTRO_NAME$(realpath FILE.html)"` (`explorer.exe` with the same URL uses the default browser); a backslash `\\wsl.localhost\...` path passed to `start` does not open. macOS: `open FILE.html`. Other Linux with a desktop: `xdg-open FILE.html`. No display (SSH, container, headless): don't try; give the path.
 - **Except sensitive material.** An explicit `/stylized-report` carries consent to publishing; an auto-routed request does not. When the content is something the user treated as confidential (customer or personal data, incident or security detail, anything marked internal), save the file locally, give the path, and offer the hosted link instead.
-- **Without the Artifact tool,** return the local path and say it was not published.
 - **Default-private.** The user shares it from claude.ai.
 - **Stable link.** Republishing the same file path redeploys to the same URL. From a fresh session, pass the artifact URL.
 - **Icon and title.** Pass a one-word generic `icon` (`chart`, `report`) on the first publish only; keep the `<title>` stable.

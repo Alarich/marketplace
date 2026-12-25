@@ -28,6 +28,7 @@ def load_archive():
         "session_archive_mod", str(ARCHIVE_PY)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)

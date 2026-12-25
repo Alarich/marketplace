@@ -95,6 +95,7 @@ class Env:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 timeout=timeout,
+                check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return Run(127, type(exc).__name__)
@@ -598,7 +599,7 @@ def run_checks(env: Env, checks: Tuple[Check, ...]) -> Dict[str, Result]:
     def one(check: Check) -> Result:
         try:
             return check.run(env)
-        except Exception as exc:  # one broken check must not hide the others
+        except Exception as exc:  # noqa: BLE001 - one broken check must not hide the others
             return Result(WARN, f"the check itself failed: {type(exc).__name__}: {exc}")
 
     with ThreadPoolExecutor(max_workers=8) as pool:

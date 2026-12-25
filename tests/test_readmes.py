@@ -12,6 +12,7 @@ def load_checker():
         "readmes_check", str(ROOT / "devtools" / "validate.d" / "17-readmes")
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
@@ -146,22 +147,105 @@ def test_heading_after_a_comment_does_not_count(prefix):
     assert "missing required section '## Usage'" in CHECK.check_readme(text)
 
 
+FENCE = "```sh\n# not a heading\n## not a section\n```"
+URL = "https://github.com/alarich/marketplace"
+CLAUDE = f"/plugin marketplace add {URL}\n/plugin install report@ai-dev-tools"
+COPILOT = (
+    f"copilot plugin marketplace add {URL}\ncopilot plugin install report@ai-dev-tools"
+)
+CODEX = f"codex plugin marketplace add {URL}\ncodex plugin add report@ai-dev-tools"
+ALL = {"Claude Code", "Copilot CLI", "Codex"}
+
+
+def with_commands(*blocks):
+    return GOOD.replace(FENCE, "\n\n".join(blocks))
+
+
 def test_install_commands_inside_a_comment_do_not_count():
-    commands = "/plugin marketplace add https://github.com/alarich/marketplace\n/plugin install report@ai-dev-tools"
-    fence = "```sh\n# not a heading\n## not a section\n```"
-    text = GOOD.replace(fence, f"<!--\n{commands}\n-->")
-    assert CHECK.check_install(text, "report", False)
-    assert CHECK.check_install(GOOD.replace(fence, commands), "report", False) == []
+    hidden = with_commands(f"<!--\n{CLAUDE}\n-->")
+    assert CHECK.check_install(hidden, "report", {"Claude Code"})
+    assert CHECK.check_install(with_commands(CLAUDE), "report", {"Claude Code"}) == []
 
 
-def test_install_uses_public_name_and_support_matrix():
-    claude = "/plugin marketplace add https://github.com/alarich/marketplace\n/plugin install report@ai-dev-tools"
-    copilot = "copilot plugin marketplace add https://github.com/alarich/marketplace\ncopilot plugin install report@ai-dev-tools"
-    example = GOOD.replace("# not a heading", claude)
-    assert CHECK.check_install(example, "report", False) == []
-    assert CHECK.check_install(example, "html-report", False)
-    assert CHECK.check_install(example, "report", True)
-    both = example.replace(claude, claude + "\n" + copilot)
-    assert CHECK.check_install(both, "report", True) == []
-    assert CHECK.check_install(both, "report", False)
-    assert CHECK.check_install(example + "\n" + copilot, "report", True)
+@pytest.mark.parametrize(
+    "blocks, supported",
+    [
+        ((CLAUDE,), {"Claude Code"}),
+        ((CLAUDE, COPILOT), {"Claude Code", "Copilot CLI"}),
+        ((CLAUDE, CODEX), {"Claude Code", "Codex"}),
+        ((CLAUDE, COPILOT, CODEX), ALL),
+    ],
+)
+def test_install_matches_the_support_matrix(blocks, supported):
+    text = with_commands(*blocks)
+    assert CHECK.check_install(text, "report", supported) == []
+    assert CHECK.check_install(text, "html-report", supported)
+    for client in ALL:
+        assert CHECK.check_install(text, "report", supported ^ {client}), client
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        (CLAUDE, CODEX, COPILOT),
+        (CLAUDE, COPILOT, "\n".join(reversed(CODEX.splitlines()))),
+        (CLAUDE, COPILOT, CODEX.splitlines()[1]),
+        (CLAUDE, COPILOT, CODEX.replace("plugin add", "plugin install")),
+        (CLAUDE, COPILOT, CODEX, CODEX),
+    ],
+    ids=["client order", "command order", "no marketplace", "wrong verb", "repeated"],
+)
+def test_wrong_install_commands_fail(blocks):
+    assert CHECK.check_install(with_commands(*blocks), "report", ALL)
+
+
+def test_commands_outside_the_install_section_do_not_count():
+    text = with_commands(CLAUDE).replace("Run it.", CODEX)
+    assert CHECK.check_install(text, "report", {"Claude Code"}) == []
+    assert CHECK.check_install(text, "report", {"Claude Code", "Codex"})
+
+
+@pytest.mark.parametrize(
+    "cells, supported",
+    [
+        ("| yes | yes | yes |", ALL),
+        ("| yes | no | yes |", {"Claude Code", "Codex"}),
+        ("| yes | no | no |", {"Claude Code"}),
+        ("| yes | yes |", None),
+        ("| yes | yes | |", None),
+        ("| yes | yes | maybe |", None),
+    ],
+)
+def test_client_support_cells(cells, supported):
+    row = f"| [report](html-report/README.md) | Reports. {cells}"
+    assert CHECK.supported_clients(row) == supported
+
+
+@pytest.mark.parametrize(
+    "old, new, problem",
+    [
+        ("| Copilot CLI | Codex |", "| Copilot CLI |", "plugin table header"),
+        ("| yes | yes | no |", "| yes | yes |", "client support row for report"),
+        ("| yes | yes | no |", "| yes | yes | yes |", "html-report/README.md"),
+    ],
+)
+def test_main_checks_the_table_against_the_readmes(
+    tmp_path, monkeypatch, capsys, old, new, problem
+):
+    table = f"""{CHECK.TABLE_HEADER}
+| --- | --- | --- | --- | --- |
+| [report](html-report/README.md) | Reports. | yes | yes | no |
+"""
+    plugin = tmp_path / "html-report"
+    plugin.mkdir()
+    (plugin / "README.md").write_text(with_commands(CLAUDE, COPILOT))
+    monkeypatch.setattr(CHECK, "ROOT", tmp_path)
+    monkeypatch.setattr(CHECK, "plugin_dirs", lambda errors: [("report", plugin)])
+    (tmp_path / "README.md").write_text(table)
+    assert CHECK.main() == 0
+    assert old in table
+    (tmp_path / "README.md").write_text(table.replace(old, new))
+    capsys.readouterr()
+    assert CHECK.main() == 1
+    output = capsys.readouterr()
+    assert problem in output.out + output.err

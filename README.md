@@ -1,6 +1,6 @@
 # alarich/marketplace
 
-`ai-dev-tools` is a collection of self-contained plugins for Claude Code and GitHub Copilot CLI. Install the tools you want for usage tracking, session archives, project reports or workflow checks.
+`ai-dev-tools` is a collection of self-contained plugins for Claude Code, GitHub Copilot CLI and Codex. Install the tools you want for usage tracking, session archives, project reports or workflow checks.
 
 ## Install
 
@@ -20,7 +20,14 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install aiusage@ai-dev-tools
 ```
 
-Start a new session. Check installed plugins with `claude plugin list` or `copilot plugin list`. Installed plugins stay on their version until you update them. In Claude Code run `/plugin marketplace update ai-dev-tools` followed by `/plugin update aiusage@ai-dev-tools` for the example plugin. In a shell, Copilot CLI uses `copilot plugin marketplace update ai-dev-tools` and `copilot plugin update aiusage@ai-dev-tools`.
+Codex, in a shell
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add aiusage@ai-dev-tools
+```
+
+Start a new session. Codex runs a plugin's hooks only after you trust them in `/hooks`, and asks again when an update changes them. Check installed plugins with `claude plugin list`, `copilot plugin list` or `codex plugin list`. Installed plugins stay on their version until you update them. In Claude Code run `/plugin marketplace update ai-dev-tools` followed by `/plugin update aiusage@ai-dev-tools` for the example plugin. In a shell, Copilot CLI uses `copilot plugin marketplace update ai-dev-tools` and `copilot plugin update aiusage@ai-dev-tools`. For Codex, `codex plugin marketplace upgrade ai-dev-tools` updates the marketplace and every plugin you installed from it.
 
 Use Linux or macOS with Python 3.8+ for the Python tools. Check each plugin's README for additional programs such as Node, jq or a signed-in provider CLI.
 
@@ -43,22 +50,22 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 
 ## Plugins
 
-| Plugin | What it does | Claude Code | Copilot CLI |
-| --- | --- | --- | --- |
-| [aiusage](aiusage/README.md) | Daily token counts and API-rate cost of local AI coding tools, with week-over-week reports. | yes | yes |
-| [session-archive](session-archive/README.md) | Mirrors raw agent session files from this machine and SSH hosts into a local archive. | yes | yes |
-| [session-analyzer](session-analyzer/README.md) | Which commands waste time, fail or get refused, and session-quality reports over the archive. | yes | yes |
-| [topic-time](topic-time/README.md) | Time spent on a topic or issue key, from the archive. | yes | yes |
-| [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes |
-| [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes |
-| [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes |
-| [wsl-setup](wsl-setup/README.md) | Target layout, setup steps and a read-only checker for a WSL development machine. | yes | yes |
-| [review](review/README.md) | Quick, deep and review-and-repair code review for GitHub pull requests and GitLab merge requests. | yes | no |
-| [worker](worker/README.md) | A lean subagent for delegated work, with a third of the usual starting context. | yes | no |
-| [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | no |
-| [devtools-kit](devtools-kit/README.md) | Sets up the same `devtools/` in every repository: one gate that runs only what changed, a manual for agents, and optional coverage, mutation testing and linting. Also for Codex. | yes | yes |
-| [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, a skill for splitting work across agents and machines, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting Claude Code subagents cached. Also for Codex and Pi. | yes | yes |
-| [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes |
+| Plugin | What it does | Claude Code | Copilot CLI | Codex |
+| --- | --- | --- | --- | --- |
+| [aiusage](aiusage/README.md) | Daily token counts and API-rate cost of local AI coding tools, with week-over-week reports. | yes | yes | yes |
+| [session-archive](session-archive/README.md) | Mirrors raw agent session files from this machine and SSH hosts into a local archive. | yes | yes | yes |
+| [session-analyzer](session-analyzer/README.md) | Which commands waste time, fail or get refused, and session-quality reports over the archive. | yes | yes | yes |
+| [topic-time](topic-time/README.md) | Time spent on a topic or issue key, from the archive. | yes | yes | yes |
+| [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes | yes |
+| [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes | yes |
+| [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes | yes |
+| [wsl-setup](wsl-setup/README.md) | Target layout, setup steps and a read-only checker for a WSL development machine. | yes | yes | yes |
+| [review](review/README.md) | Code review of GitHub pull requests, GitLab merge requests and local work, with one or three independent reviewers. | yes | yes | yes |
+| [worker](worker/README.md) | A lean subagent for delegated work, with a third of the usual starting context. | yes | no | no |
+| [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | yes | yes |
+| [devtools-kit](devtools-kit/README.md) | Sets up the same `devtools/` in every repository: one gate that runs only what changed, a manual for agents, and optional coverage, mutation testing and linting. | yes | yes | yes |
+| [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, a skill for splitting work across agents and machines, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting Claude Code subagents cached. Also for Pi. | yes | yes | yes |
+| [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes | yes |
 
 ## Privacy
 
@@ -68,7 +75,7 @@ Most plugins with settings use `~/.config/ai-dev-tools/<plugin>/config.json`. Mo
 
 ## Development
 
-Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL: both clients read it live.
+Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/install` once for the pinned checkers; it needs [uv](https://docs.astral.sh/uv/). While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
 
 ## License
 

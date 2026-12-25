@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Change the Python code in small ways and list the changes that no test notices.
+#
+# Usage: devtools/mutate [--sample N] [--jobs N] [PATH... | --all]
+#   (no path)    the lines that your work changed, compared as devtools/validate --changed does
+#   PATH         a file or folder, such as aiusage/lib/archive_source.py
+#   --all        everything. That is several hours, so run it on a machine with room, or add --sample
+#   --sample N   try only N of the changes, spread over all of them, the same ones every time
+#   --jobs N     how many to try at the same time. Default: half of the processors, at most 8
+# It is advice for better tests and no check. Each survivor is a question: is a test missing, or does the change not
+# matter? It works on copies, and every changed program runs in a sandbox without network that can't see your processes
+# or write to your files. That needs Linux and bubblewrap (apt install bubblewrap).
+#
+# Exit: 0 ok, also if changes survive, 1 the tests fail without a change or something is missing, 2 wrong use.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+for word in "$@"; do
+  case "$word" in
+    -h | --help)
+      sed -n '2,/^[^#]/s/^# \{0,1\}//p' devtools/mutate
+      exit 0
+      ;;
+  esac
+done
+exec devtools/lib/tool python devtools/lib/mutate.py "$@"

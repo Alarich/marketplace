@@ -610,6 +610,26 @@ def test_local_desktop_copies_wait_for_the_ssh_hosts(
     assert rounds == (["remote", "box", "win"] if copies else ["box", "remote", "win"])
 
 
+def test_a_host_whose_desktop_copies_vanish_during_the_sync_is_still_synced(
+    box, tmp_path, monkeypatch
+):
+    copy = box.claude / f"ssh-{SID}1"
+    box.write(copy / f"{SID}1.jsonl", log({"n": 1}))
+    box.settings["hosts"] = [{"name": "remote", "ssh": "ssh remote"}]
+    synced = []
+
+    def process_host(host, *_args):
+        synced.append(host.slug)
+        if host.slug == "remote":
+            copy.rename(tmp_path / "gone")
+        return box.archive.HostStats("")
+
+    monkeypatch.setattr(box.archive, "process_host", process_host)
+    monkeypatch.setattr(box.archive, "print_sync_summary", lambda *_: None)
+    assert box.run("sync") == 0
+    assert synced == ["remote", "box"]
+
+
 def test_local_name_replaces_the_hostname(box):
     box.write(box.codex / f"{ROLLOUT}1.jsonl", log({"n": 1}))
     box.settings["local_name"] = "My Laptop"

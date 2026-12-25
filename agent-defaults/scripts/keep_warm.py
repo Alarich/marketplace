@@ -48,7 +48,7 @@ def read_transcript(path, jobs):
     """Output files of the jobs, checks since the newest started, and whether to let go."""
     files, checks, stays, done = {}, {}, 0, False
     started = re.compile(
-        r"written to: (.+?/(%s)\.output)" % "|".join(map(re.escape, jobs))
+        r"written to: (.+?/(%s)\.output)" % "|".join(re.escape(job) for job in jobs)
     )
     with open(path, encoding="utf-8", errors="replace") as lines:
         for line in lines:

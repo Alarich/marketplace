@@ -31,9 +31,16 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install topic-time@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add topic-time@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
-It needs the archive mirror that the `session-archive` plugin writes. Jira features need Jira credentials (see Configuration), and optionally Tempo credentials. `topic-time` below means the executable `<plugin root>/bin/topic-time`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/topic-time/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/topic-time/`.
+It needs the archive mirror that the `session-archive` plugin writes. Jira features need Jira credentials (see Configuration), and optionally Tempo credentials. `topic-time` below means the executable `<plugin root>/bin/topic-time`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/topic-time/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/topic-time/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/topic-time/<version>/` in Codex.
 
 ## Usage
 
@@ -56,7 +63,6 @@ Session file read failures appear on stderr even when other sessions can still b
 How your own time is estimated: [docs/human-time.md](docs/human-time.md).
 
 ## Configuration
-
 
 Config is `~/.config/ai-dev-tools/topic-time/config.json` and data is `~/.local/share/ai-dev-tools/topic-time/` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. Every key has a built-in default, `{}` is valid, and unknown keys warn instead of failing. `init --force` replaces an existing config only after the new file is written. `doctor` accepts a missing default config, checks configured log writability, and reports a missing archive separately. An explicit `--config` must resolve to a valid file. By default topic-time reads session-archive's data folder, session-analyzer's data folder, and aiusage's pricing cache when present. See [skills/topic-time/references/configuration.md](skills/topic-time/references/configuration.md) for every key and a worked example.
 

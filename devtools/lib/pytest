@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run pytest on test files, several tests at the same time: devtools/lib/pytest FILE...
+# Half of the processors, because other checks run beside it. A worker that is done takes over tests of a slow one.
+set -euo pipefail
+cpus="$(getconf _NPROCESSORS_ONLN)"
+workers=$((cpus / 2))
+[[ "$workers" -ge 2 ]] || workers=2
+[[ "$workers" -le 8 ]] || workers=8
+exec "$(dirname "${BASH_SOURCE[0]}")/tool" pytest -q -n "$workers" --dist worksteal "$@"

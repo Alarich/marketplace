@@ -33,9 +33,16 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install aiusage@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add aiusage@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
-`aiusage` below means the executable `<plugin root>/bin/aiusage`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/aiusage/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/aiusage/`.
+`aiusage` below means the executable `<plugin root>/bin/aiusage`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/aiusage/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/aiusage/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/aiusage/<version>/` in Codex.
 
 ## Usage
 
@@ -64,7 +71,6 @@ aiusage report
 These metrics explain the shape of cost and process. They are not task-success or quality scores.
 
 ## Configuration
-
 
 Config is `~/.config/ai-dev-tools/aiusage/config.json` and data is `~/.local/share/ai-dev-tools/aiusage/` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. When the default config file is absent, aiusage uses built-in defaults without creating it. Override only the keys you need. To add a usage log, give a `tools` entry a `reader` and a `path`; the default tools stay on. An explicit `--config` path must exist, and unknown keys warn. `init --force` overwrites an existing config. The tool reads only this machine unless SSH hosts are configured. See [skills/aiusage/references/configuration.md](skills/aiusage/references/configuration.md) for every key and a worked example.
 

@@ -46,6 +46,8 @@ from .model import (
     SessionDescriptor,
     SessionPart,
     UsageBundle,
+    as_dict,
+    as_text,
     coerce_int,
     emit_warnings,
     open_jsonl_binary,
@@ -225,7 +227,8 @@ def _read_meta(
                     record = json.loads(stripped.decode("utf-8"))
                 except (ValueError, RecursionError):
                     record = None
-                payload = record.get("payload") if isinstance(record, dict) else None
+                record = as_dict(record)
+                payload = record.get("payload")
                 if not isinstance(payload, dict) or record.get("type") != META_TYPE:
                     warnings.append(
                         AdapterWarning(
@@ -519,8 +522,7 @@ def _text_event(
         )
 
     if rtype == "event_msg" and ptype == "user_message":
-        text = payload.get("message") if isinstance(payload.get("message"), str) else ""
-        return event("user_prompt", surfaces(text, "prompt"))
+        return event("user_prompt", surfaces(as_text(payload.get("message")), "prompt"))
     if rtype == "event_msg" and ptype == "item_completed":
         item = payload.get("item")
         if isinstance(item, dict) and item.get("type") == "UserMessage":
@@ -540,7 +542,7 @@ def _text_event(
     if not isinstance(call_id, str):
         call_id = None
     if ptype in _TOOL_CALLS:
-        name = payload.get("name") if isinstance(payload.get("name"), str) else ""
+        name = as_text(payload.get("name"))
         parts = [name] if name else []
         parts.extend(_tool_input_values(payload.get(_TOOL_CALLS[ptype])))
         if name == ASK_USER_TOOL:

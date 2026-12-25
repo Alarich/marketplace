@@ -2,6 +2,8 @@
 # SessionStart hook: once a day, remove this repository's finished worktrees.
 # Off unless git's agentDefaults.cleanWorktrees is true. A failure never blocks a session.
 cat >/dev/null
+# Copilot CLI starts hooks in the plugin's folder. Codex sets no variable and starts them in the project.
+cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 [ "$(git config --bool agentDefaults.cleanWorktrees 2>/dev/null)" = true ] || exit 0
 python3 -E -S "${0%/*}/../bin/clean-worktrees" --hook 2>/dev/null
 exit 0

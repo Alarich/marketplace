@@ -39,7 +39,6 @@ topic-time worklogs --day 2026-05-01 --issues <known-issue-key>
 
 The subcommand reads Jira credentials only from environment variables, so private Jira site and login details do not need to appear in repo files.
 
-
 Day mode uses Tempo's dated worklog IDs for Tempo entries and checks native Jira entries against their Jira author and start date. Native discovery depends on the Jira worklog search index, which can lag or omit results. Day mode reports that limitation. Add `--issues` to a day query to fetch known issues directly and include their matching worklogs under the same date and author filters. The command returns a partial-result status when discovery fails or a known Tempo worklog is missing from Jira. Issue mode enriches the latest 45-day range of Tempo-linked entries when the history is longer.
 
 ## Requests and rate limits

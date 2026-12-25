@@ -15,7 +15,16 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DEVTOOLS = ROOT / "devtools"
 VALIDATE = DEVTOOLS / "validate"
-COMMANDS = ("validate", "build", "smoke", "pi-pii-review")
+COMMANDS = (
+    "validate",
+    "build",
+    "coverage",
+    "format",
+    "install",
+    "mutate",
+    "pi-pii-review",
+    "smoke",
+)
 
 
 def test_repository_commands_use_devtools_only():
@@ -152,6 +161,7 @@ FOLDERS = ["aiusage", "html-report", "session-archive", "topic-time"]
         (["session-archive/a.py"], {"aiusage", "session-archive", "topic-time"}),
         (["docs/guide.md", "AGENTS.md", "tests/test_readmes.py"], set()),
         (["html-report/page.py", "docs/guide.md"], {"html-report"}),
+        (["tests/harness/run.py"], set()),
         (["lib/helper.py"], set(FOLDERS)),
         (["tests/fixtures/new.json"], set(FOLDERS)),
         (["conftest.py"], set(FOLDERS)),
@@ -165,15 +175,15 @@ def test_changed_files_select_the_affected_plugins(changed, folders):
 @pytest.mark.parametrize(
     ("name", "expected", "missing"),
     [
-        ("aiusage/lib/new.py", "20 40 50 61 82 85", "05 55 66"),
-        ("html-report/README.md", "16 17", "05 55 61"),
-        ("lib/aidt_paths.py", "16 20 55 81 82 85", "17 61"),
-        ("tests/test_new.py", "20 30 50", "17 61"),
-        ("tests/fixtures/aiusage/prices.json", "61 81 82 85", "17 62"),
-        (".githooks/pre-push", "40", "20 82 85"),
-        ("devtools/validate.d/40-shellcheck", "05 20 40", "17 61 82"),
-        (".agents/skills/devtools/SKILL.md", "05 15", "20 82"),
-        ("docs/guide.md", "", "05 16 20 82 85"),
+        ("aiusage/lib/new.py", "20 25 40 50 61 81 85 90", "05 21 55 66"),
+        ("html-report/README.md", "16 17 21", "05 55 61"),
+        ("lib/aidt_paths.py", "16 20 25 55 81 85 90", "17 21 61"),
+        ("tests/test_new.py", "20 25 30 50 81 90", "17 61"),
+        ("tests/fixtures/aiusage/prices.json", "61 81 85 90", "17 62"),
+        (".githooks/pre-push", "40", "20 25 81 85 90"),
+        ("devtools/validate.d/40-shellcheck", "05 20 40", "17 61 81"),
+        (".agents/skills/devtools/SKILL.md", "05 15 21", "20 81 90"),
+        ("docs/guide.md", "21", "05 16 20 25 81 85 90"),
     ],
 )
 def test_a_change_runs_the_items_that_read_it(name, expected, missing):
@@ -184,7 +194,7 @@ def test_a_change_runs_the_items_that_read_it(name, expected, missing):
     )
     assert everything is None
     numbers = {item[:2] for item in chosen}
-    assert numbers >= {"10", "12", "80", *expected.split()}
+    assert numbers >= {"10", "12", "22", "80", *expected.split()}
     assert not numbers & set(missing.split())
 
 
@@ -200,10 +210,10 @@ def test_a_shared_or_unknown_file_runs_everything(name):
 
 def test_validate_changed_hands_the_changes_to_the_plugin_tests(validate_tree):
     root = validate_tree.parents[1]
-    item = root / "devtools/validate.d/82-pytest-other-plugins"
+    item = root / "devtools/validate.d/81-pytest-plugins"
     item.write_text(
         "#!/usr/bin/env bash\n# inputs: @suites\n"
-        "python3 devtools/lib/plugin-folders.py --to-test other >folders\n"
+        "python3 devtools/lib/plugin-folders.py --to-test >folders\n"
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -226,17 +236,11 @@ def test_validate_changed_hands_the_changes_to_the_plugin_tests(validate_tree):
 
 
 def test_every_test_file_is_in_one_item():
-    def group(name):
-        result = run(["python3", DEVTOOLS / "lib/plugin-folders.py", "--to-test", name])
-        assert result.returncode == 0, result.stderr
-        return [
-            path
-            for folder in result.stdout.split()
-            for path in (ROOT / "tests" / folder).glob("test_*.py")
-        ]
-
-    shared = list((ROOT / "tests").glob("test_*.py"))
-    listed = shared + group("slow") + group("other")
+    result = run(["python3", DEVTOOLS / "lib/plugin-folders.py", "--to-test"])
+    assert result.returncode == 0, result.stderr
+    listed = list((ROOT / "tests").glob("test_*.py"))
+    for folder in result.stdout.split():
+        listed += (ROOT / "tests" / folder).glob("test_*.py")
     assert sorted(listed) == sorted((ROOT / "tests").rglob("test_*.py"))
 
 
@@ -245,7 +249,6 @@ def test_devtools_lists_name_what_exists():
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     folders = {entry["source"][2:] for entry in market["plugins"]}
     assert set(config["@plugins"]) == {f"{folder}/" for folder in folders}
-    assert plugin_folders()["SLOW"] <= folders
     skips = (DEVTOOLS / "lib/allowed-skips.txt").read_text().splitlines()
     names = {line.split(":")[0] for line in skips if not line.startswith("#")}
     assert names <= {*item_names("validate"), *item_names("smoke")}

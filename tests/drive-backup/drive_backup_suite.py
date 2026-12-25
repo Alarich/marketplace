@@ -57,7 +57,7 @@ class DriveBackupTests(unittest.TestCase):
         }
         self.config = self.root / "config/drive-backup/config.json"
         self.config.parent.mkdir(parents=True)
-        self.settings = {
+        self.settings: dict = {
             "remote": str(self.drive),
             "password_file": str(self.password),
             "sources": [str(self.src)],
@@ -146,7 +146,9 @@ class DriveBackupTests(unittest.TestCase):
         bare = self.root / "bin"
         bare.mkdir()
         for name in ("bash", "dirname", "ls", "mktemp", "rm", "install", "sed"):
-            (bare / name).symlink_to(shutil.which(name))
+            program = shutil.which(name)
+            assert program, f"{name} is not installed"
+            (bare / name).symlink_to(program)
         self.env["PATH"] = str(bare)
         self.assertIsNone(shutil.which("rclone", path=str(bare)))
         self.run_cmd(bare / "bash", kit / "restore.sh", "--check")
@@ -417,6 +419,7 @@ class DriveBackupTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "collect_settings", TOOL.parent.parent / "collect_settings.py"
         )
+        assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         cases = {
@@ -449,7 +452,9 @@ class DriveBackupTests(unittest.TestCase):
         commands = self.root / "commands"
         commands.mkdir()
         for name in ("bash", "dirname", "readlink", "python3", "restic", "rclone"):
-            (commands / name).symlink_to(shutil.which(name))
+            program = shutil.which(name)
+            assert program, f"{name} is not installed"
+            (commands / name).symlink_to(program)
         self.env["PATH"] = str(commands)
         self.assertIn("install gitleaks", self.run_cmd(TOOL, "doctor", ok=False).stdout)
 
@@ -556,10 +561,18 @@ class TimerTests(unittest.TestCase):
         if not out:
             return ""
         data = json.loads(out)
-        note = data["additionalContext"]
+        output = data["hookSpecificOutput"]
+        note = output["additionalContext"]
+        self.assertEqual(output["hookEventName"], "SessionStart")
+        # Codex rejects a note at the top level, and Copilot CLI reads only that.
+        self.assertNotIn("additionalContext", data)
+        self.env.update(CLAUDE_PLUGIN_ROOT="/p", COPILOT_PLUGIN_ROOT="/p")
+        try:
+            data = json.loads(self.run_in(plugin, "hooks/install-check"))
+        finally:
+            del self.env["CLAUDE_PLUGIN_ROOT"], self.env["COPILOT_PLUGIN_ROOT"]
         self.assertEqual(
-            data["hookSpecificOutput"],
-            {"hookEventName": "SessionStart", "additionalContext": note},
+            data, {"additionalContext": note, "hookSpecificOutput": output}
         )
         self.assertIn("without their consent", note)
         self.assertIn(f"'{plugin}/bin/drive-backup' schedule", note)

@@ -7,12 +7,15 @@ been idle for a while. Without --delete, this only shows what would happen.
 """
 
 import argparse
-import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from session_note import print_note  # noqa: E402
 
 IDLE_HOURS = 48
 NAG_DAYS = 7
@@ -33,6 +36,7 @@ def git(folder, *args, check=True):
         stdin=subprocess.DEVNULL,
         encoding="utf-8",
         errors="surrogateescape",
+        check=False,
     )
     if check and result.returncode:
         raise RuntimeError(result.stderr.strip() or f"git {args[0]} failed")
@@ -87,6 +91,7 @@ def working_folders():
             stderr=subprocess.DEVNULL,
             encoding="utf-8",
             errors="surrogateescape",
+            check=False,
         ).stdout
     except OSError:
         return folders
@@ -192,8 +197,7 @@ def hook(folder):
     except OSError:
         note = ""
     if note:
-        output = {"hookEventName": "SessionStart", "additionalContext": note}
-        print(json.dumps({"additionalContext": note, "hookSpecificOutput": output}))
+        print_note(note)
     try:
         if time.time() - stamp.stat().st_mtime < 20 * 3600:
             return

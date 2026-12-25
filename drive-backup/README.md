@@ -31,7 +31,14 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install drive-backup@ai-dev-tools
 ```
 
-Register the marketplace once per client. Start a new session after installation. The agent asks whether to set the plugin up, and [docs/setup.md](docs/setup.md) covers the Google Drive connection, the files and the timer.
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add drive-backup@ai-dev-tools
+```
+
+Codex runs a plugin's hooks only after you trust them in `/hooks`, and asks again when an update changes them. Register the marketplace once per client. Start a new session after installation. The agent asks whether to set the plugin up, and [docs/setup.md](docs/setup.md) covers the Google Drive connection, the files and the timer.
 
 Once configured, a second session hook compares the installed timer files with the plugin's. If they are missing or differ, for example because an update moved the plugin folder, the agent asks whether to run `drive-backup schedule`. If you decline, it recommends disabling the plugin.
 

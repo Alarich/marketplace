@@ -4,7 +4,7 @@ import io
 import json
 import sqlite3
 import urllib.request
-from http.client import IncompleteRead
+from http.client import HTTPMessage, IncompleteRead
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -18,7 +18,12 @@ def test_redirect_never_forwards_authentication(monkeypatch, client):
     def open_redirect(request, *, timeout):
         assert request.get_header("Authorization") == "Basic synthetic"
         redirected = urllib.request.HTTPRedirectHandler().redirect_request(
-            request, None, 302, "redirect", {}, "https://other.example.invalid/"
+            request,
+            io.BytesIO(),
+            302,
+            "redirect",
+            HTTPMessage(),
+            "https://other.example.invalid/",
         )
         assert redirected.get_header("Authorization") is None
         return io.BytesIO(b'{"total":0,"worklogs":[]}')
@@ -197,7 +202,7 @@ def test_recent_tempo_enrichment_survives_old_worklogs(monkeypatch):
     worklogs.enrich_with_tempo(result, "synthetic")
     old, recent = result["DEMO-1"]["worklogs"]
     assert "tempo" not in old
-    assert recent["tempo"]["description"] == "Review the patch"
+    assert recent["tempo"] == {"description": "Review the patch"}
 
 
 @pytest.mark.parametrize("tempo_author", ["me", None])

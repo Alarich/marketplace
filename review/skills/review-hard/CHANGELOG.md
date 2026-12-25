@@ -1,5 +1,13 @@
 # review-hard changelog
 
+## 2.0.0
+
+- Uses three independent reviewers with their own methods (Recovery, Round Trip, Remove a Step), reports P0–P3 findings with evidence in a saved report, and can review a folder.
+
+## 1.0.4
+
+- Starts the same reviewers in Copilot CLI and Codex, or reviews in turn without subagents.
+
 ## 1.0.3
 
 - Shares patches with reviewers, verifies merged diff bases and branch source repositories, and reviews local work before the first commit.

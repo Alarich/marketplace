@@ -1,0 +1,19 @@
+# The lint rules, devtools/validate.d/20-ruff-lint. They look for likely mistakes. Style is the formatter's job.
+target-version = "py38"
+
+[lint]
+select = [
+    "E4", "E7", "E9", "F", # ruff's default
+    "BLE001",  # an except that hides every mistake
+    "B",       # likely bugs, such as a loop variable that a function keeps
+    "PLE",
+    "PLW1510", # a program whose failure nobody asked about
+    "T10",     # a forgotten breakpoint
+    "ISC",
+    "RUF100",  # a noqa that hides nothing
+    "RUF015",
+    "S602",    # a shell started with text
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["PLW1510"] # they compare the exit code themselves
