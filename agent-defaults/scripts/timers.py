@@ -40,7 +40,7 @@ WRAPPERS = {
     "stdbuf": ("-i", "-o", "-e"),
     "sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-R", "-T", "-U"),
     "time": ("-f", "-o"),
-    "timeout": ("-k", "-s"),
+    "timeout": ("-k", "-s", "--kill-after", "--signal"),
     "wsl": ("-d", "-u", "--cd", "--distribution", "--user"),
 }
 UNSUPPORTED = {"if", "case", "select", "function", "coproc"}
@@ -281,8 +281,9 @@ class Parser:
             node = ("loop", "for", items, [], self.parse("done"))
         else:
             self.at -= 1
+            start = self.at
             words, reads = self.arguments()
-            if not (words or reads) or self.at_op("("):
+            if self.at == start or self.at_op("("):
                 raise Unparsed
             return ("simple", words, reads)
         self.arguments()  # redirects after a compound command
@@ -342,10 +343,15 @@ def unwrap(words):
 def script_of(words):
     """The script that a shell or PowerShell command runs with -c, if any."""
     name = base(words[0]) if words else ""
+    takes_value = False
     for i, word in enumerate(words[1:], 2):
+        if takes_value:  # the name after -o, as in `bash -euo pipefail -c`
+            takes_value = False
+            continue
+        takes_value = name in SHELLS and bool(re.fullmatch(r"[-+][a-zA-Z]*[oO]", word))
         if name in SHELLS and re.fullmatch(r"-[a-z]*c", word):
             return words[i] if i < len(words) else None
-        if name in SHELLS and not word.startswith("-"):
+        if name in SHELLS and not word.startswith(("-", "+")):
             return None
         if name in POWERSHELLS and word.lower() in ("-c", "-command"):
             return " ".join(words[i:])
@@ -380,7 +386,7 @@ def measure_simple(words, reads, piped):
         if follows(args):
             return (0, WORK) if piped else (FOREVER, INERT)
         return 0, WORK if any(a.startswith("--pid") for a in args) else LOOK
-    inline = INLINE.get(name.rstrip("3"))
+    inline = INLINE.get(name.rstrip("0123456789."))
     if inline and args[-2:-1] == [inline[0]]:
         _, scale, pattern = inline
         match = pattern.fullmatch(args[-1])
@@ -436,6 +442,17 @@ def measure_loop(keyword, items, condition, body):
     if not waited or (kind == LOOK and waited < MIN_SECONDS):
         return 0, kind
     return waited * count, kind
+
+
+def endless(node):
+    """Whether this is a loop that waits and that nothing but a kill can end."""
+    if node[0] != "loop" or node[1] == "for":
+        return False
+    _, keyword, items, condition, body = node
+    waited, _ = measure(condition + body)
+    # Longer steps show whether the loop would count at all.
+    longer = [([("simple", [Word("sleep"), Word(str(MIN_SECONDS))], False)], False)]
+    return waited > 0 and measure_loop(keyword, items, condition, longer + body)[0] > 0
 
 
 def measure(parts):
@@ -515,6 +532,8 @@ class Judge:
             if words and words[0] == "wait" and not self.jobs:
                 return self.after(min(self.asleep, limit), INERT)
         waited, kind = measure_node(node)
+        if limit == FOREVER and endless(node):
+            waited = FOREVER
         return self.after(min(waited, limit), kind)
 
 

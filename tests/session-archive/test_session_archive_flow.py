@@ -1147,7 +1147,7 @@ def test_remote_stream_drains_stderr_and_cleans_invalid_opencode_metadata(
     ]
     monkeypatch.setattr(archive, "remote_cat_argv", lambda *args: argv)
     target = archive.mirror_path("example-host", "session.jsonl")
-    assert archive.download_remote("unused", "session.jsonl", target, 3) == 3
+    assert archive.download_remote("unused", "session.jsonl", target, 3)
     monkeypatch.setattr(archive, "remote_opencode_argv", lambda *args: argv)
     monkeypatch.setattr(
         archive, "best_effort_remote_opencode_cleanup", lambda *args: None
@@ -1226,7 +1226,9 @@ def test_remote_collisions_fail_sync_without_losing_existing_file(
     )
     copied = []
     monkeypatch.setattr(
-        archive, "download_remote", lambda ssh, name, *args: copied.append(name)
+        archive,
+        "download_remote",
+        lambda ssh, name, *args: copied.append(name) or True,
     )
     args = argparse.Namespace(
         config=None,

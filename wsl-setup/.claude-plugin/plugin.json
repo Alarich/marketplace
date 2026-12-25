@@ -1,6 +1,6 @@
 {
   "name": "wsl-setup",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Target layout, setup steps and a read-only checker for a Windows PC whose development happens in WSL, including always-on remote access, Docker, sign-ins and updates.",
   "author": {
     "name": "alarich",

@@ -275,6 +275,7 @@ def test_claude_session_folder_is_archived_without_memory(box, capfd):
     box.write(folder / "tool-results" / "a.txt", b"out")
     box.write(folder / "subagents" / "agent-1.jsonl", log({"n": 2}))
     box.write(folder / "subagents" / "agent-1.meta.json", b"{}")
+    box.write(folder / "state.json", b"{}")
     box.write(box.claude / "p" / "memory" / "MEMORY.md", b"private")
     assert box.run("sync") == 0
     prefix = f"box/projects/p/{SID}1"
@@ -283,6 +284,7 @@ def test_claude_session_folder_is_archived_without_memory(box, capfd):
         f"{prefix}/tool-results/a.txt.gz",
         f"{prefix}/subagents/agent-1.jsonl.gz",
         f"{prefix}/subagents/agent-1.meta.json.gz",
+        f"{prefix}/state.json.gz",
     }
     capfd.readouterr()
     assert box.run("report", "--days", "60") == 0
@@ -363,7 +365,9 @@ def test_prune_keeps_a_session_whose_archive_is_damaged(box):
     assert path.exists()
 
 
-def test_prune_keeps_a_session_that_changes_during_the_comparison(box, monkeypatch):
+def test_prune_keeps_a_session_that_changes_during_the_comparison(
+    box, monkeypatch, capsys
+):
     path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
     assert box.run("sync") == 0
     compare = box.archive._archive_holds
@@ -375,8 +379,29 @@ def test_prune_keeps_a_session_that_changes_during_the_comparison(box, monkeypat
         return result
 
     monkeypatch.setattr(box.archive, "_archive_holds", compare_then_write)
+    capsys.readouterr()
     assert box.run("prune", "--delete") == 0
     assert path.read_bytes().endswith(b"{}\n")
+    assert prune_table(capsys.readouterr().out) == [
+        "pi 0 sessions 0 files 0B deleted",
+        "1 sessions 9B kept: changed recently",
+        "total 0 files 0B",
+    ]
+
+
+def test_prune_checks_again_whether_a_session_is_in_use(box, monkeypatch, capsys):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    looks = iter([set(), {os.path.realpath(path)}])  # opened after the first look
+    monkeypatch.setattr(box.archive, "_open_paths", lambda: next(looks))
+    capsys.readouterr()
+    assert box.run("prune", "--delete") == 0
+    assert path.exists()
+    assert prune_table(capsys.readouterr().out) == [
+        "pi 0 sessions 0 files 0B deleted",
+        "1 sessions 9B kept: in use",
+        "total 0 files 0B",
+    ]
 
 
 def test_prune_treats_a_claude_session_as_one_unit(box):
@@ -491,6 +516,243 @@ def test_sync_never_replaces_a_pruned_log_with_a_new_one(box, capsys):
     box.write(path, content + b"{}\n", 1)
     assert box.run("sync") == 0
     assert list(box.archived().values()) == [content + b"{}\n"]
+
+
+def prune_table(out: str) -> list[str]:
+    """The indented lines of the list, without their column widths."""
+    return [" ".join(line.split()) for line in out.splitlines() if line[:2] == "  "]
+
+
+def test_prune_lists_and_deletes_the_same_exact_totals(box, capsys):
+    def sized(size: int) -> bytes:
+        return b'{"n":1}\n'.ljust(size - 1) + b"\n"
+
+    project = box.claude / "p"
+    box.write(project / f"{SID}1.jsonl", sized(1024))
+    box.write(project / f"{SID}1" / "tool-results" / "a.txt", sized(512))
+    for name, size, days_old in (("a", 2048, 30), ("b", 1024, 30), ("c", 100, 1)):
+        box.write(box.pi / "p" / f"{name}.jsonl", sized(size), days_old)
+    assert box.run("sync") == 0
+    box.write(box.pi / "p" / "d.jsonl", sized(200))
+
+    def table(state: str) -> list[str]:
+        return [
+            f"claude-code 1 sessions 2 files 1.5KB {state}",
+            f"pi 2 sessions 2 files 3.0KB {state}",
+            "1 sessions 100B kept: changed recently",
+            "1 sessions 200B kept: not archived",
+            "total 4 files 4.5KB",
+        ]
+
+    capsys.readouterr()
+    assert box.run("prune", "--debug") == 0
+    out, err = capsys.readouterr()
+    assert prune_table(out) == table("can be deleted")
+    assert out.endswith("Run it again with --delete to remove them.\n")
+    assert sorted(err.splitlines()) == [
+        f"claude-code: delete {SID}1",
+        "pi: delete a",
+        "pi: delete b",
+        "pi: recent c",
+        "pi: unarchived d",
+    ]
+    assert len(sources(box)) == 6
+
+    assert box.run("prune", "--delete") == 0
+    out = capsys.readouterr().out
+    assert prune_table(out) == table("deleted")
+    assert "Dry run" not in out and "Run it again" not in out
+    assert sources(box) == {f".pi/sessions/p/{name}.jsonl" for name in "cd"}
+
+
+def test_prune_leaves_harnesses_that_are_off_or_not_asked_for(box):
+    old = {
+        name: box.write(folder / "p" / "a.jsonl", log({"n": 1}))
+        for name, folder in (("pi", box.pi), ("codex", box.codex))
+    }
+    assert box.run("sync") == 0
+    box.settings["harnesses"]["pi"]["enabled"] = False
+    assert box.run("prune", "--delete", "--harness", "pi") == 0
+    assert box.run("prune", "--delete", "--harness", "copilot") == 0
+    assert all(path.exists() for path in old.values())
+    assert box.run("prune", "--delete") == 0
+    assert old["pi"].exists() and not old["codex"].exists()
+    with pytest.raises(SystemExit):  # databases are never pruned
+        box.run("prune", "--harness", "opencode")
+
+
+def test_prune_refuses_days_below_one(box, capsys):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}), days_old=2)
+    assert box.run("sync") == 0
+    assert box.run("prune", "--delete", "--days", "0") == 2
+    assert "--days must be >= 1" in capsys.readouterr().err
+    assert path.exists()
+    assert box.run("prune", "--delete", "--days", "1") == 0
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("other", ["home", "fixture"])
+def test_prune_needs_this_machine_in_the_config(box, tmp_path, capsys, other):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    box.settings["local_name"] = "other"
+    assert box.run("sync") == 0
+    del box.settings["local_name"]
+    box.settings["local"] = False
+    folder = str(tmp_path / "elsewhere")
+    if other == "home":
+        box.settings["hosts"] = [{"name": "other", "home": folder}]
+    else:
+        source = {"type": "fixture", "name": "other", "path": folder}
+        box.settings["sources"] = [source]
+    assert box.run("prune", "--delete") == 2
+    assert "does not archive this machine" in capsys.readouterr().err
+    assert path.exists()
+
+
+def test_prune_uses_the_archive_root_of_the_command(box):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    assert box.run("sync") == 0
+    box.archive = load_archive()  # a new process knows only its arguments
+    assert box.run("prune", "--delete") == 0
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "difference", ["longer", "time", "no size", "bad size", "no time"]
+)
+def test_dry_run_already_sees_a_session_that_differs(box, capsys, difference):
+    path = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    stamp = path.stat().st_mtime_ns
+    assert box.run("sync") == 0
+    entry = next((box.root / "hosts").rglob("a.jsonl.gz"))
+    if difference == "longer":
+        path.write_bytes(log({"n": 1}, {"n": 2}))
+        os.utime(path, ns=(stamp, stamp))
+    elif difference == "time":
+        os.utime(path, ns=(stamp, stamp + 1000))
+    elif difference == "no size":
+        box.archive.size_sidecar(entry).unlink()
+    elif difference == "bad size":
+        box.archive.size_sidecar(entry).write_text("broken")
+    else:
+        box.archive.source_mtime_sidecar(entry).unlink()
+    capsys.readouterr()
+    size = path.stat().st_size
+    for option, state in (([], "can be deleted"), (["--delete"], "deleted")):
+        assert box.run("prune", *option) == 0
+        assert prune_table(capsys.readouterr().out) == [
+            f"pi 0 sessions 0 files 0B {state}",
+            f"1 sessions {size}B kept: differs from the archive",
+            "total 0 files 0B",
+        ]
+    assert path.exists()
+
+
+def test_prune_finds_a_codex_log_archived_under_another_day(box):
+    name = f"{Path(ROLLOUT).name}1.jsonl"
+    path = box.write(box.codex / "2026/01/01" / name, log({"n": 1}))
+    assert box.run("sync") == 0
+    path = path.rename(box.codex / name)
+    assert box.run("sync") == 0
+    assert box.run("prune", "--delete") == 0
+    assert not path.exists()
+
+
+def test_prune_goes_on_after_a_session_it_cannot_mark(box, capsys):
+    blocked = box.write(box.pi / "p" / "a.jsonl", log({"n": 1}))
+    other = box.write(box.pi / "p" / "b.jsonl", log({"n": 2}))
+    assert box.run("sync") == 0
+    entry = next((box.root / "hosts").rglob("a.jsonl.gz"))
+    box.archive.pruned_marker(entry).mkdir()  # so the deletion can't be recorded
+    capsys.readouterr()
+    assert box.run("prune", "--delete") == 1
+    out, err = capsys.readouterr()
+    assert err.startswith("pi: a: ")
+    assert blocked.exists() and not other.exists()
+    assert prune_table(out)[0] == "pi 1 sessions 1 files 9B deleted"
+
+
+def test_interrupted_prune_of_a_claude_session_can_be_repeated(box, monkeypatch):
+    main = box.write(box.claude / "p" / f"{SID}1.jsonl", log({"n": 1}))
+    folder = box.claude / "p" / f"{SID}1"
+    box.write(folder / "subagents" / "agent-1.jsonl", log({"n": 2}))
+    assert box.run("sync") == 0
+    unlink = Path.unlink
+
+    def refuse(path, *args, **kwargs):
+        if path.name == "agent-1.jsonl":
+            raise PermissionError("synthetic")
+        unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", refuse)
+        assert box.run("prune", "--delete") == 1
+    # The main log identifies the session, so it goes last.
+    assert main.exists()
+    assert box.run("prune", "--delete") == 0
+    assert not main.exists() and not folder.exists()
+
+
+@pytest.mark.parametrize("tool", ["works", "missing"])
+def test_prune_asks_lsof_where_there_is_no_proc(
+    box, tmp_path, monkeypatch, capsys, tool
+):
+    held = box.write(box.pi / "p" / "held.jsonl", log({"n": 1}))
+    free = box.write(box.pi / "p" / "free.jsonl", log({"n": 2}))
+    assert box.run("sync") == 0
+    is_dir = Path.is_dir
+    monkeypatch.setattr(
+        Path, "is_dir", lambda path: str(path) != "/proc/self/fd" and is_dir(path)
+    )
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    if tool == "works":
+        lsof = tools / "lsof"
+        lsof.write_text(f"#!/bin/sh\nprintf 'p1\\nf3\\nn{os.path.realpath(held)}\\n'\n")
+        lsof.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    capsys.readouterr()
+    if tool == "works":
+        assert box.run("prune", "--delete") == 0
+        assert held.exists() and not free.exists()
+    else:  # nothing may be deleted without knowing what is in use
+        assert box.run("prune", "--delete") == 1
+        assert held.exists() and free.exists()
+        assert "pi: skipped, cannot tell which files" in capsys.readouterr().err
+
+
+def test_prune_respects_a_lock_of_another_users_process(box, monkeypatch):
+    log_file = box.write(box.copilot / "s1" / "events.jsonl", log({"n": 1}))
+    broken = box.write(box.copilot / "s2" / "events.jsonl", log({"n": 1}))
+    box.write(log_file.with_name("inuse.4242.lock"), b"")
+    box.write(broken.with_name("inuse.none.lock"), b"")
+    assert box.run("sync") == 0
+
+    def foreign(pid, _signal):
+        assert pid == 4242
+        raise PermissionError("synthetic")
+
+    monkeypatch.setattr(box.archive.os, "kill", foreign)
+    assert box.run("prune", "--delete") == 0
+    assert log_file.exists() and not broken.exists()
+
+
+def test_claude_references_are_found_wherever_a_read_ends(box):
+    text = (
+        f"/tool-results /x/{SID}1/tool-results/a.txt {SID}2/subagents/b"
+        f" {SID}3/other/c /{SID}4/tool-results"
+    ).encode()
+
+    class Pieces:
+        def __init__(self, *pieces: bytes) -> None:
+            self.pieces = [piece for piece in pieces if piece]
+
+        def read(self, _size: int) -> bytes:
+            return self.pieces.pop(0) if self.pieces else b""
+
+    for cut in range(len(text)):
+        found = box.archive._claude_references(Pieces(text[:cut], text[cut:]))
+        assert found == {f"{SID}1", f"{SID}2", f"{SID}4"}, cut
 
 
 def test_prune_waits_for_a_running_sync(box):

@@ -1535,14 +1535,20 @@ def _plan_files(
 
 
 def _one_file_per_entry(planned: list[PlannedFile]) -> list[PlannedFile]:
-    """Keep the first file for each archive entry unless a later one is longer."""
+    """Keep the first file for each archive entry unless a later one is longer.
+
+    A file of unknown size stays too. The download then keeps the longer content.
+    """
     chosen: dict[Path, PlannedFile] = {}
+    unknown = []
     for item in planned:
+        if item.source.size is None:
+            unknown.append(item)
+            continue
         first = chosen.setdefault(item.final_path, item)
-        size, first_size = item.source.size, first.source.size
-        if size is not None and first_size is not None and size > first_size:
+        if item.source.size > (first.source.size or 0):
             chosen[item.final_path] = item
-    return list(chosen.values())
+    return [*chosen.values(), *unknown]
 
 
 def _one_source_per_session(files: list[SourceFile]) -> list[SourceFile]:
@@ -1921,14 +1927,8 @@ def _archive_is_longer(local_gz_path: Path, source_size: int | None) -> bool:
         return True
 
 
-def atomic_gzip_from_stream(source, final_path: Path, expected_size: int = 0) -> int:
+def atomic_gzip_from_stream(source, final_path: Path) -> int:
     tmp_path, tmp_sidecar, count = write_gzip_temps(source, final_path)
-    if count < expected_size:
-        tmp_path.unlink(missing_ok=True)
-        tmp_sidecar.unlink(missing_ok=True)
-        raise HostError(
-            f"local download truncated: expected at least {expected_size}, got {count}"
-        )
     promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
     return count
 
@@ -1989,14 +1989,30 @@ def _open_local(rel_path: str, root: Path) -> Generator[IO[bytes], None, None]:
             yield source
 
 
+def _keeps_longer(final_path: Path, rel_path: str, count: int) -> bool:
+    """Whether the archive is longer than a log whose length was unknown until now."""
+    if not rel_path.endswith(COMPRESSED_LOG):
+        return False
+    archived_size = gzip_uncompressed_size(final_path)
+    return archived_size is not None and archived_size > count
+
+
 def download_local(
     rel_path: str,
     final_path: Path,
     root: Path = LOCAL_PROJECTS_ROOT,
     expected_size: int = 0,
-) -> int:
-    with _open_local(rel_path, root) as source:
-        return atomic_gzip_from_stream(source, final_path, expected_size)
+) -> bool:
+    """Archive a file. False if the archive stays because it is longer."""
+    with _fetched_local(rel_path, final_path, root) as (tmp_path, tmp_sidecar, count):
+        if count < expected_size:
+            raise HostError(
+                f"local download truncated: expected at least {expected_size}, got {count}"
+            )
+        if _keeps_longer(final_path, rel_path, count):
+            return False
+        promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
+        return True
 
 
 @contextlib.contextmanager
@@ -2101,19 +2117,17 @@ def download_remote(
     final_path: Path,
     expected_size: int,
     root: str = REMOTE_PROJECTS_ROOT_SHELL,
-) -> int:
+) -> bool:
+    """Archive a file. False if the archive stays because it is longer."""
     with _fetched_remote(ssh_prefix, rel_path, final_path, expected_size, root) as (
         tmp_path,
         tmp_sidecar,
         count,
     ):
-        if rel_path.endswith(COMPRESSED_LOG):
-            # Its length was unknown until now.
-            archived_size = gzip_uncompressed_size(final_path)
-            if archived_size is not None and archived_size > count:
-                return archived_size
+        if _keeps_longer(final_path, rel_path, count):
+            return False
         promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
-        return count
+        return True
 
 
 def copy_file_to_gzip(source_path: Path, final_path: Path) -> int:
@@ -2798,7 +2812,7 @@ def _walk_mirror_jsonls(host_slug: str) -> list[Path]:
 def _is_session_artifact(host_slug: str, path: Path) -> bool:
     """Whether an archived file is a session, and not a file that belongs to one."""
     parts = path.relative_to(host_root(host_slug)).parts
-    if "subagents" in parts or KEPT_COPY.fullmatch(path.name):
+    if {"subagents", "tool-results"} & set(parts) or KEPT_COPY.fullmatch(path.name):
         return False
     if parts[0] == "harnesses" and len(parts) > 3:
         areas = {"sessions": ".jsonl.gz", "latest": ".db.gz", "conversations": ".db.gz"}
@@ -3343,9 +3357,11 @@ def _mirror_jsonl_harness(
                     flush=True,
                 )
             if isinstance(item.root, Path):
-                download_local(source.rel_path, final_path, item.root, source.size or 0)
+                archived = download_local(
+                    source.rel_path, final_path, item.root, source.size or 0
+                )
             else:
-                download_remote(
+                archived = download_remote(
                     host.ssh or "",
                     source.rel_path,
                     final_path,
@@ -3353,8 +3369,9 @@ def _mirror_jsonl_harness(
                     item.root,
                 )
             _write_source_mtime(final_path, source)
-            hstats.files_downloaded += 1
-            stats.files_downloaded += 1
+            hstats.files_downloaded += archived
+            stats.files_downloaded += archived
+            hstats.files_kept_longer += not archived
         except OSError as exc:
             stats.add_error("local_write", str(exc), item.label, harness.id)
             if verbose:
@@ -3876,7 +3893,10 @@ def _prune_host(host: Host, config: Config, args: argparse.Namespace, days: int)
     for harness_id in args.harness or HARNESS_ORDER:
         harness = config.harnesses[harness_id]
         root = _harness_local_path(host, harness)
-        if harness.kind != "jsonl" or not harness.enabled or not root.is_dir():
+        if harness.kind != "jsonl" or not harness.enabled:
+            continue
+        archived = harness_id == HARNESS_CODEX and _beside(root, CODEX_ARCHIVED)
+        if not root.is_dir() and not (archived and Path(archived).is_dir()):
             continue
         try:
             units = _prune_units(host, harness)

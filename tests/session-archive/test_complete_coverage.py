@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import gzip
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -68,12 +69,20 @@ def entries(box: Side, below: str) -> dict[str, bytes]:  # noqa: F811
     }
 
 
+def later(path: Path, before: int) -> None:
+    """Make a change visible in the file's time, also within one clock tick."""
+    if path.stat().st_mtime_ns <= before:
+        os.utime(path, ns=(before + 10**6, before + 10**6))
+
+
 def make_db(path: Path, statements: list[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    before = path.stat().st_mtime_ns if path.exists() else 0
     with contextlib.closing(sqlite3.connect(path)) as conn:
         for statement in statements:
             conn.execute(statement)
         conn.commit()
+    later(path, before)
 
 
 def rows(content: bytes, query: str, tmp_path: Path) -> list:
@@ -262,6 +271,34 @@ def test_copilot_session_files_are_archived_apart_from_the_log(side, tmp_path):
     assert len(side.archive._walk_mirror_artifacts(side.host)) == 1
 
 
+def test_rows_of_other_databases_are_compared_by_their_own_keys(box):  # noqa: F811
+    source = box.copilot / SESSION / "session.db"
+    source.parent.mkdir(parents=True)
+    # A file named like a session has no folder of its own to put anything in.
+    box.write(box.copilot / f"{SID}2", b"x")
+
+    def databases(*statements: str) -> int:
+        make_db(source, list(statements))
+        assert box.run("sync") == 0
+        return len(box.archived())
+
+    created = databases(
+        "CREATE TABLE todos (id TEXT PRIMARY KEY)",
+        "CREATE TABLE notes (text TEXT)",
+        "INSERT INTO todos VALUES ('a')",
+        "INSERT INTO notes VALUES ('x')",
+    )
+    # More rows lose nothing, with or without a key column.
+    grown = databases(
+        "INSERT INTO todos VALUES ('b')", "INSERT INTO notes VALUES ('y')"
+    )
+    assert grown == created
+    # The new row takes the place of the old one, but it is another row.
+    replaced = databases("UPDATE todos SET id = 'c' WHERE id = 'b'")
+    assert replaced == created + 1
+    assert databases("DELETE FROM notes WHERE text = 'y'") == created + 2
+
+
 def test_databases_need_python_on_an_ssh_host(box, tmp_path, capfd):  # noqa: F811
     make_db(box.home / ".copilot/session-store.db", copilot_store(["a"]))
     box.write(box.copilot / "s" / "events.jsonl", log({"n": 1}))
@@ -310,6 +347,65 @@ def test_trimmed_history_never_loses_lines(side, harness):
     assert not any("/projects/" in name for name in side.archived())
 
 
+@pytest.mark.parametrize("damage", ["archive", "size"])
+def test_history_with_a_damaged_archive_is_repaired(side, damage):
+    source = side.home / ".codex/history.jsonl"
+    old, new = log({"prompt": 1}, {"prompt": 2}), log({"prompt": 3})
+    side.write(source, old)
+    assert side.run("sync") == 0
+    folder = side.root / "hosts" / side.host / "harnesses/codex/history"
+    archived = folder / "history.jsonl.gz"
+    if damage == "size":  # the same content, so only the size is written again
+        side.archive.size_sidecar(archived).write_text("broken")
+        assert side.run("sync") == 0
+        assert side.archive.read_sidecar_size(archived) == len(old)
+        assert entries(side, "harnesses/codex/history/") == {"history.jsonl.gz": old}
+        return
+    damaged = archived.read_bytes()[:-6]
+    archived.write_bytes(damaged)
+    side.write(source, new, 5)
+    assert side.run("sync") == 0
+    assert entries(side, "harnesses/codex/history/") == {"history.jsonl.gz": new}
+    (kept,) = folder.glob("*.damaged")
+    assert kept.read_bytes() == damaged
+
+
+def test_history_is_counted_by_what_happened_to_it(side, capsys):
+    source = side.home / ".codex/history.jsonl"
+    first, second = log({"prompt": 1}), log({"prompt": 2})
+
+    def sync(content: bytes, days_old: float) -> tuple[int, int]:
+        side.write(source, content, days_old)
+        capsys.readouterr()
+        assert side.run("sync") == 0
+        meta = side.root / "hosts" / side.host / ".meta/last-sync.json"
+        stats = json.loads(meta.read_text())["harnesses"]["codex"]
+        assert stats["files_seen"] == 1
+        return stats["files_downloaded"], stats["files_kept_longer"]
+
+    assert sync(first + second, 30) == (1, 0)
+    assert sync(first + second, 29) == (0, 0)  # only the time is new
+    assert sync(second, 28) == (0, 1)
+    assert "1 shorter at the source, kept the longer" in capsys.readouterr().err
+    assert sync(log({"prompt": 3}), 27) == (1, 0)
+    assert "lacks archived history, kept the old one as" in capsys.readouterr().err
+    folder = side.root / "hosts" / side.host / "harnesses/codex/history"
+    (kept,) = folder.glob("history-kept-*.jsonl.gz")
+    assert side.archive.read_sidecar_size(kept) == len(first + second)
+    assert not list(folder.glob("*.tmp.*"))
+
+
+def test_history_that_grew_within_the_same_time_is_archived(box):  # noqa: F811
+    source = box.write(box.home / ".codex/history.jsonl", log({"prompt": 1}))
+    stamp = source.stat().st_mtime_ns
+    assert box.run("sync") == 0
+    longer = log({"prompt": 1}, {"prompt": 2})
+    source.write_bytes(longer)
+    os.utime(source, ns=(stamp, stamp))
+    assert box.run("sync") == 0
+    assert list(box.archived().values()) == [longer]
+
+
 # --- Antigravity
 
 
@@ -344,15 +440,20 @@ def test_antigravity_conversation_with_a_live_wal(side, tmp_path, monkeypatch):
 
         # The new row is only in the log, so the database file is the same.
         before = source.stat().st_mtime_ns
+        wal = source.with_name(source.name + "-wal")
+        written = wal.stat().st_mtime_ns
         writer.execute("INSERT INTO steps VALUES (1, 'y')")
         writer.commit()
+        later(wal, written)
         assert source.stat().st_mtime_ns == before
         assert side.run("sync") == 0
         found = entries(side, "harnesses/antigravity/")
         assert rows(found[name], query, tmp_path) == [(2,)]
 
+        written = wal.stat().st_mtime_ns
         writer.execute("DELETE FROM steps WHERE idx = 1")
         writer.commit()
+        later(wal, written)
         assert side.run("sync") == 0
     found = entries(side, "harnesses/antigravity/conversations/")
     assert len(found) == 2  # the copy with the lost row stays

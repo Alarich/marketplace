@@ -215,6 +215,111 @@ def test_hook_can_be_turned_off():
     assert run_hook(payload, CLAUDE_PLUGIN_OPTION_KEEP_WARM="false") == ""
 
 
+@pytest.mark.parametrize(
+    ("tool_input", "timeout"),
+    [
+        ({"command": "make", "timeout": 240000}, None),
+        ({"command": "make", "timeout": 240001}, 240000),
+        ({"command": "make", "timeout": 600000, "run_in_background": True}, None),
+        ({"command": "make"}, None),
+        # The command that the hook itself gives out may have no timeout, or a short one.
+        ({"command": "grep 'exited with code' x"}, 240000),
+        ({"command": "grep 'exited with code' x", "timeout": 1000}, 240000),
+    ],
+)
+def test_the_longest_wait_in_one_command(tool_input, timeout):
+    expected = None if timeout is None else {**tool_input, "timeout": timeout}
+    assert keep_warm.cap(tool_input) == expected
+
+
+class Clock:
+    """Time that passes only while the hook sleeps."""
+
+    def __init__(self, then=lambda now: None):
+        self.now, self.then = 0.0, then
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        assert seconds > 0
+        self.now += seconds
+        self.then(self.now)
+
+
+def test_the_stop_is_held_for_four_minutes(tmp_path, monkeypatch):
+    waiting = Agent(tmp_path)
+    waiting.start("b1")
+    clock = Clock()
+    monkeypatch.setattr(keep_warm, "time", clock)
+    # Longer would lose the cache, which lives for 5 minutes. 10 questions make 40.
+    assert "should end within 40 minutes" in waiting.stop()
+    assert clock.now == 240
+
+
+def test_a_command_that_ends_meanwhile_lets_go_at_once(tmp_path, monkeypatch):
+    waiting = Agent(tmp_path)
+    waiting.start("b1")
+    output = waiting.start("b2")
+
+    def then(now):
+        if now >= 30:
+            output.write_text("[exited with code 0]")
+
+    clock = Clock(then)
+    monkeypatch.setattr(keep_warm, "time", clock)
+    assert waiting.stop() is None
+    assert 30 <= clock.now <= 35
+
+
+def test_ten_questions_and_no_more(agent):
+    agent.start("b1")
+    # Messages that only mention an output file are no questions.
+    agent.lines += [text("user", "Output is being written to: a file")] * 20
+    agent.lines += CHECK * 9
+    assert agent.stop()
+    agent.lines += CHECK
+    assert agent.stop() is None
+
+
+def test_a_report_has_more_than_fifty_words(agent):
+    agent.start("b1")
+    assert agent.stop(last_assistant_message="word " * 50)
+    assert agent.stop(last_assistant_message="word " * 51) is None
+
+
+def test_an_output_folder_with_other_letters(agent):
+    agent.folder /= "b\u00fccher und mehr"
+    agent.folder.mkdir()
+    output = agent.start("b1")
+    assert agent.stop()
+    output.write_text("[exited with code 0]")
+    assert agent.stop() is None
+
+
+def test_a_missing_output_file_is_no_end(agent):
+    agent.start("b1").unlink()
+    assert agent.stop()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"agent_id": None}, {"hook_event_name": "Stop"}, {"hook_event_name": "Other"}],
+)
+def test_only_the_stop_of_a_subagent_is_held(agent, monkeypatch, capsys, change):
+    agent.start("b1")
+    agent.stop()
+    payload = {
+        **STOP,
+        "agent_transcript_path": str(agent.folder / "agent.jsonl"),
+        "background_tasks": [*agent.jobs, {"id": AGENT, "type": "subagent"}],
+        **change,
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    keep_warm.main()
+    assert capsys.readouterr().out == ""
+
+
 def test_main_prints_the_block(agent, monkeypatch, capsys):
     agent.start("b1")
     agent.stop()

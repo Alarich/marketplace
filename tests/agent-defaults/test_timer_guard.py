@@ -108,7 +108,158 @@ ALLOWED = [
     "sleep 60 '",
     "",
 ]
+# The limits: 10 seconds, 60 after work, and how often a loop runs.
+BLOCKED += [
+    "sleep 10; cat log",
+    "make; sleep 60; tail log",
+    "make; sleep 1m; tail log",
+    "ls || sleep 60",
+    "perl -e 'sleep 10'",
+    "node -e 'setTimeout(()=>{},10000)'",
+    "pwsh -c 'Start-Sleep 10'",
+    "pwsh -c 'Start-Sleep -Milliseconds 10000'",
+    "python3 -c 'import time; time.sleep(10)'",
+    "for i in 1 2 3; do sleep 4; done",
+    "for i in $(seq 4); do sleep 3; done",
+    "for i in $(seq 2 5); do sleep 3; done",
+    "for i in {2..5}; do sleep 3; done",
+    "for i in {5..2}; do sleep 3; done",
+    "for i; do sleep 60; done",
+    "for f in *.log; do sleep 12; done",
+    "while true; do tail -f log; done",
+]
+ALLOWED += [
+    "sleep 9; cat log",
+    "sleep 9s; cat log",
+    "make; sleep 59; tail log",
+    "perl -e 'sleep 9'",
+    "node -e 'setTimeout(()=>{},9000)'",
+    "pwsh -c 'Start-Sleep -Milliseconds 9000'",
+    "python3 -c 'import time; time.sleep(9)'",
+    "for i in 1 2; do sleep 4; done",
+    "for i in $(seq 3); do sleep 3; done",
+    "for i in {2..4}; do sleep 3; done",
+    # How many files match is unknown, so the loop may run once.
+    "for f in *.log; do sleep 6; done",
+    "for f in $files; do sleep 6; done",
+]
+# Quotes, escapes and line breaks. The wait is outside the text here ...
+BLOCKED += [
+    'echo "a b"; sleep 60',
+    'echo "";sleep 60',
+    "echo 'a';sleep 60",
+    "echo ''; sleep 60",
+    'echo \\" ; sleep 60',
+    "\\sleep 60",
+    "sleep \\\n60",
+    "sleep 60 # until it is done",
+    "true &&\nsleep 60",
+    "sleep 60 |\ncat",
+    "cat > x <<'EOF'\nhi\nEOF\nsleep 60",
+    "cat << EOF\nhi\nEOF\nsleep 60",
+    "cat <<A <<-B\nx\nA\n\ty\n\tB\nsleep 60",
+    'bash -c "sleep \\"60\\""',
+    'python3 -c "import time; time.sleep(60)"',
+    '"C:\\tools\\bash.exe" -c "sleep 60"',
+]
+# ... and inside it here.
+ALLOWED += [
+    'echo "now; sleep 60"',
+    'echo "say \\"; sleep 60"',
+    "echo \\; sleep 60",
+    "C:\\tools\\sleep 60",
+    "ls # ; sleep 60",
+    # An open quote or parenthesis is no command yet.
+    'sleep "60',
+    'sleep 60; echo "$(cat log"',
+    "sleep 60; echo $(echo ' )",
+    "sleep 60; echo $(cat log",
+]
+# What stands in $( ) is one word, and it may do work. The wait is after it.
+BLOCKED += [
+    f"echo {word};sleep 60"
+    for word in (
+        "$(pwd)",
+        "$(date)",
+        "$((1+2))",
+        "$(echo $(date))",
+        "$(echo ')')",
+        "$(echo '')",
+        '$(echo ")")',
+        '$(echo "")',
+        '$(echo "\\")")',
+        '$(echo "\\"")',
+        "$(echo \\))",
+        "<(ls a)",
+        '"<("',
+    )
+]
+ALLOWED += ["echo $(./deploy); sleep 15", "echo `./deploy`; sleep 15"]
+# Assignments, options and redirects around the wait.
+BLOCKED += [
+    "x=1; sleep 60",
+    "! sleep 60",
+    "{ sleep 60; } > log",
+    "(sleep 60) 2>/dev/null; cat log",
+    "bash -x -c 'sleep 60'",
+    "powershell.exe -ExecutionPolicy Bypass -Command 'Start-Sleep 60'",
+    "python3 -u -c 'import time; time.sleep(60)'",
+    "while timeout 5 true; do sleep 30; done",
+]
+ALLOWED += [
+    "x=$(./deploy); sleep 15; curl localhost",
+    "bash -l run.sh -c 'sleep 60'",
+    "bash -c",
+    "sleep_for() { sleep 60; }",
+    "./recorder & sleep 90; sudo kill %1",
+    "./recorder & sleep 90; until kill %1; do sleep 1; done",
+]
+# A short wait stays short, whatever stands beside it.
+ALLOWED += [
+    f"sleep 9; {command}"
+    for command in (
+        "x=1; ls",
+        "echo hi; ls",
+        "ls; sleep 9",
+        "wait",
+        "tail -5 log",
+        "ls $(./build)",
+        "sleep $DELAY",
+        "pwsh -c Start-Sleep",
+        "read line",
+        "tail -f log | grep -m1 done",
+        "tail --pid=12 -f log",
+        "python3 -c 'print(1)'",
+        "./server & ls",
+        "./a | ./b",
+        "for i in 1 2; do date; done",
+        "until [ -s out ]; do sleep 2; done",
+        "while true; do curl -sf url && break; sleep 2; done",
+        "if grep -q x log; then echo ok; fi",
+    )
+] + ["sleep 9 | cat"]
 CALL = {"session_id": "s", "cwd": "/x", "hook_event_name": "PreToolUse"}
+
+
+BLOCKED += [
+    "while true; do sleep 5; tail -1 log; done",
+    "until false; do free -m; sleep 1; done",
+    "bash -euo pipefail -c 'sleep 60'",
+    "bash +o history -c 'sleep 60'",
+    "timeout --signal KILL 200 sleep 60",
+    "timeout --kill-after 5 200 sleep 60",
+    "python3.12 -c 'import time; time.sleep(60)'",
+    "> log; sleep 118",
+]
+ALLOWED += [
+    # Something else ends these endless loops, or they do work.
+    "timeout 60 bash -c 'while true; do free -m; sleep 1; done'",
+    "while true; do grep -q done log && break; sleep 5; done",
+    "while true; do ./step; sleep 5; done",
+    "while true; do free -m; done",
+    "bash -euo pipefail script.sh -c 'sleep 60'",
+    "> log; ./work; sleep 15",
+]
 
 
 @pytest.mark.parametrize("command", BLOCKED)
@@ -176,6 +327,13 @@ def test_hook_denies(tool_input):
 def test_hook_allows_silently(payload):
     result = run_hook(payload)
     assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_hook_reads_the_whole_command():
+    """Quotes and line breaks arrive as JSON escapes and must still count."""
+    for command, denied in (('echo "a"\nsleep 60', True), ('echo "\nsleep 60"', False)):
+        result = run_hook({"tool_name": "Bash", "tool_input": {"command": command}})
+        assert (result.returncode, bool(result.stdout)) == (0, denied)
 
 
 def test_hook_allows_without_python(tmp_path):
