@@ -7,6 +7,7 @@ import json
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 from email.utils import format_datetime
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -20,7 +21,10 @@ SERVER = "https://jira.example.invalid"
 
 
 def http_error(code, headers=None):
-    return urllib.error.HTTPError(SERVER, code, "synthetic", headers or {}, None)
+    message = Message()
+    for name, value in (headers or {}).items():
+        message[name] = value
+    return urllib.error.HTTPError(SERVER, code, "synthetic", message, None)
 
 
 @pytest.fixture
@@ -168,7 +172,8 @@ def test_waits_are_capped_per_run_and_overlong_requests_are_not_retried(serve, w
 def test_retry_after_accepts_dates_and_rejects_nonsense():
     parse = http_retry._retry_after_seconds
     soon = datetime.now(timezone.utc) + timedelta(seconds=10)
-    assert 8 <= parse(format_datetime(soon, usegmt=True)) <= 10
+    wait = parse(format_datetime(soon, usegmt=True))
+    assert wait is not None and 8 <= wait <= 10
     assert parse("Wed, 01 Jan 2020 00:00:00 GMT") == 0
     assert parse("-5") == 0
     for value in (None, "", "nan", "inf", "soon"):

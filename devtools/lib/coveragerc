@@ -1,0 +1,11 @@
+# Used by devtools/lib/measure.py, which sets the folder for the counts.
+[run]
+branch = true
+parallel = true
+source = .
+omit =
+    tests/*
+    conftest.py
+# The tests start most programs as processes of their own.
+patch = subprocess
+disable_warnings = no-data-collected

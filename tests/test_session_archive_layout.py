@@ -34,6 +34,7 @@ def load_archive():
         "session_archive_layout_producer_mod", str(ARCHIVE_PY)
     )
     spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     loader.exec_module(module)
@@ -347,11 +348,9 @@ raise AssertionError("unsafe archive entry was opened")
 
 @pytest.mark.parametrize("opener", ["open_jsonl_binary", "open_jsonl"])
 def test_open_jsonl_surfaces_missing_file_as_oserror(tmp_path, opener):
-    with (
-        pytest.raises(FileNotFoundError),
-        getattr(layout, opener)(tmp_path / "lost.jsonl"),
-    ):
-        pytest.fail("missing archive entry was opened")
+    with pytest.raises(FileNotFoundError):
+        with getattr(layout, opener)(tmp_path / "lost.jsonl"):
+            pytest.fail("missing archive entry was opened")
 
 
 def test_session_archive_producer_paths_match_shared_reader_layout(tmp_path):

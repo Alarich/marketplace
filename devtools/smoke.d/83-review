@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# review: check the shipped reviewer references and read the checkout's local diff.
+# review: check the shipped skills and their references, and read the checkout's local diff.
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
@@ -11,22 +11,18 @@ import sys
 from pathlib import Path
 
 plugin = Path(sys.argv[1])
-for name in ("review", "review-hard", "review-and-repair"):
+for name in ("review", "review-hard", "review-evaluate"):
     path = plugin / "skills" / name / "SKILL.md"
     content = path.read_text(encoding="utf-8")
     if not content.startswith(f"---\nname: {name}\n"):
         sys.exit(f"Invalid skill name in {path}")
-    references = set(re.findall(r"\breview:([a-z][a-z-]+)\b", content))
-    if name != "review" and not references:
-        sys.exit(f"No reviewers referenced in {path}")
-    for agent in sorted(references):
-        persona = plugin / "agents" / f"{agent}.md"
-        if not persona.read_text(encoding="utf-8").startswith(f"---\nname: {agent}\n"):
-            sys.exit(f"Invalid reviewer name in {persona}")
+    for link in re.findall(r"\]\((references/[^)#]+)", content):
+        if not (path.parent / link).is_file():
+            sys.exit(f"Missing {link}, named in {path}")
 PY
 }
 
-step "review skills and named reviewer assets" review_assets
+step "review skills and their references" review_assets
 export GIT_OPTIONAL_LOCKS=0
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
   skip "working tree unavailable"

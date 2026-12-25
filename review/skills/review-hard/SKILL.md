@@ -5,8 +5,7 @@ description: >-
   Review a complex or high-risk GitHub pull request, GitLab merge request, local
   change or folder with three independent reviewers, each with its own method,
   and report evidence-linked findings with P0–P3 priorities. Changes no code and
-  posts nothing. For everyday changes use review; to review and fix your own
-  local work use review-and-repair.
+  posts nothing. For everyday changes use review.
 argument-hint: "[number, URL, branch, PROJ-nnn, path or self/local]"
 ---
 

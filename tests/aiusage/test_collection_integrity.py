@@ -412,7 +412,7 @@ def test_gap_growth_keeps_verified_history_prices_and_each_counter(tmp_path):
 
         def usage(i, o, cost, gap=True):
             return a.upsert_daily_row(
-                *key,
+                *key,  # noqa: B023
                 {"input_tokens": i, "output_tokens": o},
                 cost,
                 "{}",
@@ -425,7 +425,13 @@ def test_gap_growth_keeps_verified_history_prices_and_each_counter(tmp_path):
         def shape(turns, calls, gap=True):
             counts = {"assistant_turns": turns, "tool_uses": calls}
             return a.upsert_shape_row(
-                *key, counts, set(counts), "x", today, partial=gap, allow_gap_growth=gap
+                *key,  # noqa: B023
+                counts,
+                set(counts),
+                "x",
+                today,
+                partial=gap,
+                allow_gap_growth=gap,
             )
 
         assert usage(10, 20, 1, False)

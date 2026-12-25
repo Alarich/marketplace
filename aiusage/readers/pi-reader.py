@@ -56,7 +56,7 @@ def _parse_yyyymmdd_local(s: str) -> datetime:
     return datetime.strptime(s, "%Y%m%d")
 
 
-def _parse_iso_timestamp(ts: str) -> datetime | None:
+def _parse_iso_timestamp(ts: object) -> datetime | None:
     if not isinstance(ts, str) or not ts:
         return None
     try:
@@ -73,7 +73,7 @@ def _message_timestamp(record: dict, msg: dict) -> datetime | None:
     if timestamp is not None:
         return timestamp
     raw = msg.get("timestamp")
-    if type(raw) not in (int, float) or raw <= 0:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
         return None
     try:
         return datetime.fromtimestamp(raw / 1000, tz=timezone.utc)
@@ -251,8 +251,12 @@ def print_requests(list_path, root, since_dt, until_iso, issues: Counter) -> Non
                     continue
                 timestamp = _message_timestamp(record, msg)
                 try:
-                    date_iso = timestamp.astimezone().date().isoformat()
-                except (AttributeError, OSError, OverflowError, ValueError):
+                    date_iso = (
+                        timestamp.astimezone().date().isoformat() if timestamp else None
+                    )
+                except (OSError, OverflowError, ValueError):
+                    date_iso = None
+                if date_iso is None:
                     issues["usage records without usable timestamps"] += 1
                     continue
                 if not since_iso <= date_iso <= until_iso:

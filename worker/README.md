@@ -10,10 +10,9 @@ Claude Code starts each `general-purpose` subagent with the descriptions of all 
 
 The plugin adds one agent, `worker:worker`. Its description tells the main agent to prefer it.
 
-- **It keeps** files, the shell, the web, tools loaded on demand such as Monitor, your rules and the project's `CLAUDE.md`.
-- **It leaves out** the skill list, MCP tools and subagents of its own. A job that needs one of these goes to `general-purpose`, which stays as it is.
-- **It carries Anthropic's instructions for subagents**, such as reporting failures as they are and not taking irreversible steps. Claude Code drops them for an agent with instructions of its own, so the worker holds a copy. `scripts/check` says when the copy is out of date.
-- **Two short paragraphs of its own** say what it lacks and which of your rules are not meant for it.
+- **It keeps** files, the shell, the web, tools loaded on demand such as Monitor.
+- **It leaves out** your own rules, which are written for the agent you talk to, and the skill list, MCP tools and subagents of its own. A job that needs one of these goes to `general-purpose`, which stays as it is.
+- **Its own text is short**: what it can't know, such as that nobody can answer its questions, and how to report. It replaces your rules and Claude Code's longer instructions for subagents. In tests, Opus and Sonnet did as well with it as with the full instructions. It also tells the worker to read the project's `CLAUDE.md` or `AGENTS.md` before it changes something, because Claude Code can only leave out your rules and the project's together.
 
 ## Install
 
@@ -36,7 +35,7 @@ After an update of Claude Code, run the free check. It calls no model:
 worker/scripts/check
 ```
 
-`check instructions` compares the copy with the instructions in your newest sessions. `check start` starts a worker against a stand-in for the API and looks at what it is sent.
+`check instructions` says what is new in Claude Code's own instructions for subagents, so that you can decide whether the worker needs it. `check reviewed` remembers that you looked. `check start` starts a worker against a stand-in for the API and looks at what it is sent.
 
 The evals call models on your account. [Evals](docs/evals.md) says what they cover and when to run which:
 
@@ -57,7 +56,7 @@ The plugin stores nothing. `scripts/check` reads the instructions of recent suba
 
 - Only for Claude Code. Copilot CLI and Codex start their subagents differently.
 - The saving is large for short jobs and small for long ones, where the work itself fills the context.
-- The copied instructions are for Opus, Sonnet and Fable. Haiku gets five more paragraphs from Claude Code, about when to ask the user. The worker leaves them out, because it can't ask.
+- The text is tested with Opus and Sonnet. Haiku may need more guidance.
 - If a job turns out to need a skill or an MCP tool, the worker does the rest and says what is missing.
 
 ## Development

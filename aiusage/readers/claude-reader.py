@@ -37,7 +37,7 @@ import stat
 import sys
 import zlib
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 
 DEFAULT_ROOT = os.path.expanduser("~/.claude/projects")
 PROVIDER = "anthropic"
@@ -107,7 +107,7 @@ def _iter_content_items(content):
         yield content
 
 
-def _parse_yyyymmdd_local(s: str) -> "datetime.date":
+def _parse_yyyymmdd_local(s: str) -> date:
     # Window bounds are interpreted in the local timezone — matches ccusage's
     # default bucketing (Intl.DateTimeFormat with the system timezone).
     if len(s) != 8 or not s.isascii() or not s.isdecimal():
@@ -719,7 +719,7 @@ def main(argv: list | None = None) -> int:
                 request_key = _request_key(identity, unkeyed[identity])
             else:
                 request_key = _request_key(*key)
-            request = {
+            request: dict = {
                 "key": request_key,
                 "date": date_iso,
                 "model": model,

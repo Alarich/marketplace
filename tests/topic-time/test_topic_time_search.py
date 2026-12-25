@@ -399,10 +399,10 @@ def test_fast_discovery_keeps_archive_layout_and_rejects_symlinked_leaves(
         "run-2",
     ]
     for harness in ("codex", "pi", "copilot"):
-        kwargs = {"recursive": harness != "copilot"}
+        recursive = harness != "copilot"
         assert list(
-            discovery.iter_harness_jsonl_files(archive, harness, **kwargs)
-        ) == list(iter_harness_jsonl_files(archive, harness, **kwargs))
+            discovery.iter_harness_jsonl_files(archive, harness, recursive=recursive)
+        ) == list(iter_harness_jsonl_files(archive, harness, recursive=recursive))
     outside = archive.parent / "missing.jsonl"
     for link in (
         workflows / "run-1" / "agent-link.jsonl",

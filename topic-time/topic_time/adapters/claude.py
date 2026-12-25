@@ -26,7 +26,7 @@ from .model import (
     stringify_values,
 )
 from .discovery import iter_legacy_claude_jsonl_files
-from session_archive_layout import is_claude_subagent_path  # noqa: E402
+from session_archive_layout import is_claude_subagent_path
 
 HARNESS = "claude-code"
 # Skills and custom commands are logged with their message first.
@@ -450,12 +450,13 @@ def _extract_tool_name(rec: dict) -> str:
     return first_name
 
 
-def _valid_duration(value: object) -> bool:
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, int):
-        return value >= 0
-    return isinstance(value, float) and math.isfinite(value) and value >= 0
+def _duration(value: object) -> float | None:
+    """The value if it is a usable duration, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value if value >= 0 else None
 
 
 def _record_self_duration(rec: dict) -> int:
@@ -464,20 +465,21 @@ def _record_self_duration(rec: dict) -> int:
         tur = rec.get("toolUseResult")
         if isinstance(tur, dict):
             for key in ("totalDurationMs", "durationMs"):
-                value = tur.get(key)
-                if _valid_duration(value):
+                value = _duration(tur.get(key))
+                if value is not None:
                     return int(value)
-            secs = tur.get("durationSeconds")
-            if _valid_duration(secs) and _valid_duration(secs * 1000):
-                return int(secs * 1000)
+            secs = _duration(tur.get("durationSeconds"))
+            value = None if secs is None else _duration(secs * 1000)
+            if value is not None:
+                return int(value)
     if etype == "system":
-        value = rec.get("durationMs")
-        if _valid_duration(value):
+        value = _duration(rec.get("durationMs"))
+        if value is not None:
             return int(value)
     compact = rec.get("compactMetadata")
     if isinstance(compact, dict):
-        value = compact.get("durationMs")
-        if _valid_duration(value):
+        value = _duration(compact.get("durationMs"))
+        if value is not None:
             return int(value)
     return 0
 

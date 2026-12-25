@@ -106,7 +106,7 @@ class _FirstStyle(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if tag == "style" and self.style_position is None:
-            self.style_position = (*self.getpos(), len(self.get_starttag_text()))
+            self.style_position = (*self.getpos(), len(self.get_starttag_text() or ""))
             self.in_first_style = True
 
     def handle_data(self, data):
@@ -131,7 +131,8 @@ def apply(target):
     style.feed(text)
     css = style.content or ""
     if (
-        css.count(START) != 1
+        style.style_position is None
+        or css.count(START) != 1
         or css.count(END) != 1
         or css.index(START) > css.index(END)
     ):

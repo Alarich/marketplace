@@ -409,7 +409,7 @@ def test_a_damaged_archived_file_is_reported_once(machine):
     assert "session archive, claude: damaged archived files=1" in log
     rows = machine.rows()
     assert (LOCAL, "claude", day(3), 100) in rows
-    assert [row[3] for row in rows if row[0] == "old-host"][0] >= 40
+    assert next(row[3] for row in rows if row[0] == "old-host") >= 40
     assert "damaged" not in machine.sync()
     assert machine.rows() == rows
 

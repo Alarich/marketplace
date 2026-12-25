@@ -6,7 +6,7 @@ description: >-
   folder with one independent reviewer, and report evidence-linked findings with
   P0–P3 priorities. Changes no code and posts nothing. The default for everyday
   changes and routine checks before a merge. For complex or high-risk changes
-  use review-hard; to review and fix your own local work use review-and-repair.
+  use review-hard.
 argument-hint: "[number, URL, branch, PROJ-nnn, path or self/local]"
 ---
 

@@ -236,7 +236,7 @@ class RuleLog:
     _rows: dict[tuple, list] = field(
         default_factory=lambda: defaultdict(lambda: [0, 0, 0.0])
     )
-    _parsed: dict[str, list] = field(default_factory=dict)
+    _parsed: dict[str, tuple[list, list]] = field(default_factory=dict)
     _hints: dict[tuple[str, ...], bool] = field(default_factory=dict)
     _waiting: set = field(default_factory=set)
 

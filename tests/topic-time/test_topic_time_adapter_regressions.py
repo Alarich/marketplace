@@ -249,10 +249,13 @@ def test_codex_cache_writes_are_separate_from_input():
 
 def test_a_pi_cost_of_zero_is_not_a_price(tmp_path):
     from topic_time.adapters import pi
+    from topic_time.adapters.model import NormalizedSession
+
+    session = NormalizedSession("pi", "example", "s", "project", ())
 
     def cost(total):
         message = {"usage": {"input": 10, "output": 5, "cost": {"total": total}}}
-        return pi._usage(message, tmp_path, 1, None).cost_usd
+        return pi._usage(message, tmp_path, 1, session).cost_usd
 
     assert cost(0) is None
     assert cost(0.02) == 0.02

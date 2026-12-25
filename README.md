@@ -60,7 +60,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes | yes |
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes | yes |
 | [wsl-setup](wsl-setup/README.md) | Target layout, setup steps and a read-only checker for a WSL development machine. | yes | yes | yes |
-| [review](review/README.md) | Code review of GitHub pull requests, GitLab merge requests and local work, with one or three independent reviewers, or with fixes. | yes | yes | yes |
+| [review](review/README.md) | Code review of GitHub pull requests, GitLab merge requests and local work, with one or three independent reviewers. | yes | yes | yes |
 | [worker](worker/README.md) | A lean subagent for delegated work, with a third of the usual starting context. | yes | no | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | yes | yes |
 | [devtools-kit](devtools-kit/README.md) | Sets up the same `devtools/` in every repository: one gate that runs only what changed, a manual for agents, and optional coverage, mutation testing and linting. | yes | yes | yes |
@@ -75,7 +75,7 @@ Most plugins with settings use `~/.config/ai-dev-tools/<plugin>/config.json`. Mo
 
 ## Development
 
-Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
+Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/install` once for the pinned checkers; it needs [uv](https://docs.astral.sh/uv/). While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
 
 ## License
 

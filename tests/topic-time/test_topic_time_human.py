@@ -5,6 +5,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Sequence
 
 import pytest
 
@@ -213,7 +214,7 @@ def test_supervised_skips_silent_stretches_longer_than_the_cutoff():
     assert minutes(segments(events, [p1, p2]))[1] == 1.0
 
 
-def silent_tool_wait(wait: float) -> list:
+def silent_tool_wait(wait: float) -> tuple[list, list]:
     p1 = ev(0, "user_prompt")
     events = [
         p1,
@@ -590,20 +591,20 @@ def test_claude_a_question_answered_in_the_next_file_is_tagged(tmp_path):
 
 def test_a_decision_answer_stops_the_bracket_extension():
     events = [
-        (at(0), PATH, 1, "user_prompt", 0, ""),
-        (at(30), PATH, 2, "assistant_tool", 0, "Read"),
-        (at(200), PATH, 3, "tool_result", 0, "ExitPlanMode"),
-        (at(230), PATH, 4, "assistant_tool", 0, "Edit"),
+        (at(0), PATH, 1, "user_prompt", 0, "", False, False),
+        (at(30), PATH, 2, "assistant_tool", 0, "Read", False, False),
+        (at(200), PATH, 3, "tool_result", 0, "ExitPlanMode", False, False),
+        (at(230), PATH, 4, "assistant_tool", 0, "Edit", False, False),
     ]
 
     assert topic_report.extend_active_window(events, at(0)) == at(30)
 
 
 def test_a_plan_approval_wait_is_not_agent_time():
-    approval = (at(0), PATH, 1, "assistant_tool", 0, "ExitPlanMode")
-    answer = (at(400), PATH, 2, "tool_result", 0, "ExitPlanMode")
+    approval = (at(0), PATH, 1, "assistant_tool", 0, "ExitPlanMode", False, False)
+    answer = (at(400), PATH, 2, "tool_result", 0, "ExitPlanMode", False, False)
 
-    beside = (at(0), PATH, 1, "assistant_tool", 0, "Read")
+    beside = (at(0), PATH, 1, "assistant_tool", 0, "Read", False, False)
 
     assert topic_report._gap_seconds(approval, answer) == 0
     # Tagged on the result, it counts even when another tool was named first.
@@ -863,7 +864,7 @@ def tool_done(seconds: float, **extra) -> dict:
     }
 
 
-def turns(prompts: list[tuple[float, str]], offset: float = 0) -> list:
+def turns(prompts: Sequence[tuple[float, str]], offset: float = 0) -> list:
     rows = []
     for at_sec, text in prompts:
         rows.append(typed(at_sec + offset, text))

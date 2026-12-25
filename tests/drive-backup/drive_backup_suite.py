@@ -57,7 +57,7 @@ class DriveBackupTests(unittest.TestCase):
         }
         self.config = self.root / "config/drive-backup/config.json"
         self.config.parent.mkdir(parents=True)
-        self.settings = {
+        self.settings: dict = {
             "remote": str(self.drive),
             "password_file": str(self.password),
             "sources": [str(self.src)],
@@ -146,7 +146,9 @@ class DriveBackupTests(unittest.TestCase):
         bare = self.root / "bin"
         bare.mkdir()
         for name in ("bash", "dirname", "ls", "mktemp", "rm", "install", "sed"):
-            (bare / name).symlink_to(shutil.which(name))
+            program = shutil.which(name)
+            assert program, f"{name} is not installed"
+            (bare / name).symlink_to(program)
         self.env["PATH"] = str(bare)
         self.assertIsNone(shutil.which("rclone", path=str(bare)))
         self.run_cmd(bare / "bash", kit / "restore.sh", "--check")
@@ -417,6 +419,7 @@ class DriveBackupTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "collect_settings", TOOL.parent.parent / "collect_settings.py"
         )
+        assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         cases = {
@@ -449,7 +452,9 @@ class DriveBackupTests(unittest.TestCase):
         commands = self.root / "commands"
         commands.mkdir()
         for name in ("bash", "dirname", "readlink", "python3", "restic", "rclone"):
-            (commands / name).symlink_to(shutil.which(name))
+            program = shutil.which(name)
+            assert program, f"{name} is not installed"
+            (commands / name).symlink_to(program)
         self.env["PATH"] = str(commands)
         self.assertIn("install gitleaks", self.run_cmd(TOOL, "doctor", ok=False).stdout)
 

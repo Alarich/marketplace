@@ -211,6 +211,7 @@ def doctor(path: Path) -> int:
                 capture_output=True,
                 text=True,
                 timeout=60,
+                check=False,
             )
             reached = reply.returncode == 0
         except subprocess.TimeoutExpired:
@@ -257,4 +258,4 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except (ConfigError, ValueError) as exc:
         print(f"drive-backup: {exc}", file=sys.stderr)
-        raise SystemExit(2)
+        raise SystemExit(2) from None

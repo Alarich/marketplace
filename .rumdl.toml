@@ -1,0 +1,12 @@
+# The Markdown check, devtools/validate.d/21-rumdl.
+[global]
+disable = [
+    "MD013", # a paragraph is one line, so that a changed word is a small diff
+    "MD076", # close and loose lists both have their use here
+]
+# Claude Code's own text, compared with the original by worker/scripts/check.
+exclude = ["worker/agents/worker.md"]
+
+[per-file-ignores]
+"worker/evals/**/*.md" = ["MD041"]            # prompts, not documents
+"{AGENTS,CLAUDE}.md" = ["MD025"]              # its parts are independent, each with its own title

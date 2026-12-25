@@ -111,7 +111,11 @@ class RawSearch:
         return (
             any(word in text for word in self._words)
             or any(pattern.search(text) for pattern in self._patterns)
-            or (b"\\u" in text and self._escaped.search(text) is not None)
+            or (
+                self._escaped is not None
+                and b"\\u" in text
+                and self._escaped.search(text) is not None
+            )
             or (not text.isascii() and any(char in text for char in self._folded))
         )
 

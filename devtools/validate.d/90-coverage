@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Measure which Python lines the tests run, and compare with devtools/lib/coverage.toml (see: devtools/coverage).
+# It runs the tests again, with Python 3.12, which can count in the programs that the tests start. 80 and 81 start
+# them with the python3 of the machine, so both versions are tested.
+# inputs: .claude-plugin/ pytest.ini @code
+# after: 80-pytest-shared 81-pytest-plugins
+# needs: restic (apt or brew install restic)
+# needs: rclone (apt or brew install rclone)
+# time limit: 20m
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+exec devtools/lib/tool python devtools/lib/measure.py check

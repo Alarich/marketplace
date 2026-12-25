@@ -8,8 +8,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "topic-time"))
 
-from topic_time.adapters import claude, codex, copilot, opencode, pi  # noqa: E402
-from topic_time.adapters.model import (  # noqa: E402
+from topic_time.adapters import claude, codex, copilot, opencode, pi
+from topic_time.adapters.model import (
     NormalizedSession,
     SessionDescriptor,
     coerce_int,

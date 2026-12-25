@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# worker: compare its instructions with this machine's sessions and look at a real start.
+# worker: look for news in Claude Code's own subagent instructions and at a real start.
 set -euo pipefail
 # shellcheck source=devtools/lib/smoke-live.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"

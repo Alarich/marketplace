@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Bring the Python and Markdown files into style. Rewrites files in place.
+#
+# Usage: devtools/format
+# It applies only what changes no meaning: ruff format for Python, and the layout rules of .rumdl.toml for Markdown.
+# devtools/validate checks the same rules without changing anything. The copies that devtools/build makes are rewritten
+# like their originals, so both stay equal.
+#
+# Exit: 0 ok, 1 a file could not be read or a tool is missing, 2 wrong use.
+set -euo pipefail
+
+help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+case "$#:${1:-}" in
+  0:) ;;
+  1:-h | 1:--help)
+    help
+    exit 0
+    ;;
+  *)
+    printf 'devtools/format: unexpected arguments: %s\n\n' "$*" >&2
+    help >&2
+    exit 2
+    ;;
+esac
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+listing="$(mktemp)"
+trap 'rm -f -- "$listing"' EXIT
+devtools/lib/python-files >"$listing"
+xargs -0 devtools/lib/tool ruff format --quiet <"$listing"
+devtools/lib/tool rumdl fmt --no-cache --quiet .
+echo "devtools/format: ok"

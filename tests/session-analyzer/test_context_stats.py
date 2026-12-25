@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "session-analyzer" / "lib"))
-import context_stats as stats  # noqa: E402
-from test_failure_stats import Session  # noqa: E402
-from test_session_analyzer_flow import (  # noqa: E402
+import context_stats as stats
+from test_failure_stats import Session
+from test_session_analyzer_flow import (
     config_for,
     load_analyzer,
     run_analyzer,
@@ -15,7 +15,7 @@ from test_session_analyzer_flow import (  # noqa: E402
 )
 
 BODY = "a line of a file\n" * 20
-WHERE = dict(host="h", harness="codex", session="s", day="2026-02-03", cwd=None)
+WHERE: dict = dict(host="h", harness="codex", session="s", day="2026-02-03", cwd=None)
 
 
 class Reads(Session):
