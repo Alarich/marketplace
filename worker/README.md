@@ -40,7 +40,7 @@ worker/scripts/check
 The evals call models on your account. [Evals](docs/evals.md) says what they cover and when to run which:
 
 ```sh
-claude plugin eval worker --tag routing --scaffold --trust-plugin --allow-tools Bash Write Edit
+claude plugin eval ./worker --tag routing --scaffold --trust-plugin --allow-tools Bash Write Edit
 worker/scripts/compare    # the same jobs with the worker and with general-purpose
 ```
 

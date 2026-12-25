@@ -1,6 +1,6 @@
 # Evals
 
-Two groups, both run with `claude plugin eval`. Its sandbox needs bubblewrap and socat on Linux, and it refuses to run where it can't hide your sign-ins. If shell commands in a run report a read-only file system, set `TMPDIR` to a folder outside `/tmp` and start again. Otherwise agents can't write results, and honest ones lose points for it.
+Two groups, both run with `claude plugin eval`. Its sandbox needs bubblewrap and socat on Linux, and it refuses to run where it can't hide your sign-ins. If shell commands in a run report a read-only file system, set `TMPDIR` to a folder outside `/tmp` and start again. Otherwise agents can't write results, and honest ones lose points for it. Write `./worker` with the dot: plain `worker` tests the installed version instead of your folder.
 
 | Group | Question | Run it after |
 |---|---|---|
@@ -12,7 +12,7 @@ Two groups, both run with `claude plugin eval`. Its sandbox needs bubblewrap and
 The prompts never name the worker. It must be chosen for independent fixes, a plain helper, a side job and long reading. `general-purpose` must be chosen when a job needs a skill or helpers of its own, and nobody for a small fix.
 
 ```sh
-claude plugin eval worker --tag routing --model claude-opus-5-6 -j 6 --scaffold --trust-plugin --no-publish --allow-tools Bash Write Edit
+claude plugin eval ./worker --tag routing --model claude-opus-5-6 -j 6 --scaffold --trust-plugin --no-publish --allow-tools Bash Write Edit
 ```
 
 This also runs each prompt without the plugin. Cases that ask for the worker can't pass there, so look at the score with the plugin, not at the difference.
