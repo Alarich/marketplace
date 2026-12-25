@@ -55,6 +55,7 @@ BACKUP = (".bak", ".swp", ".swo", ".orig", "~")
 running = set()
 changed_since = ""  # the commit that --changed compares with
 running_lock = threading.Lock()
+ending = threading.Event()  # an interrupt came, so nothing starts any more
 
 
 def fail(text, code=1):
@@ -456,20 +457,23 @@ def run_item(item, args, log, changed, blocker):
     start = time.monotonic()
     with open(path, "wb") as output:
         try:
-            process = subprocess.Popen(
-                [str(item.path), *args],
-                cwd=str(ROOT),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            # Under the lock, so that an interrupt either sees this process or keeps it from starting.
+            with running_lock:
+                if ending.is_set():
+                    return result
+                process = subprocess.Popen(
+                    [str(item.path), *args],
+                    cwd=str(ROOT),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                running.add(process)
         except OSError as error:
             output.write(f"{item.path} could not be started: {error}\n".encode())
             return result
-        with running_lock:
-            running.add(process)
         rc, cpu = wait_for(process, item.seconds())
         if rc is None:
             stop(process, signal.SIGTERM)
@@ -608,6 +612,7 @@ def group_lives(process):
 
 def interrupted(number, _frame):
     with running_lock:
+        ending.set()
         left = list(running)
     for process in left:
         stop(process, signal.SIGTERM)
