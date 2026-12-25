@@ -321,3 +321,27 @@ def test_the_lock_survives_a_replaced_command(repo):
     second = repo.validate()
     assert "waiting for the full run" in second.stdout and second.returncode == 0
     assert first.wait() == 0
+
+
+def test_nothing_starts_after_an_interrupt(repo, tmp_path):
+    ready = tmp_path / "ready"
+    late = tmp_path / "late"
+    repo.item(
+        "10-stubborn",
+        f"trap '' TERM; touch {ready}; while :; do sleep 0.1; done",
+        side_by_side="yes",
+    )
+    repo.item("11-quick", "sleep 30", side_by_side="yes")
+    repo.item("12-late", f"touch {late}", side_by_side="yes")
+    (repo.root / "devtools/validate.d/05-devtools").unlink()
+    process = subprocess.Popen(
+        [str(repo.root / "devtools/validate")],
+        env={**repo.env, "DEVTOOLS_JOBS": "2"},
+        stdout=subprocess.DEVNULL,
+    )
+    while not ready.exists():
+        time.sleep(0.02)
+    time.sleep(0.3)
+    process.send_signal(signal.SIGTERM)
+    assert process.wait(20) == 128 + signal.SIGTERM
+    assert not late.exists()
