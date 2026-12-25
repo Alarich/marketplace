@@ -16,7 +16,7 @@ Measured on Linux x86-64 on 2026-12-23, median of 31 runs with synthetic payload
 | Skill Guard Stop, configured | 53.83 → 53.18 | 1 → 1 |
 | Skill Guard Stop, unconfigured | 5.33 → 5.23 | 0 → 0 |
 
-Mission Keeper's idle hook went from 67 ms to 27 ms by skipping Python when no check is due and no report is waiting (median of 25 runs). Skill Guard's log append at 38 ms is now the slowest common hook.
+Skill Guard's log append at 38 ms is the slowest common hook.
 
 ## Sessions from Windows computers without WSL
 

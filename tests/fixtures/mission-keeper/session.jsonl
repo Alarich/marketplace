@@ -1,6 +1,0 @@
-{"type":"user","isSidechain":false,"message":{"role":"user","content":"Please ship the widget"}}
-{"type":"assistant","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Running the tests first."},{"type":"tool_use","name":"Bash","input":{"description":"run the tests","command":"make test"}}]}}
-{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"subagent chatter"}]}}
-{"type":"user","isSidechain":false,"message":{"role":"user","content":"<system-reminder>background task finished</system-reminder>"}}
-{"type": "user", "isSidechain": false, "message": {"role": "user", "content": "<command-name>/goal</command-name>\n<command-args>ship the widget by friday</command-args>"}}
-{"type": "user", "isSidechain": false, "message": {"role": "user", "content": "A session-scoped Stop hook is now active."}}

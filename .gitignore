@@ -15,7 +15,6 @@ aiusage/data/
 session-analyzer/data/
 session-archive/data/
 topic-time/data/
-mission-keeper/data/
 *.db
 *.sqlite
 *.sqlite3

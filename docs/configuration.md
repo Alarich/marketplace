@@ -17,7 +17,6 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
   session-analyzer/                  # sessions.db, report/
   topic-time/                        # report/, logs/
   github-report/                     # cache/, reports/, .lastsync
-  mission-keeper/                    # runs/, sessions/, evals/ (raw session extracts)
   drive-backup/                      # password, recovery-settings/, failures
   <tool>/logs/                       # optional logs, off by default
 ```
@@ -26,15 +25,15 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
 
 AI Usage, Session Archive, Session Analyzer, Topic Time and GitHub Report run with built-in defaults when the default JSON file is absent. Use `paths` to see the resolved locations and `doctor` to check prerequisites. Use `init` when you want an editable config file. For these five tools, a missing file explicitly selected with `--config PATH` is an error for reports, sync, and diagnostics that require reading it. `init` can create a file at its supported target. GitHub Report also lets `paths` show locations for a prospective config file.
 
-Mission Keeper, Skill Guard and Drive Backup prompt for setup because they need user configuration. With your consent, the agent reads the plugin's configuration reference, runs `init`, edits the config with your answers, and runs `doctor`. Mission Keeper uses a signed-in checker CLI and needs a usable checker model. Its config lookup order is `--config`, `MISSION_KEEPER_CONFIG`, then the default path. Skill Guard needs user rules to do work. Drive Backup needs a Google Drive connection in rclone and a list of files. Its timer reads only `~/.config/ai-dev-tools/drive-backup/config.json`, because systemd does not see the shell's variables.
+Skill Guard and Drive Backup prompt for setup because they need user configuration. With your consent, the agent reads the plugin's configuration reference, runs `init`, edits the config with your answers, and runs `doctor`. Skill Guard needs user rules to do work. Drive Backup needs a Google Drive connection in rclone and a list of files. Its timer reads only `~/.config/ai-dev-tools/drive-backup/config.json`, because systemd does not see the shell's variables.
 
-`init --force` replaces an existing config on tools that support the flag, including Mission Keeper. Session Analyzer also resets `profiles/default.json` with that flag.
+`init --force` replaces an existing config on tools that support the flag. Session Analyzer also resets `profiles/default.json` with that flag.
 
 ## Paths and cooperating tools
 
 The tools ignore relative values of `AI_DEV_TOOLS_CONFIG_HOME`, `AI_DEV_TOOLS_DATA_HOME`, `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, as the XDG spec requires for its variables, because a relative home would move with the current directory. Only the two `AI_DEV_TOOLS_*` home overrides expand `~` or `~/` for the current user. XDG homes must be absolute. With a relative `HOME`, tilde overrides are ignored and the tools require absolute storage overrides or XDG homes. Spaces are part of the path, so a space before the leading slash makes an override relative and a trailing space is preserved.
 
-Where supported, pass `--config PATH` for tests or alternate profiles. A different config alone does not isolate state. Set both home overrides for a separate trial and use those same roots for cooperating tools. Relative path values inside a config resolve against the config file's folder. A relative `--archive-root` on the command line resolves against the current directory. Tools that write refuse `--output`, `--db`, `--archive-root`, session-archive's `sinks[].path`, mission-keeper's `data_dir`, and GitHub Report config and `paths` values that resolve inside the repo checkout. topic-time only reads the archive and does not check it. These checks apply when a tool runs from the clone, the folder holding `.claude-plugin/marketplace.json`. A copy in a harness's plugin cache has no checkout beside it to protect.
+Where supported, pass `--config PATH` for tests or alternate profiles. A different config alone does not isolate state. Set both home overrides for a separate trial and use those same roots for cooperating tools. Relative path values inside a config resolve against the config file's folder. A relative `--archive-root` on the command line resolves against the current directory. Tools that write refuse `--output`, `--db`, `--archive-root`, session-archive's `sinks[].path`, and GitHub Report config and `paths` values that resolve inside the repo checkout. topic-time only reads the archive and does not check it. These checks apply when a tool runs from the clone, the folder holding `.claude-plugin/marketplace.json`. A copy in a harness's plugin cache has no checkout beside it to protect.
 
 | Plugin | Configuration and first useful run | State and dependencies |
 | --- | --- | --- |
@@ -43,7 +42,6 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `session-analyzer` | Sync from a populated archive. Optional `projects.json` and `profiles/default.json` sit beside its config. | Writes `sessions.db` and reports. Joins costs from AI Usage when available. |
 | `topic-time` | Read a populated archive. Jira and Tempo settings are optional. | Writes reports and can read Session Analyzer data and the AI Usage pricing cache. |
 | `github-report` | Authenticate `gh`. JSON can customize provider and report settings. Use `--user LOGIN` to select another user. | Writes host- and configuration-scoped caches, reports and sync metadata. |
-| `mission-keeper` | Set up the checker model as described above. | Sends selected session text to a model provider. Retains prompts, verdicts and session state under its data directory. |
 | `skill-guard` | Configure user rules. Optional `.claude/skill-guards.json` can replace same-name rules. Enforcement is restricted to the user tier. | Claude Code and Copilot CLI record per-session events and state in client plugin data, with the normal data home as fallback. |
 | `drive-backup` | List files in `config.json`, connect Google Drive in rclone and run `schedule`. A session hook offers to install or update the timer with consent. | Uploads the listed files with restic and rclone. Keeps the backup password and cleaned copies of settings in its data directory, and three units in `~/.config/systemd/user/`. |
 | `ccc` | The session hook offers to install or update `~/.local/bin/ccc` with consent. `ccc --default-harness NAME` saves which client plain `ccc` opens in `config.json`. The launcher uses that client's own configuration. | Resumes from client history, including `COPILOT_HOME` and `CODEX_HOME` when set. |

@@ -29,4 +29,4 @@ workdir="$(mktemp -d)" || exit 1
 workdir="$(cd "$workdir" && pwd -P)" || exit 1
 export AI_DEV_TOOLS_CONFIG_HOME="$homes/config"
 export AI_DEV_TOOLS_DATA_HOME="$homes/share"
-unset XDG_CONFIG_HOME XDG_DATA_HOME MISSION_KEEPER_CONFIG CLAUDE_PLUGIN_DATA
+unset XDG_CONFIG_HOME XDG_DATA_HOME CLAUDE_PLUGIN_DATA

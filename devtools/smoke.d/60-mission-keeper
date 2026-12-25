@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# mission-keeper: doctor only (a check would call a model).
-set -euo pipefail
-# shellcheck source=devtools/lib/smoke-live.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
-[[ -n "${MISSION_KEEPER_CONFIG:-}" ]] || need_config mission-keeper
-step "doctor" "$REPO/mission-keeper/bin/mission-keeper" doctor

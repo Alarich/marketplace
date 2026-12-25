@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_ITEMS = (
     "64-smoke-topic-time",
     "66-smoke-github-report",
-    "67-smoke-mission-keeper",
     "70-smoke-archive-pipeline",
 )
 
@@ -68,7 +67,6 @@ def quoted_checkout(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for plugin in (
         "topic-time",
         "github-report",
-        "mission-keeper",
         "session-archive",
         "session-analyzer",
     ):
@@ -108,24 +106,6 @@ def test_github_smoke_defers_to_the_configured_provider(
     result = run_smoke(item)
     assert result.returncode == 0
     assert "ok: report --days 7" in result.stdout
-
-
-def test_mission_keeper_smoke_uses_config_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    copy_file(tmp_path, "devtools/lib/smoke-live.sh")
-    item = copy_file(tmp_path, "devtools/smoke.d/60-mission-keeper")
-    override = tmp_path / "override.json"
-    override.touch()
-    monkeypatch.setenv("AI_DEV_TOOLS_CONFIG_HOME", str(tmp_path / "empty"))
-    monkeypatch.setenv("MISSION_KEEPER_CONFIG", str(override))
-    fake_command(
-        tmp_path / "mission-keeper" / "bin" / "mission-keeper",
-        '[[ "$1" == doctor && -f "$MISSION_KEEPER_CONFIG" ]]',
-    )
-    result = run_smoke(item)
-    assert result.returncode == 0
-    assert "ok: doctor" in result.stdout
 
 
 def test_live_smoke_ignores_relative_config_home(

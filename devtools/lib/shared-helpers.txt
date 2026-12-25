@@ -11,10 +11,8 @@ lib/aidt_paths.py -> session-archive/lib/aidt_paths.py
 lib/aidt_paths.py -> session-analyzer/lib/aidt_paths.py
 lib/aidt_paths.py -> topic-time/lib/aidt_paths.py
 lib/aidt_paths.py -> github-report/lib/aidt_paths.py
-lib/aidt_paths.py -> mission-keeper/lib/aidt_paths.py
 lib/aidt_paths.py -> drive-backup/lib/aidt_paths.py
 
-lib/setup-check -> mission-keeper/hooks/setup-check
 lib/setup-check -> skill-guard/hooks/setup-check
 lib/setup-check -> drive-backup/hooks/setup-check
 

@@ -2,7 +2,7 @@
 
 Public files contain code, synthetic fixtures, example config, and documentation only.
 
-Real config and runtime state live outside the repo, in the config and data homes (`~/.config/ai-dev-tools/` and `~/.local/share/ai-dev-tools/` by default, see `docs/private-overlay.md`). Tools refuse command-line output, database and archive paths, plus the `paths` values in GitHub Report configs, session-archive's `sinks[].path` and mission-keeper's `data_dir`, that resolve inside the repo checkout. topic-time only reads the archive, so it does not check. Other config values are not checked. The config file lives outside the repo, so pointing them into it is a deliberate choice.
+Real config and runtime state live outside the repo, in the config and data homes (`~/.config/ai-dev-tools/` and `~/.local/share/ai-dev-tools/` by default, see `docs/private-overlay.md`). Tools refuse command-line output, database and archive paths, plus the `paths` values in GitHub Report configs and session-archive's `sinks[].path`, that resolve inside the repo checkout. topic-time only reads the archive, so it does not check. Other config values are not checked. The config file lives outside the repo, so pointing them into it is a deliberate choice.
 
 Keep real Skill Guard rules in the user config home. The marketplace ignores and rejects project overrides in `.claude/skill-guards.json` and legacy `skill-guard/guards.json` files. Public examples use synthetic workflows.
 

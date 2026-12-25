@@ -19,7 +19,6 @@ LICENSE = "MIT"
 # do not need setup or a setup-check hook even if they have optional config.
 CONFIGURED_PLUGINS = {
     "drive-backup",
-    "mission-keeper",
     "skill-guard",
 }
 # These CLIs have optional JSON settings and must run before init.
@@ -39,7 +38,7 @@ NO_SKILL_PLUGINS = {"ccc"}
 
 # Plugins whose tool also takes its config from an environment variable; the
 # hook must name it, or it would ask people who configured that way to set up.
-CONFIG_ENV = {"mission-keeper": "MISSION_KEEPER_CONFIG"}
+CONFIG_ENV: dict[str, str] = {}
 
 
 def load_json(path: Path, errors: list[str]) -> object:

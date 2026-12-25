@@ -123,8 +123,8 @@ PRICING_PATH = aidt_paths.data_dir("aiusage") / "cache" / "litellm_pricing.json"
 DEBUG = False
 ENABLED_HARNESSES: set[str] | None = None
 _PARSE_COUNTERS = ParseCounters()
-# mission-keeper runs its checker sessions inside its data folder, and they
-# quote the watched session, so a keyword search would count that work twice.
+# mission-keeper, a removed plugin, ran its checker sessions inside its data
+# folder. Archives still hold them, and they quote the watched session, so a keyword search would count that work twice.
 # The local data folder is matched exactly; the markers catch the default
 # layout, and the older `mission-keeper/data/` one, in archives from other
 # hosts and users.

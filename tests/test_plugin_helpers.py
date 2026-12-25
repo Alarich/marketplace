@@ -286,7 +286,6 @@ TOOL_PLUGINS = (
     "session-analyzer",
     "topic-time",
     "github-report",
-    "mission-keeper",
     "drive-backup",
 )
 
@@ -314,7 +313,7 @@ def test_plugin_runs_from_a_lone_copy(plugin, tmp_path):
         )
         env["PATH"] = str(commands) + os.pathsep + env["PATH"]
     setup_hook = copy / "hooks" / "setup-check"
-    if plugin in ("mission-keeper", "drive-backup"):
+    if plugin == "drive-backup":
         before = subprocess.run(
             [str(setup_hook), plugin],
             capture_output=True,
@@ -372,7 +371,6 @@ RELATIVE_VALUE = {
     "session-analyzer": {"data_dir": "../target"},
     "topic-time": {"archive_root": "../target"},
     "github-report": {"paths": {"data_dir": "../target"}},
-    "mission-keeper": {"data_dir": "../target"},
     "drive-backup": {"password_file": "../target"},
 }
 

@@ -15,7 +15,7 @@ Use this checklist on the exact candidate you intend to distribute. Keep local v
 - [ ] Repeat in separate profiles using a reserved HTTPS marketplace URL and a temporary Git `url.<file URL>.insteadOf` rule pointing to the disposable repository. Block network access. Verify the source, version and enabled status with each client's plugin list. Move the origin and any marketplace clone aside, compare the installed files to the candidate, then run each shipped CLI's help and available doctor, plus every declared hook with synthetic input from another directory. Use fake providers and keep checkers idle.
 - [ ] Start a fresh session in another directory. Check `paths` and `doctor` where available. Confirm that the five [default CLI tools](configuration.md#first-run) work before `init`, report missing prerequisites clearly, and leave user configuration untouched. Test alternate config and data roots together.
 - [ ] Sync a synthetic local archive before running the analyzer and topic report. Check that the archive needs explicit configuration for SSH. Use fake or authenticated read-only providers for GitHub.
-- [ ] Verify consent prompts for Mission Keeper, Skill Guard, Drive Backup and its timer, and the ccc launcher. Confirm no personal rules ship, generated reports stay in the intended location.
+- [ ] Verify consent prompts for Skill Guard, Drive Backup and its timer, and the ccc launcher. Confirm no personal rules ship, generated reports stay in the intended location.
 - [ ] Run `devtools/smoke` with an appropriate local setup. Inspect diagnostics even on success. A skipped plugin or unavailable source needs a separate coverage note. Avoid remote writes and preserve session history.
 
 ## Local upgrade

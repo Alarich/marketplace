@@ -77,7 +77,7 @@ Topic-time only reads the archive. It keeps no index or copy of it. For OpenCode
 ## Limits
 
 - Archive partial availability is normal. Incomplete or failed sync metadata, offline or unresolvable optional hosts, and absent harnesses are informational. Reports run against the current mirror. Mention them only as possible undercount when relevant work exists solely on hosts that are unreachable now.
-- Keyword searches skip mission-keeper's checker sessions: headless sessions whose working folder is mission-keeper's data folder (`.../ai-dev-tools/mission-keeper/...` or `.../mission-keeper/data/...`). Their prompts quote the watched session, so counting them would count that work twice. `show <sid>` still opens them.
+- Keyword searches skip old checker sessions of mission-keeper, a removed plugin: headless sessions whose working folder is its data folder (`.../ai-dev-tools/mission-keeper/...` or `.../mission-keeper/data/...`). Their prompts quote the watched session, so counting them would count that work twice. `show <sid>` still opens them.
 - Your own time is inferred from log timestamps, not measured. It does not see editor, browser or meeting time.
 
 ## Development

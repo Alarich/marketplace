@@ -12,7 +12,6 @@ import pytest
 _UNSET = (
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
-    "MISSION_KEEPER_CONFIG",
     "CLAUDE_PLUGIN_DATA",
     "COPILOT_PLUGIN_DATA",
 )

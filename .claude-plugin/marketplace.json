@@ -10,11 +10,6 @@
   },
   "plugins": [
     {
-      "name": "mission-keeper",
-      "source": "./mission-keeper",
-      "description": "Experimental checks for Claude Code and GitHub Copilot CLI. After setup, a second model tells the agent when something you asked for isn't being done, with quotes from the session as proof."
-    },
-    {
       "name": "review",
       "source": "./review",
       "description": "Code review skills for GitHub pull requests and GitLab merge requests: a quick single-pass review, a deep four-persona review, and review-and-repair for local work that auto-fixes issues, backed by named reviewer agents."

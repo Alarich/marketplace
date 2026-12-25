@@ -25,7 +25,7 @@ Safety rules every item follows:
   - aiusage can pass with a warning when sync skips NUL-only records and
     still finds usable daily usage. The report uses the resulting local DB
     without syncing again.
-  - Never calls a model (mission-keeper runs doctor only).
+  - Never calls a model.
   - A plugin that is not set up, or whose CLI is missing, is skipped, not
     failed.
 
