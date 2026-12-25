@@ -19,4 +19,10 @@ In Copilot CLI, use the session ID from `/session info` and the session's projec
 COPILOT_CLI=1 node "<plugin-root>/scripts/hook.cjs" status --session "<session-id>" --cwd "<project>" --data "<copilot-plugin-data>"
 ```
 
+In Codex, the plugin root is also two levels above this skill's real directory. Replace `ai-dev-tools` if the marketplace has another name:
+
+```bash
+node "<plugin-root>/scripts/hook.cjs" status --session "$CODEX_THREAD_ID" --cwd "<project>" --data "${CODEX_HOME:-$HOME/.codex}/plugins/data/skill-guard-ai-dev-tools"
+```
+
 The state it reads is written at each turn end, so work done in the current turn is not shown yet. If the command fails, show its error; do not reconstruct the status by hand.

@@ -1,6 +1,6 @@
 ---
 name: review-and-repair
-version: 1.1.4
+version: 1.1.5
 description: Reviews local work in progress (uncommitted changes plus the branch's commits and any GitHub pull request or GitLab merge request context) with parallel specialist reviewer agents, auto-fixes clear issues, runs the project's validator, escalates design trade-offs, and checks for spec drift. Use when the user explicitly asks for a review of their own work that also fixes what it finds (e.g. "review and repair", "review my changes and fix what you find"), or when another skill or workflow calls it as its review step between implementing and committing; the caller's workflow, including any commit, continues afterwards. Not for generic requests to clean up code or fix bugs that do not ask for a review. Does not commit. For a report-only review of a pull/merge request use review or review-hard.
 argument-hint: "[additional context or focus instructions]"
 ---
@@ -21,12 +21,14 @@ Works with any language.
 
 ## No user present
 
-Treat the run as unattended when another skill or agent invoked this one, when running as a subagent or in a non-interactive session, or when `AskUserQuestion` is unavailable. Then:
+Treat the run as unattended when another skill or agent invoked this one, when running as a subagent or in a non-interactive session, or, in Claude Code, when `AskUserQuestion` is unavailable. Then:
 
-- Never wait on a `[y/N]`, an `AskUserQuestion`, or between-round answers.
+- Never wait on a `[y/N]`, a question to the user, or between-round answers.
 - Every "Needs Your Decision" item becomes an **unresolved** item: skip its fix, list it in the final output as unresolved, and continue to termination.
 - Unresolved items are NOT project constraints. Do not tell later rounds to ignore them. If a later round flags one again, fold it into the existing unresolved item instead of counting it as new.
 - Where a step below says to ask, take the fallback it names.
+
+With a user present, ask with your client's question tool (`AskUserQuestion` in Claude Code), or in plain text if it has none.
 
 ## Step 1 — Gather the changeset
 
@@ -54,13 +56,13 @@ Each step is a separate tool call, with no chained pipes or loops.
    - Neither CLI available or logged in: continue without request context and note `No GitHub or GitLab CLI for <host>; request context skipped.`
 4. Optional ticket: only when a ticket key is in the branch name and a Jira tool is available, fetch it read-only through the Atlassian MCP (a tool matching `mcp__*Atlassian*__getJiraIssue`, called with the key) or the `jira` CLI (`command -v jira`; `jira issue view <KEY> --plain`). Otherwise continue without it.
 
-If the detected parent looks wrong and a user is present: `AskUserQuestion` with top 2-3 candidates. Otherwise pick the nearest. If the net tracked patch and relevant untracked files are both empty: `No changes to review.` → stop.
+If the detected parent looks wrong and a user is present: ask, offering the top 2-3 candidates. Otherwise pick the nearest. If the net tracked patch and relevant untracked files are both empty: `No changes to review.` → stop.
 
 Show: `Reviewing against parent branch: <branch> (<N> commits)`
 
 ### 1.3 Additional context and changeset sizing
 
-Parse `$ARGUMENTS` as additional reviewer instructions. If the user requests specific reviewer types, add them in Step 2 regardless of signal detection.
+Parse `$ARGUMENTS` as additional reviewer instructions. If that shows a literal placeholder, take them from the user's message. If the user requests specific reviewer types, add them in Step 2 regardless of signal detection.
 
 **Count changed files** to determine the review tier:
 
@@ -93,9 +95,7 @@ Base reviewers: architect, qa and simplifier (always); analyst (when a ticket or
 
 **Default: lean towards including specialists** unless Light tier. When in doubt, include.
 
-Every named reviewer is a plugin agent spawned with `subagent_type: "review:<name>"`:
-
-| Reviewer | `subagent_type` | When |
+| Reviewer | Agent type | When |
 |----------|-----------------|------|
 | architect | `"review:architect"` | Always |
 | qa | `"review:qa-engineer"` | Always |
@@ -111,9 +111,19 @@ Every named reviewer is a plugin agent spawned with `subagent_type: "review:<nam
 
 The reviewer name is also its attribution string in findings, dedup notes and the final output.
 
+### How to start a reviewer
+
+`review:<name>` stands for the reviewer defined in `<plugin root>/agents/<name>.md`. The plugin root is the folder two levels above this skill's real folder, after resolving symlinks.
+
+- **The agent type `review:<name>` is available** (Claude Code): start it with the Agent tool.
+- **It is not:** start a general subagent with the tool your client has, such as the spawn-agent tool in Codex or the task tool in Copilot CLI. Begin its prompt with "First read `<absolute path of agents/<name>.md>` and be the reviewer it describes. Ignore its frontmatter." and add the usual prompt after it. If the subagent can't read that path, paste the text below the frontmatter instead.
+- **There is no subagent tool:** do the reviews yourself, one after another. Read each reviewer's file first and finish its findings before you start the next. Say in the report that no independent agents ran, on the `Reviewers:` line.
+
+If your client limits how many subagents run at once, start the rest as others finish.
+
 ### Dynamic reviewers
 
-If the changeset has a dominant concern not covered above, create an ad-hoc reviewer with `subagent_type: "general-purpose"` and write its persona inline in the prompt. Requirements:
+If the changeset has a dominant concern not covered above, create an ad-hoc reviewer as a general subagent (`general-purpose` in Claude Code) and write its persona inline in the prompt. Requirements:
 
 - At least 4 specific focus points
 - The same brief every agent gets (Step 3)
@@ -128,7 +138,7 @@ Inform only. Do not ask for confirmation.
 
 ## Step 3 — Launch review agents in parallel
 
-Launch every selected reviewer in a single message, one Agent call each. The agents already know their persona and focus. They do NOT inherit this conversation or this skill, so the rules travel in the prompt.
+Launch every selected reviewer in a single message, one call each, as described in **How to start a reviewer**. The agents already know their persona and focus. They do NOT inherit this conversation or this skill, so the rules travel in the prompt.
 
 **All agents get:** the changed file list and relevant patch hunks, including deleted files and removed lines, plus instructions to read current files for surrounding context, requested guarantees and separately labelled agent-added coverage, the brief in [references/agent-brief.md](references/agent-brief.md) verbatim (scope rules, severity system and calibration, closing instruction), the repo's `AGENTS.md`/`CLAUDE.md` (root and per-directory), user's additional instructions (if any).
 
@@ -235,7 +245,7 @@ After the final round. **Skip for Light tier.** Factual comparison, not a review
 
 Skip if no identifiable original intent (no request description, no ticket, no user request, no OpenSpec proposal.md).
 
-Spawn one agent with `subagent_type: "review:spec-drift"`. Give it the original intent (priority: user's request in conversation → request description → ticket → OpenSpec proposal.md), the current changed file list with an instruction to read the files directly, and this instruction: "Ignore mechanical quality fixes (formatting, null checks, missing tests, naming). For each drift give **What changed** (factual), **Direction** (added/removed), **Impact** (one sentence), as a table. If no drift: 'No behavioral drift detected.' Do not judge good or bad."
+Start one `"review:spec-drift"` agent, as described in **How to start a reviewer**. Give it the original intent (priority: user's request in conversation → request description → ticket → OpenSpec proposal.md), the current changed file list with an instruction to read the files directly, and this instruction: "Ignore mechanical quality fixes (formatting, null checks, missing tests, naming). For each drift give **What changed** (factual), **Direction** (added/removed), **Impact** (one sentence), as a table. If no drift: 'No behavioral drift detected.' Do not judge good or bad."
 
 ## Step 8 — Final output and handoff
 

@@ -46,3 +46,13 @@ Copilot CLI uses the same user configuration and `<project>/.claude/skill-guards
 The resolver checks project skills under `.github/skills`, `.agents/skills` and `.claude/skills`, plus `$COPILOT_HOME/skills` (default `~/.copilot/skills`) and `~/.agents/skills`. It also checks enabled skills from `copilot skill list --json` and verifies the plugin name when a requirement is qualified. If that listing fails or takes longer than 1.5 seconds, the requirement is kept.
 
 The turn-end hook queues advisory reminders for the next ordinary prompt in the same session. A slash command, changed rules or log, or a gap of more than 24 hours discards the queued reminder. Status still shows the open phases. User rules with `enforce: true` can request one continuation when a step is missing. The hook skips repeated blocking while Copilot reports that a continuation is active. [GitHub Copilot hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference#agentstop--subagentstop-decision-control).
+
+## Codex
+
+Codex uses the same user configuration and project overrides. The project root is the session's working directory. Write `start` entries with a leading `/` as usual: `/example-workflow:prepare` matches `$example-workflow:prepare`.
+
+Codex has no event for skill use, so the hooks look in two places. A skill named as `$name` or `$plugin:name` in a prompt counts, with the next word as the label when the prompt starts with the skill. The rest of the prompt is not recorded. A skill that the model picks counts when a shell command prints its file with `cat`, `head`, `sed -n` or a similar command, from the plugin cache or a `.agents/skills` or `.codex/skills` folder. Printing that file again during an open phase does not restart it.
+
+Required skills resolve from `.agents/skills` and `.codex/skills` between the working directory and the repository's root, `~/.agents/skills`, `$CODEX_HOME/skills`, `/etc/codex/skills` and the plugins enabled in `$CODEX_HOME/config.toml`.
+
+A missing step continues the turn with `decision: "block"`, with or without `enforce`, because Codex accepts nothing else at `Stop`. The limit of three reminders per step applies.

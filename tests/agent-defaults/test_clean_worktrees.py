@@ -150,9 +150,11 @@ def test_merged_on_the_remote_only(box):
 
 
 def _hook(box):
+    # Copilot CLI starts hooks in the plugin's folder and names the project's.
     return subprocess.run(
         [str(PLUGIN / "hooks" / "clean-worktrees")],
-        cwd=str(box.repo),
+        cwd=str(PLUGIN),
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(box.repo)},
         input="{}",
         stdout=subprocess.PIPE,
         universal_newlines=True,

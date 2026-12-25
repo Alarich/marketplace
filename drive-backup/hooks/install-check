@@ -50,8 +50,13 @@ main() {
     state="The drive-backup plugin is configured, but its hourly timer is not installed in $units, so nothing is backed up automatically."
     question="whether to turn on hourly backups"
   fi
-  note="$state Ask the user once, at the start of this session, $question. If they agree, run: '$root/bin/drive-backup' schedule (it keeps a copy of each unit it changes), then check: systemctl --user list-timers drive-backup.timer. If they decline, recommend disabling the plugin so it stops asking: /plugin disable drive-backup@ai-dev-tools (Copilot CLI: copilot plugin disable drive-backup@ai-dev-tools). Do not change the units without their consent."
-  printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" "$note"
+  note="$state Ask the user once, at the start of this session, $question. If they agree, run: '$root/bin/drive-backup' schedule (it keeps a copy of each unit it changes), then check: systemctl --user list-timers drive-backup.timer. If they decline, recommend disabling the plugin so it stops asking: /plugin disable drive-backup@ai-dev-tools (Copilot CLI: copilot plugin disable drive-backup@ai-dev-tools; Codex: codex plugin remove drive-backup@ai-dev-tools). Do not change the units without their consent."
+  # Only Copilot CLI reads the top-level field. Codex rejects output that has it.
+  top=""
+  if [ -n "${COPILOT_PLUGIN_ROOT:-}" ] && [ "$COPILOT_PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+    top="\"additionalContext\":\"$note\","
+  fi
+  printf '{%s"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$top" "$note"
 }
 
 main "$@" 2>/dev/null

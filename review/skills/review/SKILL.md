@@ -1,6 +1,6 @@
 ---
 name: review
-version: 1.0.2
+version: 1.0.3
 description: Quick single-pass, read-only review of a GitHub pull request or GitLab merge request (or of local work with self/local) that reports correctness, safety and clarity findings by severity and ends with an approve or request-changes verdict. Changes no code and posts nothing. Use for a routine pre-merge check. Accepts a request number or URL, a branch name, a ticket key (e.g. PROJ-123), or self/local. For a deeper multi-agent review use review-hard; to review and auto-fix your own local work use review-and-repair.
 argument-hint: "[number, URL, branch, PROJ-nnn or self/local]"
 ---
@@ -36,6 +36,8 @@ For a local branch comparison, resolve the named branch to a local or selected r
 ## Resolve the target
 
 The argument is: $ARGUMENTS
+
+If that shows a literal placeholder, take the argument from the user's message.
 
 ### Local review (`self` or `local`)
 

@@ -75,9 +75,23 @@ Every plugin with configuration follows one contract, so an agent sets up and ch
 - Plugins that do not have enough usable defaults keep the SessionStart `setup-check` hook (matcher `startup`). It says the plugin does nothing until configured. It asks the user once whether to set it up; if yes, read `skills/<tool>/references/configuration.md`, ask about its "Ask at setup" options, run `<tool> init`, edit `config.json` with the answers, and run `<tool> doctor`. If they decline or do not aim to use it, suggest disabling the plugin. Never set it up without consent. An optional second argument names an env var; when set, that file alone decides whether setup is done.
 - A plugin that installs something outside its folder (the ccc launcher, drive-backup's systemd units) adds a SessionStart `install-check` hook. It stays silent while the installed copy matches the plugin's. Otherwise it has the agent ask before installing or updating, keeps the replaced copy, and suggests disabling the plugin if the user declines. Agent Defaults is the exception: its rules are optional, so its hook speaks only when an installed copy is older than the plugin's.
 - For plugins that require configuration, session hooks other than setup must wait until the config exists. Hooks with usable defaults run without a config file.
-- Skills call the tool as `${CLAUDE_PLUGIN_ROOT}/bin/<tool>`. Copilot CLI does not expand that variable in skill text, so each skill also says the plugin root is two folders above the skill folder.
+- Skills call the tool as `${CLAUDE_PLUGIN_ROOT}/bin/<tool>`. Copilot CLI and Codex do not expand that variable in skill text, so each skill also says the plugin root is two folders above the skill folder.
 - Skills state the default config and data paths themselves and explain every config key in `references/configuration.md`; an installed plugin does not have the repo's `docs/`.
 - Run `devtools/validate.d/15-skills` after changing a skill.
+
+## Hooks in every client
+
+General plugins work the same in Claude Code, Copilot CLI and Codex. The clients read the same `hooks/hooks.json` but differ in these points, measured with Claude Code 2.1.358, Copilot CLI 1.0.127 and Codex 0.180:
+
+| | Claude Code | Copilot CLI | Codex |
+| --- | --- | --- | --- |
+| Recognise it in a hook | `CLAUDE_PLUGIN_ROOT` only | `COPILOT_PLUGIN_ROOT` equals `CLAUDE_PLUGIN_ROOT` | `PLUGIN_ROOT` and `PLUGIN_DATA` equal their `CLAUDE_` versions |
+| Note for the agent | in `hookSpecificOutput` | `additionalContext` at the top level | in `hookSpecificOutput`; any unknown top-level field rejects the whole output |
+| Continue after `Stop` | `decision: "block"` or `additionalContext` | `decision: "block"` | `decision: "block"` |
+| Hook's working directory | the project | the plugin; the project is in `CLAUDE_PROJECT_DIR` | the project, with no variable for it |
+| Skill use | `Skill` tool | `skill` tool | no event: `$plugin:skill` in the prompt, or a shell command that reads `SKILL.md` |
+
+A hook that depends on a client's behaviour needs a check in `tests/harness/run.py`. It installs the marketplace in the real clients with throwaway profiles and plays a script through a stand-in model, so it needs no login and costs nothing. `devtools/smoke --only 05-harnesses` runs it. It isn't part of `validate`, because CI has no clients.
 
 ## Tests and validation
 

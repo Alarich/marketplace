@@ -1,7 +1,7 @@
 ---
 name: structured-presentation
-version: 0.1.0
-description: Renders content that already exists as a single self-contained 16:9 HTML slide deck for a projector or TV, from a versioned template, validates it, and publishes it as an Artifact. Use when the material will be shown on a big screen rather than read. Gathers nothing and proposes no structure; content, order and story come from the caller. For a document people will read and scroll, use structured-report instead.
+version: 0.1.1
+description: Renders content that already exists as a single self-contained 16:9 HTML slide deck for a projector or TV, from a versioned template, validates it, and publishes it as an Artifact where the client can. Use when the material will be shown on a big screen rather than read. Gathers nothing and proposes no structure; content, order and story come from the caller. For a document people will read and scroll, use structured-report instead.
 when_to_use: "Trigger phrases: 'presentation', 'slides', 'deck', 'for the meeting', 'big screen', 'present this'."
 argument-hint: "[CONTENT-SOURCE or DECK-PATH to update]"
 ---
@@ -12,7 +12,7 @@ argument-hint: "[CONTENT-SOURCE or DECK-PATH to update]"
 
 Produce one self-contained `.html` file from a versioned template. The deck is 16:9 slides (`section.slide`), one visible at a time, with the shared report palette, boxes, tags, pills and tables scaled for reading at a distance. A thin progress line runs along the top edge; the slides have no table of contents. The deck is light only; there is no dark mode.
 
-`$ARGUMENTS` carries the content to render (a file, a generator script, or material already in the session) or the path of an existing deck to update.
+`$ARGUMENTS` carries the content to render (a file, a generator script, or material already in the session) or the path of an existing deck to update. If that shows a literal placeholder, take it from the user's message.
 
 ## When to use it
 
@@ -40,7 +40,7 @@ The template ships inside this plugin, next to this `SKILL.md`. When the skill r
 ${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/template.html
 ```
 
-Claude Code exports `${CLAUDE_PLUGIN_ROOT}` for the active plugin. Expand it (e.g. `cat "${CLAUDE_PLUGIN_ROOT}/skills/structured-presentation/template.html"`) to read the template.
+If that variable appears unexpanded, the plugin root is the folder two levels above this skill's real folder, after resolving symlinks such as `.agents/skills/<name>` (`<plugin root>/skills/structured-presentation/`). Put that absolute path in its place in every path and command below.
 
 ## Template version
 
@@ -57,7 +57,7 @@ There is one template, `template.html`. Every change to it bumps its version. Th
 7. **Save** with a descriptive kebab-case filename, e.g. `quarterly-review-deck.html`.
 8. **Apply the palette** as the generator's last step: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/palette.py" apply FILE.html` (see Palette). It rewrites only the block between the palette markers, so the rule against hand-editing the output still holds. Without python3, replace the entire CSS between the palette markers in the first style block with the contents of the bundled `theme/palette.css`, followed by the current user palette if present. Rebuild that block on every run.
 9. **Run the checks** in Validation, fix every finding in the generator or the source, then regenerate.
-10. **Publish as an Artifact** (see Publishing as an Artifact) as the final step.
+10. **Publish it as an Artifact, or hand back its path** (see Publishing as an Artifact), as the final step.
 
 ## Palette
 
@@ -132,7 +132,7 @@ The template has built-in presenter controls: ←/→, PageUp/PageDown, Space/Sh
 
 ## Validation
 
-Every check passes before publishing.
+Every check passes before you publish the deck or hand back its path.
 
 - [ ] No em dashes anywhere (U+2014).
 - [ ] All template fields are filled and no slide retains `data-template-example`. Check required fields in the generator before inserting caller content, which may contain the same literals as the examples.
@@ -211,12 +211,11 @@ Content pasted from tickets, logs, code, spreadsheets or user input can break th
 
 ## Publishing as an Artifact
 
-Claude Code has no auto-artifact panel. When the `Artifact` tool is available, every deck is published: call it with the `.html` path as the final step and hand back the returned URL as the primary result.
+When the `Artifact` tool is available, every deck is published: call it with the `.html` path as the final step and hand back the returned URL as the primary result. In a client without the tool, hand back the absolute path of the file. That is a complete result, not a failure. The publishing rules below then don't apply.
 
 - **Publish by default; don't ask.** Skip only when the user opts out ("local file only", "don't publish") or the sensitive-material exception applies.
 - **Except when the material is sensitive.** Publishing uploads the deck to claude.ai and gives it a URL. An explicit `/structured-presentation` carries consent; an auto-routed request ("make slides for the meeting") does not. When the content is something the user treated as confidential (customer or personal data, incident detail, security findings, figures marked internal), save the file locally, hand back the path, and offer the hosted link instead of taking it.
 - **Opening a local file:** work out the platform first, then open the saved file directly; no copy is needed. WSL (`$WSL_DISTRO_NAME` is set, or `/proc/version` mentions microsoft): the browser runs on Windows, so pass a file URL with the distro in it, `cmd.exe /c start chrome "file://wsl.localhost/$WSL_DISTRO_NAME$(realpath FILE.html)"` (`explorer.exe` with the same URL uses the default browser); a backslash `\\wsl.localhost\...` path passed to `start` does not open. macOS: `open FILE.html`. Other Linux with a desktop: `xdg-open FILE.html`. No display (SSH, container, headless): don't try; give the path.
-- **Without the tool,** return the local file path and say it was not published.
 - **Same path, same URL.** Re-publishing the same file path redeploys to the same URL, so a shared link survives regeneration. From a fresh session, pass the artifact's URL to update it.
 - **Self-contained by rule.** The artifact host allows scripts from `cdnjs.cloudflare.com` and `cdn.jsdelivr.net/npm` and stylesheets from Google Fonts; the template needs none of them, and inlining keeps the local file identical to the published page.
 - **Icon and title.** On the first publish, pass a generic one-word `icon` such as `slides`; omit it on redeploys. Keep `<title>` stable.

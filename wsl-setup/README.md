@@ -30,6 +30,13 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install wsl-setup@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add wsl-setup@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
 ## Usage

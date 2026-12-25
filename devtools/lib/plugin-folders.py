@@ -30,8 +30,9 @@ USED_BY = {
 }
 # The first half. Every plugin that is not named here is in the other one.
 SLOW = {"aiusage", "github-report"}
-# Documentation, and shared tests, which always run and which no plugin test uses.
-NO_PLUGIN = re.compile(r"docs/.*|[^/]*\.md|tests/test_[^/]*\.py")
+# Documentation, shared tests, which always run, and the tests with real clients, which
+# devtools/smoke runs. No plugin test uses these.
+NO_PLUGIN = re.compile(r"docs/.*|[^/]*\.md|tests/test_[^/]*\.py|tests/harness/.*")
 NOTHING = 77
 
 

@@ -7,12 +7,15 @@ been idle for a while. Without --delete, this only shows what would happen.
 """
 
 import argparse
-import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from session_note import print_note  # noqa: E402
 
 IDLE_HOURS = 48
 NAG_DAYS = 7
@@ -192,8 +195,7 @@ def hook(folder):
     except OSError:
         note = ""
     if note:
-        output = {"hookEventName": "SessionStart", "additionalContext": note}
-        print(json.dumps({"additionalContext": note, "hookSpecificOutput": output}))
+        print_note(note)
     try:
         if time.time() - stamp.stat().st_mtime < 20 * 3600:
             return

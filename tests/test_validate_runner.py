@@ -152,6 +152,7 @@ FOLDERS = ["aiusage", "html-report", "session-archive", "topic-time"]
         (["session-archive/a.py"], {"aiusage", "session-archive", "topic-time"}),
         (["docs/guide.md", "AGENTS.md", "tests/test_readmes.py"], set()),
         (["html-report/page.py", "docs/guide.md"], {"html-report"}),
+        (["tests/harness/run.py"], set()),
         (["lib/helper.py"], set(FOLDERS)),
         (["tests/fixtures/new.json"], set(FOLDERS)),
         (["conftest.py"], set(FOLDERS)),

@@ -556,10 +556,18 @@ class TimerTests(unittest.TestCase):
         if not out:
             return ""
         data = json.loads(out)
-        note = data["additionalContext"]
+        output = data["hookSpecificOutput"]
+        note = output["additionalContext"]
+        self.assertEqual(output["hookEventName"], "SessionStart")
+        # Codex rejects a note at the top level, and Copilot CLI reads only that.
+        self.assertNotIn("additionalContext", data)
+        self.env.update(CLAUDE_PLUGIN_ROOT="/p", COPILOT_PLUGIN_ROOT="/p")
+        try:
+            data = json.loads(self.run_in(plugin, "hooks/install-check"))
+        finally:
+            del self.env["CLAUDE_PLUGIN_ROOT"], self.env["COPILOT_PLUGIN_ROOT"]
         self.assertEqual(
-            data["hookSpecificOutput"],
-            {"hookEventName": "SessionStart", "additionalContext": note},
+            data, {"additionalContext": note, "hookSpecificOutput": output}
         )
         self.assertIn("without their consent", note)
         self.assertIn(f"'{plugin}/bin/drive-backup' schedule", note)

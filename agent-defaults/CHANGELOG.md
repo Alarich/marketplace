@@ -2,7 +2,7 @@
 
 ## 0.2.1
 
-- `delegate-work` tells Claude Code to start its own subagents as `worker:worker` when the `worker` plugin is installed.
+- `delegate-work` tells Claude Code to start its own subagents as `worker:worker` when the `worker` plugin is installed, session notes reach Codex, and the worktree cleanup works in Copilot CLI.
 
 ## 0.2.0
 

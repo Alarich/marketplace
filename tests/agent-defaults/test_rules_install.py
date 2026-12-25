@@ -80,6 +80,11 @@ def test_update_and_session_note(run, tmp_path):
     assert run("check-session").stdout == ""
     outdate(path)
     note = json.loads(run("check-session").stdout)
+    # Codex rejects a note at the top level, and Copilot CLI reads only that.
+    assert set(note) == {"hookSpecificOutput"}
+    assert "install codex" in note["hookSpecificOutput"]["additionalContext"]
+    copilot = {"CLAUDE_PLUGIN_ROOT": "/p", "COPILOT_PLUGIN_ROOT": "/p"}
+    note = json.loads(run("check-session", **copilot).stdout)
     assert "install codex" in note["additionalContext"]
     assert "updated" in run("install", "codex").stdout
     text = path.read_text()

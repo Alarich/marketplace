@@ -99,10 +99,15 @@ main() {
   # Close the shell quote, escape the apostrophe, and reopen it. The C locale
   # keeps BSD sed from rejecting bytes that are not valid UTF-8.
   tool="$(printf '%s' "$tool" | LC_ALL=C sed "s/'/'\\\\''/g")" || return 0
-  note="The ai-dev-tools plugin '$plugin' does nothing until it is configured (no config file $config). Ask the user once, at a natural point in this session, whether they want to set it up; if several ai-dev-tools plugins need setup, ask about them in one question. If yes, read $reference first, ask about the options in its 'Ask at setup' section, run: '$tool' init (it writes $config from the defaults and creates the data folder $data), edit $config with their answers, then run: '$tool' doctor and fix what it reports. If they decline or do not aim to use this plugin, suggest disabling it: /plugin disable $plugin@ai-dev-tools (Copilot CLI: copilot plugin disable $plugin@ai-dev-tools). Never set it up without their consent."
+  note="The ai-dev-tools plugin '$plugin' does nothing until it is configured (no config file $config). Ask the user once, at a natural point in this session, whether they want to set it up; if several ai-dev-tools plugins need setup, ask about them in one question. If yes, read $reference first, ask about the options in its 'Ask at setup' section, run: '$tool' init (it writes $config from the defaults and creates the data folder $data), edit $config with their answers, then run: '$tool' doctor and fix what it reports. If they decline or do not aim to use this plugin, suggest disabling it: /plugin disable $plugin@ai-dev-tools (Copilot CLI: copilot plugin disable $plugin@ai-dev-tools; Codex: codex plugin remove $plugin@ai-dev-tools). Never set it up without their consent."
   # The note has no control characters, so JSON needs only \ and " escaped.
   note="$(printf '%s' "$note" | LC_ALL=C sed 's/[\\"]/\\&/g')" || return 0
-  printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$note" "$note"
+  # Only Copilot CLI reads the top-level field. Codex rejects output that has it.
+  top=""
+  if [ -n "${COPILOT_PLUGIN_ROOT:-}" ] && [ "$COPILOT_PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+    top="\"additionalContext\":\"$note\","
+  fi
+  printf '{%s"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$top" "$note"
 }
 
 main "$@" 2>/dev/null

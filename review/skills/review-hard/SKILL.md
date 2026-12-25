@@ -1,6 +1,6 @@
 ---
 name: review-hard
-version: 1.0.3
+version: 1.0.4
 description: Deep, report-only review of a GitHub pull request or GitLab merge request (or of local work with self/local) by four independent reviewer agents (architect, analyst, QA engineer, simplifier), with every high-severity finding verified before a prioritised report and merge verdict. Changes no code and posts nothing unless the user asks afterwards. Use for high-stakes or risky changes where a single-pass review is not enough. Accepts a request number or URL, a branch name, a ticket key, or self/local. For a quick single-pass review use review; to review and auto-fix your own local work use review-and-repair.
 argument-hint: "[number, URL, branch, PROJ-nnn or self/local]"
 ---
@@ -42,6 +42,8 @@ When invoked by another skill or agent, or in an unattended session where nobody
 ## Step 1 — Resolve the target
 
 The argument is: $ARGUMENTS
+
+If that shows a literal placeholder, take the argument from the user's message.
 
 ### Mode A: Local review (`self` or `local`)
 
@@ -98,11 +100,21 @@ Optional, read-only, and only when a Jira tool is available:
 - **Never flag commit/staging status.** In local mode the code is work in progress. "Not committed", "not staged", or "untracked" is never a valid finding. Review the code as it is.
 - **Unified view.** When both request and local changes exist, treat them as one body of work. Do not flag that some changes are "only local" or "only in the request". The developer reviews everything together.
 
+### How to start a reviewer
+
+`review:<name>` stands for the reviewer defined in `<plugin root>/agents/<name>.md`. The plugin root is the folder two levels above this skill's real folder, after resolving symlinks.
+
+- **The agent type `review:<name>` is available** (Claude Code): start it with the Agent tool.
+- **It is not:** start a general subagent with the tool your client has, such as the spawn-agent tool in Codex or the task tool in Copilot CLI. Begin its prompt with "First read `<absolute path of agents/<name>.md>` and be the reviewer it describes. Ignore its frontmatter." and add the usual prompt after it. If the subagent can't read that path, paste the text below the frontmatter instead.
+- **There is no subagent tool:** do the reviews yourself, one after another. Read each reviewer's file first and finish its findings before you start the next. Say in the report that no independent agents ran, on the `Agents:` line.
+
+If your client limits how many subagents run at once, start the rest as others finish.
+
 ### Agent setup
 
-Launch all agents in a single message with the **Agent tool**, one call per reviewer, using these plugin agents:
+Launch all agents in a single message, one call per reviewer:
 
-| Reviewer | `subagent_type` | Attribution |
+| Reviewer | Agent type | Attribution |
 |----------|-----------------|-------------|
 | Architect | `"review:architect"` | `architect` |
 | Analyst | `"review:analyst"` | `analyst` |

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# harnesses: install every plugin in the real Claude Code, Copilot CLI and Codex, and check hooks and skills in each.
+# Unlike the other items it uses throwaway profiles and a stand-in model, not your setup.
+set -euo pipefail
+
+exec "$(dirname "${BASH_SOURCE[0]}")/../../tests/harness/run.py"

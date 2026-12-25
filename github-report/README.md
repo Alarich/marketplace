@@ -29,11 +29,18 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install github-report@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add github-report@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`github-report` below means the executable `<plugin root>/bin/github-report`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/github-report/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/github-report/`.
+`github-report` below means the executable `<plugin root>/bin/github-report`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/github-report/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/github-report/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/github-report/<version>/` in Codex.
 
 ```sh
 github-report init
