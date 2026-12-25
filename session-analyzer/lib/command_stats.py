@@ -437,6 +437,11 @@ def _label(name: str) -> str:
     return name if SAFE_NAME.fullmatch(name) and "/" not in name else "(other)"
 
 
+def session_label(session: str) -> str:
+    """A short part of a session id that finds its log. Codex ids start with a date."""
+    return session[-8:] if session.startswith("rollout-") else session[:8]
+
+
 def tool_name(value: object) -> str:
     name = str(value or "unknown")
     return name if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", name) else "(other)"
@@ -468,6 +473,7 @@ class _Open:
     stream: object
     begun: int
     command: str
+    file: str
 
 
 @dataclass
@@ -495,8 +501,14 @@ class CommandLog:
         command: object = None,
         started: datetime | None = None,
         stream: object = None,
+        file: object = None,
+        differs: bool = False,
     ) -> None:
-        """`stream` tells apart agents that share a session."""
+        """`stream` tells apart agents that share a session; `file` is what a tool reads.
+
+        `differs` when the call can end differently than the same command before: it
+        also edits a file, or runs with other permissions.
+        """
         names: tuple[str, ...] = ()
         text = command if isinstance(command, str) else ""
         if text:
@@ -505,6 +517,7 @@ class CommandLog:
                 known = tuple(command_names(text)) or ("(other)",)
                 self._names[text] = known
             names = known
+        self._changes[session] += differs
         self._open[key] = _Open(
             (day, host, harness, folder_label(cwd)),
             tool_name(tool),
@@ -516,6 +529,7 @@ class CommandLog:
             session if stream is None else stream,
             self._clock,
             text,
+            file if isinstance(file, str) else "",
         )
         self._clock += 1
         self._changes[session] += _may_change(tool, names, text)

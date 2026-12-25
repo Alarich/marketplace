@@ -1,10 +1,10 @@
 # session-analyzer
 
-session-analyzer shows what goes wrong in your AI coding sessions: which commands waste time, fail or get refused, where, and how the agents reacted.
+session-analyzer shows what goes wrong in your AI coding sessions: which commands waste time, fail or get refused, how agents reacted, which working rules they broke and what filled their context.
 
 ## Why
 
-You see what slows your agents down, and can fix the script, permission rule or instruction behind it, without reading the sessions.
+You can fix the script, permission rule or instruction that slows your agents down, without reading the sessions.
 
 ## How it works
 
@@ -12,8 +12,10 @@ You see what slows your agents down, and can fix the script, permission rule or 
 - `sync` indexes that copy into a SQLite database, `sessions.db`, of counts, times and names, never the text.
 - `commands` ranks shell commands and tools by time, time lost, failures with their reason, refusals and who refused them, blind repeats and use, and shows the folders they came from.
 - `failures` lists the sessions that lost the most to one command, arguments that keep going wrong, what the agent did after a failure and whether that worked, and failed model requests.
+- `rules` counts broken working rules that a log can prove, such as a check piped into `tail`, and compares them with the days before.
+- `context` shows the largest tool results, compactions and files read again and again.
 - `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists.
-- The `session-analyzer` skill runs the commands for you. With a mirror in the default location, it runs from built-in defaults. Use `init` to create editable settings or `--config` with an existing file.
+- The `session-analyzer` skill runs the commands for you, from built-in defaults if the mirror is in its default location.
 
 ## Install
 
@@ -44,30 +46,31 @@ session-analyzer commands                       # the last 7 days
 session-analyzer commands --days 30 --folder app
 session-analyzer commands --command "git push"  # one command in detail
 session-analyzer failures --days 30             # what went wrong and what agents did next
+session-analyzer rules --days 30                # broken working rules
+session-analyzer context --days 30              # what fills the context
 session-analyzer report
 session-analyzer forensics
 session-analyzer init  # creates the profile that calibrate updates
 session-analyzer calibrate --profile ~/.config/ai-dev-tools/session-analyzer/profiles/default.json --dry-run
 ```
 
-`session-analyzer paths` prints the resolved locations. Rendered reports are saved under `<data_dir>/report` unless `--output PATH` is used. Choose an output path outside the repo checkout and away from the session index.
+`session-analyzer paths` prints the resolved locations. Rendered reports are saved under `<data_dir>/report` unless `--output PATH` is used.
 
-The plugin ships no scheduler. A weekly cron entry that indexes and then reports can call a clone of the repository, whose path stays the same across versions:
+The plugin ships no scheduler. A weekly cron entry can call a clone of the repository, whose path stays the same across versions:
 
 ```cron
 7 22 * * 0  { <clone>/session-analyzer/bin/session-analyzer sync --quiet && <clone>/session-analyzer/bin/session-analyzer report --days 7; } >> <log> 2>&1
 ```
 
-Reports require a sync with the selected profile. Days are local dates, as in aiusage. Default reports save a separate copy of the displayed output, including archive warnings. Report files must be outside the checkout. Daily ratio columns use the tool-call volume of the harnesses that support each ratio. Calibration preserves bands without qualifying observations. Skill counts cover distinct sessions across the report window after the next sync.
+Reports require a sync with the selected profile. Days are local dates, as in aiusage. Report files must be outside the checkout. Daily ratio columns use the tool-call volume of the harnesses that support each ratio. Calibration preserves bands without qualifying observations.
 
 ## Configuration
-
 
 Config is `~/.config/ai-dev-tools/session-analyzer/config.json` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. The default config and profile files are optional. Run `init` to create both when you want to customize them. A path supplied with `--config` or `--profile`, or as `profile` or `projects` in the config, must point to an existing file. Unknown settings warn. An unknown harness ID fails validation. `init --force` overwrites `config.json` and resets `profiles/default.json` to the defaults. See [skills/session-analyzer/references/configuration.md](skills/session-analyzer/references/configuration.md) for every key and a worked example.
 
 ## Data
 
-The index stores counters, times, harness coverage, hashed error signatures and names: commands with their subcommand, your scripts, tools, skills, subagents and project folders. Those names are readable, so keep the index and reports on your computer. It also stores options and single words of commands that failed at least 3 times and in 2 sessions; paths are cut to their last part, and values that look like secrets are left out. It does not store other command arguments, prompt text, tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
+The index stores counters, times, harness coverage, hashed error signatures and names: commands with their subcommand, your scripts, tools, skills, subagents and project folders. Those names are readable, so keep the index and reports on your computer. It also stores the names, without folders, of files that one agent read at least 5 times, and options and single words of commands that failed at least 3 times and in 2 sessions; paths are cut to their last part, and values that look like secrets are left out. It does not store other command arguments, prompt text, tool output, raw branch names, raw session names, real cwd paths, raw archive paths, raw databases or raw archive contents.
 
 Local files:
 
@@ -99,4 +102,4 @@ If the archive root is missing, run `session-archive sync` to create the mirror 
 
 ## Development
 
-Run `devtools/validate --plugin session-analyzer` from the marketplace root. Use the analyzer flow tests with the synthetic archive fixtures to check index and report generation.
+Run `devtools/validate --plugin session-analyzer` from the marketplace root.

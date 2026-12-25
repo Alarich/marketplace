@@ -26,6 +26,29 @@ In Copilot and OpenCode, a shell command that exits with a nonzero code is a too
 - **Arguments:** in a chain of commands, a failure counts against an argument only when the error names it, since nothing else shows which part failed. Failed tests and refusals of the whole call do not count.
 - **Model requests:** Claude Code, Pi, Copilot CLI and OpenCode log failed requests. Codex logs none that the index can count. Retries that a harness makes on its own are mostly not logged.
 
+## Rules
+
+`rules` covers every harness. It counts only what one call or reply proves, so the real numbers are higher:
+
+- **Checks** are known test runners and linters, and scripts or tasks with a word like `test`, `lint` or `validate` in their name. Builds, and checks that run inside a container, are left out.
+- **Waits:** Codex hands a long command to the background after some seconds, so few of its sleeps count. Its own `sleep` tool is not counted.
+- **Replies:** only the first text after a prompt that the user typed. A Codex final answer after a progress note is not looked at.
+
+To add a rule, add a function and a row to `RULES` in `lib/rule_stats.py`.
+
+## Context
+
+Result sizes are the characters of tool output that the log holds for the model, in every harness. Images have no size. Reads count when a read tool or a shell command that changes nothing, such as `cat` or `sed -n`, returned text; "nothing new" compares the text itself.
+
+| Harness | Tokens before a compaction | After | Time |
+| --- | --- | --- | --- |
+| Claude Code, Copilot CLI | yes | yes | yes |
+| Codex | from the last token count | from the next token count | not logged |
+| OpenCode | what the summary request read | not logged | yes |
+| Pi | yes | not logged | not logged |
+
+A Codex thread that starts from a shortened history has no compaction of its own there.
+
 ## Forks and copies
 
 History that a fork repeats counts once per host, and the fork keeps its own session row with what happened after the fork.

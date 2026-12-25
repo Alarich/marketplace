@@ -49,7 +49,7 @@ Public-safe layout:
 
 Expected behavior:
 
-- `sync`, `commands`, `failures`, `report`, `forensics`, and `calibrate` subcommands.
+- `sync`, `commands`, `failures`, `rules`, `context`, `report`, `forensics`, and `calibrate` subcommands.
 - Archive walk over Claude parent/subagent JSONL/JSONL.GZ sessions plus archived Pi, Codex and Copilot JSONL/JSONL.GZ harness namespaces and OpenCode SQLite snapshots (child sessions folded into their root).
 - SQLite index with `(host, harness, session_id)` metadata, daily aggregate quality metrics, supported-counter markers, skill/subagent usage, harness coverage, hashed error signatures, and command runs with their outcome, reason and times.
 - Private project classification and profile support in its config folder (`projects.json`, `profiles/default.json`).
