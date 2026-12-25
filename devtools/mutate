@@ -4,7 +4,7 @@
 # Usage: devtools/mutate [--sample N] [--jobs N] [PATH... | --all]
 #   (no path)    the lines that your work changed, compared as devtools/validate --changed does
 #   PATH         a file or folder, such as aiusage/lib/archive_source.py
-#   --all        everything. That is many hours, so combine it with --sample
+#   --all        everything. That is several hours, so run it on a machine with room, or add --sample
 #   --sample N   try only N of the changes, spread over all of them, the same ones every time
 #   --jobs N     how many to try at the same time. Default: half of the processors, at most 8
 # It is advice for better tests and no check. Each survivor is a question: is a test missing, or does the change not

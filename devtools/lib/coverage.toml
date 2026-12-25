@@ -31,5 +31,5 @@ session-analyzer = 75
 session-archive = 88
 shared = 77 # lib/, devtools/ and devtools-kit/
 topic-time = 81
-worker = 76
+worker = 83
 wsl-setup = 74

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -80,17 +81,23 @@ def test_unwanted_tools_are_off() -> None:
 # check instructions
 
 
-def session(home: Path, lines: list[str], model: str = "claude-opus-5-6") -> None:
+def session(
+    home: Path,
+    lines: list[str],
+    model: str = "claude-opus-5-6",
+    version: str = "9.1.0",
+    **other,
+) -> None:
     folder = home / "projects" / "p" / "s" / "subagents"
     folder.mkdir(parents=True, exist_ok=True)
-    file = folder / f"agent-{model}.jsonl"
+    file = folder / f"agent-{model}-{version}.jsonl"
     shape = {"system": [{"type": "text", "text": "\n".join(lines)}]}
     entries = [
-        {"type": "api-request-shape", "version": "9.1.0", "shape": shape},
+        {"type": "api-request-shape", "version": version, "shape": shape},
         {"type": "assistant", "message": {"model": model}},
     ]
     file.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
-    meta = {"agentType": "general-purpose", "isBuiltIn": True}
+    meta = {"agentType": "general-purpose", "isBuiltIn": True, **other}
     file.with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
 
@@ -119,6 +126,53 @@ def test_check_without_sessions_says_so(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     assert check.check_instructions() == check.NOTHING
     assert "no session" in capsys.readouterr().out
+
+
+def test_check_takes_only_the_newest_version_of_the_built_in_agent(tmp_path) -> None:
+    session(tmp_path, ["old"], version="9.9.0")
+    session(tmp_path, ["new", "", "lines  "], version="9.10.0")
+    session(tmp_path, ["new too"], model="claude-haiku-5-5", version="9.10.0")
+    session(tmp_path, ["another type"], version="9.11.0", agentType="Explore")
+    session(tmp_path, ["a user's own"], version="9.12.0", isBuiltIn=False)
+    session(tmp_path, ["no meta"], version="9.13.0")
+    folder = tmp_path / "projects/p/s/subagents"
+    (folder / "agent-claude-opus-5-6-9.13.0.meta.json").unlink()
+    newest = folder / "agent-claude-opus-5-6-9.10.0.jsonl"
+    newest.write_text("no JSON\n" + newest.read_text().replace("\n", "\n{broken\n", 1))
+    assert check.built_in(tmp_path / "projects") == (
+        "9.10.0",
+        {"claude-opus-5-6": ["new", "lines"], "claude-haiku-5-5": ["new too"]},
+    )
+
+
+def test_check_looks_at_the_newest_files_first(tmp_path, monkeypatch) -> None:
+    session(tmp_path, ["newer file"])
+    session(tmp_path, ["older file"], model="claude-haiku-5-5")
+    folder = tmp_path / "projects/p/s/subagents"
+    os.utime(folder / "agent-claude-haiku-5-5-9.1.0.jsonl", (1, 1))
+    monkeypatch.setattr(check, "NEWEST", 1)
+    assert check.built_in(tmp_path / "projects")[1] == {
+        "claude-opus-5-6": ["newer file"]
+    }
+
+
+def test_check_says_when_a_lost_line_may_belong_to_another_model(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    lines = check.worker_text()[0]
+    session(tmp_path, lines[1:])
+    assert check.check_instructions() == 1
+    printed = capsys.readouterr().out
+    assert "only claude-opus-5-6 seen, so these may be fine" in printed
+    assert f"Bring {check.AGENT} up to date" in printed
+    session(tmp_path, lines[1:], model="claude-haiku-5-5")
+    assert check.check_instructions() == 1
+    assert "may be fine" not in capsys.readouterr().out
+    session(tmp_path, [*lines, "Always whistle."], model="claude-haiku-5-5")
+    session(tmp_path, lines)
+    assert check.check_instructions() == 1
+    assert "may be fine" not in capsys.readouterr().out
 
 
 # check start
@@ -172,6 +226,55 @@ def test_a_bad_start_is_noticed(changes, says) -> None:
     assert any(says in problem for problem in check.problems(request_body(**changes)))
 
 
+def test_check_start_judges_the_request_of_the_worker(monkeypatch, capsys) -> None:
+    api = check.stand_in_api
+    good = request_body()
+    good["messages"][0]["content"] += api.PROBE
+    main_agent = {"messages": [{"role": "user", "content": api.START + api.PROBE}]}
+    recorded: list[dict] = []
+    monkeypatch.setattr(check.shutil, "which", lambda _: "/bin/claude")
+    monkeypatch.setattr(api, "record", lambda *_: recorded)
+
+    recorded[:] = [main_agent]
+    assert check.check_start() == 1
+    assert "no worker was started (1 requests seen)" in capsys.readouterr().out
+    recorded[:] = [main_agent, good]
+    assert check.check_start() == 0
+    size = len(json.dumps(good, ensure_ascii=False))
+    assert capsys.readouterr().out == (f"start: fine, {size} characters\n")
+    recorded[:] = [main_agent, {**good, "tools": []}]
+    assert check.check_start() == 1
+    printed = capsys.readouterr().out
+    assert "start: these tools are missing: Bash, Edit" in printed
+    assert "fine" not in printed
+    monkeypatch.setattr(check.shutil, "which", lambda _: None)
+    assert check.check_start() == check.NOTHING
+    assert "claude is not installed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("results", "code"),
+    [((0, 0), 0), ((0, 77), 77), ((1, 77), 1), ((77, 1), 1)],
+)
+def test_check_does_both_and_reports_the_worst(monkeypatch, results, code) -> None:
+    names = ["instructions", "start"]
+    checks = {n: lambda r=r: r for n, r in zip(names, results)}
+    monkeypatch.setattr(check, "CHECKS", checks)
+    monkeypatch.setattr(sys, "argv", ["check"])
+    assert check.main() == code
+    monkeypatch.setattr(sys, "argv", ["check", "start"])
+    assert check.main() == results[1]
+
+
+def test_check_explains_itself(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(sys, "argv", ["check", "--help"])
+    assert check.main() == 0
+    assert "Exit 0: fine. 1: something is wrong. 77:" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["check", "nothing"])
+    assert check.main() == 2
+    assert "Unknown check: nothing" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(not shutil.which("claude"), reason="claude is not installed")
 def test_claude_code_starts_the_worker_as_meant() -> None:
     result = subprocess.run(
@@ -205,6 +308,77 @@ def test_compare_shows_means_of_the_runs() -> None:
     rows = compare.summary({"cases": [{"name": "a", "arms": {"with": runs}}]})
     assert rows["a"] == (0.75, pytest.approx(0.2), 15)
     assert "0.75" in compare.table(rows, rows)[-1]
+
+
+FAKE_CLAUDE = """\
+#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index("--output-dir") + 1])
+agent = "worker" if out.name.startswith("worker") else "general"
+(pathlib.Path(__file__).parent / f"{agent}.json").write_text(json.dumps(args))
+print(f"this is {agent}")
+result = json.loads(os.environ["FAKE_RESULTS"]).get(agent)
+if result:
+    out.mkdir()
+    (out / "aggregate-result.json").write_text(json.dumps(result))
+"""
+
+
+def outcome(partial: bool = False, **scores: float) -> dict:
+    cases = [
+        {
+            "name": name,
+            "arms": {"with": [{"score": s, "costUsd": 2, "durationSeconds": 30}]},
+        }
+        for name, s in scores.items()
+    ]
+    return {"cases": cases, "partial": partial}
+
+
+@pytest.mark.parametrize(
+    ("worker", "general", "code", "says"),
+    [
+        (outcome(a=1, b=0.5), outcome(a=1, b=0.25), 0, ""),
+        (outcome(a=0.5, b=1, c=0), outcome(a=1, b=1), 1, "did worse at: a\n"),
+        (outcome(a=1), outcome(a=1, partial=True), 0, "only a part"),
+        (outcome(a=1), None, 1, ""),
+    ],
+)
+def test_compare_runs_both_agents_and_reports(
+    tmp_path, monkeypatch, capsys, worker, general, code, says
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "claude").write_text(FAKE_CLAUDE)
+    (programs / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
+    monkeypatch.setenv(
+        "FAKE_RESULTS", json.dumps({"worker": worker, "general": general})
+    )
+    keep = tmp_path / "deep" / "keep"
+    monkeypatch.setattr(sys, "argv", ["compare", "--keep", str(keep), "--case", "a*"])
+    assert compare.main() == code
+    printed = capsys.readouterr()
+    assert says in printed.out
+    assert ("did worse" in printed.out) == ("did worse" in says)
+    assert ("only a part" in printed.out) == ("only a part" in says)
+    if general is None:
+        assert printed.err.strip() == "this is general"
+        return
+    lines = printed.out.splitlines()
+    assert any(line.split()[:1] == ["a"] for line in lines)
+    assert any(line.count("worker") == 3 for line in lines)
+    for agent in ("worker", "general"):
+        args = json.loads((programs / f"{agent}.json").read_text())
+        for option, value in {"--runs": "3", "-j": "4", "--case": "a*"}.items():
+            assert args[args.index(option) + 1] == value
+    assert (keep / "worker-worker/aggregate-result.json").exists()
+
+
+def test_compare_puts_each_number_under_its_agent() -> None:
+    row = compare.table({"job": (1, 0.2, 15)}, {"job": (0.5, 0.4, 20)})[-1]
+    assert row.split() == ["job", "1.00", "0.50", "0.20", "0.40", "15", "20"]
 
 
 # The evals

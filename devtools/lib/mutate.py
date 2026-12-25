@@ -54,6 +54,7 @@ SWAPS: dict[type, type] = {
 
 class Change(NamedTuple):
     line: int
+    statement: int
     start: int
     end: int
     text: str
@@ -101,9 +102,11 @@ def changes(source: bytes) -> list[Change]:
         starts.append(starts[-1] + len(row))
     found = []
 
-    def visit(node: ast.AST) -> None:
+    def visit(node: ast.AST, statement: int) -> None:
         if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
             return
+        if isinstance(node, ast.stmt):
+            statement = node.lineno
         if isinstance(node, (ast.expr, ast.stmt)):
             start = starts[node.lineno - 1] + node.col_offset
             end = starts[(node.end_lineno or 0) - 1] + (node.end_col_offset or 0)
@@ -113,15 +116,15 @@ def changes(source: bytes) -> list[Change]:
                 about = f"{old[:90]}  ->  {text[:90]}"
                 if isinstance(new, ast.expr):
                     text = f"({text})"
-                found.append(Change(node.lineno, start, end, text, about))
+                found.append(Change(node.lineno, statement, start, end, text, about))
         for field, value in ast.iter_fields(node):
             if field in ("annotation", "returns", "decorator_list", "type_params"):
                 continue
             for child in value if isinstance(value, list) else [value]:
                 if isinstance(child, ast.AST):
-                    visit(child)
+                    visit(child, statement)
 
-    visit(ast.parse(source))
+    visit(ast.parse(source), 1)
     return sorted(found)
 
 
@@ -214,6 +217,17 @@ def tests_by_line(data: Path) -> dict[str, dict[int, set[str]]]:
     return found
 
 
+def tests_of(rows: dict[int, set[str]], change: Change) -> tuple[str, ...]:
+    """The tests to run for a change. None if no test reaches it."""
+    # Python doesn't report every line of a long statement, but always its first one.
+    ran = [rows[n] for n in (change.line, change.statement) if n in rows]
+    if not ran:
+        return ()
+    tests = ran[0] or ran[-1]
+    # A line that only ran at import belongs to no test, so every test that uses the file may notice.
+    return tuple(sorted(tests or set().union(*rows.values())))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="devtools/mutate")
     parser.add_argument("--all", action="store_true")
@@ -258,10 +272,12 @@ def main() -> int:
         )
         return 0
 
+    # Read once, so that someone can go on editing the files during a long run.
+    sources = {name: (ROOT / name).read_bytes() for name in names}
     work = [
         (n, c)
         for n in names
-        for c in changes((ROOT / n).read_bytes())
+        for c in changes(sources[n])
         if lines is None or c.line in lines[n]
     ]
     if args.sample and args.sample < len(work):
@@ -309,12 +325,12 @@ def main() -> int:
 
         def attempt(job: tuple[str, Change]) -> str:
             name, change = job
-            tests = tuple(sorted(by_line.get(name, {}).get(change.line, ())))
+            tests = tests_of(by_line.get(name, {}), change)
             if not tests:
                 return "no test runs this line"
             with lock:
                 place = free.pop()
-            source = (ROOT / name).read_bytes()
+            source = sources[name]
             changed = (
                 source[: change.start] + change.text.encode() + source[change.end :]
             )

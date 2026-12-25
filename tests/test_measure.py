@@ -202,6 +202,19 @@ def test_a_change_is_put_in_place_by_bytes():
     assert changed.decode() == "name = 'é'; ok = (a not in b)\n"
 
 
+def test_each_change_gets_the_tests_that_can_notice_it():
+    source = b"LIMIT = 5\ndef f(a):\n    return g(\n        a,\n        7,\n    )\n"
+    by_text = {change.about: change for change in mutate.changes(source)}
+    limit, seven = by_text["5  ->  6"], by_text["7  ->  8"]
+    assert (seven.line, seven.statement) == (5, 3)
+    # Line 1 ran at import only, and Python did not report line 5.
+    rows: dict[int, set[str]] = {1: set(), 3: {"t::b", "t::a"}, 9: {"t::c"}}
+    assert mutate.tests_of(rows, limit) == ("t::a", "t::b", "t::c")
+    assert mutate.tests_of(rows, seven) == ("t::a", "t::b")
+    assert mutate.tests_of({1: set()}, seven) == ()
+    assert mutate.tests_of({}, limit) == ()
+
+
 def can_sandbox() -> bool:
     if not shutil.which("bwrap"):
         return False
@@ -254,13 +267,23 @@ def test_mutate_lists_what_no_test_notices(repo, workplace, monkeypatch, capfd):
     monkeypatch.setattr(sys, "argv", ["mutate", "tool/sizes.py", "--jobs", "2"])
     # A limit that this process would keep.
     monkeypatch.setattr(mutate.resource, "setrlimit", lambda *_: None)
+    copy_all = mutate.make_copies
+
+    def edit_meanwhile(folder, number):
+        places = copy_all(folder, number)
+        (repo / "tool/sizes.py").write_text("# edited\n" + SIZES)
+        return places
+
+    monkeypatch.setattr(mutate, "make_copies", edit_meanwhile)
     assert mutate.main() == 0
     printed = capfd.readouterr().out
     assert "tool/sizes.py:2: no test notices\n    count > 9  ->  count >= 9" in printed
     assert "tool/sizes.py:8: no test runs this line" in printed
     assert "tests noticed 2 of 6 changes" in printed
-    assert (repo / "tool/sizes.py").read_text() == SIZES
+    assert (repo / "tool/sizes.py").read_text() == "# edited\n" + SIZES
 
+    monkeypatch.setattr(mutate, "make_copies", copy_all)
+    (repo / "tool/sizes.py").write_text(SIZES)
     monkeypatch.setattr(sys, "argv", ["mutate"])
     assert mutate.main() == 0
     assert "no line of the Python code has changed" in capfd.readouterr().out
