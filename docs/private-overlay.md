@@ -27,7 +27,7 @@ Keep personal settings and runtime data in the config and data homes described i
 
 AI Usage, Session Archive, Session Analyzer, Topic Time and GitHub Report can leave their JSON files absent and run on defaults. A missing file explicitly chosen with `--config PATH` is an error when running a report or sync. Skill Guard uses its user configuration to enable checks. Drive Backup does nothing without its own. The report palette is optional. Some tools can write optional logs under their data directories.
 
-Claude Code and Copilot CLI can store Skill Guard session events under client-managed plugin data. Skill Guard uses the marketplace data home as a fallback. The ccc launcher can live in `~/.local/bin` and uses client-managed history. Review has no managed database, and Report writes to a destination you choose.
+Claude Code, Copilot CLI and Codex can store Skill Guard session events under client-managed plugin data. Skill Guard uses the marketplace data home as a fallback. The ccc launcher can live in `~/.local/bin` and uses client-managed history. Review has no managed database, and Report writes to a destination you choose.
 
 Keep real hosts, SSH aliases, project names, provider account names, worklog rules, classifier patterns, generated reports, databases and archives out of Git. Session data can contain private text, including tool commands, prompts and plan excerpts. Use CLI authentication or environment variables for secrets. Use synthetic values in tracked examples and fixtures, including any project rules published with a repository.
 

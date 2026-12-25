@@ -25,12 +25,7 @@ prune() (
 # No user rules file: skill-guard is off. Prune what an earlier setup left
 # and stop before starting node.
 if [ -z "$SG_RULES" ] || [ ! -f "$SG_RULES" ]; then
-  if [ "${1:-}" = session-start ]; then
-    prune
-    if [[ "$SG_COPILOT" == 1 ]] && jq -e '.source == "new"' >/dev/null 2>&1; then
-      "${BASH_SOURCE[0]%/*}/../hooks/setup-check" skill-guard
-    fi
-  fi
+  [ "${1:-}" != session-start ] || prune
   exit 0
 fi
 

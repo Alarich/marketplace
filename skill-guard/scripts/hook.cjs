@@ -7,7 +7,7 @@ const { createHash, randomUUID } = require('crypto');
 const { createEngine } = require('./engine.cjs');
 const { loadConfig, fingerprint } = require('./config.cjs');
 const { resolveRequirements } = require('./resolve.cjs');
-const { userRules, dataDir, isCopilot } = require('./paths.cjs');
+const { userRules, dataDir, isCopilot, isCodex } = require('./paths.cjs');
 
 const STATE_VERSION = 1;
 const ITEM_MAX = 80;
@@ -194,7 +194,8 @@ function reminderOutput(results) {
     shown.push(visible);
   }
   if (!shown.length) return { output: '', shown };
-  const output = shown.some((result) => result.enforce)
+  // Codex has only this one way to go on after a turn.
+  const output = isCodex() || shown.some((result) => result.enforce)
     ? { decision: 'block', reason: text }
     : { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: text } };
   return { output: `${JSON.stringify(output)}\n`, text, shown };
@@ -202,7 +203,7 @@ function reminderOutput(results) {
 
 function projectDirectory(input) {
   return (isCopilot() && process.env.COPILOT_PROJECT_DIR)
-    || process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === 'string' && input.cwd) || process.cwd();
+    || (!isCodex() && process.env.CLAUDE_PROJECT_DIR) || (typeof input.cwd === 'string' && input.cwd) || process.cwd();
 }
 
 function stop(input) {

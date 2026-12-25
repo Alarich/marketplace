@@ -17,11 +17,13 @@ Use these commands instead of working a procedure out by hand. `devtools/help` l
 | Validation feels slow | `devtools/validate --timings` |
 | You changed a helper in `lib/` or a file in `devtools-kit/kit/` | `devtools/build` |
 | You changed a plugin and want to see it work with the real setup | `devtools/smoke --only NAME`, or all without a name |
+| You changed a hook, or how a skill finds its files | `devtools/smoke --only 05-harnesses` |
 | A model should look for private data in the staged files, which patterns can miss | `devtools/pi-pii-review` |
 
 ## Special here
 
 - `devtools/smoke` uses the real configuration and data of this machine. It pulls from the configured hosts and reads from GitHub, writes only local data and never calls a model. A plugin that is not set up is skipped. It is no part of `validate`, so run it by hand.
+- `05-harnesses` is the exception in `smoke`: it installs every plugin in each supported client, for real but with throwaway profiles and a stand-in model, and checks hooks and skills there. It touches none of your setup. `tests/harness/run.py NAME` checks one client.
 - `devtools/pi-pii-review` sends the staged text to the model behind the `pi` command, which can cost money. It is no part of `validate`, and an opt-in setting adds it to the pre-commit hook.
 - The pre-commit and pre-push hooks run the full `validate` in a temporary clone of what is staged or pushed, so a commit takes as long as the full run. After a failure the full output stays for a day in the folder that the report names, inside the Git folder.
 - `81-pytest-slow-plugins` and `82-pytest-other-plugins` share the plugin tests, so that they run at the same time. `SLOW` in `devtools/lib/plugin-folders.py` names the plugins of the first. The second takes all others, a new plugin included.

@@ -53,6 +53,11 @@ sg_paths() {
         ( -n "${CLAUDE_PLUGIN_DATA:-}" && "${COPILOT_PLUGIN_DATA:-}" != "$CLAUDE_PLUGIN_DATA" ) ]]; then
     SG_COPILOT=
   fi
+  # Codex hooks get each CLAUDE_ path with an equal unprefixed one.
+  if [[ "$SG_COPILOT" != 1 && -n "${PLUGIN_ROOT:-}" && -n "${PLUGIN_DATA:-}" &&
+        "$PLUGIN_ROOT" == "${CLAUDE_PLUGIN_ROOT:-}" && "$PLUGIN_DATA" == "${CLAUDE_PLUGIN_DATA:-}" ]]; then
+    SG_CODEX=1
+  fi
   local inherited="${CLAUDE_PLUGIN_DATA:-}"
   if [[ "$SG_COPILOT" == 1 ]]; then
     inherited="${COPILOT_PLUGIN_DATA:-}"
@@ -71,5 +76,5 @@ sg_paths() {
 }
 
 # shellcheck disable=SC2034  # read by the scripts that source this file
-SG_CONFIG='' SG_LEGACY_RULES='' SG_RULES='' SG_DATA='' SG_COPILOT=''
+SG_CONFIG='' SG_LEGACY_RULES='' SG_RULES='' SG_DATA='' SG_COPILOT='' SG_CODEX=''
 sg_paths

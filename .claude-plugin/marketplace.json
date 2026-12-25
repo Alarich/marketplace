@@ -22,7 +22,7 @@
     {
       "name": "skill-guard",
       "source": "./skill-guard",
-      "description": "Tracks required workflow steps in Claude Code and GitHub Copilot CLI using your own private rules. Includes no active rules by default."
+      "description": "Tracks required workflow steps in Claude Code, GitHub Copilot CLI and Codex using your own private rules. Includes no active rules by default."
     },
     {
       "name": "report",

@@ -43,11 +43,18 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install session-archive@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add session-archive@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`session-archive` below means the executable `<plugin root>/bin/session-archive`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/session-archive/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/session-archive/`.
+`session-archive` below means the executable `<plugin root>/bin/session-archive`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/session-archive/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/session-archive/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/session-archive/<version>/` in Codex.
 
 ```sh
 session-archive doctor

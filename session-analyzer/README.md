@@ -16,7 +16,7 @@ You can fix the script, permission rule or instruction that slows your agents do
 - `context` shows the largest tool results, compactions and files read again and again.
 - `cache` shows what Claude Code sent again because its prompt cache was gone, why, and what that cost.
 - `report` prints day-by-day quality numbers and the worst commands. Cost columns join from aiusage's `aiusage.db` in `~/.local/share/ai-dev-tools/aiusage/` when it exists. `cache` uses the prices saved there.
-- The `session-analyzer` skill runs the commands for you, from built-in defaults if the mirror is in its default location.
+- The `session-analyzer` skill runs the commands for you, with built-in defaults if the mirror is in its default place.
 
 ## Install
 
@@ -34,11 +34,18 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install session-analyzer@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add session-analyzer@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
 ## Usage
 
-`session-analyzer` below means the executable `<plugin root>/bin/session-analyzer`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/session-analyzer/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/session-analyzer/`.
+`session-analyzer` below means the executable `<plugin root>/bin/session-analyzer`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/session-analyzer/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/session-analyzer/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/session-analyzer/<version>/` in Codex.
 
 ```sh
 session-analyzer doctor
@@ -68,7 +75,7 @@ Reports require a sync with the selected profile. Days are local dates, as in ai
 
 ## Configuration
 
-Config is `~/.config/ai-dev-tools/session-analyzer/config.json` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. The default config and profile files are optional. Run `init` to create both when you want to customize them. A path supplied with `--config` or `--profile`, or as `profile` or `projects` in the config, must point to an existing file. Unknown settings warn. An unknown harness ID fails validation. `init --force` overwrites `config.json` and resets `profiles/default.json` to the defaults. See [skills/session-analyzer/references/configuration.md](skills/session-analyzer/references/configuration.md) for every key and a worked example.
+Config is `~/.config/ai-dev-tools/session-analyzer/config.json` by default. `AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` replace the `ai-dev-tools` folders; otherwise `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are honored. The default config and profile files are optional; `init` creates both for customizing. A path supplied with `--config` or `--profile`, or as `profile` or `projects` in the config, must point to an existing file. Unknown settings warn. An unknown harness ID fails validation. `init --force` overwrites `config.json` and resets `profiles/default.json` to the defaults. See [skills/session-analyzer/references/configuration.md](skills/session-analyzer/references/configuration.md) for every key and a worked example.
 
 ## Data
 
@@ -84,19 +91,13 @@ Local files:
 ~/.local/share/ai-dev-tools/session-analyzer/logs/
 ```
 
-The index is derived local state. To rebuild after a schema migration, or to roll back a bad index, stop the tool, remove the DB and report files under your `data_dir` (by default `~/.local/share/ai-dev-tools/session-analyzer/`), then run:
-
-```sh
-session-analyzer sync
-```
-
-Rebuilds leave the raw archives unchanged.
+To rebuild the index after a schema migration, or to roll back a bad one, stop the tool, remove the DB and report files under your `data_dir`, then run `session-analyzer sync`. The raw archives stay unchanged.
 
 ## Limits
 
 Indexed: Claude Code, Pi, Codex, Copilot CLI and OpenCode archives. Not every harness records every counter, and ratio columns skip those that do not. Input paths, session identity, forks and unsupported counters: [docs/harness-coverage.md](docs/harness-coverage.md).
 
-Archive mirrors are often partial. Warnings about incomplete sync metadata, absent harnesses and missing costs are informational: treat them as a possible undercount.
+Archive mirrors are often partial, so treat warnings about incomplete sync metadata, absent harnesses and missing costs as a possible undercount.
 
 Sync warns about damaged records, unreadable session files and ambiguous fork history. If a previously indexed file or OpenCode snapshot becomes unreadable or is replaced by a nonregular entry, sync keeps the prior index and exits with an error. Re-run sync after repairing the file. Sync also keeps the prior index when a scan yields no sessions, when a previously indexed file is missing from the archive (for example an unmounted host folder), or when a damaged or empty file has fewer readable records than before. After removing files or changing `archive_root` on purpose, use `sync --allow-empty` to accept the smaller or empty index. An intact file that got shorter is indexed with a warning.
 

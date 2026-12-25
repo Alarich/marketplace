@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { isCopilot } = require('./paths.cjs');
+const { isCopilot, isCodex } = require('./paths.cjs');
 const { ASSIGNMENTS } = require('./engine.cjs');
 
 const LEADING_ASSIGNMENTS = new RegExp(`^\\s*${ASSIGNMENTS}`, 's');
@@ -175,9 +175,56 @@ function resolveCopilotSkill(name, cwd, home, env) {
   return undefined;
 }
 
+// Codex keeps its plugin switches in config.toml as [plugins."name@marketplace"] tables.
+function codexPlugins(codexHome) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+  } catch {
+    return [];
+  }
+  const found = [];
+  let current;
+  for (const line of text.split('\n')) {
+    if (/^\s*\[/.test(line)) {
+      const table = line.match(/^\s*\[\s*plugins\s*\.\s*["']([^"'@]+)@([^"']+)["']\s*\]/);
+      current = table ? { plugin: table[1], market: table[2], enabled: true } : undefined;
+      if (current) found.push(current);
+    } else if (current && /^\s*enabled\s*=\s*false\b/.test(line)) {
+      current.enabled = false;
+    }
+  }
+  return found.filter((item) => item.enabled);
+}
+
+function resolveCodexSkill(name, cwd, home, env) {
+  const codexHome = path.resolve(cwd, env.CODEX_HOME || path.join(home, '.codex'));
+  const colon = name.lastIndexOf(':');
+  const plugin = colon === -1 ? undefined : name.slice(0, colon);
+  const bare = name.slice(colon + 1);
+  if (!plugin) {
+    // Codex looks in every folder from the working directory up to the repository's root.
+    const roots = [path.join(home, '.agents', 'skills'), path.join(codexHome, 'skills'), '/etc/codex/skills'];
+    for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+      roots.push(path.join(dir, '.agents', 'skills'), path.join(dir, '.codex', 'skills'));
+      if (fs.existsSync(path.join(dir, '.git')) || dir === path.dirname(dir)) break;
+    }
+    if (roots.some((root) => isFile(path.join(root, bare, 'SKILL.md')))) return bare;
+  }
+  for (const item of codexPlugins(codexHome)) {
+    if (plugin && item.plugin !== plugin) continue;
+    const cache = path.join(codexHome, 'plugins', 'cache', item.market, item.plugin);
+    let versions = [];
+    try { versions = fs.readdirSync(cache); } catch { /* not installed */ }
+    if (versions.some((version) => isFile(path.join(cache, version, 'skills', bare, 'SKILL.md')))) return `${item.plugin}:${bare}`;
+  }
+  return undefined;
+}
+
 function resolveRequirements(rule, cwd, home, env = process.env) {
   const claudeDir = path.resolve(cwd, env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'));
   const copilot = isCopilot(env);
+  const codex = !copilot && isCodex(env);
   let catalog;
   const pluginDirs = () => (catalog ??= pluginSkillDirs(cwd, claudeDir));
   const kept = [];
@@ -190,6 +237,7 @@ function resolveRequirements(rule, cwd, home, env = process.env) {
     }
     const invocable = copilot
       ? resolveCopilotSkill(req.skill, cwd, home, env)
+      : codex ? resolveCodexSkill(req.skill, cwd, home, env)
       : resolveSkill(req.skill, cwd, claudeDir, pluginDirs);
     if (invocable) kept.push({ skill: req.skill, invocable });
     else dropped.push({ kind: 'skill', name: req.skill });

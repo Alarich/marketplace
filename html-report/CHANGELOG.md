@@ -1,5 +1,9 @@
 # report changelog
 
+## 0.2.0
+
+- Works in Copilot CLI and Codex too, and returns the file's path where artifacts can't be published.
+
 ## 0.1.0
 
 - Improves chart readability, navigation and palette setup for reports and slides.

@@ -391,7 +391,7 @@ Phases:
   ev '{"kind":"prompt","text":"/example-workflow:prepare foo"}'
   stop
   local command
-  command="$(grep '^node ' "$SG_SCRIPTS/../skills/guard-status/SKILL.md")"
+  command="$(grep '^node "[$]{CLAUDE' "$SG_SCRIPTS/../skills/guard-status/SKILL.md")"
   # Claude Code fills in these values when it loads the skill.
   command="${command//'${CLAUDE_PLUGIN_ROOT}'/$SG_SCRIPTS/..}"
   command="${command//'${CLAUDE_PLUGIN_DATA}'/$CLAUDE_PLUGIN_DATA}"

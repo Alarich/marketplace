@@ -12,7 +12,7 @@ Each skill reviews a pull/merge request ("request") or your local changes. `revi
 
 The provider comes from the repo's remote: `github.com`, or a host `gh` is logged in to, uses `gh`; otherwise a host `glab` is logged in to uses `glab`. A request URL selects its own repository. Without a provider CLI, the review skills can compare a named branch to a locally available base. A local review includes unpushed commits when its base is available. A target can be a request number, a request URL, a branch, a ticket key, or `self`/`local`. A ticket is fetched only when the Atlassian MCP or the `jira` CLI is available. OpenSpec artifacts are reviewed only in repos that use OpenSpec.
 
-In deep review and review-and-repair, each reviewer receives the patch for its scope, including removals. Each agent is a persona: what it looks at and how it investigates. It reads files directly, cites `file:line`, stays read-only and never spawns agents. It carries no skill rules. The spawning skill passes the scope rules, severity scale, calibration and output format in the prompt. Spawn one as `subagent_type: "review:<name>"`.
+In deep review and review-and-repair, each reviewer receives the patch for its scope, including removals. Each agent is a persona: what it looks at and how it investigates. It reads files directly, cites `file:line`, stays read-only and never spawns agents. It carries no skill rules. The spawning skill passes the scope rules, severity scale, calibration and output format in the prompt. Claude Code offers each as the agent type `review:<name>`. In a client without these types, the skill gives a general subagent the same persona file from `agents/`. With no subagents at all, your session does the reviews one after another and the report says so.
 
 | Agent | Model | Focus |
 |-------|-------|-------|
@@ -29,11 +29,11 @@ In deep review and review-and-repair, each reviewer receives the patch for its s
 | `operations` | sonnet | Config, deployment impact, resources, observability, rollback |
 | `spec-drift` | sonnet | Behavioural differences between original intent and implementation |
 
-`review-hard` uses architect, analyst, qa-engineer and simplifier. `review-and-repair` uses all of them, selected by changeset tier and signals. Ad-hoc reviewers stay `general-purpose` with an inline persona.
+`review-hard` uses architect, analyst, qa-engineer and simplifier. `review-and-repair` uses all of them, selected by changeset tier and signals. Ad-hoc reviewers are general subagents with an inline persona.
 
 ### Cost
 
-Agents run on the models above, whatever model your session uses.
+In Claude Code, agents run on the models above, whatever model your session uses. Other clients pick the model for their subagents.
 
 | Skill | Agents per run |
 |-------|----------------|
@@ -50,9 +50,23 @@ Claude Code
 /plugin install review@ai-dev-tools
 ```
 
+GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add https://github.com/alarich/marketplace
+copilot plugin install review@ai-dev-tools
+```
+
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add review@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
-Claude Code only: the skills spawn plugin agents by `subagent_type` and ask questions with `AskUserQuestion`. For requests, install and log in to `gh` (GitHub) or `glab` (GitLab).
+For requests, install and log in to `gh` (GitHub) or `glab` (GitLab).
 
 ## Usage
 

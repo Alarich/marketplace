@@ -39,9 +39,7 @@ def test_xdg_used_when_no_override(monkeypatch, tmp_path):
     )
     assert aidt_paths.data_dir("aiusage") == tmp_path / "d/ai-dev-tools/aiusage"
     # The hook resolves absolute XDG homes the same way.
-    note = json.loads(_run_hook(_plugin_copy(tmp_path), "demo").stdout)[
-        "additionalContext"
-    ]
+    note = _note(_run_hook(_plugin_copy(tmp_path), "demo").stdout)
     assert f"{tmp_path}/c/ai-dev-tools/demo/config.json" in note
     assert f"data folder {tmp_path}/d/ai-dev-tools/demo)" in note
 
@@ -85,16 +83,39 @@ def _run_hook(hook: Path, *args: str, env: dict | None = None):
     )
 
 
-def test_hook_injects_note_in_both_shapes_when_unconfigured(tmp_path):
+def _note(output):
+    return json.loads(output)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_only_copilot_gets_the_top_level_note(tmp_path):
+    """Copilot CLI reads only that field, and Codex rejects output that has it."""
+    hook = _plugin_copy(tmp_path)
+    root = {"CLAUDE_PLUGIN_ROOT": "/p"}
+    for extra, copilot in (
+        ({}, False),
+        (root, False),
+        ({**root, "PLUGIN_ROOT": "/p"}, False),  # Codex
+        ({**root, "PLUGIN_ROOT": "/p", "COPILOT_PLUGIN_ROOT": "/p"}, True),
+        ({**root, "COPILOT_PLUGIN_ROOT": "/other"}, False),  # started from Copilot CLI
+    ):
+        env = _bare_env(tmp_path, **extra)
+        payload = json.loads(_run_hook(hook, "demo", env=env).stdout)
+        note = payload["hookSpecificOutput"]["additionalContext"]
+        assert payload.get("additionalContext") == (note if copilot else None), extra
+
+
+def test_hook_injects_note_when_unconfigured(tmp_path):
     hook = _plugin_copy(tmp_path)
     result = _run_hook(hook, "demo")
     assert result.returncode == 0
     assert result.stderr == ""
     payload = json.loads(result.stdout)
-    note = payload["additionalContext"]
-    assert payload["hookSpecificOutput"] == {
-        "hookEventName": "SessionStart",
-        "additionalContext": note,
+    note = _note(result.stdout)
+    assert payload == {
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": note,
+        }
     }
     config = aidt_paths.default_config("demo")
     assert str(config) in note
@@ -138,7 +159,7 @@ def test_hook_and_python_agree_on_tilde_and_relative_homes(tmp_path, monkeypatch
     assert config == home / "cfg/demo/config.json"
     assert data == home / ".local/share/ai-dev-tools/demo"
     hook = _plugin_copy(tmp_path)
-    note = json.loads(_run_hook(hook, "demo").stdout)["additionalContext"]
+    note = _note(_run_hook(hook, "demo").stdout)
     assert f"writes {config} from" in note
     assert f"data folder {data})" in note
     config.parent.mkdir(parents=True)
@@ -158,9 +179,7 @@ def test_hook_names_the_env_config_that_init_would_create(tmp_path):
         DEMO_CONFIG=str(named),
         AI_DEV_TOOLS_CONFIG_HOME=str(tmp_path / "config-home"),
     )
-    note = json.loads(_run_hook(hook, "demo", "DEMO_CONFIG", env=env).stdout)[
-        "additionalContext"
-    ]
+    note = _note(_run_hook(hook, "demo", "DEMO_CONFIG", env=env).stdout)
     assert f"writes {named} from" in note
 
 
@@ -209,9 +228,7 @@ def test_hook_escapes_quotes_and_backslashes_in_paths(tmp_path):
         AI_DEV_TOOLS_CONFIG_HOME=str(odd / "cfg"),
         AI_DEV_TOOLS_DATA_HOME=str(odd / "data"),
     )
-    payload = json.loads(_run_hook(hook, "demo", env=env).stdout)
-    note = payload["additionalContext"]
-    assert payload["hookSpecificOutput"]["additionalContext"] == note
+    note = _note(_run_hook(hook, "demo", env=env).stdout)
     assert f"writes {odd}/cfg/demo/config.json from" in note
     assert f"data folder {odd}/data/demo)" in note
     command = note.split("run: ", 1)[1].split(" (it writes", 1)[0]
@@ -226,7 +243,7 @@ def test_hook_works_without_home_when_both_stores_are_absolute(tmp_path):
     }
     env = _bare_env(tmp_path, **stores)
     del env["HOME"]
-    note = json.loads(_run_hook(hook, "demo", env=env).stdout)["additionalContext"]
+    note = _note(_run_hook(hook, "demo", env=env).stdout)
     assert f"writes {tmp_path}/cfg/demo/config.json from" in note
     assert f"data folder {tmp_path}/data/demo)" in note
     # Nothing here can say where a ~ path or a missing store would be.
@@ -321,7 +338,7 @@ def test_plugin_runs_from_a_lone_copy(plugin, tmp_path):
             env=env,
             check=False,
         )
-        assert f"'{tool}' init" in json.loads(before.stdout)["additionalContext"]
+        assert f"'{tool}' init" in _note(before.stdout)
     else:
         assert not setup_hook.exists()
     for command in ("init", "paths"):
@@ -398,7 +415,7 @@ def test_relative_config_paths_follow_the_config_folder(plugin, tmp_path):
 def test_setup_hook_quotes_apostrophes(tmp_path, monkeypatch):
     hook = _plugin_copy(tmp_path / "user's folder")
     monkeypatch.setenv("AI_DEV_TOOLS_CONFIG_HOME", str(tmp_path / "user's config"))
-    note = json.loads(_run_hook(hook, "demo").stdout)["additionalContext"]
+    note = _note(_run_hook(hook, "demo").stdout)
     command = note.split("run: ", 1)[1].split(" (it writes", 1)[0]
     assert shlex.split(command) == [str(hook.parents[1] / "bin/demo"), "init"]
 
@@ -427,7 +444,7 @@ def test_raw_home_overrides_match_setup_hook(tmp_path, monkeypatch, kind, case):
     home = aidt_paths.config_home if kind == "CONFIG" else aidt_paths.data_home
     assert home() == expected
     hook = _plugin_copy(tmp_path)
-    note = json.loads(_run_hook(hook, "demo").stdout)["additionalContext"]
+    note = _note(_run_hook(hook, "demo").stdout)
     assert str(expected / "demo") in note
     config = aidt_paths.default_config("demo")
     config.parent.mkdir(parents=True, exist_ok=True)

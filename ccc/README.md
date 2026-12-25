@@ -26,7 +26,14 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install ccc@ai-dev-tools
 ```
 
-Register the marketplace once per client. Start a new session after installation.
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add ccc@ai-dev-tools
+```
+
+Codex runs a plugin's hooks only after you trust them in `/hooks`, and asks again when an update changes them. Register the marketplace once per client. Start a new session after installation.
 
 To install the script by hand:
 

@@ -1,5 +1,9 @@
 # review-and-repair changelog
 
+## 1.1.5
+
+- Starts the same reviewers in Copilot CLI and Codex, or reviews in turn without subagents.
+
 ## 1.1.4
 
 - Reviews the net local patch, even before the first commit, and validates repairs through `devtools/`.

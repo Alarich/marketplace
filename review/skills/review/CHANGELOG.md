@@ -1,5 +1,9 @@
 # review changelog
 
+## 1.0.3
+
+- Takes its argument from the message in clients that don't fill it in.
+
 ## 1.0.2
 
 - Recovers merged request patches from a verified historical base, matches branch requests by source repository and reviews local work before the first commit.

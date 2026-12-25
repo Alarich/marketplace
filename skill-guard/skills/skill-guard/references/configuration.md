@@ -51,4 +51,4 @@ This example checks a sample artifact before publication. Assume the project has
 
 ## Environment
 
-`AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` move the config and data homes. `CLAUDE_PLUGIN_DATA` or, in Copilot CLI, `COPILOT_PLUGIN_DATA` overrides session storage when it is an absolute path ending in `skill-guard` or `skill-guard-*`. Otherwise storage uses the configured data home. `SKILL_GUARD_DEBUG=1` prints hook errors to stderr.
+`AI_DEV_TOOLS_CONFIG_HOME` and `AI_DEV_TOOLS_DATA_HOME` move the config and data homes. `CLAUDE_PLUGIN_DATA`, which Codex sets too, or, in Copilot CLI, `COPILOT_PLUGIN_DATA` overrides session storage when it is an absolute path ending in `skill-guard` or `skill-guard-*`. Otherwise storage uses the configured data home. `SKILL_GUARD_DEBUG=1` prints hook errors to stderr.

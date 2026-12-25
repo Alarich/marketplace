@@ -137,4 +137,24 @@ const rule = (...items) => ({ start: ['/x'], block_until_required: [], require_a
   assert.deepEqual(result.rule.require_after_change.map(({ invocable }) => invocable), ['on:on-skill', 'personal']);
 }
 
+// Codex: enabled plugins from config.toml, personal and repository skills, never Claude's.
+{
+  const { root, home } = setup();
+  const repo = path.join(root, 'project');
+  const cwd = path.join(repo, 'deep');
+  const codex = path.join(root, 'codex');
+  fs.mkdirSync(path.join(repo, '.git'));
+  fs.mkdirSync(cwd);
+  for (const plugin of ['on', 'off', 'gone']) writeFile(path.join(codex, 'plugins', 'cache', 'm', plugin, '0.1.0', 'skills', `${plugin}-skill`, 'SKILL.md'));
+  writeFile(path.join(codex, 'config.toml'), [
+    '[plugins."on@m"]', 'enabled = true', '', '[plugins."off@m"]', 'enabled = false', '', '[other]', 'enabled = false', '',
+  ].join('\n'));
+  writeFile(path.join(home, '.agents', 'skills', 'mine', 'SKILL.md'));
+  writeFile(path.join(repo, '.agents', 'skills', 'ours', 'SKILL.md'));
+  const requested = rule(...['on-skill', 'on:on-skill', 'other:on-skill', 'off:off-skill', 'gone:gone-skill', 'mine', 'ours'].map((skill) => ({ skill })));
+  const result = resolveRequirements(requested, cwd, home, { CODEX_THREAD_ID: 't', CODEX_HOME: codex, PATH: '' });
+  assert.deepEqual(result.rule.require_after_change.map(({ invocable }) => invocable), ['on:on-skill', 'on:on-skill', 'mine', 'ours']);
+  assert.deepEqual(result.dropped.map(({ name }) => name), ['other:on-skill', 'off:off-skill', 'gone:gone-skill']);
+}
+
 console.log('resolve tests: ok');

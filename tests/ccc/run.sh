@@ -25,22 +25,22 @@ hook() {
   HOME="$work/home" "$plugin/hooks/install-check" </dev/null
 }
 
-# The hook's output: exactly the top-level additionalContext plus a SessionStart
-# hookSpecificOutput carrying the same note, and nothing else.
+# The hook's output: exactly a SessionStart hookSpecificOutput with the note. Codex rejects
+# more. Copilot CLI also needs the note at the top level.
 shape_ok() {
-  python3 - "$1" <<'EOF'
+  python3 - "$@" <<'EOF'
 import json, sys
 d = json.loads(sys.argv[1])
-note = d["additionalContext"]
+note = d["hookSpecificOutput"]["additionalContext"]
 assert isinstance(note, str) and note
-assert set(d) == {"additionalContext", "hookSpecificOutput"}, d.keys()
-assert d["hookSpecificOutput"] == {"hookEventName": "SessionStart", "additionalContext": note}
+top = {"additionalContext": note} if len(sys.argv) > 2 else {}
+assert d == {**top, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": note}}
 EOF
 }
 
 # The note text, decoded from the JSON.
 note_of() {
-  python3 -c 'import json,sys; print(json.loads(sys.argv[1])["additionalContext"])' "$1"
+  python3 -c 'import json,sys; print(json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"])' "$1"
 }
 
 src="$plugin/bin/ccc"
@@ -53,6 +53,8 @@ out="$(hook)"
 note="$(note_of "$out")"
 check "note when ccc is not installed" '[[ $note == *"is not installed at $tgt"* ]]'
 check "not installed: hook output shape" 'shape_ok "$out"'
+copilot_out="$(CLAUDE_PLUGIN_ROOT=/p COPILOT_PLUGIN_ROOT=/p hook)"
+check "Copilot CLI: hook output shape" 'shape_ok "$copilot_out" copilot'
 check "not installed: asks first" '[[ $note == *"$ask_first"* && $note == *"Ask the user once, at the start of this session, whether to install it"* ]]'
 check "not installed: mkdir command" '[[ $note == *"mkdir -p '"'"'$work/home/.local/bin'"'"'"* ]]'
 check "not installed: install command" '[[ $note == *"$install_cmd"* ]]'

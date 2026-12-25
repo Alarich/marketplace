@@ -1,6 +1,6 @@
 {
   "name": "ccc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ccc launcher: resume the latest interactive session in the current folder, or start one, in Claude Code, Copilot CLI, Codex or pi. Offers to install itself to ~/.local/bin/ccc.",
   "author": {
     "name": "alarich",

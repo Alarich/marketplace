@@ -239,3 +239,20 @@ def test_request_reviews_record_the_head_commit_for_complete_diffs():
     _, quick = read_prompt(PLUGIN / "skills/review/SKILL.md")
     process = quick.split("## Review process", 1)[1]
     assert "`git show <head-sha>:<file>`" in process
+
+
+@pytest.mark.parametrize("skill", ["review-hard", "review-and-repair"])
+def test_reviewers_can_start_in_every_client(skill):
+    _, body = read_prompt(PLUGIN / "skills" / skill / "SKILL.md")
+    assert body.count("### How to start a reviewer\n") == 1
+    section = body.split("### How to start a reviewer\n", 1)[1].split("\n### ", 1)[0]
+    for part in (
+        "`<plugin root>/agents/<name>.md`",
+        "two levels above this skill's real folder",
+        "`review:<name>` is available",
+        "Codex",
+        "Copilot CLI",
+        "no subagent tool",
+    ):
+        assert part in section, part
+    assert "subagent_type" not in body

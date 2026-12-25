@@ -33,9 +33,16 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install aiusage@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add aiusage@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
-`aiusage` below means the executable `<plugin root>/bin/aiusage`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/aiusage/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/aiusage/`.
+`aiusage` below means the executable `<plugin root>/bin/aiusage`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/aiusage/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/aiusage/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/aiusage/<version>/` in Codex.
 
 ## Usage
 

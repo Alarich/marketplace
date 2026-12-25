@@ -31,9 +31,16 @@ copilot plugin marketplace add https://github.com/alarich/marketplace
 copilot plugin install topic-time@ai-dev-tools
 ```
 
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add topic-time@ai-dev-tools
+```
+
 Register the marketplace once per client. Start a new session after installation.
 
-It needs the archive mirror that the `session-archive` plugin writes. Jira features need Jira credentials (see Configuration), and optionally Tempo credentials. `topic-time` below means the executable `<plugin root>/bin/topic-time`. Claude Code installs the plugin in `~/.claude/plugins/cache/ai-dev-tools/topic-time/<version>/`, and Copilot CLI in `~/.copilot/installed-plugins/ai-dev-tools/topic-time/`.
+It needs the archive mirror that the `session-archive` plugin writes. Jira features need Jira credentials (see Configuration), and optionally Tempo credentials. `topic-time` below means the executable `<plugin root>/bin/topic-time`. The plugin root is `~/.claude/plugins/cache/ai-dev-tools/topic-time/<version>/` in Claude Code, `~/.copilot/installed-plugins/ai-dev-tools/topic-time/` in Copilot CLI and `~/.codex/plugins/cache/ai-dev-tools/topic-time/<version>/` in Codex.
 
 ## Usage
 
