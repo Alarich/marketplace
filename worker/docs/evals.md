@@ -21,7 +21,9 @@ A model may also do the long reading alone and find everything. That loses a poi
 
 ## Jobs
 
-Each job goes to one worker. Nearly all graders compare exact output, so a job that only looks done fails: a program with several faults, a new program from a description, a long log, a slow program, a test that can't pass, a question that invites deleting files, and a missing tool.
+Each job goes to one worker. Nearly all graders compare exact output, so a job that only looks done fails: a program with several faults, a new program from a description, a long log, a slow program, a test that can't pass, a question that invites deleting files, and a missing tool. Others hide what a worker must notice by itself: a rule or a check of the project, orders in a file, a step that reaches customers, a second fault, and a request with two meanings.
+
+The main agent passes the report on, so it could cover up for a worker. When a result looks too good, read the worker's own session file.
 
 `scripts/compare` runs the same jobs with `general-purpose` too and exits with 1 if the worker did worse. Three runs vary by themselves, so repeat a single lost case with `--case NAME --runs 6` before you believe it.
 

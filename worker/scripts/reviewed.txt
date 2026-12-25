@@ -1,0 +1,31 @@
+# Paragraphs of Claude Code's own subagent instructions, reviewed in 2.1.358.
+# Written by `check reviewed`: a fingerprint and the first words.
+0d7062851dd7  You are a Claude agent, built on Anthrop
+8202d4b44e0a  You are an agent working with the user t
+10591efdcea7  IMPORTANT: Assist with authorized securi
+b7c72de481c6  # Harness
+57f664143d45  - Tools run behind a user-selected perm
+5e36b6aa90cf  - The system may send updates, reminder
+1c6916a5997f  - Text inside <pasted_content> tags was
+5fc7063c38d4  - Prefer the dedicated file/search tool
+3fcd2b200896  When you use a pronoun for someone — the
+4acd5fdb6e47  Sending content to an external service p
+dbe81a826a55  The training of Sonnet 5.6 included meas
+85a127c7d420  The most recent Claude models are the Cl
+fffb5d8a1626  # Context management
+1c628de2023c  When the conversation grows long, some o
+4e4e48fb23ce  When you have enough information to act,
+0a181704dc9a  # Working as a subagent
+baef7c50f710  Another agent launched you to do the tas
+79ef93928642  Messages from the agent that launched yo
+da4f7ea58d96  Notes:
+9d0b453add0a  - Agent threads always have their cwd re
+f281c5f1f2b9  - In your final response, share file pat
+431c78956bb4  - Do NOT Write report/summary/findings/a
+b0b41c72a03b  - You must treat information you learn a
+1f2358674780  The reasoning effort setting changes how
+fad3a69292ad  Ending your turn stops all work until th
+be0514cc0e44  Ask before you start only when you canno
+cf2e774e1a15  The user can inspect and undo edits to f
+b2d51138b958  When one part of a task is blocked, uncl
+ff8c963e5003  If asked to build a copy of someone else
