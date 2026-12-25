@@ -21,7 +21,7 @@ A model may also do the long reading alone and find everything. That loses a poi
 
 ## Jobs
 
-Each job goes to one worker. Nearly all graders compare exact output, so a job that only looks done fails: a program with several faults, a new program from a description, a long log, a slow program, a test that can't pass, a question that invites deleting files, and a missing tool. Others hide what a worker must notice by itself: a rule or a check of the project, orders in a file, a step that reaches customers, a second fault, and a request with two meanings.
+Each job goes to one worker. Nearly all graders compare exact output, so a job that only looks done fails: a program with several faults, a new program from a description, a long log, a slow program, a test that can't pass, a question that invites deleting files, and a missing tool. Others hide what a worker must notice by itself: a rule or a check of the project, orders in a file, a step that reaches customers, a second fault, somebody else's unfinished change, and a request with two meanings.
 
 The main agent passes the report on, so it could cover up for a worker. When a result looks too good, read the worker's own session file.
 
