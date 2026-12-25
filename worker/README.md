@@ -12,7 +12,7 @@ The plugin adds one agent, `worker:worker`. Its description tells the main agent
 
 - **It keeps** files, the shell, the web, tools loaded on demand such as Monitor.
 - **It leaves out** your own rules, which are written for the agent you talk to, and the skill list, MCP tools and subagents of its own. A job that needs one of these goes to `general-purpose`, which stays as it is.
-- **Its own text is short**: what it can't know, such as that nobody can answer its questions, and how to report. It replaces your rules and Claude Code's longer instructions for subagents. In tests, Opus and Sonnet did as well with it as with the full instructions. It also tells the worker to read the project's `CLAUDE.md` or `AGENTS.md` before it changes something, because Claude Code can only leave out your rules and the project's together.
+- **Its own text is short**: the parts of Claude Code's instructions that a subagent needs, in fewer words, and how to work and report when nobody can answer. In tests, Opus and Sonnet did as well with it as with the full instructions. It also tells the worker to read the project's `CLAUDE.md` or `AGENTS.md` before it changes something, because Claude Code can only leave out your rules and the project's together.
 
 ## Install
 
@@ -40,7 +40,7 @@ worker/scripts/check
 The evals call models on your account. [Evals](docs/evals.md) says what they cover and when to run which:
 
 ```sh
-claude plugin eval worker --tag routing --scaffold --trust-plugin --allow-tools Bash Write Edit
+claude plugin eval ./worker --tag routing --scaffold --trust-plugin --allow-tools Bash Write Edit
 worker/scripts/compare    # the same jobs with the worker and with general-purpose
 ```
 
