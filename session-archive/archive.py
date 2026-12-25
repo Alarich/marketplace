@@ -9,6 +9,7 @@ import contextlib
 import errno
 import fcntl
 import fnmatch
+import functools
 import gzip
 import hashlib
 import io
@@ -56,6 +57,7 @@ DEFAULT_CONFIG = {
         "codex": {"enabled": True},
         "copilot": {"enabled": True},
         "opencode": {"enabled": True},
+        "antigravity": {"enabled": True},
     },
     "hosts": [],
     "sinks": [
@@ -78,11 +80,21 @@ REMOTE_PI_SESSIONS_ROOT_SHELL = "$HOME/.pi/agent/sessions"
 LOCAL_CODEX_SESSIONS_ROOT = Path("~/.codex/sessions").expanduser()
 REMOTE_CODEX_SESSIONS_ROOT_SHELL = "$HOME/.codex/sessions"
 # Copilot CLI keeps auth tokens in ~/.copilot/config.json; the harness root must
-# stay at session-state/, whose JSONL files are only per-session event logs.
+# stay at session-state/. Beside it, only session-store.db is read.
 LOCAL_COPILOT_SESSIONS_ROOT = Path("~/.copilot/session-state").expanduser()
 REMOTE_COPILOT_SESSIONS_ROOT_SHELL = "$HOME/.copilot/session-state"
 COPILOT_EVENTS_FILE = "events.jsonl"
 COPILOT_EVENTS_DEPTH = 2  # <session-dir>/events.jsonl
+# Left out of a Copilot session: copies of repository files, and locks.
+COPILOT_SKIPPED = re.compile(
+    r"rewind-(file-)?snapshots|.*-survival-pending\.json|.*\.(lock|hold)"
+)
+# The token file is in the parent folder, which is never listed.
+LOCAL_ANTIGRAVITY_ROOT = Path("~/.gemini/antigravity-cli/conversations").expanduser()
+REMOTE_ANTIGRAVITY_ROOT_SHELL = "$HOME/.gemini/antigravity-cli/conversations"
+CODEX_ROLLOUT = re.compile(
+    r"rollout-(\d{4})-(\d\d)-(\d\d)T.*-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl"
+)
 # Codex compresses older sessions in place, from X.jsonl to X.jsonl.zst.
 COMPRESSED_LOG = ".jsonl.zst"
 SESSION_UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -149,18 +161,57 @@ HARNESS_PI = "pi"
 HARNESS_CODEX = "codex"
 HARNESS_COPILOT = "copilot"
 HARNESS_OPENCODE = "opencode"
+HARNESS_ANTIGRAVITY = "antigravity"
 HARNESS_ORDER = [
     HARNESS_CLAUDE_CODE,
     HARNESS_PI,
     HARNESS_CODEX,
     HARNESS_COPILOT,
     HARNESS_OPENCODE,
+    HARNESS_ANTIGRAVITY,
 ]
-# What to list besides *.jsonl, matched against the whole path. A Claude session
-# keeps tool results and subagent details in a folder named after its id.
-EXTRA_PATTERNS = {
-    HARNESS_CODEX: (f"*{COMPRESSED_LOG}",),
-    HARNESS_CLAUDE_CODE: (f"*/{'-'.join('?' * n for n in (8, 4, 4, 4, 12))}/*",),
+
+
+@dataclass(frozen=True)
+class Part:
+    """A folder with files of one harness: its root, or a folder beside that."""
+
+    folder: str = ""  # relative to the root: "", ".." or "../<name>"
+    # What to list besides *.jsonl, matched against the whole path.
+    patterns: tuple[str, ...] = ()
+    max_depth: int | None = None
+
+
+HISTORY = Part("..", max_depth=1)
+CODEX_ARCHIVED = "../archived_sessions"
+HARNESS_PARTS = {
+    # A Claude session keeps tool results and subagent details in a folder named
+    # after its id.
+    HARNESS_CLAUDE_CODE: (
+        Part(patterns=(f"*/{'-'.join('?' * n for n in (8, 4, 4, 4, 12))}/*",)),
+        HISTORY,
+    ),
+    HARNESS_PI: (Part(),),
+    HARNESS_CODEX: (
+        Part(patterns=(f"*{COMPRESSED_LOG}",)),
+        # Archiving a thread in Codex moves its log here.
+        Part(CODEX_ARCHIVED, (f"*{COMPRESSED_LOG}",), max_depth=1),
+        HISTORY,
+    ),
+    HARNESS_COPILOT: (
+        Part(patterns=("*",)),
+        Part("..", ("*/session-store.db", "*/session-store.db-wal"), max_depth=1),
+    ),
+    HARNESS_ANTIGRAVITY: (
+        Part(patterns=("*.db", "*.db-wal"), max_depth=1),
+        Part("../brain", ("*",)),
+    ),
+}
+# Files beside a root, with their folder in the archive.
+FILES_BESIDE = {
+    (HARNESS_CLAUDE_CODE, "history.jsonl"): "history",
+    (HARNESS_CODEX, "history.jsonl"): "history",
+    (HARNESS_COPILOT, "session-store.db"): "store/latest",
 }
 HARNESS_DEFINITIONS: dict[str, HarnessDefinition] = {
     HARNESS_CLAUDE_CODE: HarnessDefinition(
@@ -197,6 +248,13 @@ HARNESS_DEFINITIONS: dict[str, HarnessDefinition] = {
         default_local_path=LOCAL_OPENCODE_DB_PATH,
         default_remote_path=REMOTE_OPENCODE_DB_PATH_SHELL,
         config_path_key="db_path",
+    ),
+    HARNESS_ANTIGRAVITY: HarnessDefinition(
+        id=HARNESS_ANTIGRAVITY,
+        kind="mixed",
+        default_local_path=LOCAL_ANTIGRAVITY_ROOT,
+        default_remote_path=REMOTE_ANTIGRAVITY_ROOT_SHELL,
+        config_path_key="root",
     ),
 }
 
@@ -624,7 +682,7 @@ def _load_harness_config(
             raise ConfigError(
                 f"harnesses.{harness_id}.root is not supported; use db_path"
             )
-        if definition.kind == "jsonl" and "db_path" in entry:
+        if definition.kind != "sqlite" and "db_path" in entry:
             raise ConfigError(
                 f"harnesses.{harness_id}.db_path is not supported; use root"
             )
@@ -1102,6 +1160,27 @@ $line"
 """.strip()
 
 
+@functools.lru_cache(maxsize=None)
+def remote_has_python(ssh_prefix: str) -> bool:
+    try:
+        # Run it: macOS without developer tools has a python3 that only fails.
+        probe = subprocess.run(
+            [
+                *ssh_argv(ssh_prefix),
+                f"sh -c {shlex.quote('python3 -I -c pass >/dev/null 2>&1')}",
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=SSH_PROBE_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HostError(
+            f"remote python probe timed out after {SSH_PROBE_TIMEOUT}s"
+        ) from exc
+    return probe.returncode == 0
+
+
 def enumerate_remote(
     ssh_prefix: str,
     root: str = REMOTE_PROJECTS_ROOT_SHELL,
@@ -1116,23 +1195,7 @@ def enumerate_remote(
         [shlex.quote(root), str(int(limit or 0)), str(int(max_depth or 0))]
         + [shlex.quote(pattern) for pattern in patterns]
     )
-    try:
-        # Run it: macOS without developer tools has a python3 that only fails.
-        probe = subprocess.run(
-            [
-                *argv,
-                f"sh -c {shlex.quote('python3 -I -c pass >/dev/null 2>&1')}",
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=False,
-            timeout=SSH_PROBE_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise HostError(
-            f"remote python probe timed out after {SSH_PROBE_TIMEOUT}s"
-        ) from exc
-    if probe.returncode == 0:
+    if remote_has_python(ssh_prefix):
         try:
             result = subprocess.run(
                 [
@@ -1353,6 +1416,126 @@ def is_session_file(harness_id: str, rel_path: str) -> bool:
     )
 
 
+LOG = "log"  # append-only, so the longer copy wins
+DOCUMENT = "document"  # may be rewritten, so an old copy with other lines stays
+LATEST = "latest"
+DATABASE = "database"
+
+
+def _placement(
+    harness_id: str, folder: str, source: SourceFile
+) -> tuple[str, str] | None:
+    """Kind and archive path below hosts/<host>/ of a listed file, if it belongs."""
+    rel = source.rel_path
+    parts = PurePosixPath(rel).parts
+    own = f"harnesses/{harness_id}"
+    if folder == "..":
+        area = FILES_BESIDE.get((harness_id, rel))
+        kind = DATABASE if rel.endswith(".db") else DOCUMENT
+        return (kind, f"{own}/{area}/{rel}") if area else None
+    if harness_id == HARNESS_ANTIGRAVITY:
+        if folder:
+            return DOCUMENT, f"{own}/brain/{rel}"
+        return (DATABASE, f"{own}/conversations/{rel}") if rel.endswith(".db") else None
+    if folder == CODEX_ARCHIVED:
+        # Where Codex had the log before it was archived.
+        date = CODEX_ROLLOUT.fullmatch(source.archive_rel_path)
+        dated = "/".join(date.groups()[:3]) + "/" if date else ""
+        return LOG, f"{own}/sessions/{dated}{source.archive_rel_path}"
+    if is_session_file(harness_id, rel):
+        sessions = (
+            "projects" if harness_id == HARNESS_CLAUDE_CODE else f"{own}/sessions"
+        )
+        return LOG, f"{sessions}/{source.archive_rel_path}"
+    if (
+        harness_id == HARNESS_COPILOT
+        and len(parts) > 1
+        and SESSION_UUID.fullmatch(parts[0])
+        and not COPILOT_SKIPPED.fullmatch(parts[1])
+        and not rel.endswith((".db-wal", ".db-shm", ".db-journal"))
+    ):
+        kind = {"session.db": DATABASE, "workspace.yaml": LATEST}.get(
+            "/".join(parts[1:]), DOCUMENT
+        )
+        # Not beside events.jsonl, where a reader could take one for a session.
+        return kind, f"{own}/session-files/{rel}"
+    return None
+
+
+@dataclass(frozen=True)
+class PlannedFile:
+    source: SourceFile
+    root: Path | str  # str on an SSH host
+    label: str  # the path from the harness root
+    kind: str
+    final_path: Path
+
+
+def _beside(root: Path | str, folder: str) -> Path | str:
+    if not folder:
+        return root
+    name = folder[len("../") :]
+    if isinstance(root, Path):
+        return root.parent / name
+    return str(PurePosixPath(root).parent / name)
+
+
+def _with_wal_times(files: list[SourceFile]) -> list[SourceFile]:
+    """Give each database the time of its write-ahead log when that is newer."""
+    logs = {f.rel_path: f for f in files if f.rel_path.endswith(".db-wal") and f.size}
+    merged = []
+    for source in files:
+        wal = logs.get(f"{source.rel_path}-wal")
+        if wal is not None:
+            times = (source.mtime_ns, wal.mtime_ns)
+            newest = None if None in times else max(times)
+            source = replace(source, mtime_ns=newest)
+        merged.append(source)
+    return merged
+
+
+def _archived_rollouts(host_slug: str) -> dict[str, Path]:
+    """The Codex logs in the mirror by file name, wherever they are."""
+    sessions = host_root(host_slug) / "harnesses" / HARNESS_CODEX / "sessions"
+    return {path.name: path for path in sorted(sessions.rglob("rollout-*.jsonl.gz"))}
+
+
+def _plan_files(
+    host_slug: str,
+    harness_id: str,
+    folder: str,
+    root: Path | str,
+    files: list[SourceFile],
+    rollouts: dict[str, Path],
+) -> list[PlannedFile]:
+    """Where to archive the files of a listing that belong in the archive."""
+    planned = []
+    for source in files:
+        placed = _placement(harness_id, folder, source)
+        if placed is None:
+            continue
+        kind, rel = placed
+        path = PurePosixPath(rel)
+        final_path = host_root(host_slug) / path.parent / f"{path.name}.gz"
+        # Codex moves a log, which must not give it a second entry.
+        if CODEX_ROLLOUT.fullmatch(path.name) and not final_path.is_file():
+            final_path = rollouts.get(final_path.name, final_path)
+        label = f"{folder}/{source.rel_path}" if folder else source.rel_path
+        planned.append(PlannedFile(source, root, label, kind, final_path))
+    return planned
+
+
+def _one_file_per_entry(planned: list[PlannedFile]) -> list[PlannedFile]:
+    """Keep the first file for each archive entry unless a later one is longer."""
+    chosen: dict[Path, PlannedFile] = {}
+    for item in planned:
+        first = chosen.setdefault(item.final_path, item)
+        sizes = (first.source.size, item.source.size)
+        if None not in sizes and sizes[1] > sizes[0]:
+            chosen[item.final_path] = item
+    return list(chosen.values())
+
+
 def _one_source_per_session(files: list[SourceFile]) -> list[SourceFile]:
     """Drop a compressed file while its plain one, which may be newer, exists."""
     plain = {source.rel_path for source in files}
@@ -1509,10 +1692,24 @@ def opencode_mirror_path(host_slug: str, root: Path | None = None) -> Path:
     )
 
 
-# Older snapshots kept beside the latest one, named after their content.
-OPENCODE_KEPT = re.compile(r"opencode-kept-[0-9a-f]{16}\.db\.gz")
-# Rows that hold session history. OpenCode rewrites its other tables freely.
-OPENCODE_HISTORY_TABLES = ("session", "message", "part", "session_message")
+# Older copies kept beside the latest one, named after their content.
+KEPT_COPY = re.compile(r".+-kept-[0-9a-f]{16}(\.[^.]+)?\.gz")
+# Rows that hold session history, by the columns that identify them. The tools
+# rewrite their other tables freely. In databases not listed here all rows count.
+HISTORY_TABLES = {
+    OPENCODE_DB: {
+        "session": "id",
+        "message": "id",
+        "part": "id",
+        "session_message": "id",
+    },
+    "session-store.db": {
+        "sessions": "id",
+        "turns": "session_id, turn_index",
+        "checkpoints": "session_id, checkpoint_number",
+        "assistant_usage_events": "session_id, created_at",
+    },
+}
 
 
 def size_sidecar(path: Path) -> Path:
@@ -1770,12 +1967,8 @@ def promote_gzip_temps(final_path: Path, tmp_path: Path, tmp_sidecar: Path) -> N
         tmp_sidecar.unlink(missing_ok=True)
 
 
-def download_local(
-    rel_path: str,
-    final_path: Path,
-    root: Path = LOCAL_PROJECTS_ROOT,
-    expected_size: int = 0,
-) -> int:
+@contextlib.contextmanager
+def _open_local(rel_path: str, root: Path) -> Iterator[BinaryIO]:
     rel = _safe_relative_path(rel_path)
     source_path = root / rel
     if source_path.is_symlink() or not source_path.is_file():
@@ -1784,7 +1977,30 @@ def download_local(
         raise HostError(f"local source outside root: {rel_path!r}")
     with os.fdopen(_regular_file(source_path), "rb") as raw:
         with _uncompressed(raw, rel_path) as source:
-            return atomic_gzip_from_stream(source, final_path, expected_size)
+            yield source
+
+
+def download_local(
+    rel_path: str,
+    final_path: Path,
+    root: Path = LOCAL_PROJECTS_ROOT,
+    expected_size: int = 0,
+) -> int:
+    with _open_local(rel_path, root) as source:
+        return atomic_gzip_from_stream(source, final_path, expected_size)
+
+
+@contextlib.contextmanager
+def _fetched_local(
+    rel_path: str, final_path: Path, root: Path
+) -> Iterator[tuple[Path, Path, int]]:
+    with _open_local(rel_path, root) as source:
+        tmp_path, tmp_sidecar, count = write_gzip_temps(source, final_path)
+    try:
+        yield tmp_path, tmp_sidecar, count
+    finally:
+        tmp_path.unlink(missing_ok=True)
+        tmp_sidecar.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager
@@ -1849,13 +2065,11 @@ def _receive_remote_gzip(
                 process.kill()
 
 
-def download_remote(
-    ssh_prefix: str,
-    rel_path: str,
-    final_path: Path,
-    expected_size: int,
-    root: str = REMOTE_PROJECTS_ROOT_SHELL,
-) -> int:
+@contextlib.contextmanager
+def _fetched_remote(
+    ssh_prefix: str, rel_path: str, final_path: Path, expected_size: int, root: str
+) -> Iterator[tuple[Path, Path, int]]:
+    """A complete remote file as temporary gzip and size files beside final_path."""
     with _receive_remote_gzip(
         remote_cat_argv(ssh_prefix, rel_path, root), final_path, rel_path=rel_path
     ) as received:
@@ -1869,6 +2083,21 @@ def download_remote(
             raise HostError(
                 f"remote download truncated for {rel_path!r}: expected at least {expected_size}, got {count}"
             )
+        yield tmp_path, tmp_sidecar, count
+
+
+def download_remote(
+    ssh_prefix: str,
+    rel_path: str,
+    final_path: Path,
+    expected_size: int,
+    root: str = REMOTE_PROJECTS_ROOT_SHELL,
+) -> int:
+    with _fetched_remote(ssh_prefix, rel_path, final_path, expected_size, root) as (
+        tmp_path,
+        tmp_sidecar,
+        count,
+    ):
         if rel_path.endswith(COMPRESSED_LOG):
             # Its length was unknown until now.
             archived_size = gzip_uncompressed_size(final_path)
@@ -1910,7 +2139,7 @@ def create_sqlite_snapshot(source_path: Path, tmp_dir: Path) -> tuple[Path, int,
 
         def watch_deadline(_status: int, _remaining: int, _total: int) -> None:
             if time.monotonic() >= deadline:
-                raise HostError("local OpenCode snapshot timed out")
+                raise HostError("local database snapshot timed out")
 
         with contextlib.closing(
             sqlite3.connect(source_uri, uri=True, timeout=0.1)
@@ -1959,8 +2188,10 @@ def _unpack_snapshot(path: Path, folder: Path) -> Path:
     return Path(name)
 
 
-def _snapshot_covers(new_db: Path, old_db: Path) -> bool:
-    """Whether every session, message and part of old_db is also in new_db."""
+def _snapshot_covers(
+    new_db: Path, old_db: Path, tables: dict[str, str] | None = None
+) -> bool:
+    """Whether new_db has every row of old_db in `tables`, or in all tables."""
 
     def uri(path: Path) -> str:
         # immutable keeps SQLite from creating WAL files beside the snapshot.
@@ -1970,21 +2201,41 @@ def _snapshot_covers(new_db: Path, old_db: Path) -> bool:
         with contextlib.closing(sqlite3.connect(uri(old_db), uri=True)) as conn:
             conn.execute("ATTACH ? AS new", (uri(new_db),))
             rows = conn.execute(
-                "SELECT name FROM main.sqlite_master WHERE type='table'"
+                "SELECT name FROM main.sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite~_%' ESCAPE '~'"
             )
-            tables = {name for (name,) in rows}
-            if "session" not in tables:
+            present = [name for (name,) in rows]
+            if tables is None:
+                tables = {}
+                for name in present:
+                    info = conn.execute(
+                        "SELECT name, pk FROM pragma_table_info(?)", (name,)
+                    )
+                    keys = [_sql_name(column) for column, key in info if key]
+                    tables[name] = ", ".join(keys) or "rowid"
+            elif next(iter(tables)) not in present:
                 return False
             return not any(
                 conn.execute(
-                    f"SELECT 1 FROM main.{table} AS old WHERE NOT EXISTS "
-                    f"(SELECT 1 FROM new.{table} AS n WHERE n.id = old.id) LIMIT 1"
+                    f"SELECT {keys} FROM main.{_sql_name(table)} EXCEPT "
+                    f"SELECT {keys} FROM new.{_sql_name(table)} LIMIT 1"
                 ).fetchone()
-                for table in OPENCODE_HISTORY_TABLES
-                if table in tables
+                for table, keys in tables.items()
+                if table in present
             )
     except sqlite3.Error:
         return False
+
+
+def _sql_name(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _lines_cover(new_gz: Path, old_gz: Path) -> bool:
+    """Whether every line of old_gz is also in new_gz."""
+    with gzip.open(new_gz) as new, gzip.open(old_gz) as old:
+        lines = {line.rstrip(b"\n") for line in new}
+        return all(line.rstrip(b"\n") in lines for line in old)
 
 
 def _copy_beside(source: Path, kept: Path) -> None:
@@ -1998,6 +2249,31 @@ def _copy_beside(source: Path, kept: Path) -> None:
         os.replace(tmp_name, kept)
     finally:
         Path(tmp_name).unlink(missing_ok=True)
+
+
+def _keep_beside(old_gz: Path, content: tuple[int, str | None] | None) -> None:
+    """Keep a copy of an archive about to be replaced.
+
+    `content` is its uncompressed size and hash, or None when it is damaged.
+    """
+    stem, suffix = os.path.splitext(old_gz.name[: -len(".gz")])
+    if content is None:
+        # Not named .gz, since no reader can use it.
+        name = f"{stem}-kept-{sha256_file(old_gz)[:16]}{suffix}.damaged"
+        kept = old_gz.with_name(name)
+        _copy_beside(old_gz, kept)
+    else:
+        size, digest = content
+        assert digest is not None
+        kept = old_gz.with_name(f"{stem}-kept-{digest[:16]}{suffix}.gz")
+        if _gzip_metadata(kept, with_hash=True) != content:
+            _copy_beside(old_gz, kept)
+            write_size_sidecar(kept, size)
+            write_hash_sidecar(kept, digest)
+    print(
+        f"{stem}: the new copy lacks archived history, kept the old one as {kept}",
+        flush=True,
+    )
 
 
 def _keep_superseded_snapshot(old_gz: Path, new: Path, new_digest: str) -> None:
@@ -2017,40 +2293,23 @@ def _keep_superseded_snapshot(old_gz: Path, new: Path, new_digest: str) -> None:
             with contextlib.suppress(InvalidSidecar):
                 if read_hash_sidecar(old_gz) == new_digest:
                     return
-            # Not named .gz, since no reader can use it.
-            name = f"opencode-kept-{sha256_file(old_gz)[:16]}.db.damaged"
-        else:
-            digest = sha256_file(old_db)
-            if digest == new_digest:
-                return
-            if new.name.endswith(".db"):
-                covered = _snapshot_covers(new, old_db)
-            else:
-                new_db = _unpack_snapshot(new, folder)
-                covered = _snapshot_covers(new_db, old_db)
-            if covered:
-                return
-            name = f"opencode-kept-{digest[:16]}.db.gz"
-        kept = folder / name
-        if old_db is None or _gzip_metadata(kept, with_hash=True) != (
-            old_db.stat().st_size,
-            digest,
-        ):
-            _copy_beside(old_gz, kept)
-            if old_db is not None:
-                write_size_sidecar(kept, old_db.stat().st_size)
-                write_hash_sidecar(kept, digest)
-        print(
-            f"opencode: the new snapshot lacks archived history, kept the old one as {kept}",
-            flush=True,
-        )
+            _keep_beside(old_gz, None)
+            return
+        digest = sha256_file(old_db)
+        if digest == new_digest:
+            return
+        if not new.name.endswith(".db"):
+            new = new_db = _unpack_snapshot(new, folder)
+        tables = HISTORY_TABLES.get(old_gz.name[: -len(".gz")])
+        if not _snapshot_covers(new, old_db, tables):
+            _keep_beside(old_gz, (old_db.stat().st_size, digest))
     finally:
         for path in (old_db, new_db):
             if path is not None:
                 path.unlink(missing_ok=True)
 
 
-def mirror_opencode_local(source_path: Path, final_path: Path) -> tuple[bool, int, str]:
+def mirror_database_local(source_path: Path, final_path: Path) -> tuple[bool, int, str]:
     _ensure_safe_mirror_output(final_path)
     snapshot_path: Path | None = None
     try:
@@ -2143,7 +2402,7 @@ def best_effort_remote_opencode_cleanup(ssh_prefix: str, run_id: str) -> None:
         return
 
 
-def mirror_opencode_remote(
+def mirror_database_remote(
     ssh_prefix: str, db_path: str, final_path: Path
 ) -> tuple[bool, int, str]:
     run_id = uuid.uuid4().hex
@@ -2159,12 +2418,12 @@ def mirror_opencode_remote(
             if returncode != 0:
                 detail = f": {stderr}" if stderr else ""
                 raise HostError(
-                    f"remote OpenCode backup failed: exit {returncode}{detail}"
+                    f"remote database backup failed: exit {returncode}{detail}"
                 )
             size, digest = _parse_remote_opencode_meta(stderr)
             if count != size:
                 raise HostError(
-                    f"remote OpenCode backup size mismatch: {count} != {size}"
+                    f"remote database backup size mismatch: {count} != {size}"
                 )
             if _snapshot_is_current(final_path, size, digest):
                 return False, size, digest
@@ -2185,11 +2444,11 @@ def _parse_remote_opencode_meta(stderr: str) -> tuple[int, str]:
             _tag, size_text, digest = line.split("\t", 2)
             size = int(size_text)
         except ValueError as exc:
-            raise HostError("invalid remote OpenCode metadata") from exc
+            raise HostError("invalid remote database metadata") from exc
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise HostError("invalid remote OpenCode digest")
+            raise HostError("invalid remote database digest")
         return size, digest
-    raise HostError("remote OpenCode metadata missing")
+    raise HostError("remote database metadata missing")
 
 
 class CountingReader:
@@ -2527,13 +2786,22 @@ def _walk_mirror_jsonls(host_slug: str) -> list[Path]:
     ]
 
 
+def _is_session_artifact(host_slug: str, path: Path) -> bool:
+    """Whether an archived file is a session, and not a file that belongs to one."""
+    parts = path.relative_to(host_root(host_slug)).parts
+    if "subagents" in parts or KEPT_COPY.fullmatch(path.name):
+        return False
+    if parts[0] == "harnesses" and len(parts) > 3:
+        areas = {"sessions": ".jsonl.gz", "latest": ".db.gz", "conversations": ".db.gz"}
+        return parts[2] in areas and path.name.endswith(areas[parts[2]])
+    return path.name.endswith((".jsonl.gz", ".db.gz"))
+
+
 def _walk_mirror_artifacts(host_slug: str) -> list[Path]:
     return [
         path
         for path in list_local_mirror(host_slug)
-        if "subagents" not in path.relative_to(host_root(host_slug)).parts
-        and path.name.endswith((".jsonl.gz", ".db.gz"))
-        and not OPENCODE_KEPT.fullmatch(path.name)
+        if _is_session_artifact(host_slug, path)
     ]
 
 
@@ -2851,6 +3119,56 @@ def _write_source_mtime(final_path: Path, source: SourceFile) -> None:
         )
 
 
+def _is_current(item: PlannedFile) -> bool:
+    """Whether the source has the time of the last sync that dealt with it."""
+    size = item.source.size or 0
+    if item.kind != DATABASE and item.final_path.is_file():
+        try:
+            if size > (read_sidecar_size(item.final_path) or 0):
+                return False
+        except InvalidSidecar:
+            return False
+    return not needs_download(None, item.final_path, item.source)
+
+
+def _mirror_other(host: Host, item: PlannedFile) -> str:
+    """Archive a file that is not an append-only log, and say what was done."""
+    source, final_path, root = item.source, item.final_path, item.root
+    if _is_current(item):
+        return "unchanged"
+    if item.kind == DATABASE:
+        if isinstance(root, Path):
+            updated, _, _ = mirror_database_local(root / source.rel_path, final_path)
+        elif remote_has_python(host.ssh or ""):
+            path = f"{root}/{source.rel_path}"
+            updated, _, _ = mirror_database_remote(host.ssh or "", path, final_path)
+        else:
+            return "needs python3"
+        _write_source_mtime(final_path, source)
+        return "archived" if updated else "unchanged"
+    if isinstance(root, Path):
+        fetched = _fetched_local(source.rel_path, final_path, root)
+    else:
+        fetched = _fetched_remote(
+            host.ssh or "", source.rel_path, final_path, source.size or 0, root
+        )
+    outcome = "archived"
+    with fetched as (tmp_path, tmp_sidecar, count):
+        if item.kind == DOCUMENT and final_path.is_file():
+            old = _gzip_metadata(final_path, with_hash=True)
+            if old is None:
+                _keep_beside(final_path, None)
+            elif count <= old[0] and _lines_cover(final_path, tmp_path):
+                write_size_sidecar(final_path, old[0])
+                outcome = "kept" if count < old[0] else "unchanged"
+            elif not _lines_cover(tmp_path, final_path):
+                _keep_beside(final_path, old)
+        if outcome == "archived":
+            promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
+    _write_source_mtime(final_path, source)
+    return outcome
+
+
 def _mirror_jsonl_harness(
     host: Host,
     harness: HarnessConfig,
@@ -2863,33 +3181,50 @@ def _mirror_jsonl_harness(
         hstats.status = "disabled"
         return remaining_limit
 
-    # Copilot keeps one log per session directory: walk only to that depth
-    # (never into files/ or snapshot trees). The download limit applies after
-    # is_session_file, which only leaves a Pi listing as it is.
+    root = (
+        _harness_local_path(host, harness)
+        if host.local
+        else _harness_remote_path(harness)
+    )
+    parts = HARNESS_PARTS[harness.id]
+    if host.fixture:
+        parts = parts[:1]
+    # The download limit applies after the plan, which only leaves a Pi listing
+    # as it is.
     enum_limit = remaining_limit if harness.id == HARNESS_PI else None
-    max_depth = COPILOT_EVENTS_DEPTH if harness.id == HARNESS_COPILOT else None
-    patterns = EXTRA_PATTERNS.get(harness.id, ())
     unreadable: list[str] = []
+    planned: list[PlannedFile] = []
+    t_enum = time.monotonic()
     try:
-        if host.local:
-            root = _harness_local_path(host, harness)
-            if not root.is_dir():
-                hstats.status = "absent"
-                print(f"{host.slug}: {harness.id} absent", flush=True)
-                return remaining_limit
+        present = (
+            root.is_dir()
+            if isinstance(root, Path)
+            else remote_path_exists(host.ssh or "", root, "dir")
+        )
+        if present:
             print(f"{host.slug}: enumerating {harness.id}", flush=True)
-            t_enum = time.monotonic()
-            files = enumerate_local(root, enum_limit, max_depth, unreadable, patterns)
-        else:
-            root_text = _harness_remote_path(harness)
-            if not remote_path_exists(host.ssh or "", root_text, "dir"):
-                hstats.status = "absent"
-                print(f"{host.slug}: {harness.id} absent", flush=True)
-                return remaining_limit
-            print(f"{host.slug}: enumerating {harness.id}", flush=True)
-            t_enum = time.monotonic()
-            files = enumerate_remote(
-                host.ssh or "", root_text, enum_limit, max_depth, unreadable, patterns
+        rollouts = _archived_rollouts(host.slug) if harness.id == HARNESS_CODEX else {}
+        for part in parts:
+            if not part.folder and not present:
+                continue
+            folder = _beside(root, part.folder)
+            options = (enum_limit, part.max_depth, unreadable, part.patterns)
+            if isinstance(folder, Path):
+                files = enumerate_local(folder, *options)
+            else:
+                files = enumerate_remote(host.ssh or "", folder, *options)
+            files = _one_source_per_session(_with_wal_times(files))
+            if harness.id == HARNESS_CLAUDE_CODE and not part.folder:
+                found = len(files)
+                files = _without_ssh_copies(host.slug, files)
+                if len(files) < found:
+                    print(
+                        f"{host.slug}: {harness.id} skipped {found - len(files)} "
+                        "copies of SSH sessions archived from another host",
+                        flush=True,
+                    )
+            planned += _plan_files(
+                host.slug, harness.id, part.folder, folder, files, rollouts
             )
     except (HostError, OSError) as exc:
         stats.add_error("enumerate", str(exc), harness=harness.id)
@@ -2897,19 +3232,13 @@ def _mirror_jsonl_harness(
         return remaining_limit
     for message in unreadable:
         stats.add_error("enumerate", message, harness=harness.id)
+    if not present and not planned and not unreadable:
+        hstats.status = "absent"
+        print(f"{host.slug}: {harness.id} absent", flush=True)
+        return remaining_limit
 
-    files = _one_source_per_session(
-        [f for f in files if is_session_file(harness.id, f.rel_path)]
-    )
-    if harness.id == HARNESS_CLAUDE_CODE:
-        found = len(files)
-        files = _without_ssh_copies(host.slug, files)
-        if len(files) < found:
-            print(
-                f"{host.slug}: {harness.id} skipped {found - len(files)} copies of "
-                "SSH sessions archived from another host",
-                flush=True,
-            )
+    files = _one_file_per_entry(planned)
+    files.sort(key=lambda item: item.kind != LOG)
     if remaining_limit is not None:
         files = files[:remaining_limit]
         remaining_limit -= len(files)
@@ -2921,14 +3250,13 @@ def _mirror_jsonl_harness(
     )
 
     destinations = {}
-    for source in files:
+    for item in files:
         try:
-            destinations[source.rel_path] = mirror_path_for_harness(
-                host.slug, harness.id, source.archive_rel_path
-            )
+            _safe_relative_path(item.source.rel_path)
+            destinations[item.label] = item.final_path
         except HostError as exc:
-            stats.add_error("download", str(exc), source.rel_path, harness.id)
-    undecodable = 0
+            stats.add_error("download", str(exc), item.label, harness.id)
+    undecodable = without_python = 0
     try:
         conflicts = _mirror_conflicts(destinations)
     except (HostError, OSError) as exc:
@@ -2936,26 +3264,38 @@ def _mirror_jsonl_harness(
         return remaining_limit
     total_files = len(files)
     progress(host.slug, f"{harness.id} mirror", 0, total_files, downloaded=0, errors=0)
-    for index, source in enumerate(files, start=1):
+    for index, item in enumerate(files, start=1):
+        source = item.source
+        final_path = item.final_path
         try:
-            if source.rel_path not in destinations:
+            if item.label not in destinations:
                 continue
-            if source.rel_path in conflicts:
+            if item.label in conflicts:
                 stats.add_error(
                     "local_write",
                     "archive path collision on this filesystem",
-                    source.rel_path,
+                    item.label,
                     harness.id,
                 )
                 continue
-            final_path = destinations[source.rel_path]
+            if item.kind != LOG:
+                outcome = _mirror_other(host, item)
+                hstats.files_downloaded += outcome == "archived"
+                stats.files_downloaded += outcome == "archived"
+                hstats.files_kept_longer += outcome == "kept"
+                without_python += outcome == "needs python3"
+                if verbose:
+                    print(
+                        f"{host.slug}: {harness.id} {outcome} {item.label}", flush=True
+                    )
+                continue
             if not needs_download(source.size, final_path, source):
                 kept_longer = _archive_is_longer(final_path, source.size)
                 hstats.files_kept_longer += kept_longer
                 if verbose:
                     reason = "keep longer archive" if kept_longer else "skip"
                     print(
-                        f"{host.slug}: {harness.id} {reason} {source.rel_path} ({source.size} bytes)",
+                        f"{host.slug}: {harness.id} {reason} {item.label} ({source.size} bytes)",
                         flush=True,
                     )
                 elif should_report(index, total_files):
@@ -2972,7 +3312,7 @@ def _mirror_jsonl_harness(
                 undecodable += 1
                 continue
             if host.local and final_path.is_file():
-                source_path = _harness_local_path(host, harness) / source.rel_path
+                source_path = Path(item.root) / source.rel_path
                 if source.compressed and _archive_holds(source_path, final_path):
                     # Compression left the content alone, so only the time is new.
                     write_size_sidecar(
@@ -2989,40 +3329,35 @@ def _mirror_jsonl_harness(
                     )
             if verbose:
                 print(
-                    f"{host.slug}: {harness.id} download {source.rel_path} ({source.size} bytes)",
+                    f"{host.slug}: {harness.id} download {item.label} ({source.size} bytes)",
                     flush=True,
                 )
-            if host.local:
-                download_local(
-                    source.rel_path,
-                    final_path,
-                    _harness_local_path(host, harness),
-                    source.size or 0,
-                )
+            if isinstance(item.root, Path):
+                download_local(source.rel_path, final_path, item.root, source.size or 0)
             else:
                 download_remote(
                     host.ssh or "",
                     source.rel_path,
                     final_path,
                     source.size or 0,
-                    _harness_remote_path(harness),
+                    item.root,
                 )
             _write_source_mtime(final_path, source)
             hstats.files_downloaded += 1
             stats.files_downloaded += 1
         except OSError as exc:
-            stats.add_error("local_write", str(exc), source.rel_path, harness.id)
+            stats.add_error("local_write", str(exc), item.label, harness.id)
             if verbose:
                 print(
-                    f"{host.slug}: {harness.id} local write error {source.rel_path}: {exc}",
+                    f"{host.slug}: {harness.id} local write error {item.label}: {exc}",
                     file=sys.stderr,
                     flush=True,
                 )
-        except HostError as exc:
-            stats.add_error("download", str(exc), source.rel_path, harness.id)
+        except (HostError, sqlite3.Error) as exc:
+            stats.add_error("download", str(exc), item.label, harness.id)
             if verbose:
                 print(
-                    f"{host.slug}: {harness.id} download error {source.rel_path}: {exc}",
+                    f"{host.slug}: {harness.id} download error {item.label}: {exc}",
                     file=sys.stderr,
                     flush=True,
                 )
@@ -3037,6 +3372,10 @@ def _mirror_jsonl_harness(
             )
     if undecodable:
         message = f"{undecodable} compressed sessions could not be read: {NO_ZSTD}"
+        stats.add_error("download", message, harness=harness.id)
+        print(f"{host.slug}: {harness.id} {message}", flush=True)
+    if without_python:
+        message = f"{without_python} databases were not archived: this needs python3 on the host"
         stats.add_error("download", message, harness=harness.id)
         print(f"{host.slug}: {harness.id} {message}", flush=True)
     if hstats.files_kept_longer:
@@ -3073,14 +3412,14 @@ def _mirror_opencode_harness(
                 hstats.status = "absent"
                 print(f"{host.slug}: {harness.id} absent", flush=True)
                 return remaining_limit
-            updated, size, digest = mirror_opencode_local(db_path, final_path)
+            updated, size, digest = mirror_database_local(db_path, final_path)
         else:
             db_text = _harness_remote_path(harness)
             if not remote_path_exists(host.ssh or "", db_text, "file"):
                 hstats.status = "absent"
                 print(f"{host.slug}: {harness.id} absent", flush=True)
                 return remaining_limit
-            updated, size, digest = mirror_opencode_remote(
+            updated, size, digest = mirror_database_remote(
                 host.ssh or "", db_text, final_path
             )
     except RemoteSourceMissing:
@@ -3141,12 +3480,12 @@ def process_host(
     for harness in _active_harnesses_for_host(host, harnesses):
         if remaining_limit is not None and remaining_limit <= 0:
             break
-        if harness.kind == "jsonl":
-            remaining_limit = _mirror_jsonl_harness(
+        if harness.kind == "sqlite":
+            remaining_limit = _mirror_opencode_harness(
                 host, harness, stats, remaining_limit, verbose
             )
-        elif harness.kind == "sqlite":
-            remaining_limit = _mirror_opencode_harness(
+        else:
+            remaining_limit = _mirror_jsonl_harness(
                 host, harness, stats, remaining_limit, verbose
             )
 
@@ -3276,10 +3615,21 @@ def _folder_times(folder: Path | None) -> list[int]:
 def _prune_units(host: Host, harness: HarnessConfig) -> list[PruneUnit]:
     root = _harness_local_path(host, harness)
     units: dict[object, PruneUnit] = {}
-    for source in enumerate_local(root, patterns=EXTRA_PATTERNS.get(harness.id, ())):
-        if not is_session_file(harness.id, source.rel_path):
+    planned: list[PlannedFile] = []
+    rollouts = _archived_rollouts(host.slug) if harness.id == HARNESS_CODEX else {}
+    for part in HARNESS_PARTS[harness.id]:
+        if part.folder in {"", CODEX_ARCHIVED}:
+            folder = _beside(root, part.folder)
+            assert isinstance(folder, Path)
+            files = enumerate_local(folder, None, part.max_depth, None, part.patterns)
+            planned += _plan_files(
+                host.slug, harness.id, part.folder, folder, files, rollouts
+            )
+    for item in planned:
+        if item.kind != LOG:
             continue
-        path = root / source.rel_path
+        source = item.source
+        path = Path(item.root) / source.rel_path
         rel = PurePosixPath(source.archive_rel_path)
         session_id = rel.name[: -len(".jsonl")]
         key: object = rel
@@ -3298,10 +3648,10 @@ def _prune_units(host: Host, harness: HarnessConfig) -> list[PruneUnit]:
             folder = path.parent
         elif harness.id == HARNESS_CODEX:
             session_id = session_id[-36:]
-        archived = mirror_path_for_harness(host.slug, harness.id, str(rel))
+            key = item.final_path
         unit = units.setdefault(key, PruneUnit(harness.id, session_id, folder))
         with contextlib.suppress(FileNotFoundError):
-            unit.files.append((path, archived, _file_state(path)))
+            unit.files.append((path, item.final_path, _file_state(path)))
     for unit in units.values():
         # The main log goes last, so that an interrupted run can be repeated.
         unit.files.sort(key=lambda item: -len(item[0].parts))
@@ -3627,7 +3977,7 @@ def main(argv: list[str] | None = None) -> int:
     prune_parser.add_argument(
         "--harness",
         action="append",
-        choices=[h for h in HARNESS_ORDER if h != HARNESS_OPENCODE],
+        choices=[h for h in HARNESS_ORDER if HARNESS_DEFINITIONS[h].kind == "jsonl"],
         help="only this harness; can be repeated",
     )
     prune_parser.add_argument("--archive-root", help="Override archive root")

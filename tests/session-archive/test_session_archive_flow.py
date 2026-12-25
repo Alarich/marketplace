@@ -444,7 +444,7 @@ def test_opencode_temp_permissions_and_remote_cleanup(tmp_path, monkeypatch):
         tmp_path / "archive/hosts/example-host/harnesses/opencode/latest/opencode.db.gz"
     )
 
-    updated, _size, _digest = archive.mirror_opencode_remote(
+    updated, _size, _digest = archive.mirror_database_remote(
         f"{fake_ssh} example-host", str(db_path), final_path
     )
 
@@ -475,7 +475,7 @@ def test_remote_opencode_timeout_runs_best_effort_cleanup(tmp_path, monkeypatch)
     archive.set_archive_root(str(tmp_path / "archive"))
 
     try:
-        archive.mirror_opencode_remote(
+        archive.mirror_database_remote(
             f"{fake_ssh} example-host",
             str(tmp_path / "opencode.db"),
             tmp_path
@@ -1151,8 +1151,8 @@ def test_remote_stream_drains_stderr_and_cleans_invalid_opencode_metadata(
     monkeypatch.setattr(
         archive, "best_effort_remote_opencode_cleanup", lambda *args: None
     )
-    with pytest.raises(archive.HostError, match="remote OpenCode metadata missing"):
-        archive.mirror_opencode_remote("unused", "opencode.db", target)
+    with pytest.raises(archive.HostError, match="remote database metadata missing"):
+        archive.mirror_database_remote("unused", "opencode.db", target)
     assert not list(target.parent.glob("*.tmp.*"))
 
 
@@ -1392,15 +1392,15 @@ def test_opencode_replaces_invalid_hash_sidecars(tmp_path, monkeypatch):
     source = tmp_path / "opencode.db"
     make_sqlite(source)
     target = archive.opencode_mirror_path("example-host")
-    archive.mirror_opencode_local(source, target)
+    archive.mirror_database_local(source, target)
     archive.hash_sidecar(target).write_text("invalid")
-    assert archive.mirror_opencode_local(source, target)[0]
+    assert archive.mirror_database_local(source, target)[0]
     archive.hash_sidecar(target).write_bytes(b"\xff")
     fake_ssh = tmp_path / "ssh"
     fake_ssh.write_text('#!/bin/sh\nshift\nexec sh -c "$1"\n')
     fake_ssh.chmod(0o755)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    assert archive.mirror_opencode_remote(
+    assert archive.mirror_database_remote(
         f"{fake_ssh} example-host", str(source), target
     )[0]
     assert archive.read_hash_sidecar(target)
@@ -1442,7 +1442,7 @@ def test_remote_archive_preserves_literal_dollar_directories(tmp_path, monkeypat
         archive.download_remote(remote, source.rel_path, target, source.size, path)
         assert json.loads(gzip.decompress(target.read_bytes())) == {"actual": True}
         assert archive.remote_path_exists(remote, f"{path}/opencode.db", "file")
-        archive.mirror_opencode_remote(
+        archive.mirror_database_remote(
             remote, f"{path}/opencode.db", archive.opencode_mirror_path("example-host")
         )
 
@@ -1463,13 +1463,13 @@ def test_opencode_repairs_damaged_snapshot_and_size_metadata(
         monkeypatch.setenv("TMPDIR", str(tmp_path))
 
         def sync():
-            return archive.mirror_opencode_remote(
+            return archive.mirror_database_remote(
                 f"{ssh} example-host", str(source), target
             )
     else:
 
         def sync():
-            return archive.mirror_opencode_local(source, target)
+            return archive.mirror_database_local(source, target)
 
     updated, size, digest = sync()
     assert updated
@@ -1788,9 +1788,9 @@ def test_deleted_opencode_sessions_stay_archived(tmp_path, monkeypatch, remote):
     def sync(value, sessions):
         make_sqlite(source, value, sessions)
         if remote:
-            archive.mirror_opencode_remote(fake_remote(tmp_path), str(source), target)
+            archive.mirror_database_remote(fake_remote(tmp_path), str(source), target)
         else:
-            archive.mirror_opencode_local(source, target)
+            archive.mirror_database_local(source, target)
         return sorted(target.parent.glob("opencode-kept-*.gz"))
 
     assert sync("one", ["s1"]) == []
@@ -1814,13 +1814,13 @@ def test_opencode_snapshots_that_cannot_be_compared_are_kept(tmp_path):
     target = archive.opencode_mirror_path("example-host")
     make_sqlite(source)
     archive.atomic_gzip_from_stream(io.BytesIO(b"not a database"), target)
-    archive.mirror_opencode_local(source, target)
+    archive.mirror_database_local(source, target)
     (kept,) = target.parent.glob("opencode-kept-*.db.gz")
     assert gzip.decompress(kept.read_bytes()) == b"not a database"
     damaged = target.read_bytes()[:-9]
     target.write_bytes(damaged)
     make_sqlite(source, "bbbb")
-    archive.mirror_opencode_local(source, target)
+    archive.mirror_database_local(source, target)
     (kept,) = target.parent.glob("opencode-kept-*.damaged")
     assert kept.read_bytes() == damaged
 
@@ -1851,7 +1851,7 @@ def test_opencode_db_follows_xdg_data_home(tmp_path, monkeypatch):
         remote = archive._harness_remote_path(harness)
         assert archive.remote_path_exists(ssh, remote, "file")
         target = archive.opencode_mirror_path("example-host")
-        archive.mirror_opencode_remote(ssh, remote, target)
+        archive.mirror_database_remote(ssh, remote, target)
         wanted = expected.parts[-3].encode()
         assert wanted in gzip.decompress(target.read_bytes())
 

@@ -26,12 +26,12 @@ session-archive doctor
 
 ## What this tool is
 
-`session-archive` collects supported raw assistant stores from the local machine and optional SSH hosts into a mirror in the plugin's data folder, partitioned by host and harness. Built-in harnesses are `claude-code`, `pi`, `codex`, `copilot`, and `opencode`.
+`session-archive` collects supported raw assistant stores from the local machine and optional SSH hosts into a mirror in the plugin's data folder, partitioned by host and harness. Built-in harnesses are `claude-code`, `pi`, `codex`, `copilot`, `opencode`, and `antigravity`. Prompt histories and Copilot's session store are archived too ([details](../../docs/coverage.md)).
 
 - Mirror root: the plugin's data folder, by default `~/.local/share/ai-dev-tools/session-archive/` (`session-archive paths` prints it). A local sink `path` in the config overrides it.
 - Config: `config.json` in the plugin's config folder, by default `~/.config/ai-dev-tools/session-archive/config.json`
 - Optional logs: `logs/` in the data folder, disabled by default
-- What counts as changed: size and modification time for JSONL. The longer copy wins, so a session that became shorter at its source keeps its older, longer archive. OpenCode SQLite snapshots also use an uncompressed SHA-256 in a sidecar to catch same-size changes.
+- What counts as changed: size and modification time for JSONL. The longer copy wins, so a session that became shorter at its source keeps its older, longer archive. Database snapshots use an uncompressed SHA-256 in a sidecar. A rewritten text file or database that lost content leaves its old copy beside the new one.
 
 Keep real hostnames, SSH aliases, and credential values out of tracked files.
 
@@ -63,7 +63,7 @@ session-archive sync                         # explicit sync always refreshes
 
 ## What sync does
 
-For each host and harness, `sync` enumerates JSONL stores or creates an OpenCode SQLite backup snapshot, then gzips changed artifacts into the mirror. Logs that their tool compressed to `.jsonl.zst` keep their `.jsonl.gz` archive name. An OpenCode snapshot whose history the new one lacks is kept as `opencode-kept-*.db.gz`.
+For each host and harness, `sync` lists the source files, snapshots databases with SQLite's backup, then gzips what changed into the mirror. Logs that their tool compressed to `.jsonl.zst` keep their `.jsonl.gz` archive name. An old copy whose content the new one lacks is kept as `<name>-kept-*.gz`.
 
 `sync` never copies the mirror off this machine. For an off-site copy, point the user to the `drive-backup` plugin.
 
@@ -93,11 +93,11 @@ The mirror layout allows ad-hoc read-only queries. Prefer compressed reads over 
 # Total archived bytes per host
 find "$MIRROR/hosts" -mindepth 1 -maxdepth 1 -type d -exec du -sh {} +
 
-# Count top-level sessions per host; exclude subagent files.
-# OpenCode keeps all its sessions in one database, which this does not count.
+# Count top-level sessions per host; exclude subagent files and what is no session.
+# OpenCode and Antigravity keep sessions in databases, which this does not count.
 for h in "$MIRROR"/hosts/*; do
   [ -d "$h" ] || continue
-  printf '%s %s\n' "$(basename "$h")" "$(find "$h" -name '*.jsonl.gz' ! -path '*/subagents/*' | wc -l)"
+  printf '%s %s\n' "$(basename "$h")" "$(find "$h" -name '*.jsonl.gz' ! -path '*/subagents/*' ! -path '*/history/*' ! -path '*/session-files/*' ! -path '*/brain/*' | wc -l)"
 done
 
 # Grep across archived sessions for a public-safe pattern.
