@@ -8,6 +8,8 @@ Keep the research smaller than the setup. A count from the tool's check mode is 
 
 Ask whether to measure it and what should fail. Recommend this: changed lines need a share that the user picks, and the total may not fall. A high fixed total on an old project only invites tests without checks.
 
+Count only the product. `devtools/` and Git hooks have no tests, so leave them out of the figures, the limits and the list of files that no test runs.
+
 On a yes: one item in `validate.d` after the tests that reads what they recorded, instead of running them twice. Under `--changed`, judge only the changed lines, since the total is not known. Keep the limits in one file.
 
 - **Never judge new code by old counts.** Measure and compare in one go, or store a checksum of the code and tests with the counts and refuse counts whose checksum differs.
@@ -19,7 +21,7 @@ On a yes: one item in `validate.d` after the tests that reads what they recorded
 
 It changes the code in small ways and lists the changes that no test notices. It is the best measure of tests, and slow: every change runs tests again. Ask only where tests matter enough.
 
-On a yes: a command of its own, `devtools/mutate`. By default it takes the changed lines, a path narrows it, and `--all` does everything. It works on a copy and finishes with exit 0 even if changes survive, because it advises and does not judge. **Never put it in `validate`, in a hook or in a required CI job.** A gate that takes half an hour gets bypassed. `validate` refuses an item that starts it.
+On a yes: a command of its own, `devtools/mutate`. By default it takes the changed lines of the product, a path narrows it, and `--all` does everything. It never changes `devtools/`. It works on a copy and finishes with exit 0 even if changes survive, because it advises and does not judge. **Never put it in `validate`, in a hook or in a required CI job.** A gate that takes half an hour gets bypassed. `validate` refuses an item that starts it.
 
 **It runs changed code, and changed code can do anything.** An `in` that becomes a `not in` can end every process of the user or delete the wrong folder. A copy of the repository does not protect against that.
 

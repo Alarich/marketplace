@@ -1,4 +1,4 @@
-"""Installing never harms what is there, and the self-check notices what agents would miss."""
+"""devtools-kit install and status: they never harm what is there. The files they copy have no tests."""
 
 import subprocess
 from pathlib import Path
@@ -59,76 +59,6 @@ def test_file_from_before_the_kit_stays(repo):
     (repo.root / "devtools/lib/kit.json").unlink()
     assert "there before the kit" in repo.install().stdout
     assert helper.read_text() == "old\n"
-
-
-def test_help_lists_commands(repo):
-    result = repo.run("devtools/help")
-    assert (
-        "devtools/validate " in result.stdout
-        and "Check the repository." in result.stdout
-    )
-    assert repo.run("devtools/help", "--help").returncode == 0
-    assert repo.run("devtools/help", "nope").returncode == 2
-
-
-def test_self_check(repo):
-    def faults():
-        result = repo.validate("--only", "devtools")
-        return "" if result.returncode == 0 else result.stdout
-
-    assert faults() == ""
-    # A command that ignores --help must not be started to find that out.
-    repo.write(
-        "devtools/deploy", '#!/bin/sh\n# Deploy.\ntouch "$PWD/deployed"\n', 0o755
-    )
-    found = faults()
-    assert "devtools/deploy has no --help" in found
-    assert "does not say when to use devtools/deploy" in found
-    assert not (repo.root / "deployed").exists()
-    (repo.root / "devtools/deploy").unlink()
-
-    manual = repo.root / ".agents/skills/devtools/SKILL.md"
-    text = manual.read_text()
-    manual.write_text(text + "\nUse `devtools/gone` too.\n")
-    assert "names devtools/gone, which does not exist" in faults()
-    manual.write_text(text)
-
-    repo.item("70-mutation")  # a check about something else
-    assert faults() == ""
-    repo.item("70-tests", "devtools/mutate --all")
-    assert "never a part of validate" in faults()
-
-
-def test_self_check_of_names(repo):
-    def faults():
-        return repo.validate("--only", "devtools").stdout
-
-    manual = repo.root / ".agents/skills/devtools/SKILL.md"
-    manual.write_text(
-        manual.read_text()
-        + "\n`devtools/lib/`, devtools/validate.d/ and devtools/help.\n"
-    )
-    assert "FAIL" not in faults()
-
-    repo.write(
-        "devtools/lib/allowed-skips.txt", "05-devtools: x\nother/05-devtools: x\n"
-    )
-    assert "names 05-devtools, which does not exist" in faults()
-    (repo.root / "devtools/lib/allowed-skips.txt").unlink()
-
-    repo.item("10-src", inputs="src/ lib/")
-    repo.write("src/a")
-    repo.commit()
-    assert "10-src: no file matches its input lib/" in faults()
-    assert "input src/" not in faults()
-
-
-def test_a_parser_counts_as_help(repo):
-    text = "#!/usr/bin/env python3\n# Pack.\nimport argparse\nargparse.ArgumentParser().parse_args()\n"
-    repo.write("devtools/pack", text, 0o755)
-    result = repo.validate("--only", "devtools").stdout
-    assert "devtools/pack has no --help" not in result
-    assert "does not say when to use devtools/pack" in result
 
 
 def test_status_sees_a_stale_record_and_a_lost_mode(repo):

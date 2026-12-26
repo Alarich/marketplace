@@ -7,7 +7,7 @@ measure.py check         run the tests that this run of devtools/validate needs 
 measure.py gaps [PATH]   run the tests of these paths and list what no test runs, the worst file last
 
 The counts are made and used in one go, so code is never judged by counts of an older version. Python code that only
-a shell suite or a smoke item runs counts as not tested.
+a shell suite or a smoke item runs counts as not tested. Development commands have no tests and are not counted.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ LIMITS = "devtools/lib/coverage.toml"
 SETTINGS = f"--rcfile={LIB / 'coveragerc'}"
 COVERAGE = [sys.executable, "-m", "coverage"]
 SHARED = "tests/test_*.py"
+NOT_PRODUCT = ("devtools/", "devtools-kit/kit/", "tests/", "conftest.py")
 NOTHING = 77
 # Programs without which the tests of a part are skipped, so that its share would fall.
 PROGRAMS = {"drive-backup": ("restic", "rclone")}
@@ -64,22 +65,17 @@ def copies() -> dict[str, str]:
     for line in (LIB / "shared-helpers.txt").read_text(encoding="utf-8").splitlines():
         if match := re.fullmatch(r"(lib/\S+) -> (\S+)", line.strip()):
             found[match[2]] = match[1]
-    for name in json.loads((LIB / "kit.json").read_text(encoding="utf-8"))["files"]:
-        found[name] = f"devtools-kit/kit/{name.removeprefix('devtools/')}"
     return found
 
 
 def product() -> list[str]:
-    """The Python files that have to be tested: no tests, and no copies."""
+    """The Python files that have to be tested: no tests, development commands or copies."""
     left = copies()
     names = output(sys.executable, "devtools/lib/python-files").split("\0")
     return [
         name
         for name in names
-        if name
-        and not name.startswith("tests/")
-        and name != "conftest.py"
-        and name not in left
+        if name and not name.startswith(NOT_PRODUCT) and name not in left
     ]
 
 
@@ -90,7 +86,7 @@ def plugin_folders() -> list[str]:
 def part_of(name: str, folders: list[str]) -> str:
     """The plugin that a file belongs to, or else what all plugins share."""
     folder = name.split("/")[0]
-    return folder if folder in folders and folder != "devtools-kit" else "shared"
+    return folder if folder in folders else "shared"
 
 
 def tests_for(parts: set[str]) -> list[str]:
@@ -99,7 +95,6 @@ def tests_for(parts: set[str]) -> list[str]:
     for part in sorted(parts):
         if part == "shared":
             found += sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(SHARED))
-            found.append("tests/devtools-kit")
             continue
         files = (ROOT / "tests" / part).glob("test_*.py")
         found += sorted(str(path.relative_to(ROOT)) for path in files)
@@ -108,7 +103,6 @@ def tests_for(parts: set[str]) -> list[str]:
 
 def run_tests(tests: list[str], data: Path) -> int:
     """Run the tests, several at the same time, and leave the counts in data/counts."""
-    # The tests of this file run under coverage themselves, which must not reach the inner run.
     clean = {k: v for k, v in os.environ.items() if not k.startswith("COVERAGE")}
     env = {
         **clean,

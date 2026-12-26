@@ -425,10 +425,11 @@ def test_reingest_keeps_pruned_usage(machine):
     # A host without an archive makes the day unclear, but not what it had.
     machine.stored("renamed laptop", "claude", 9, 30)
     machine.sync("--reingest")
-    assert machine.rows() == [
+    # The name of this machine decides the order.
+    assert set(machine.rows()) == {
         (LOCAL, "claude", day(30), 140),
         ("renamed laptop", "claude", day(30), 9),
-    ]
+    }
 
 
 def test_reingest_keeps_higher_rows_when_the_archive_is_unreadable(machine):
