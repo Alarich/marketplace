@@ -158,7 +158,7 @@ def test_a_linked_data_folder_is_left_out_under_both_names(home, path, tmp_path)
 
 
 def test_init_writes_a_private_folder_once(home, tmp_path):
-    path = tmp_path / "new/config.json"
+    path = tmp_path / "new/ai-dev-tools/drive-backup/config.json"
     assert config.init(path, False) == 0
     assert config.load(path) == (config.DEFAULTS, [])
     for folder in (path.parent, tmp_path / "data/drive-backup"):
@@ -242,6 +242,15 @@ def test_doctor_checks_paths_and_password(doctor):
     assert doctor.needed(remote="/x", sources=["/a"]) == []
 
 
+def test_doctor_needs_gitleaks_only_for_the_copied_settings(doctor):
+    recovery = {"settings": [".bashrc"]}
+    (line,) = doctor.needed(remote="/x", sources=["/a"], recovery=recovery)
+    assert "install gitleaks" in line
+    assert doctor.needed(remote="/x", sources=["/a"]) == []
+    doctor.program("gitleaks")
+    assert doctor.needed(remote="/x", sources=["/a"], recovery=recovery) == []
+
+
 def test_doctor_asks_the_remote(doctor):
     doctor.program("rclone", 'case "$*" in "lsf "*" gdrive:") exit 0 ;; esac\nexit 3')
     assert doctor.needed(remote="gdrive:deep/x", sources=["/a"]) == []
@@ -302,18 +311,23 @@ def test_the_same_moment_is_equal_however_it_is_written():
         versions.instant("2026-01-01 10:00")
 
 
-def snap(number, time=None):
-    return {"id": f"{number}" * 12, "time": time or f"2026-01-0{number}T10:00:00Z"}
+def snap(number):
+    return {"id": snap_id(number), "time": f"2026-01-0{number}T10:00:00Z"}
+
+
+def snap_id(number):
+    """Ids are random in restic, so here they sort against the time."""
+    return f"{10 - number}" * 12
 
 
 def hit(number, size=1, path="/a", **times):
     old = "2025-12-01T00:00:00Z"
     match = {"path": path, "type": "file", "size": size, "mtime": old, "ctime": old}
-    return {"snapshot": f"{number}" * 12, "matches": [{**match, **times}]}
+    return {"snapshot": snap_id(number), "matches": [{**match, **times}]}
 
 
 def rows(result, path="/a"):
-    return [row["snapshot"][0] for row in result[path]["rows"]]
+    return [10 - int(row["snapshot"][0]) for row in result[path]["rows"]]
 
 
 def test_versions_are_ordered_by_snapshot_time_and_equal_neighbours_are_one():
@@ -322,19 +336,19 @@ def test_versions_are_ordered_by_snapshot_time_and_equal_neighbours_are_one():
     found = [hit(3, size=2), hit(1), hit(4), hit(2)]
     result = versions.distinct_versions(found, snapshots)
     # The first content was in snapshots 1 and 2, of which the newer one is named.
-    assert rows(result) == ["4", "3", "2"]
+    assert rows(result) == [4, 3, 2]
     assert result["/a"]["in_latest"]
     assert result["/a"]["last_seen"] == snap(4)["time"]
 
 
 def test_an_edit_that_keeps_size_and_modification_time_is_a_version():
     found = [hit(1), hit(2, ctime="2025-12-02T00:00:00Z")]
-    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == ["2", "1"]
+    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == [2, 1]
     found = [hit(1), hit(2, mtime="2025-12-02T00:00:00Z")]
-    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == ["2", "1"]
+    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == [2, 1]
     # A file that became a folder.
     found = [hit(1), hit(2, type="dir")]
-    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == ["2", "1"]
+    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == [2, 1]
 
 
 def test_a_deleted_and_a_renamed_file_say_where_they_were_last():
@@ -343,13 +357,13 @@ def test_a_deleted_and_a_renamed_file_say_where_they_were_last():
     result = versions.distinct_versions(found, snapshots)
     assert not result["/old"]["in_latest"]
     assert result["/old"]["last_seen"] == snap(2)["time"]
-    assert rows(result, "/old") == ["2"]
+    assert rows(result, "/old") == [2]
     assert result["/new"]["in_latest"]
 
 
 def test_a_snapshot_that_is_gone_is_ignored():
-    found = [hit(1), hit(9, size=5), {"snapshot": "2" * 12, "matches": None}]
-    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == ["1"]
+    found = [hit(1), hit(9, size=5), {"snapshot": snap_id(2), "matches": None}]
+    assert rows(versions.distinct_versions(found, [snap(1), snap(2)])) == [1]
 
 
 def test_the_listing_names_the_snapshot_to_get(tmp_path, monkeypatch, capsys):
@@ -360,8 +374,14 @@ def test_the_listing_names_the_snapshot_to_get(tmp_path, monkeypatch, capsys):
     assert versions.main() == 0
     heading, newest, oldest = capsys.readouterr().out.splitlines()
     assert heading == "/a  [not in the latest backup; last seen 2026-01-02T10:00]"
-    assert newest.split() == ["2" * 8, "modified", "2025-12-01", "00:00:00", "dir"]
-    assert oldest.split()[0] == "1" * 8
+    assert newest.split() == [
+        snap_id(2)[:8],
+        "modified",
+        "2025-12-01",
+        "00:00:00",
+        "dir",
+    ]
+    assert oldest.split()[0] == snap_id(1)[:8]
     assert oldest.endswith("1,234 bytes")
     # restic prints null when it finds nothing.
     for nothing in ("null", "[]"):
