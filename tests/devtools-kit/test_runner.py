@@ -112,8 +112,7 @@ def test_time_limit_stops_the_item_and_what_it_started(repo):
     assert time.time() - start < 20
     assert result.returncode == 1 and "time limit of 1s" in result.stdout
     pid = (repo.root / "pid").read_text().strip()
-    gone = subprocess.run(["kill", "-0", pid], capture_output=True, check=False)
-    assert gone.returncode != 0
+    assert not repo.running(pid)
 
 
 def test_neighbours_run_together_and_print_in_order(repo):
@@ -128,10 +127,9 @@ def test_neighbours_run_together_and_print_in_order(repo):
 def test_second_full_run_waits_and_part_runs_do_not(repo):
     repo.item("10-one", 'until [ -e "$PWD/go" ]; do sleep 0.05; done')
     repo.item("20-two")
-    command = [str(repo.root / "devtools/validate")]
-    first = subprocess.Popen(command, env=repo.env, stdout=subprocess.PIPE, text=True)
+    first = repo.start()
     first.stdout.readline()
-    second = subprocess.Popen(command, env=repo.env, stdout=subprocess.PIPE, text=True)
+    second = repo.start()
     assert f"already going on here (process {first.pid}" in second.stdout.readline()
     assert repo.validate("--only", "two").returncode == 0
     (repo.root / "go").touch()
@@ -142,19 +140,12 @@ def test_second_full_run_waits_and_part_runs_do_not(repo):
 
 def test_interruption_stops_the_items(repo):
     repo.item("10-one", 'echo $$ > "$PWD/pid"; exec sleep 50')
-    run = subprocess.Popen(
-        [str(repo.root / "devtools/validate")], env=repo.env, stdout=subprocess.PIPE
-    )
-    pid = repo.root / "pid"
-    while not pid.exists() or not pid.read_text().strip():
-        time.sleep(0.05)
+    run = repo.start()
+    pid = repo.wait_for(repo.root / "pid", run)
     run.send_signal(signal.SIGTERM)
     assert run.wait(timeout=10) == 143
     time.sleep(0.3)
-    alive = subprocess.run(
-        ["kill", "-0", pid.read_text().strip()], capture_output=True, check=False
-    )
-    assert alive.returncode != 0
+    assert not repo.running(pid)
 
 
 def test_an_item_may_start_validate_itself(repo):
@@ -292,35 +283,30 @@ def test_an_interrupt_ends_items_that_ignore_it(repo, tmp_path):
     repo.item(
         "10-stubborn", f"trap '' TERM; echo $$ >{mark}; while :; do sleep 0.1; done"
     )
-    process = subprocess.Popen(
-        [str(repo.root / "devtools/validate")], env=repo.env, stdout=subprocess.DEVNULL
-    )
-    while not (mark.exists() and mark.read_text().strip()):
-        time.sleep(0.02)
+    process = repo.start()
+    pid = repo.wait_for(mark, process)
     process.send_signal(signal.SIGTERM)
     assert process.wait(20) == 128 + signal.SIGTERM
-    import os
-
-    try:
-        os.kill(int(mark.read_text()), 0)
-        raise AssertionError("the item still runs")
-    except ProcessLookupError:
-        pass
+    assert not repo.running(pid)
 
 
 def test_the_lock_survives_a_replaced_command(repo):
-    repo.item("10-slow", "sleep 1.5")
-    first = subprocess.Popen(
-        [str(repo.root / "devtools/validate")], env=repo.env, stdout=subprocess.DEVNULL
+    repo.item(
+        "10-slow",
+        'echo yes >"$PWD/started"; until [ -e "$PWD/go" ]; do sleep 0.05; done',
     )
-    time.sleep(0.5)
+    first = repo.start()
+    repo.wait_for(repo.root / "started", first)
     entry = repo.root / "devtools/validate"
     text = entry.read_text()
     entry.unlink()
     repo.write("devtools/validate", text, 0o755)
-    second = repo.validate()
-    assert "waiting for the full run" in second.stdout and second.returncode == 0
-    assert first.wait() == 0
+    second = repo.start()
+    assert "waiting for the full run" in second.stdout.readline()
+    (repo.root / "go").touch()
+    first.communicate(timeout=30)
+    second.communicate(timeout=30)
+    assert first.returncode == second.returncode == 0
 
 
 def test_nothing_starts_after_an_interrupt(repo, tmp_path):
@@ -328,19 +314,14 @@ def test_nothing_starts_after_an_interrupt(repo, tmp_path):
     late = tmp_path / "late"
     repo.item(
         "10-stubborn",
-        f"trap '' TERM; touch {ready}; while :; do sleep 0.1; done",
+        f"trap '' TERM; echo yes >{ready}; while :; do sleep 0.1; done",
         side_by_side="yes",
     )
     repo.item("11-quick", "sleep 30", side_by_side="yes")
     repo.item("12-late", f"touch {late}", side_by_side="yes")
     (repo.root / "devtools/validate.d/05-devtools").unlink()
-    process = subprocess.Popen(
-        [str(repo.root / "devtools/validate")],
-        env={**repo.env, "DEVTOOLS_JOBS": "2"},
-        stdout=subprocess.DEVNULL,
-    )
-    while not ready.exists():
-        time.sleep(0.02)
+    process = repo.start(DEVTOOLS_JOBS="2")
+    repo.wait_for(ready, process)
     time.sleep(0.3)
     process.send_signal(signal.SIGTERM)
     assert process.wait(20) == 128 + signal.SIGTERM

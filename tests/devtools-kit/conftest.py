@@ -3,6 +3,7 @@
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,36 @@ class Repo:
 
     def validate(self, *args, **env):
         return self.run("devtools/validate", *args, **env)
+
+    def start(self, **env):
+        """devtools/validate in the background."""
+        return subprocess.Popen(
+            [str(self.root / "devtools/validate")],
+            env={**self.env, **env},
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+
+    def wait_for(self, path, process):
+        """What an item of the running process wrote to path."""
+        end = time.monotonic() + 30
+        while not (path.exists() and path.read_text().strip()):
+            assert process.poll() is None, process.stdout.read()
+            if time.monotonic() > end:
+                process.terminate()
+                raise AssertionError(f"no item wrote {path}")
+            time.sleep(0.02)
+        return path.read_text().strip()
+
+    def running(self, pid):
+        """Whether the process runs. One that ended but was not collected yet does not."""
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", pid],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        return bool(state) and not state.startswith("Z")
 
     def git(self, *args):
         return subprocess.run(

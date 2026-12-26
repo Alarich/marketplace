@@ -168,8 +168,7 @@ def test_as_part_of_validate(repo):
     python_project(repo)
     repo.item(
         "40-tests",
-        'mapfile -t files < <(devtools/lib/related_tests.py "tests/**/test_*.py")\n'
-        'printf "%s\\n" "${files[@]}" > "$PWD/../ran.txt"',
+        'devtools/lib/related_tests.py "tests/**/test_*.py" > "$PWD/../ran.txt"',
         inputs="engine/ tests/",
     )
     repo.commit()
