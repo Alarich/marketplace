@@ -29,7 +29,7 @@ codex plugin add aiusage@ai-dev-tools
 
 Start a new session. Codex runs a plugin's hooks only after you trust them in `/hooks`, and asks again when an update changes them. Check installed plugins with `claude plugin list`, `copilot plugin list` or `codex plugin list`. Installed plugins stay on their version until you update them. In Claude Code run `/plugin marketplace update ai-dev-tools` followed by `/plugin update aiusage@ai-dev-tools` for the example plugin. In a shell, Copilot CLI uses `copilot plugin marketplace update ai-dev-tools` and `copilot plugin update aiusage@ai-dev-tools`. For Codex, `codex plugin marketplace upgrade ai-dev-tools` updates the marketplace and every plugin you installed from it.
 
-Use Linux or macOS with Python 3.8+ for the Python tools. Check each plugin's README for additional programs such as Node, jq or a signed-in provider CLI.
+Use Linux or macOS with Python 3.9+ for the Python tools. Check each plugin's README for additional programs such as Node, jq or a signed-in provider CLI.
 
 ## First run
 

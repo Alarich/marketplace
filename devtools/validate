@@ -32,7 +32,7 @@ if [[ " $* " == *" --plugin "* ]]; then
     item="${item##*/}"
     case "$item" in
       ??-smoke-"${folder##*/}") ;;
-      ??-smoke-* | ??-pytest-shared | *~ | *.bak | *.orig) continue ;;
+      ??-smoke-* | *~ | *.bak | *.orig) continue ;;
     esac
     only+="$item,"
   done

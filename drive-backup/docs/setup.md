@@ -2,7 +2,7 @@
 
 ## 1. Install the programs
 
-You need Linux or WSL, Python 3.8 or newer, [restic](https://restic.net) 0.17 or newer and [rclone](https://rclone.org/downloads/). Put `restic` and `rclone` in `~/.local/bin` or `/usr/bin`, because the timer looks only there and in `/usr/local/bin`. Each backup uploads a copy of both programs for later restores. Install `gitleaks` too if you use `recovery.settings` or `recovery.crontab`.
+You need Linux or WSL, Python 3.9 or newer, [restic](https://restic.net) 0.17 or newer and [rclone](https://rclone.org/downloads/). Put `restic` and `rclone` in `~/.local/bin` or `/usr/bin`, because the timer looks only there and in `/usr/local/bin`. Each backup uploads a copy of both programs for later restores. Install `gitleaks` too if you use `recovery.settings` or `recovery.crontab`.
 
 ## 2. Connect Google Drive
 
