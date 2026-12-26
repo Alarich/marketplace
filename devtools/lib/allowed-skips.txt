@@ -8,4 +8,3 @@
 70-skill-guard: not set up on this machine
 83-review: this is not a Git working tree
 95-drive-backup: not set up on this machine
-97-wsl-setup: this is not WSL
