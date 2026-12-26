@@ -145,6 +145,16 @@ def test_check_fails_when_a_test_fails(repo, capfd):
     assert measure.main(["gaps"]) == 1
 
 
+def test_check_names_a_missing_program_only_for_the_part_that_needs_it(
+    repo, monkeypatch, capfd
+):
+    monkeypatch.setattr(measure, "PROGRAMS", {"other": ("no-such-program",)})
+    assert measure.main(["check"]) == 0
+    monkeypatch.setattr(measure, "PROGRAMS", {"tool": ("no-such-program",)})
+    assert measure.main(["check"]) == 1
+    assert "tests of tool need no-such-program" in capfd.readouterr().err
+
+
 def test_check_of_a_plugin_without_tests_runs_nothing(repo, capfd):
     (repo / "tests/tool/test_sizes.py").unlink()
     assert measure.main(["check"]) == measure.NOTHING

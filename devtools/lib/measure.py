@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,8 @@ SETTINGS = f"--rcfile={LIB / 'coveragerc'}"
 COVERAGE = [sys.executable, "-m", "coverage"]
 SHARED = "tests/test_*.py"
 NOTHING = 77
+# Programs without which the tests of a part are skipped, so that its share would fall.
+PROGRAMS = {"drive-backup": ("restic", "rclone")}
 
 
 def output(*command: str) -> str:
@@ -255,6 +258,14 @@ def check(data: Path) -> int:
     if not tests:
         print("this plugin has no pytest tests")
         return NOTHING
+    for part in sorted(parts):
+        for program in PROGRAMS.get(part, ()):
+            if not shutil.which(program):
+                print(
+                    f"the tests of {part} need {program} (apt or brew install {program})",
+                    file=sys.stderr,
+                )
+                return 1
     if run_tests(tests, data):
         return 1
     found = read_counts(data)
