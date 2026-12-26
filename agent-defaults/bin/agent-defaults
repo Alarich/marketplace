@@ -69,7 +69,8 @@ def read(path):
     except (OSError, UnicodeDecodeError) as error:
         return "", f"unreadable ({error})"
     blocks = BLOCK.findall(text)
-    if text.count("agent-defaults -->") != len(blocks) or len(blocks) > 1:
+    markers = {text.count(m) for m in ("<!-- agent-defaults ", "agent-defaults -->")}
+    if markers != {len(blocks)} or len(blocks) > 1:
         return text, "edited"
     if not blocks:
         return text, "absent"

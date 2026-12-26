@@ -10,6 +10,7 @@ The guard sorts each part of a command into one of three kinds. Inert parts do n
 | `read -t 120`, `sleep 60 & wait` | blocked | same wait in another form |
 | `for i in 1 2 3; do sleep 60; done` | blocked | a loop of sleeps |
 | `while true; do sleep 30; date; done` | blocked | nothing can end the loop |
+| `while true; do sleep 5; tail -1 log; done` | blocked | short steps, but nothing can end the loop |
 | `for i in $(seq 20); do sleep 10; tail -1 log; done` | blocked | looks, but never stops early |
 | `tail -f build.log`, `timeout 590 tail -n 0 -f build.log` | blocked | ends only when killed |
 | `ls; sleep 118` | blocked | a look needs no settling time |

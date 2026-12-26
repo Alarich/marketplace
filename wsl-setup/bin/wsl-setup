@@ -116,8 +116,14 @@ class Env:
         return (self.root / path.lstrip("/")).exists()
 
 
-def on_windows_drive(path: object) -> bool:
-    return bool(re.match(r"/mnt/[a-z](/|$)", str(path)))
+def windows_root(env: Env) -> str:
+    """Where WSL shows the Windows drives, with a slash at the end."""
+    root = ini_value(env.read("/etc/wsl.conf"), "automount", "root") or "/mnt/"
+    return root.strip("\"'").rstrip("/") + "/"
+
+
+def on_windows_drive(env: Env, path: object) -> bool:
+    return bool(re.match(re.escape(windows_root(env)) + r"[a-z](/|$)", str(path)))
 
 
 def ini_value(text: str, section: str, key: str) -> Optional[str]:
@@ -140,8 +146,7 @@ def missing_level(env: Env) -> str:
 
 
 def read_windows(env: Env) -> Optional[dict]:
-    exe = ini_value(env.read("/etc/wsl.conf"), "automount", "root") or "/mnt/"
-    path = Path(exe) / "c" / POWERSHELL
+    path = Path(windows_root(env)) / "c" / POWERSHELL
     if not path.exists():
         return None
     script = base64.b64encode(WINDOWS_PROBE.encode("utf-16-le")).decode("ascii")
@@ -203,13 +208,18 @@ def check_release(env: Env) -> Result:
 def check_systemd(env: Env) -> Result:
     if not env.exists("/run/systemd/system"):
         return Result(FAIL, "systemd is off, so no service can start by itself")
-    failed = []
+    failed, silent = [], []
     for scope in ((), ("--user",)):
         done = env.run("systemctl", *scope, "--failed", "--no-legend", "--plain")
-        if done.code == 0:
-            failed += [ln.split()[0] for ln in done.out.splitlines() if ln.split()]
+        if done.code != 0:
+            silent.append("your" if scope else "system")
+            continue
+        failed += [ln.split()[0] for ln in done.out.splitlines() if ln.split()]
     if failed:
         return Result(WARN, "failed units: " + ", ".join(sorted(failed)[:6]))
+    if silent:
+        whose = " and ".join(silent)
+        return Result(WARN, f"the state of {whose} services could not be read")
     return Result(OK, "systemd runs, no failed units")
 
 
@@ -245,6 +255,8 @@ def meminfo_gb(env: Env, key: str) -> float:
 
 def check_memory(env: Env) -> Result:
     have = meminfo_gb(env, "MemTotal")
+    if not have:
+        return Result(SKIP, "the memory size could not be read")
     text = f"{have:.0f} GB, swap {meminfo_gb(env, 'SwapTotal'):.0f} GB"
     host = (env.windows or {}).get("memory")
     if not host:
@@ -278,7 +290,7 @@ def check_disk(env: Env) -> Result:
 
 
 def check_code_dir(env: Env) -> Result:
-    if on_windows_drive(env.home) or on_windows_drive(env.code_dir.resolve()):
+    if on_windows_drive(env, env.home) or on_windows_drive(env, env.code_dir.resolve()):
         return Result(FAIL, "on the Windows drive: slow, and permissions break")
     if not env.code_dir.is_dir():
         return Result(WARN, f"no {env.code_dir.name}/ folder in the home directory")
@@ -292,7 +304,7 @@ def tool_problems(env: Env, names: Tuple[str, ...]) -> Tuple[List[str], List[str
         path = env.which(name)
         if path is None:
             missing.append(name)
-        elif on_windows_drive(path):
+        elif on_windows_drive(env, path):
             windows.append(name)
     return missing, windows
 
@@ -316,11 +328,14 @@ def check_useful_tools(env: Env) -> Result:
 
 
 def check_git_identity(env: Env) -> Result:
-    unset = [
-        key
-        for key in ("user.name", "user.email")
-        if not env.run("git", "config", "--global", key).out
-    ]
+    unset = []
+    for key in ("user.name", "user.email"):
+        done = env.run("git", "config", "--global", key)
+        # 1 means that the key is not there. Then the output is an error message.
+        if done.code not in (0, 1):
+            return Result(FAIL, "git is missing or can't read its settings")
+        if done.code or not done.out:
+            unset.append(key)
     if unset:
         return Result(FAIL, "not set: " + ", ".join(unset))
     return Result(OK, "name and email are set")
@@ -356,7 +371,7 @@ def check_agents(env: Env) -> Result:
         path = env.which(name)
         if path is None:
             continue
-        if on_windows_drive(path):
+        if on_windows_drive(env, path):
             windows.append(name)
             continue
         found.append(name)
@@ -434,10 +449,16 @@ def check_keep_running(env: Env) -> Result:
 
 
 def check_remote(env: Env) -> Result:
-    if env.which("t3") is None:
+    result = t3_result(env)
+    if result.status != OK:
         for unit in ("ssh.socket", "ssh"):
             if env.run("systemctl", "is-active", unit).out == "active":
                 return Result(OK, "SSH server runs")
+    return result
+
+
+def t3_result(env: Env) -> Result:
+    if env.which("t3") is None:
         return Result(missing_level(env), "no T3 Code service or SSH server")
     state = {}
     for word in ("is-enabled", "is-active"):
@@ -477,11 +498,13 @@ def check_package_updates(env: Env) -> Result:
         return Result(WARN, "unattended-upgrades is not installed")
     conf = env.run("apt-config", "dump").out
     on = re.search(r'^APT::Periodic::Unattended-Upgrade "([^"]*)"', conf, re.M)
-    if not on or on.group(1) in ("", "0"):
+    off = re.search(r'^APT::Periodic::Enable "0"', conf, re.M)
+    if off or not on or on.group(1) in ("", "0"):
         return Result(WARN, "automatic package updates are off")
     if env.run("systemctl", "is-enabled", "apt-daily-upgrade.timer").out != "enabled":
         return Result(WARN, "the update timer is off")
-    origins = "\n".join(re.findall(r"^Unattended-Upgrade::.*$", conf, re.M))
+    allowed = r"^Unattended-Upgrade::(?:Allowed-Origins|Origins-Pattern)\b.*$"
+    origins = "\n".join(re.findall(allowed, conf, re.M))
     extra = []
     for listing, label, wanted in (
         ("docker", "Docker", "Docker"),
@@ -489,7 +512,8 @@ def check_package_updates(env: Env) -> Result:
     ):
         folder = env.root / "etc/apt/sources.list.d"
         listed = folder.is_dir() and any(
-            listing in p.name.lower() for p in folder.iterdir()
+            listing in p.name.lower() and p.suffix in (".list", ".sources")
+            for p in folder.iterdir()
         )
         if listed and not re.search(rf'"(origin=|o=)?{wanted}\b', origins, re.I):
             extra.append(label)
@@ -600,7 +624,8 @@ def run_checks(env: Env, checks: Tuple[Check, ...]) -> Dict[str, Result]:
         try:
             return check.run(env)
         except Exception as exc:  # noqa: BLE001 - one broken check must not hide the others
-            return Result(WARN, f"the check itself failed: {type(exc).__name__}: {exc}")
+            # The message can hold a path, and with it a user name.
+            return Result(WARN, f"the check itself failed: {type(exc).__name__}")
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         return dict(zip((c.id for c in checks), pool.map(one, checks)))

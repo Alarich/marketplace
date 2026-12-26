@@ -143,3 +143,84 @@ def test_pi_override_file_gets_the_rules(run, tmp_path):
     assert run("install", "pi").returncode == 0
     assert RULE in (folder / "AGENTS.override.md").read_text()
     assert (folder / "AGENTS.md").read_text() == "hidden\n"
+
+
+def test_text_around_the_block_survives(run, tmp_path):
+    path = tmp_path / FILES["codex"]
+    path.parent.mkdir()
+    path.write_text("before\n")
+    path.chmod(0o640)
+    assert run("install", "codex").stdout.startswith("codex: installed (")
+    outdate(path)
+    path.write_text(path.read_text() + "\nafter\n")
+    assert run("install", "codex").stdout.startswith("codex: updated (")
+    text = path.read_text()
+    assert text.startswith("before\n\n<!--") and text.endswith("-->\n\nafter\n")
+    assert text.count(RULE) == 1
+    assert run("uninstall", "codex").stdout.startswith("codex: removed (")
+    assert path.read_text() == "before\n\nafter\n"
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert [item.name for item in path.parent.iterdir()] == ["AGENTS.md"]
+
+
+def test_a_new_file_can_be_read_like_any_other(run, tmp_path):
+    run("install", "claude")
+    assert (tmp_path / FILES["claude"]).stat().st_mode & 0o777 == 0o644
+
+
+def _twice(text):
+    return text + text
+
+
+def _without_start(text):
+    return "".join(x for x in text.splitlines(True) if "managed block" not in x)
+
+
+def _without_end(text):
+    return text.replace("<!-- /agent-defaults -->\n", "")
+
+
+@pytest.mark.parametrize("damage", [_twice, _without_start, _without_end])
+def test_a_damaged_block_is_left_alone(run, tmp_path, damage):
+    path = tmp_path / FILES["codex"]
+    path.parent.mkdir()
+    run("install", "codex")
+    path.write_text(damage(path.read_text()) + "mine\n")
+    before = path.read_bytes()
+    for command in ("install", "uninstall"):
+        result = run(command, "codex")
+        assert result.returncode == 1 and "is edited" in result.stderr
+        assert path.read_bytes() == before
+
+
+def test_a_file_that_is_no_text_is_left_alone(run, tmp_path):
+    path = tmp_path / FILES["codex"]
+    path.parent.mkdir()
+    path.write_bytes(b"caf\xe9\n")
+    for command in ("install", "uninstall"):
+        result = run(command, "codex")
+        assert result.returncode == 1 and "unreadable" in result.stderr
+        assert path.read_bytes() == b"caf\xe9\n"
+    assert run("check-session").returncode == 0
+
+
+def test_an_unknown_client_changes_nothing(run, tmp_path):
+    (tmp_path / ".codex").mkdir()
+    result = run("install", "codex", "other")
+    assert result.returncode == 2 and "unknown harness: other" in result.stderr
+    assert not (tmp_path / FILES["codex"]).exists()
+
+
+def test_status(run, tmp_path):
+    for name in ("codex", "claude"):
+        (tmp_path / FILES[name]).parent.mkdir(parents=True)
+    run("install", "claude")
+    (tmp_path / FILES["codex"]).write_text("mine\n")
+    result = run("status")
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [
+        f"claude: current ({tmp_path / FILES['claude']})",
+        f"codex: absent ({tmp_path / FILES['codex']})",
+    ]
+    outdate(tmp_path / FILES["claude"])
+    assert run("status", "claude").stdout.startswith("claude: outdated (")

@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.3
+
+- The worktree cleanup keeps unfinished rebases and work that Git was told to hide, and the timer guard sees more kinds of waits.
+
 ## 0.2.2
 
 - Session notes reach Codex, and the worktree cleanup works in Copilot CLI.

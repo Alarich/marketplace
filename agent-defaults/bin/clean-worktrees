@@ -19,6 +19,11 @@ from session_note import print_note  # noqa: E402
 
 IDLE_HOURS = 48
 NAG_DAYS = 7
+# What git leaves in a worktree's own folder until a rebase, merge or the like is over.
+UNFINISHED = (
+    "rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD",
+    "REVERT_HEAD", "BISECT_LOG",
+)  # fmt: skip
 SETTING = "agentDefaults.cleanWorktrees"
 # Ignored files that tools make again. Anything else ignored may be the only copy.
 CACHES = {
@@ -65,7 +70,8 @@ def default_branches(repo):
     remote = git(
         repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False
     ).strip()
-    names = [remote.rsplit("/", 1)[-1]] if remote else ["main", "master"]
+    prefix = "refs/remotes/origin/"
+    names = [remote[len(prefix) :]] if remote else ["main", "master"]
     refs = ([remote] if remote else []) + [f"refs/heads/{name}" for name in names]
     return [
         ref
@@ -93,16 +99,23 @@ def working_folders():
             errors="surrogateescape",
             check=False,
         ).stdout
-    except OSError:
-        return folders
-    return {line[1:] for line in output.splitlines() if line.startswith("n")}
+    except OSError as error:
+        raise RuntimeError(f"can't tell which folders are in use: {error}") from error
+    folders = {line[1:] for line in output.splitlines() if line.startswith("n")}
+    if not folders:  # it lists at least this process
+        raise RuntimeError("can't tell which folders are in use: lsof lists none")
+    return folders
+
+
+def own_folder(path):
+    """Where git keeps the state of this worktree alone."""
+    # absolute, so `path` only helps old git
+    return Path(path, git(path, "rev-parse", "--absolute-git-dir").rstrip("\n"))
 
 
 def last_used(path):
     """When git's HEAD or a file at the top of the worktree last changed."""
-    own = Path(
-        path, git(path, "rev-parse", "--absolute-git-dir").rstrip("\n")
-    )  # absolute, so `path` only helps old git
+    own = own_folder(path)
     marks = [own / "HEAD", own / "logs" / "HEAD", path, *path.iterdir()]
     times = []
     for mark in marks:
@@ -113,6 +126,32 @@ def last_used(path):
     return max(times)
 
 
+def is_cache(path, ignored):
+    """Whether tools can make this ignored file or folder again."""
+    name = ignored.rstrip("/").rsplit("/", 1)[-1]
+    if name.endswith(".pyc"):
+        return True
+    if name not in CACHES:
+        return False
+    # Git also shows a folder as ignored if only all files in it are, such as one .env.
+    folder = path / ignored
+    if git(path, "check-ignore", "--", ignored, check=False):
+        return True
+    if (folder / ".gitignore").is_file():  # tools mark their own caches with it
+        return True
+    return all(f.suffix == ".pyc" for f in folder.rglob("*") if not f.is_dir())
+
+
+def hides_changes(path):
+    """Whether git was told to overlook changes in a file that is here."""
+    for line in git(path, "ls-files", "-v", "-z").split("\0"):
+        # S: skip-worktree, small letters: assume-unchanged.
+        if line and (line[0] == "S" or line[0].islower()):
+            if os.path.lexists(path / line[2:]):
+                return True
+    return False
+
+
 def reason_to_keep(repo, tree, path, bases, folders, idle_seconds):
     """Why a worktree must stay, and whether it is still in use; "" when finished."""
     if "locked" in tree:
@@ -121,12 +160,16 @@ def reason_to_keep(repo, tree, path, bases, folders, idle_seconds):
         return "a process runs in it", True
     if time.time() - last_used(path) < idle_seconds:
         return "used recently", True
+    own = own_folder(path)
+    if any((own / name).exists() for name in UNFINISHED):
+        return "an unfinished rebase, merge or bisect", False
     changed, precious = 0, set()
-    for line in git(path, "status", "--porcelain", "-z", "--ignored").split("\0"):
+    # The user's settings can hide untracked files, so ask for them.
+    options = ("--porcelain", "-z", "--ignored", "--untracked-files=normal")
+    for line in git(path, "status", *options).split("\0"):
         if line.startswith("!! "):
-            name = line[3:].rstrip("/").rsplit("/", 1)[-1]
-            if name not in CACHES and not name.endswith(".pyc"):
-                precious.add(name)
+            if not is_cache(path, line[3:]):
+                precious.add(line[3:].rstrip("/").rsplit("/", 1)[-1])
         elif line:
             changed += 1
     if changed:
@@ -141,11 +184,15 @@ def reason_to_keep(repo, tree, path, bases, folders, idle_seconds):
         names = sorted(precious)
         more = f" and {len(names) - 3} more" if len(names) > 3 else ""
         return f"ignored files: {', '.join(names[:3])}{more}", False
+    if hides_changes(path):
+        return "files whose changes git was told to overlook", False
     return "", False
 
 
 def clean(repo, delete, idle_hours):
     """Remove finished worktrees. Returns (removed, kept) as lists of dicts."""
+    # `repo` may be a worktree that goes away here, but the shared folder stays.
+    repo = common_dir(repo)
     if delete:
         # Records whose folder is gone. The delay spares a drive that is not mounted.
         git(repo, "worktree", "prune", f"--expire={NAG_DAYS}.days.ago")
