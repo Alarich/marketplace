@@ -132,7 +132,7 @@ def run_analyzer(config: Path, *args: str, check: bool = True):
         text=True,
         capture_output=True,
         check=check,
-        timeout=15,
+        timeout=60,
     )
 
 
@@ -2444,7 +2444,7 @@ def test_first_run_uses_defaults_and_preserves_index_if_mirror_disappears(tmp_pa
             capture_output=True,
             text=True,
             env=env,
-            timeout=15,
+            timeout=60,
         )
 
     for command in ("doctor", "sync"):

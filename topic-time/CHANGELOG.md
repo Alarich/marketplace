@@ -2,7 +2,7 @@
 
 ## 0.1.1
 
-- Counts the whole run of a tool or subagent as assistant time even when the subagent pauses for more than five minutes, lists an issue once in `worklogs --issues` however its key is spelled, and flags sessions of exactly two days as the docs say.
+- Counts the whole run of a tool or subagent that the agent waits for as assistant time, even when the subagent pauses for more than five minutes, lists an issue once in `worklogs --issues` however its key is spelled, and flags sessions of exactly two days as the docs say.
 
 ## 0.1.0
 

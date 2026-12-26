@@ -3931,8 +3931,11 @@ def _iso_week_bounds(iso_year: int, iso_week: int) -> tuple[datetime, datetime]:
 
 
 def _trend_bounds(weeks: int) -> tuple[datetime, datetime]:
+    """The last `weeks` local weeks, and the next one if it has begun in UTC."""
+    year, week, _ = datetime.now().isocalendar()
+    monday, _ = _iso_week_bounds(year, week)
     year, week, _ = _report_today().isocalendar()
-    monday, sunday = _iso_week_bounds(year, week)
+    _, sunday = _iso_week_bounds(year, week)
     return monday - timedelta(weeks=weeks - 1), sunday
 
 
@@ -4646,6 +4649,10 @@ def _render_per_host_efficiency(
     _print_table(headers, table)
 
 
+def _in_week(found: list[dict], y: int, w: int) -> list[dict]:
+    return [r for r in found if r["iso_year"] == y and r["iso_week"] == w]
+
+
 def trend_run(
     conn: sqlite3.Connection,
     weeks: int,
@@ -4691,14 +4698,13 @@ def trend_run(
     }
 
     # Build the ordered week list (oldest first).
-    today = _report_today()
-    cur_year, cur_week, _ = today.isocalendar()
-    cur_monday, _ = _iso_week_bounds(cur_year, cur_week)
+    first_monday, _ = _trend_bounds(weeks)
     week_keys: list[tuple[int, int]] = []
-    for offset in range(weeks - 1, -1, -1):
-        d = cur_monday - timedelta(weeks=offset)
-        y, w, _ = d.isocalendar()
-        week_keys.append((y, w))
+    for offset in range(weeks + 1):
+        y, w, _ = (first_monday + timedelta(weeks=offset)).isocalendar()
+        # The week after the local one, begun in UTC, only once it has usage.
+        if offset < weeks or _in_week(rows, y, w):
+            week_keys.append((y, w))
 
     def _metric_str(r: dict | None) -> str:
         if not r:
@@ -4756,9 +4762,6 @@ def trend_run(
             else "—",
             *(_metric_str(by_model.get(v)) for v in versions),
         ]
-
-    def _in_week(found: list[dict], y: int, w: int) -> list[dict]:
-        return [r for r in found if r["iso_year"] == y and r["iso_week"] == w]
 
     for y, w in week_keys:
         label, span = _iso_week_label(datetime.fromisocalendar(y, w, 1))
