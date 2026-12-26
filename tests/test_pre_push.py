@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -98,6 +99,26 @@ def test_push_validates_other_branch_and_preserves_current_checkout(repo):
     assert git(repo, "rev-parse", "HEAD") == main
     assert git(repo, "status", "--porcelain") == before
     assert (repo / "untracked").read_text(encoding="utf-8") == "local-only"
+
+
+@pytest.mark.parametrize("branch", ["main", "feature"])
+def test_push_compares_with_the_published_default_branch(repo, branch):
+    published = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/remotes/origin/main", published)
+    lib = repo / "devtools/lib"
+    lib.mkdir()
+    shutil.copy2(HOOK.parents[1] / "devtools/lib/run_parts.py", lib)
+    with (repo / "devtools/validate").open("a", encoding="utf-8") as validator:
+        validator.write(
+            "cd devtools/lib\n"
+            "python3 -Bc 'import run_parts; print(*run_parts.comparison())'\n"
+        )
+    git(repo, "checkout", "-B", branch)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "Change")
+    result = push(repo, update(f"refs/heads/{branch}", git(repo, "rev-parse", "HEAD")))
+    assert result.returncode == 0, result.stderr
+    assert f"{published} the merge base with main\n" in result.stdout
 
 
 def test_push_deduplicates_tags_and_branches_and_clears_git_local_env(repo):

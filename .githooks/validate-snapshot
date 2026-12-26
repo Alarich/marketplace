@@ -55,6 +55,8 @@ fi
 repo="$snapshot_dir/repo"
 (
   clear_git_env
+  default="$(git symbolic-ref --quiet refs/remotes/origin/HEAD || echo refs/remotes/origin/main)"
+  published="$(git rev-parse --quiet --verify "$default^{commit}" || true)"
   objects="$(cd "$(git rev-parse --git-path objects)" && pwd -P)"
   git -c core.hooksPath=/dev/null clone --quiet --shared --no-checkout \
     --template= -- "$ROOT" "$repo"
@@ -66,7 +68,15 @@ repo="$snapshot_dir/repo"
   fi
   case "$mode" in
     tree) git -c core.hooksPath=/dev/null read-tree --reset -u "$object" ;;
-    push-commit) git -c core.hooksPath=/dev/null checkout --quiet --detach "$object" ;;
+    push-commit)
+      git -c core.hooksPath=/dev/null checkout --quiet --detach "$object"
+      # The clone takes the source's branches for the remote's, and its current one for the
+      # default. The checks of changed lines would then compare the commit with itself.
+      if [[ -n "$published" ]]; then
+        git update-ref "$default" "$published"
+        git update-ref "refs/heads/${default#refs/remotes/origin/}" "$published"
+        git symbolic-ref refs/remotes/origin/HEAD "$default"
+      fi ;;
     # A tag can point to data alone. Scan its index without executing any of it.
     push-tree) git read-tree "$object" ;;
     push-tag)

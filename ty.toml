@@ -17,6 +17,7 @@ extra-paths = [
   "agent-defaults/scripts",
   "skill-guard/scripts",
   "worker/scripts",
+  "tests/harness",
   "lib",
 ]
 

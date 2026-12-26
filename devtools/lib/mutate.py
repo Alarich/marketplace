@@ -193,7 +193,7 @@ def make_copies(folder: Path, number: int) -> list[Path]:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target, follow_symlinks=False)
     git = ["git", "-c", "user.name=mutate", "-c", "user.email=mutate@example.com"]
-    git += ["-c", "core.hooksPath=/dev/null"]
+    git += ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
     # Upkeep in the background would change the folder while it is copied.
     git += ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
     for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "copy"]):
