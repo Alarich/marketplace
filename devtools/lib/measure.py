@@ -29,7 +29,7 @@ LIMITS = "devtools/lib/coverage.toml"
 SETTINGS = f"--rcfile={LIB / 'coveragerc'}"
 COVERAGE = [sys.executable, "-m", "coverage"]
 SHARED = "tests/test_*.py"
-NOT_PRODUCT = ("devtools/", "devtools-kit/kit/", "tests/", "conftest.py")
+NOT_PRODUCT = ("devtools/", "tests/", "conftest.py")
 NOTHING = 77
 # Programs without which the tests of a part are skipped, so that its share would fall.
 PROGRAMS = {"drive-backup": ("restic", "rclone")}
@@ -104,9 +104,12 @@ def tests_for(parts: set[str]) -> list[str]:
 def run_tests(tests: list[str], data: Path) -> int:
     """Run the tests, several at the same time, and leave the counts in data/counts."""
     clean = {k: v for k, v in os.environ.items() if not k.startswith("COVERAGE")}
+    copies_of_kit = data / "kit-copies"
+    copies_of_kit.mkdir()
     env = {
         **clean,
         "COVERAGE_FILE": str(data / "counts"),
+        "DEVTOOLS_KIT_COPIES": str(copies_of_kit),
         "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
