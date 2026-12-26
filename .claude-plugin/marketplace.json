@@ -20,6 +20,11 @@
       "description": "A lean subagent for delegated work. It starts with about a third of the context of general-purpose, because it leaves out the skill list and the MCP tools, and it keeps Anthropic's instructions for subagents."
     },
     {
+      "name": "autocleanup",
+      "source": "./autocleanup",
+      "description": "Isolates temporary Bash files and cleans them up on session exit in Claude Code, Codex, Copilot CLI and Pi on Linux."
+    },
+    {
       "name": "skill-guard",
       "source": "./skill-guard",
       "description": "Tracks required workflow steps in Claude Code, GitHub Copilot CLI and Codex using your own private rules. Includes no active rules by default."

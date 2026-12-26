@@ -1,0 +1,8 @@
+{
+  "name": "autocleanup",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "pi": { "extensions": ["./pi/index.ts"] }
+}

@@ -15,6 +15,7 @@ extra-paths = [
   "github-report/lib",
   "drive-backup/lib",
   "agent-defaults/scripts",
+  "autocleanup/hooks",
   "skill-guard/scripts",
   "worker/scripts",
   "tests/harness",

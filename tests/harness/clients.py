@@ -23,6 +23,7 @@ class Run:
     requests: list[dict]
     output: str
     problems: list[str] = field(default_factory=list)
+    returncode: int = 0
 
     def sent(self, number: int) -> str:
         """Everything that the model was sent in a request, as text."""
@@ -116,7 +117,13 @@ class Client:
                 raise RuntimeError(f"{self.name} {' '.join(command)}: {done.stdout}")
 
     def run(
-        self, prompt: str, script: list[Step], config: Path, resume: str = ""
+        self,
+        prompt: str,
+        script: list[Step],
+        config: Path,
+        resume: str = "",
+        *,
+        session_id: str = "",
     ) -> Run:
         """Start a session with a prompt, let the stand-in model play the script.
 
@@ -130,6 +137,7 @@ class Client:
                     "--model",
                     "opus",
                     "--dangerously-skip-permissions",
+                    *(("--session-id", session_id) if session_id else ()),
                 )
                 env = {"ANTHROPIC_BASE_URL": model.url}
             elif self.name == "copilot":
@@ -154,4 +162,4 @@ class Client:
                 )
                 env = {}
             done = self.command(*args, AI_DEV_TOOLS_CONFIG_HOME=str(config), **env)
-        return Run(model.requests, done.stdout, model.problems)
+        return Run(model.requests, done.stdout, model.problems, done.returncode)

@@ -1,0 +1,12 @@
+{
+  "name": "autocleanup",
+  "version": "0.1.0",
+  "description": "Isolates temporary Bash files and cleans them up on session exit in Claude Code, Codex, Copilot CLI and Pi on Linux.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/autocleanup",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

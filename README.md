@@ -61,6 +61,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes | yes |
 | [review](review/README.md) | Code review of GitHub pull requests, GitLab merge requests and local work, with one or three independent reviewers. | yes | yes | yes |
 | [worker](worker/README.md) | A lean subagent for delegated work, with a third of the usual starting context. | yes | no | no |
+| [autocleanup](autocleanup/README.md) | Clean up temporary Bash files on session exit (Linux, also Pi). | yes | yes | yes |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | yes | yes |
 | [devtools-kit](devtools-kit/README.md) | Sets up the same `devtools/` in every repository: one gate that runs only what changed, a manual for agents, and optional coverage, mutation testing and linting. | yes | yes | yes |
 | [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, a skill for splitting work across agents and machines, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting Claude Code subagents cached. Also for Pi. | yes | yes | yes |

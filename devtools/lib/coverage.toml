@@ -17,6 +17,7 @@ unmeasured = [
 [floors]
 agent-defaults = 87
 aiusage = 90
+autocleanup = 97
 devtools-kit = 98
 drive-backup = 98
 github-report = 95

@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
+from uuid import uuid4
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,7 +34,6 @@ ROOT = Path(__file__).resolve().parents[2]
 MARKET = "ai-dev-tools"
 NOTHING = 77
 AT_ONCE = 3  # sessions of one client
-# The worker plugin adds an agent that only Claude Code can start.
 CLAUDE_ONLY = {"worker"}
 # Where agent-defaults installs its rules.
 RULES_FILE = {
@@ -99,6 +102,13 @@ def guard(folder: Path, requirement: dict, enforce: bool = True) -> Path:
 
 def prepare(client: Client) -> None:
     """Give agent-defaults something to report: old rules, and leftovers of a worktree cleanup."""
+    if client.name == "codex" and sys.platform == "linux":
+        script = ROOT / "autocleanup/hooks/codex-env.bash"
+        with (client.profile / "config.toml").open("a") as settings:
+            print(
+                f'\n[shell_environment_policy.set]\nBASH_ENV = "{script}"',
+                file=settings,
+            )
     step = client.project / STEP
     step.parent.mkdir()
     step.write_text("#!/bin/sh\necho checked\n", "utf-8")
@@ -240,6 +250,72 @@ def check_timer_offer(client: Client, checks: Checks, _: Path) -> None:
     checks.expect("drive-backup offers its timer", offered, run)
 
 
+def check_tmpdir(client: Client, checks: Checks, config: Path) -> None:
+    if sys.platform != "linux":
+        return
+    record = client.project / "tmpdir-probe"
+    run = client.run("hello", [("shell", "mktemp > tmpdir-probe"), "done"], config)
+    checks.expect("mktemp ran", record.exists(), run)
+    if not record.exists():
+        return
+    path = Path(record.read_text().strip())
+    base = "claude" if client.name == "claude" else "autocleanup"
+    expected = Path(f"/tmp/{base}-{os.getuid()}")
+    isolated = path.parent.parent == expected and path.parent.name.startswith(
+        client.name + "-"
+    )
+    checks.expect("mktemp used the session directory", isolated, run)
+    if isolated:
+        deadline = time.monotonic() + 15
+        while path.parent.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        checks.expect("exit removed temporary files", not path.parent.exists(), run)
+
+
+def check_autocleanup(client: Client, checks: Checks, config: Path) -> None:
+    if client.name != "claude" or sys.platform != "linux":
+        return
+
+    session_id = str(uuid4())
+    slug = re.sub(r"[^a-zA-Z0-9]", "-", str(client.project))
+    project = Path(f"/tmp/claude-{os.getuid()}") / slug
+    session = project / session_id
+    scratchpad = session / "scratchpad"
+    seed = scratchpad / "nested/probe"
+    sibling = session / "keep"
+    other_session = project / str(uuid4())
+    other_pad = other_session / "scratchpad/keep"
+    transcript = client.profile / "projects" / slug / f"{session_id}.jsonl"
+
+    project.parent.mkdir(mode=0o700, exist_ok=True)
+    project.mkdir(mode=0o700, exist_ok=True)
+    session.mkdir(mode=0o700)
+    other_session.mkdir(mode=0o700)
+    try:
+        scratchpad.mkdir(mode=0o700)
+        for file in (seed, sibling, other_pad):
+            file.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            file.write_text("probe\n", "utf-8")
+        # Confirm the scratchpad exists during the session, before normal exit.
+        command = f"test -f {shlex.quote(str(seed))} && printf '%s%s' pad- present"
+        script = [("shell", command), "bye"]
+        run = client.run("hello", script, config, session_id=session_id)
+        checks.expect("Claude exited successfully", run.returncode == 0, run)
+        checks.expect(
+            "scratchpad existed during the session", "pad-present" in run.sent(1), run
+        )
+        deadline = time.monotonic() + 15
+        while scratchpad.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        checks.expect("SessionEnd removed the scratchpad", not scratchpad.exists(), run)
+        checks.expect("SessionEnd kept the sibling file", sibling.is_file(), run)
+        checks.expect("SessionEnd kept the other scratchpad", other_pad.is_file(), run)
+        checks.expect("SessionEnd kept the transcript", transcript.is_file(), run)
+    finally:
+        shutil.rmtree(session)
+        shutil.rmtree(other_session)
+
+
 SESSIONS = (
     check_missed_step,
     check_step_in_time,
@@ -248,6 +324,8 @@ SESSIONS = (
     check_missed_skill,
     check_reminder,
     check_timer_offer,
+    check_autocleanup,
+    check_tmpdir,
 )
 
 
