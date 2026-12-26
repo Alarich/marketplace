@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.1.2
+
+- Keeps the password file out of the backup when its path holds a dollar sign, removes more kinds of keys from the readable copies of settings (`.netrc`, curl, fish, XML, `pass`, pairs of name and value), and also refreshes read-only settings.
+
 ## 0.1.1
 
 - Asks for setup and offers its timer in Codex too.

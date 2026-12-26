@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -516,6 +517,172 @@ class DriveBackupTests(unittest.TestCase):
         self.assertIn("gdrive:my-backup", result.stdout)
         self.assertNotIn("unknown key", self.run_cmd(TOOL, "doctor", ok=False).stdout)
 
+    def fake_rclone(self, fails):
+        """Put an rclone first that fails for the calls that match a shell pattern."""
+        commands = self.root / "commands"
+        commands.mkdir(exist_ok=True)
+        fake = commands / "rclone"
+        fake.write_text(
+            f'#!/bin/sh\ncase "$*" in {fails}) echo "no network" >&2; exit 1 ;; esac\n'
+            f'exec "{shutil.which("rclone")}" "$@"\n'
+        )
+        fake.chmod(0o755)
+        self.env["PATH"] = f"{commands}{os.pathsep}{os.environ['PATH']}"
+
+    def saved(self, *options):
+        """The snapshots of one backup."""
+        listing = self.run_cmd(TOOL, *options, "snapshots").stdout.splitlines()
+        return [line.split()[0] for line in listing if re.match(r"[0-9a-f]{8} ", line)]
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read every file")
+    def test_an_unreadable_file_makes_the_run_fail_but_the_rest_is_saved(self):
+        failures = self.root / "data/drive-backup/failures"
+        failures.parent.mkdir(parents=True)
+        failures.write_text("2\n")
+        locked = self.src / "app/locked"
+        locked.write_text("x")
+        locked.chmod(0)
+        result = self.run_cmd(TOOL, "backup", ok=False)
+        self.assertIn("Backup incomplete", result.stderr)
+        self.assertEqual(failures.read_text(), "2\n")
+        self.run_cmd(TOOL, "versions", self.src / "app/main.py")
+        # The encrypted backup and the restore kit still follow.
+        self.assertEqual(len(self.saved("--private")), 1)
+        self.restore("--list")
+        locked.chmod(0o600)
+        self.run_cmd(TOOL, "backup")
+        self.assertFalse(failures.exists())
+
+    def test_a_remote_that_cannot_be_reached_fails_and_starts_no_new_backup(self):
+        self.fake_rclone("*")
+        self.run_cmd(TOOL, "backup", ok=False)
+        self.password.unlink()
+        # A new password could never open an encrypted backup that is there already.
+        result = self.run_cmd(TOOL, "set-password", ok=False)
+        self.assertIn("Cannot reach", result.stderr)
+        self.assertEqual(list(self.password.parent.iterdir()), [])
+        self.assertFalse(self.drive.exists())
+
+    def test_a_failed_upload_of_the_restore_kit_fails_the_run_after_the_data(self):
+        failures = self.root / "data/drive-backup/failures"
+        failures.parent.mkdir(parents=True)
+        failures.write_text("2\n")
+        self.fake_rclone('"copy "*')
+        self.run_cmd(TOOL, "backup", ok=False)
+        self.assertEqual(failures.read_text(), "2\n")
+        self.assertEqual(len(self.saved()), 1)
+        self.assertEqual(len(self.saved("--private")), 1)
+
+    def test_a_path_left_out_of_one_backup_is_still_in_the_other(self):
+        keys = self.src / "app/keys"
+        keys.mkdir()
+        (keys / "id").write_text("k")
+        self.configure(
+            exclude=[str(keys)],
+            private={
+                "sources": [str(self.src / "app")],
+                "exclude": [str(self.src / "app/main.py")],
+            },
+        )
+        # A restic flag holds for this run only.
+        self.run_cmd(TOOL, "backup", "--exclude", "*.txt")
+        self.run_cmd(TOOL, "versions", keys / "id", ok=False)
+        self.run_cmd(TOOL, "--private", "versions", keys / "id")
+        self.run_cmd(TOOL, "versions", self.src / "app/main.py")
+        self.run_cmd(TOOL, "--private", "versions", self.src / "app/main.py", ok=False)
+        self.run_cmd(TOOL, "versions", "notes*", ok=False)
+        self.run_cmd(TOOL, "backup")
+        self.run_cmd(TOOL, "versions", "notes*")
+
+    def test_password_in_a_folder_with_pattern_characters_is_never_backed_up(self):
+        folder = self.root / "keys [a] * $x"
+        folder.mkdir()
+        for name in ("password", "password.new", "notes"):
+            (folder / name).write_text("test-password\n")
+        (folder / "$RECYCLE.BIN").mkdir()
+        (folder / "$RECYCLE.BIN/old").write_text("x")
+        (folder / "password").chmod(0o600)
+        (self.root / "short").symlink_to(folder)
+        self.configure(
+            password_file=str(self.root / "short/password"),
+            sources=[str(folder)],
+            exclude=["$RECYCLE.BIN"],
+            private={"sources": [str(folder)], "exclude": ["$RECYCLE.BIN"]},
+        )
+        self.run_cmd(TOOL, "backup")
+        for which in ([], ["--private"]):
+            found = self.run_cmd(TOOL, *which, "versions", "*o*").stdout
+            self.assertIn(f"{folder}/notes", found)
+            self.assertNotIn("password", found)
+            self.assertNotIn("/old", found)
+
+    def test_a_renamed_file_and_an_older_state_come_back(self):
+        old, new = self.src / "app/[a] $x.txt", self.src / "app/new.txt"
+        old.write_text("one")
+        self.run_cmd(TOOL, "backup")
+        old.rename(new)
+        new.write_text("second")
+        self.run_cmd(TOOL, "backup")
+        listing = self.run_cmd(TOOL, "versions", old).stdout.splitlines()
+        self.assertIn("not in the latest backup", listing[0])
+        first = listing[1].split()[0]
+        self.assertNotIn("not in the", self.run_cmd(TOOL, "versions", new).stdout)
+        out = self.root / "back"
+        self.run_cmd(TOOL, "get", first, old, out)
+        self.assertEqual((out / old.name).read_text(), "one")
+        result = self.run_cmd(TOOL, "get", first, new, self.root / "none", ok=False)
+        self.assertIn("is not in version", result.stderr)
+        # The same with only the folder on Drive.
+        dest = self.root / "whole"
+        self.restore("--snapshot", first, dest)
+        app = dest / old.parent.relative_to("/")
+        self.assertEqual((app / old.name).read_text(), "one")
+        self.assertFalse((app / new.name).exists())
+        dest = self.root / "part"
+        self.restore("--snapshot", first, "--include", old, dest)
+        self.assertEqual(
+            [p.read_text() for p in dest.rglob("*") if p.is_file()], ["one"]
+        )
+
+    def test_get_never_writes_beside_other_files(self):
+        self.run_cmd(TOOL, "backup")
+        source = self.src / "app/main.py"
+        for dest in (self.src / "app", self.root / "dangling"):
+            if not dest.exists():
+                dest.symlink_to(self.root / "nowhere")
+            result = self.run_cmd(TOOL, "get", "latest", source, dest, ok=False)
+            self.assertIn("Refusing", result.stderr)
+        self.assertFalse((self.root / "nowhere").exists())
+        # Without a folder it goes to a new one in the home folder.
+        self.run_cmd(TOOL, "--private", "get", "latest", self.secret)
+        (copy,) = (self.root / "home/restored").glob("*/token")
+        self.assertEqual(copy.read_text(), "s3cr3t-value\n")
+
+    def test_settings_that_cannot_be_refreshed_stop_neither_backup_nor_old_copies(self):
+        (self.root / "home/.toolrc").write_text("x = 1\n")
+        self.configure(recovery={"settings": [".toolrc"]})
+        self.run_cmd(TOOL, "backup")
+        (self.root / "home/.toolrc").unlink()
+        result = self.run_cmd(TOOL, "backup")
+        self.assertIn("Could not refresh the recovery settings", result.stderr)
+        self.assertEqual(
+            (self.drive / "recovery/settings/.toolrc").read_text(), "x = 1\n"
+        )
+        self.assertEqual(len(self.saved()), 2)
+
+    def test_dry_run_adds_nothing_to_an_existing_backup(self):
+        self.run_cmd(TOOL, "backup")
+        before = sorted(p for p in self.drive.rglob("*") if p.is_file())
+        (self.src / "app/more").write_text("x")
+        self.run_cmd(TOOL, "dry-run")
+        self.run_cmd(TOOL, "--private", "dry-run")
+        self.assertEqual(
+            sorted(p for p in self.drive.rglob("*") if p.is_file()), before
+        )
+        self.password.unlink()
+        self.run_cmd(TOOL, "--private", "dry-run", ok=False)
+        self.run_cmd(TOOL, "--private", "check", ok=False)
+
 
 class TimerTests(unittest.TestCase):
     """The install-check hook and "schedule", with a systemctl that only records its calls."""
@@ -617,6 +784,132 @@ class TimerTests(unittest.TestCase):
         self.assertEqual(self.note(self.plugin), "")
         del self.env["HOME"]
         self.assertEqual(self.note(self.plugin), "")
+
+    def test_units_follow_the_xdg_folder(self):
+        self.env["XDG_CONFIG_HOME"] = str(self.root / "xdg")
+        self.run_in(self.plugin, "bin/drive-backup", "schedule")
+        units = self.root / "xdg/systemd/user"
+        self.assertEqual(len(list(units.iterdir())), 3)
+        self.assertFalse(self.units.exists())
+        self.assertEqual(self.note(self.plugin), "")
+        # A failed run reaches the alert only through a unit that is installed.
+        service = (units / "drive-backup.service").read_text()
+        (alert,) = re.findall(r"^OnFailure=(.+)$", service, re.M)
+        self.assertIn(
+            f'"{self.plugin}/bin/drive-backup" alert', (units / alert).read_text()
+        )
+
+    def test_schedule_fails_when_systemd_refuses(self):
+        (self.root / "commands/systemctl").write_text(
+            '#!/bin/sh\ncase "$*" in *enable*) exit 1 ;; esac\n'
+        )
+        result = subprocess.run(
+            [str(self.plugin / "bin/drive-backup"), "schedule"],
+            env=self.env,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+
+
+class RestoreOptionTests(unittest.TestCase):
+    """What restore.sh refuses before it needs restic or a backup."""
+
+    def test_wrong_options_and_a_link_as_destination(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dest = Path(temp) / "dest"
+            dangling = Path(temp) / "dangling"
+            dangling.symlink_to(Path(temp) / "nowhere")
+            for args, status in (
+                ([], 2),
+                (["--wipe", dest], 2),
+                ([dest, dest], 2),
+                (["--include", "app/main.py", dest], 2),
+                (["--include"], 2),
+                ([dangling], 1),
+            ):
+                with self.subTest(args):
+                    result = subprocess.run(
+                        ["bash", str(PLUGIN / "kit/restore.sh"), *map(str, args)],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertFalse(dest.exists())
+
+
+@unittest.skipIf(
+    Path("/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe").exists(),
+    "would show real notifications in Windows",
+)
+class AlertTests(unittest.TestCase):
+    """scripts/alert with a notify-send and a journal that only play their part."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.state = self.root / "state"
+        self.commands = self.root / "commands"
+        self.commands.mkdir()
+        self.command("systemctl", "echo 1234")
+        self.command("journalctl", "echo 'some error'")
+        self.command("notify-send", f'printf "%s\\n" "$*" >>"{self.root}/shown"')
+
+    def command(self, name, text):
+        (self.commands / name).write_text(f"#!/bin/sh\n{text}\n")
+        (self.commands / name).chmod(0o755)
+
+    def alert(self, *args, ok=True):
+        """Run it after a failed backup and return the notifications it showed."""
+        shown = self.root / "shown"
+        shown.unlink(missing_ok=True)
+        path = f"{self.commands}{os.pathsep}{os.environ['PATH']}"
+        result = subprocess.run(
+            ["bash", str(PLUGIN / "scripts/alert"), str(self.state), *args],
+            env={**os.environ, "PATH": path},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode == 0, ok, result.stderr)
+        return shown.read_text().splitlines() if shown.exists() else []
+
+    def test_the_third_failure_in_a_row_and_then_one_a_day_are_shown(self):
+        shown = [number for number in range(1, 50) if self.alert()]
+        self.assertEqual(shown, [3, 24, 48])
+
+    def test_a_notification_that_fails_is_tried_again_after_the_next_failure(self):
+        self.alert()
+        self.alert()
+        self.command("notify-send", "exit 1")
+        self.alert(ok=False)
+        self.command("notify-send", f'echo "$*" >>"{self.root}/shown"')
+        (text,) = self.alert()
+        self.assertIn("3 backups in a row have failed", text)
+        self.assertEqual(self.alert(), [])
+
+    def test_an_expired_sign_in_is_named(self):
+        self.state.mkdir()
+        (self.state / "failures").write_text("2\n")
+        self.command(
+            "journalctl",
+            'case "$*" in *=1234*) echo \'oauth2: "invalid_grant"\' ;; esac',
+        )
+        (text,) = self.alert()
+        self.assertIn("rclone config reconnect", text)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write everywhere")
+    def test_a_count_that_cannot_be_saved_warns_every_time(self):
+        self.state.mkdir()
+        self.state.chmod(0o500)
+        self.assertEqual((len(self.alert()), len(self.alert())), (1, 1))
+
+    def test_a_test_notification_does_not_count(self):
+        (text,) = self.alert("--now")
+        self.assertIn("Test", text)
+        self.assertFalse(self.state.exists())
 
 
 if __name__ == "__main__":

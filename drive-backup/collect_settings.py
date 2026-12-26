@@ -19,32 +19,62 @@ import tempfile
 from pathlib import Path
 
 NAME = r"[\w-]*(?:token|secret|password|passwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|authorization)[\w-]*"
-KEY = re.compile(NAME + r"$|_auth$", re.I)
+# "pass" and "pwd" only as a word of their own: not in "bypass" or "compass".
+SHORT = r"(?:[\w-]*[_-])?(?:pass|pwd)|(?-i:[\w-]*[a-z0-9](?:Pass|Pwd))"
+SECRET = rf"(?:{NAME}|_auth|(?<![\w-])(?:{SHORT}))"
+KEY = re.compile(SECRET + r"$", re.I)
+# The start of a fixed value. "$NAME" and $(command) are not one, but '$abc' is.
+VALUE = r"(?:[\"']?[^\s\"'$({\[,;]|'\$(?![{(]|(?-i:[A-Z_][A-Z0-9_]*)'))"
 # A credential inside any text: a header, a command line option, or a URL with a login.
 INLINE = re.compile(
     r"\b(?:bearer|basic)\s+[\w.~+/=-]{8,}"
     rf"|--?{NAME}[\s=]+[^\s-]"
-    r"|://[^/@\s:]+:[^/@\s]+@",
+    rf"|(?<![\w-])--?(?:{SHORT})[\s=]+[^\s-]"
+    r"|://[^/@\s:]+:[^/@\s]+@"
+    # curl: -u ann:key and user = "ann:key", but not the numbers in "user: 1000:1000".
+    # Other programs have a -u too, so only after "curl" or at the start of a line.
+    r"|(?:\bcurl\b.*?\s|(?:^|\n)\s*)(?:-[a-z]*u\s*|(?:--)?(?:proxy-)?user[\s=:]+)"
+    r"[\"']?(?!\d+:\d+\b)[^\s:\"'$/]+:[^\s:\"'$/]"
+    # .netrc: login ann password key
+    r"|^\s*(?:(?:machine|login|user|account|port)\s+\S+\s+|default\s+)*"
+    r"(?:password|passwd)\s+[^\s=:]"
+    # fish and csh: set -gx NAME key
+    rf"|^\s*(?:set|setenv)\s+(?:-\S+\s+)*{SECRET}\s+{VALUE}"
+    # XML: <password>key</password> and <add key="password" value="key"/>
+    rf"|<{SECRET}(?:\s[^>]*)?>[^<]*[^\s<][^<]*</"
+    rf"|\b(?:key|name)=[\"']{SECRET}[\"'][^>]*\bvalue=[\"'][^\"']"
+    # {name: PASSWORD, value: key}
+    rf"|\b(?:key|name)[\"']?\s*:\s*[\"']?{SECRET}[\"']?\s*,\s*[\"']?value[\"']?\s*:",
     re.I,
 )
 # NAME = value. Numbers, booleans and values computed by a script are not credentials.
 ASSIGNMENT = re.compile(
-    rf"(?:{NAME}|_auth)[\"']?\s*[=:]\s*"
+    rf"{SECRET}[\"']?\s*[=:]\s*"
     # The whole value must be a number or a constant: "2024 summer" is a password.
     r"(?!([\"']?)(?:\d+(?:\.\d+)?|true|false|null|none)\1\s*[)}\]]*"
     r"(?:[,;](?:\s|$)|\s*(?:#|$)))"
-    r"[\"']?[^\s\"'$({\[,;]",
+    rf"{VALUE}",
     re.I,
 )
 # A secret name whose value is a list, a table or a text on the lines below it.
 OPENING = re.compile(
-    rf"(?:{NAME}|_auth)[\"']?\s*(?:[=:]\s*([\[{{(]|\"\"\"|\'\'\')|:\s*([|>&!].*)?$)",
+    rf"{SECRET}[\"']?\s*(?:[=:]\s*([\[{{(]|\"\"\"|\'\'\')|:\s*([|>&!].*)?$)",
     re.I,
 )
+# A list of names and values: "name: PASSWORD", and "value: key" on a line below it.
+NAMED = re.compile(
+    rf"\s*(?:-\s+)*[\"']?(?:key|name)[\"']?\s*[=:]\s*[\"']?{SECRET}[\"']?\s*,?\s*$",
+    re.I,
+)
+ITS_VALUE = re.compile(r"\s*(?:-\s+)*[\"']?value[\"']?\s*[=:]", re.I)
+XML_OPENING = re.compile(rf"<({SECRET})(?:\s[^>]*)?>$", re.I)  # or "<your-token>"
 SECTION = re.compile(r"\s*\[+([^\[\]$]+)\]+\s*(?:[#;].*)?$")
-# In code only a quoted text, or a shell-style NAME=value, is a fixed value.
+# In code only a quoted text, also in a list, or a shell-style NAME=value, is a fixed value.
 FIXED_IN_CODE = re.compile(
-    rf"{NAME}[\"']?\s*[=:]\s*(?:\"[^\"$]+\"|'[^']+')|^\s*(?:export\s+)?{NAME}=[^\s\"'$(]",
+    rf"{SECRET}[\"']?\s*(?::\s*[\w.\[\], |]+=|[=:])\s*[\[(]?\s*"
+    r"(?:[rbu]{0,2}(?:\"[^\"$]+\"|'[^']+')|[rf]{1,2}(?:\"[^\"{]|'[^'{]))"
+    rf"|^\s*(?:export\s+)?{SECRET}=[^\s\"'$(]"
+    rf"|^\s*(?:set|setenv)\s+(?:-\S+\s+)*{SECRET}\s+{VALUE}",
     re.I | re.M,
 )
 CODE = {".py", ".sh", ".js", ".mjs", ".ts"}
@@ -62,8 +92,13 @@ def clean_json(value, removed: list[str], secret: bool = False):
     """Drop texts that look like credentials, and every text below a key named like one."""
     if isinstance(value, dict):
         kept = {}
+        # {"name": "PASSWORD", "value": "key"}
+        pair = any(
+            isinstance(value.get(name), str) and KEY.search(value[name])
+            for name in ("name", "key")
+        )
         for key, item in value.items():
-            named = secret or bool(KEY.search(key))
+            named = secret or bool(KEY.search(key)) or (pair and key == "value")
             if isinstance(item, str) and item and (named or is_secret(item)):
                 removed.append(key)
             else:
@@ -92,7 +127,8 @@ def clean_lines(lines: list[str]) -> list[str]:
     depth = 0  # open brackets of a list or table
     quote = ""  # the closing quotes of a text over several lines
     indent = -1  # of the YAML key that the block belongs to
-    for line in lines:
+    named = False  # after "name: PASSWORD"
+    for number, line in enumerate(lines):
         text = line.strip()
         bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", text)
         balance = sum(bare.count(c) for c in "[{(") - sum(bare.count(c) for c in ")}]")
@@ -107,6 +143,19 @@ def clean_lines(lines: list[str]) -> list[str]:
             if start > indent or (start == indent and text.startswith("- ")):
                 continue
             indent = -1
+        prefix = re.match(r"\s*(?:-\s+)*", line)
+        start = prefix.end() if prefix else 0
+        if named and ITS_VALUE.match(line):
+            named = False
+            indent = start
+            continue
+        named = bool(NAMED.match(line)) or (
+            named and text != "" and not text.startswith("-")
+        )
+        tag = XML_OPENING.match(text)
+        if tag and any(f"</{tag[1]}" in later for later in lines[number + 1 :]):
+            quote = f"</{tag[1]}"
+            continue
         header = SECTION.match(line)
         if header:
             section = any(
@@ -121,8 +170,7 @@ def clean_lines(lines: list[str]) -> list[str]:
             elif opening[1]:
                 depth = max(0, balance)
             else:
-                prefix = re.match(r"\s*(?:-\s+)*", line)
-                indent = prefix.end() if prefix else 0
+                indent = start
             continue
         if not is_secret(line):
             kept.append(line)
@@ -172,6 +220,10 @@ def copy(source: Path, target: Path) -> None:
         shutil.copy2(
             source, target
         )  # follows a link, such as one into a dotfiles folder
+    # The copy of a read-only folder or file must still change.
+    for path in (target, *target.rglob("*")):
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | (0o700 if path.is_dir() else 0o600))
 
 
 def main() -> int:
