@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.6
+
+- A new rule: hand in every change as a pull request, and merge it after its review with every thread resolved.
+
 ## 0.2.5
 
 - A subagent that writes a reply for minutes no longer has its later commands refused.
