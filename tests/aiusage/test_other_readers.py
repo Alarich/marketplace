@@ -13,9 +13,14 @@ READERS = Path(__file__).resolve().parents[2] / "aiusage" / "readers"
 
 
 def run_reader(name, *args, since="20260420", until="20260420", check=True):
+    path = READERS / f"{name}-reader.py"
+    # By its path, so that coverage and devtools/mutate see which lines run. The
+    # stand-in stays streamed, because coverage.toml lists it as unmeasured.
+    streamed = name == "fixture"
     return subprocess.run(
-        [sys.executable, "-", "--since", since, "--until", until, *args],
-        input=(READERS / f"{name}-reader.py").read_text(),
+        [sys.executable, "-I", "-" if streamed else str(path)]
+        + ["--since", since, "--until", until, *args],
+        input=path.read_text() if streamed else None,
         text=True,
         capture_output=True,
         check=check,
@@ -779,8 +784,8 @@ def test_copilot_reads_and_detects_a_relocated_home(tmp_path):
     )
     assert subprocess.run(probe, env=env).returncode == 0
     result = subprocess.run(
-        [sys.executable, "-", "--since", "20260420", "--until", "20260420"],
-        input=(READERS / "copilot-reader.py").read_text(),
+        [sys.executable, "-I", str(READERS / "copilot-reader.py")]
+        + ["--since", "20260420", "--until", "20260420"],
         text=True,
         capture_output=True,
         check=True,
