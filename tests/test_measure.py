@@ -110,6 +110,15 @@ def test_check_refuses_a_lower_share_and_a_lowered_floor(repo, capfd):
     assert "tool has no floor" in capfd.readouterr().err
 
 
+def test_a_part_exactly_at_its_floor_passes(repo, capfd):
+    limits = repo / measure.LIMITS
+    assert measure.main(["gaps", "tool"]) == 0
+    together = capfd.readouterr().out.rsplit("together: ", 1)[1].split("%")[0]
+    limits.write_text(LIMITS.replace("tool = 50", f"tool = {together}"))
+    assert measure.main(["check"]) == 0
+    assert f"tool: {together}% (floor {together}%)" in capfd.readouterr().out
+
+
 def test_check_names_files_that_no_test_runs(repo, monkeypatch, capfd):
     names = ["tool/sizes.py", "tool/other.py"]
     monkeypatch.setattr(measure, "product", lambda: names)
