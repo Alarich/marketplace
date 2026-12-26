@@ -32,7 +32,8 @@ INLINE = re.compile(
     rf"|(?<![\w-])--?(?:{SHORT})[\s=]+[^\s-]"
     r"|://[^/@\s:]+:[^/@\s]+@"
     # curl: -u ann:key and user = "ann:key", but not the numbers in "user: 1000:1000".
-    r"|(?:(?<![\w-])-u\s*|(?<![\w-])(?:--)?(?:proxy-)?user[\s=:]+)"
+    # Other programs have a -u too, so only after "curl" or at the start of a line.
+    r"|(?:\bcurl\b.*?\s|(?:^|\n)\s*)(?:-[a-z]*u\s*|(?:--)?(?:proxy-)?user[\s=:]+)"
     r"[\"']?(?!\d+:\d+\b)[^\s:\"'$/]+:[^\s:\"'$/]"
     # .netrc: login ann password key
     r"|^\s*(?:(?:machine|login|user|account|port)\s+\S+\s+|default\s+)*"
@@ -40,7 +41,7 @@ INLINE = re.compile(
     # fish and csh: set -gx NAME key
     rf"|^\s*(?:set|setenv)\s+(?:-\S+\s+)*{SECRET}\s+{VALUE}"
     # XML: <password>key</password> and <add key="password" value="key"/>
-    rf"|<{SECRET}(?:\s[^>]*)?>\s*[^\s<]"
+    rf"|<{SECRET}(?:\s[^>]*)?>[^<]*[^\s<][^<]*</"
     rf"|\b(?:key|name)=[\"']{SECRET}[\"'][^>]*\bvalue=[\"'][^\"']"
     # {name: PASSWORD, value: key}
     rf"|\b(?:key|name)[\"']?\s*:\s*[\"']?{SECRET}[\"']?\s*,\s*[\"']?value[\"']?\s*:",
@@ -66,13 +67,14 @@ NAMED = re.compile(
     re.I,
 )
 ITS_VALUE = re.compile(r"\s*(?:-\s+)*[\"']?value[\"']?\s*[=:]", re.I)
-XML_OPENING = re.compile(rf"<({SECRET})(?:\s[^>]*)?>$", re.I)
+XML_OPENING = re.compile(rf"<({SECRET})(?:\s[^>]*)?>$", re.I)  # or "<your-token>"
 SECTION = re.compile(r"\s*\[+([^\[\]$]+)\]+\s*(?:[#;].*)?$")
 # In code only a quoted text, also in a list, or a shell-style NAME=value, is a fixed value.
 FIXED_IN_CODE = re.compile(
     rf"{SECRET}[\"']?\s*(?::\s*[\w.\[\], |]+=|[=:])\s*[\[(]?\s*"
     r"(?:[rbu]{0,2}(?:\"[^\"$]+\"|'[^']+')|[rf]{1,2}(?:\"[^\"{]|'[^'{]))"
-    rf"|^\s*(?:export\s+)?{SECRET}=[^\s\"'$(]",
+    rf"|^\s*(?:export\s+)?{SECRET}=[^\s\"'$(]"
+    rf"|^\s*(?:set|setenv)\s+(?:-\S+\s+)*{SECRET}\s+{VALUE}",
     re.I | re.M,
 )
 CODE = {".py", ".sh", ".js", ".mjs", ".ts"}
@@ -126,7 +128,7 @@ def clean_lines(lines: list[str]) -> list[str]:
     quote = ""  # the closing quotes of a text over several lines
     indent = -1  # of the YAML key that the block belongs to
     named = False  # after "name: PASSWORD"
-    for line in lines:
+    for number, line in enumerate(lines):
         text = line.strip()
         bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", text)
         balance = sum(bare.count(c) for c in "[{(") - sum(bare.count(c) for c in ")}]")
@@ -150,8 +152,8 @@ def clean_lines(lines: list[str]) -> list[str]:
         named = bool(NAMED.match(line)) or (
             named and text != "" and not text.startswith("-")
         )
-        tag = XML_OPENING.search(text)
-        if tag:
+        tag = XML_OPENING.match(text)
+        if tag and any(f"</{tag[1]}" in later for later in lines[number + 1 :]):
             quote = f"</{tag[1]}"
             continue
         header = SECTION.match(line)

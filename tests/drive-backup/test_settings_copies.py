@@ -115,6 +115,7 @@ def machine(tmp_path, monkeypatch):
         'proxy-user "ann:LEAK"',
         "0 * * * * curl -u ann:LEAK https://git.example",
         "curl --user ann:LEAK https://git.example",
+        "curl -sSu ann:LEAK https://git.example",
         "set -gx API_TOKEN LEAK",
         "setenv API_TOKEN 'LEAK'",
         # Short names
@@ -126,6 +127,7 @@ def machine(tmp_path, monkeypatch):
         # XML
         "<password>LEAK</password>",
         '<apiKey id="1">LEAK</apiKey>',
+        "  -u ann:LEAK \\",
         '<add key="DbPassword" value="LEAK" />',
         # A name and its value
         "- {name: DB_PASSWORD, value: LEAK}",
@@ -170,6 +172,13 @@ def test_a_line_with_a_key_is_dropped(line):
         "<password></password>",
         "<name>ann</name>",
         "- {name: EDITOR, value: vim}",
+        # A placeholder is no XML, and other programs than curl have a -u.
+        "# write it to <your-token>",
+        "<your-token>",
+        "# login <token> <host>",
+        "5 * * * * date -u +%Y-%m-%dT%H:%M:%SZ",
+        "docker run -u app:app example",
+        "rsync -u host:folder .",
     ],
 )
 def test_a_line_without_a_key_stays(line):
@@ -260,6 +269,7 @@ def test_the_copies_keep_what_a_new_computer_needs(machine):
         "app/plain.json": '{"b":1,   "a": "ü"}',
         "app/notes.md": "Set token=your-own-value first.\n",
         "app/run.py": "token = read_token()\npassword = None\nsecret: str = load(1)\n",
+        "app/time.sh": "date -u +%Y-%m-%dT%H:%M:%SZ\necho 'login <token> <host>'\n",
         "app/more.py": 'password = f"{word}"\ntokens = [first, second]\n',
         "app/tool": '#!/bin/sh\nTOKEN="$(get-token)"\n',
         "app/plain.conf": "colour = blue\n",
@@ -307,6 +317,9 @@ def test_a_file_deep_in_a_folder_and_a_folder_listed_twice(machine):
         ("run.sh", "x=1\nexport API_TOKEN=LEAK\n"),
         ("run.ts", "fetch('https://ann:LEAK@git.example')\n"),
         ("run", "#!/bin/sh\nTOKEN=LEAK\n"),
+        ("fish", "#!/usr/bin/fish\nset -gx API_TOKEN LEAK\n"),
+        ("fetch.sh", "x=1\ncurl -s -u ann:LEAK https://git.example\n"),
+        ("fetch2.sh", "curl -s \\\n  -u ann:LEAK \\\n  https://git.example\n"),
     ],
 )
 def test_a_program_with_a_key_is_left_out_whole(machine, capsys, name, text):
