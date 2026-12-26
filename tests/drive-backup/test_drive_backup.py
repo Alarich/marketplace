@@ -839,10 +839,6 @@ class RestoreOptionTests(unittest.TestCase):
                     self.assertFalse(dest.exists())
 
 
-@unittest.skipIf(
-    Path("/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe").exists(),
-    "would show real notifications in Windows",
-)
 class AlertTests(unittest.TestCase):
     """scripts/alert with a notify-send and a journal that only play their part."""
 
