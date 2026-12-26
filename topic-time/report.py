@@ -101,7 +101,7 @@ def compute_inflated_sessions(per_session: list[dict]) -> list[dict]:
             continue
         active = s.get("active_min", 0) or 0
         wall = s.get("wall_min", 0) or 0
-        if wall <= INFLATED_WALL_MIN or active <= INFLATED_ACTIVE_MIN:
+        if wall < INFLATED_WALL_MIN or active <= INFLATED_ACTIVE_MIN:
             continue
         out.append(
             {
@@ -347,16 +347,17 @@ def _extract_tool_name(rec: dict) -> str:
 
 
 Event = Tuple[
-    datetime, Path, int, str, int, str, bool, bool
+    datetime, Path, int, str, int, str, bool, bool, bool
 ]  # (ts, path, lineno, kind, duration_ms_self, tool_name, tools_running,
-#    from_subagent)
+#    from_subagent, tool_awaited)
 # tool_name is the dispatched tool's name on `assistant_tool` records, and
 # decision tool's name ("AskUserQuestion", "ExitPlanMode") on a `tool_result`
 # that answers a question or plan approval. A result known to come from any
 # other tool carries that tool's name; an unidentified one carries "".
 # Used to detect decision waits (which the gap math drops as user-think time).
 # tools_running says whether tools the main agent dispatched, other than
-# decision tools, are still running after the event.
+# decision tools, are still running after the event. tool_awaited says whether
+# one of them returns later, so the time up to the next event is tool time.
 
 
 def iter_session_events(jsonl_paths: Iterable[Path]) -> list[Event]:
@@ -383,6 +384,7 @@ def iter_session_events(jsonl_paths: Iterable[Path]) -> list[Event]:
                     _extract_tool_name(rec),
                     False,
                     is_subagent_log(path),
+                    False,
                 )
             )
         emit_warnings(warnings, debug=True)
@@ -426,6 +428,11 @@ def _gap_dropped(prev: Event, curr: Event) -> bool:
 
     Keep rules:
 
+    0. A tool the main agent dispatched runs across the gap and returns later:
+       counted in full, whatever the gap lies between (events of a subagent,
+       a message sent mid-run). Comes before rule 1 but after rule 2. A call
+       without a result proves nothing, since the session may have died there.
+
     3. Gap ≤ IDLE_DROP_SEC (75s): counted in full. Default for all other
        transitions — fast agent flow and brief model pauses.
 
@@ -447,14 +454,18 @@ def _gap_dropped(prev: Event, curr: Event) -> bool:
     prev_kind = prev[3]
     curr_kind = curr[3]
 
+    if _is_decision_wait(prev, curr):
+        return True
+
+    # Rule 0: a tool runs across the gap
+    if any(prev[8:]):
+        return False
+
     # Rule 1: user reading
     if prev_kind in ("assistant_text", "user_command") and curr_kind in (
         "user_prompt",
         "user_command",
     ):
-        return True
-
-    if _is_decision_wait(prev, curr):
         return True
 
     gap = (curr[0] - prev[0]).total_seconds()
@@ -1131,6 +1142,7 @@ def _event_tuple(event: NormalizedEvent) -> Event | None:
         event.tool_name,
         False,
         not event.parent_scope,
+        False,
     )
 
 
@@ -1172,6 +1184,9 @@ def _link_tool_results(pairs: list[tuple[Event, NormalizedEvent]]) -> list[Event
     as the person's.
     """
     names = {call: name for _, event in pairs for call, name in event.tool_calls}
+    returned = {
+        call for _, event in pairs if event.parent_scope for call in event.tool_results
+    }
     running: set[str] = set()
     batch_returned = False
     out: list[Event] = []
@@ -1196,7 +1211,8 @@ def _link_tool_results(pairs: list[tuple[Event, NormalizedEvent]]) -> list[Event
             elif event.kind in ("tool_result", "user_prompt"):
                 running.difference_update(event.tool_results)
                 batch_returned = True
-        out.append((*item[:5], tool_name, bool(running), item[7]))
+        awaited = not running.isdisjoint(returned)
+        out.append((*item[:5], tool_name, bool(running), item[7], awaited))
     return out
 
 

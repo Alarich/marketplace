@@ -1,5 +1,9 @@
 # session-analyzer changelog
 
+## 0.1.2
+
+- Keeps the exit code of failed Codex commands, so that timeouts and searches without a match are told apart from failures, counts prompts that are only an image in the daily numbers of Pi and Codex, and no longer lists a project for a Claude Code session that was only copied there.
+
 ## 0.1.1
 
 - Indexes the rest of the archive when a tool call in it has no name, instead of stopping.
