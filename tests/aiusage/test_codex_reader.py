@@ -46,8 +46,9 @@ def session(root, *rows, day="20", name="session.jsonl"):
 
 def run(root, since=DAY, until=DAY, *, check=True):
     return subprocess.run(
-        [sys.executable, "-", "--root", str(root), "--since", since, "--until", until],
-        input=READER.read_text(),
+        # By its path, so that coverage and devtools/mutate see which lines run.
+        [sys.executable, "-I", str(READER)]
+        + ["--root", str(root), "--since", since, "--until", until],
         text=True,
         capture_output=True,
         check=check,
