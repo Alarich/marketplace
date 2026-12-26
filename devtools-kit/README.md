@@ -75,4 +75,4 @@ The kit writes only into the repository you name. Its commands keep logs and tim
 
 ## Development
 
-Run `devtools/validate --plugin devtools-kit` from the marketplace root. The files that get copied are in `kit/`, and `tests/devtools-kit/` tries them in throwaway repositories.
+Run `devtools/validate --plugin devtools-kit` from the marketplace root. The files that get copied are in `kit/`. They have no tests of their own. `tests/devtools-kit/` tests only the program that installs them.

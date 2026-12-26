@@ -136,18 +136,6 @@ SYNTHETIC_RULES = [
     (name, re.compile(re.escape(value), re.I))
     for name, value in SYNTHETIC_VALUES.items()
 ]
-FIXTURES = {
-    "private-guard-rules": (".claude/skill-guards.json", "{}\n"),
-    "fixture-database": ("tests/fixtures/leak.db", "not a real database\n"),
-    "secret-assignment": (
-        "secret.txt",
-        "api_" + "key = " + "abcdefghijklmnopqrstuvwxyz" + "123456\n",
-    ),
-    "synthetic-file-class": ("leak.db", "not a real database\n"),
-    "real-home-path": ("home.txt", "/" + "home/" + "synthetic-fixture" + "/notes\n"),
-    "real-email-address": ("email.txt", "synthetic" + "@" + "fixture" + ".synthetic\n"),
-    **{name: (f"{name}.txt", value + "\n") for name, value in SYNTHETIC_VALUES.items()},
-}
 
 
 def load_private_rules(root):
@@ -422,16 +410,7 @@ def main():
         type=Path,
         help="audit only what the commits listed in this file add",
     )
-    parser.add_argument("--fixture", choices=sorted(FIXTURES))
     args = parser.parse_args()
-    if args.fixture:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            name, content = FIXTURES[args.fixture]
-            target = root / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
-            raise SystemExit(run(root))
     commits = args.commits.read_text().split() if args.commits else None
     raise SystemExit(run(Path(args.root), commits))
 
