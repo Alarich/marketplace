@@ -13,6 +13,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[2] / "drive-backup"
 TOOL = PLUGIN / "bin/drive-backup"
+STORES = PLUGIN.parent / "tests/fixtures/drive-backup"
 
 
 @unittest.skipUnless(
@@ -65,6 +66,14 @@ class DriveBackupTests(unittest.TestCase):
             "private": {"sources": ["~/.conf*"]},
         }
         self.configure()
+        # Empty stores that restic opens at once. Tests of a first backup call start_without_stores().
+        for store, ready in (("repo", "repo"), ("private", "encrypted")):
+            shutil.copytree(STORES / ready, self.drive / store)
+            for folder in ("data", "index", "locks", "snapshots"):
+                (self.drive / store / folder).mkdir()
+
+    def start_without_stores(self):
+        shutil.rmtree(self.drive)
 
     def configure(self, **changes):
         self.settings.update(changes)
@@ -254,6 +263,7 @@ class DriveBackupTests(unittest.TestCase):
         self.restore("--include", self.src / "app/typo", self.root / "o3", ok=False)
 
     def test_private_backup_needs_only_the_password(self):
+        self.start_without_stores()
         self.password.unlink()
         # Without a password the ordinary backup is still saved, and the run fails.
         self.assertIn("set-password", self.run_cmd(TOOL, "backup", ok=False).stderr)
@@ -315,6 +325,7 @@ class DriveBackupTests(unittest.TestCase):
         self.assertTrue((restored / "rootvenv/mine.py").exists())
 
     def test_dry_run_uploads_nothing(self):
+        self.start_without_stores()
         self.run_cmd(TOOL, "dry-run")
         self.assertFalse(self.drive.exists())
 
@@ -460,6 +471,7 @@ class DriveBackupTests(unittest.TestCase):
         self.assertIn("install gitleaks", self.run_cmd(TOOL, "doctor", ok=False).stdout)
 
     def test_password_is_never_backed_up(self):
+        self.start_without_stores()
         # The default place, inside a folder that both backups include.
         del self.settings["password_file"]
         data = self.root / "data/drive-backup"
@@ -487,6 +499,7 @@ class DriveBackupTests(unittest.TestCase):
         self.run_cmd(TOOL, "versions", data / "password", ok=False)
 
     def test_config_commands(self):
+        self.start_without_stores()
         self.run_cmd(TOOL, "doctor")
         self.assertIn(str(self.config), self.run_cmd(TOOL, "paths").stdout)
         self.run_cmd(TOOL, "init", ok=False)
@@ -554,6 +567,7 @@ class DriveBackupTests(unittest.TestCase):
         self.assertFalse(failures.exists())
 
     def test_a_remote_that_cannot_be_reached_fails_and_starts_no_new_backup(self):
+        self.start_without_stores()
         self.fake_rclone("*")
         self.run_cmd(TOOL, "backup", ok=False)
         self.password.unlink()
