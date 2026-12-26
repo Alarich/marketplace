@@ -1,0 +1,12 @@
+{
+  "name": "autocleanup",
+  "version": "0.1.0",
+  "description": "Removes a Claude Code session's temporary scratchpad when the session ends on Linux.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/autocleanup",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

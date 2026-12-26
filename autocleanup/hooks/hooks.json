@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "exec python3 -I \"${CLAUDE_PLUGIN_ROOT}/hooks/cleanup.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
