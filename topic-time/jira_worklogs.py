@@ -872,7 +872,9 @@ def run(args: argparse.Namespace) -> int:
         return 2
     explicit_keys = []
     if args.issues is not None:
-        explicit_keys = [key.strip() for key in args.issues.split(",") if key.strip()]
+        explicit_keys = [
+            key.strip().upper() for key in args.issues.split(",") if key.strip()
+        ]
         bad = [key for key in explicit_keys if not _ISSUE_KEY_RE.fullmatch(key)]
         if bad:
             print(
