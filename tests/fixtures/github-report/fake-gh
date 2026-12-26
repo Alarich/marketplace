@@ -336,6 +336,150 @@ def rest_page(endpoint, items):
     return items[start : start + size]
 
 
+def world():
+    """A test's own repositories, commits and pull requests: FAKE_GH_WORLD=FILE."""
+    path = os.environ.get("FAKE_GH_WORLD")
+    if not path:
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def world_account(login):
+    if login.endswith("[bot]"):
+        return {"id": 900, "login": login, "type": "Bot"}
+    known = {**USERS, MAINTAINER["login"]: MAINTAINER}
+    return known.get(login) or {"id": 901, "login": login, "type": "User"}
+
+
+def world_pull(row):
+    out = pull(
+        row["number"],
+        row["author"],
+        row["title"],
+        row["created"],
+        row.get("merged"),
+        row.get("sha"),
+        world_account(row["merged_by"]) if row.get("merged_by") else None,
+        row.get("head", "feature/x"),
+    )
+    out["state"] = row.get("state", out["state"])
+    out["updated_at"] = row.get("updated", out["updated_at"])
+    return out
+
+
+def world_reviews(row):
+    return [
+        review(world_account(login), state, at)
+        for login, state, at in row.get("reviews", [])
+    ]
+
+
+def world_comments(row):
+    return [{"user": world_account(login)} for login in row.get("comments", [])]
+
+
+def world_search(data, endpoint):
+    terms = search_terms(endpoint)
+    if endpoint.startswith("search/commits"):
+        found = [
+            {"repository": {"full_name": row["repo"]}}
+            for row in data["commits"]
+            if row["author"] == terms["author"]
+            and in_range(row["date"][:10], terms["committer-date"])
+        ]
+    else:
+        found = []
+        for row in data["pulls"]:
+            item = world_pull(row)
+            if "reviewed-by" in terms:
+                reviewers = {entry[0].lower() for entry in row.get("reviews", [])}
+                match = (
+                    terms["reviewed-by"] in reviewers
+                    and row["author"] != terms["reviewed-by"]
+                    and in_range(item["updated_at"][:10], terms["updated"])
+                )
+            else:
+                match = row["author"] == terms["author"] and in_range(
+                    row["created"][:10], terms["created"]
+                )
+            if match:
+                url = f"https://api.example.invalid/repos/{row['repo']}"
+                found.append({**search_item(item), "repository_url": url})
+    emit({"total_count": len(found), "items": rest_page(endpoint, found)})
+    return 0
+
+
+def world_repo(data, endpoint):
+    parts = path_parts(endpoint)
+    name, rest = "/".join(parts[1:3]), parts[3:]
+    if name not in data["repos"]:
+        return fail_http(404, "Not Found")
+    if not rest:
+        emit({"full_name": name, **data["repos"][name]})
+        return 0
+    commits = [row for row in data["commits"] if row["repo"] == name]
+    if rest == ["commits"]:
+        params = query(endpoint)
+        since = params.get("since", [""])[0]
+        until = params.get("until", ["9999"])[0]
+        author = params.get("author", [None])[0]
+        found = [
+            gh_commit(
+                row["sha"],
+                row["message"],
+                "dev@example.invalid",
+                row["date"],
+                ["p1", "p2"][: row.get("parents", 1)],
+            )
+            for row in commits
+            if since <= row["date"] <= until and author in (None, row["author"])
+        ]
+        emit(rest_page(endpoint, found))
+        return 0
+    if rest[0] == "commits":
+        files = next(row.get("files", []) for row in commits if row["sha"] == rest[1])
+        emit(
+            {
+                "sha": rest[1],
+                "stats": {
+                    "additions": sum(row[1] for row in files),
+                    "deletions": sum(row[2] for row in files),
+                },
+                "files": [
+                    {"filename": path, "additions": add, "deletions": delete}
+                    for path, add, delete in files
+                ],
+            }
+        )
+        return 0
+    row = next(
+        row
+        for row in data["pulls"]
+        if row["repo"] == name and row["number"] == int(rest[1])
+    )
+    if rest[2:] == ["reviews"]:
+        emit(rest_page(endpoint, world_reviews(row)))
+    elif rest[2:] == ["comments"]:
+        emit(rest_page(endpoint, world_comments(row)))
+    else:
+        emit(world_pull(row))
+    return 0
+
+
+def discussion_of(full_name, number):
+    """A pull request's reviews and comments, or None when it does not exist."""
+    data = world()
+    if data is None:
+        if full_name == REPO and number in pulls():
+            return reviews_of(number), comments_of(number)
+        return None
+    for row in data["pulls"]:
+        if row["repo"] == full_name and row["number"] == number:
+            return world_reviews(row), world_comments(row)
+    return None
+
+
 GRAPHQL_PULL = re.compile(
     r'(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) '
     r"\{ pullRequest\(number: (\d+)\)"
@@ -367,8 +511,8 @@ def handle_graphql(text):
     missing = os.environ.get("FAKE_GH_GRAPHQL_MISSING")
     data, errors = {}, []
     for alias, owner, name, number in GRAPHQL_PULL.findall(text):
-        known = f"{owner}/{name}" == REPO and int(number) in pulls()
-        if not known or number == missing:
+        discussion = discussion_of(f"{owner}/{name}", int(number))
+        if discussion is None or number == missing:
             data[alias] = {"pullRequest": None}
             errors.append(
                 {
@@ -380,10 +524,10 @@ def handle_graphql(text):
             continue
         found = {
             "number": int(number),
-            "reviews": graphql_connection(reviews_of(int(number)), True),
+            "reviews": graphql_connection(discussion[0], True),
         }
         if "comments(" in text:
-            found["comments"] = graphql_connection(comments_of(int(number)), False)
+            found["comments"] = graphql_connection(discussion[1], False)
         data[alias] = {"pullRequest": found}
     if not errors:
         emit({"data": data})
@@ -658,9 +802,18 @@ def handle_api(endpoint: str):
         user["html_url"] = f"https://{host}/{user['login']}"
         emit(user)
         return 0
+    parts = path_parts(endpoint)
+    data = world()
+    if data is not None:
+        if parts[0] == "search":
+            return world_search(data, endpoint)
+        if parts[0] == "repos":
+            return world_repo(data, endpoint)
+        if parts[2:] == ["events"]:
+            emit(rest_page(endpoint, data.get("events", [])))
+            return 0
     if endpoint.startswith("search/"):
         return handle_search(endpoint)
-    parts = path_parts(endpoint)
     if parts[0] == "users" and len(parts) >= 3 and parts[2] == "events":
         return handle_events(endpoint)
     if parts[0] == "users" and len(parts) == 2:
