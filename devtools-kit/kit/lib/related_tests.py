@@ -270,7 +270,8 @@ def changed_symbols(names):
     if not code:
         return found
     diff = subprocess.run(
-        ["git", "diff", "-U0", "--no-renames", "--no-ext-diff", base, "--", *code],
+        ["git", "-c", "core.quotePath=false", "diff", "-U0", "--no-renames"]
+        + ["--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base, "--", *code],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -280,7 +281,9 @@ def changed_symbols(names):
     current = ""
     for line in diff.splitlines():
         if line.startswith(("+++ b/", "--- a/")):
-            current = line[6:]
+            current = line[6:].rstrip(
+                "\t"
+            )  # Git ends a name that holds a space with one
             continue
         if line.startswith("@@"):
             line = "+" + line.split("@@", 2)[-1].strip()

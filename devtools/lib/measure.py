@@ -209,10 +209,12 @@ def changed_lines(since: str, names: list[str]) -> dict[str, set[int]]:
     """Lines that differ from a commit. All lines of a file that Git does not know yet."""
     found: dict[str, set[int]] = {}
     name = ""
-    plain = ["--unified=0", "--no-ext-diff", "--no-color", "--src-prefix=a/"]
-    for line in git("diff", *plain, "--dst-prefix=b/", since).splitlines():
+    command = ["-c", "core.quotePath=false", "diff", "--unified=0", "--no-ext-diff"]
+    command += ["--no-color", "--src-prefix=a/", "--dst-prefix=b/", since]
+    for line in git(*command).splitlines():
         if line.startswith("+++ "):
-            name = line.removeprefix("+++ ").removeprefix("b/")
+            # Git ends a name that holds a space with a tab.
+            name = line.removeprefix("+++ ").removeprefix("b/").rstrip("\t")
         elif match := re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line):
             start = int(match[1])
             lines = range(start, start + int(match[2] or 1))

@@ -284,6 +284,23 @@ def test_an_item_that_cannot_start_is_a_failure(repo, validate):
     assert status == 1 and "could not be started" in out
 
 
+def test_a_wrong_time_limit_ends_the_run_before_any_item(repo, validate):
+    repo.item("10-first", "touch started")
+    repo.item("20-wrong", "touch started", time_limit="soon")
+    assert validate()[0] not in (0, None)
+    assert not (repo.root / "started").exists()
+
+
+def test_an_item_waits_for_a_neighbour_that_it_needs(repo, validate):
+    repo.item("10-build", "sleep 0.3; exit 1", side_by_side="yes")
+    repo.item("20-other", "true", side_by_side="yes")
+    repo.item("30-use", "touch used", side_by_side="yes", after="10-build")
+    status, out = validate()
+    assert status == 1 and passed(out) == ["20-other"]
+    assert "not run  30-use, because 10-build failed" in out
+    assert not (repo.root / "used").exists()
+
+
 def test_an_item_that_ignores_its_time_limit_is_killed(repo, validate):
     pid = repo.root.parent / "pid"
     body = f"trap '' TERM; echo $$ >{pid}; while :; do sleep 0.1; done"

@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.3
+
+- Makes an item wait for a neighbour that it needs, ends a run with a wrong time limit before anything starts, and finds the tests of a changed function whatever the Git settings are.
+
 ## 0.1.2
 
 - Warns about what goes wrong with coverage, mutation testing, formatters and browsers, and asks for a control run before faults are planted.

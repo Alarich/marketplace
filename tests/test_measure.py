@@ -209,6 +209,17 @@ def test_changed_lines(repo):
     assert found == {"tool/sizes.py": {4, 5, 11}, "tool/new.py": {1, 2}}
 
 
+def test_changed_lines_of_names_that_git_quotes_or_marks(repo):
+    names = ["tool/a b.py", "tool/\u00e4.py"]
+    for name in names:
+        (repo / name).write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "more")
+    for name in names:
+        (repo / name).write_text("x = 1\ny = 1\n")
+    assert measure.changed_lines("HEAD", names) == {name: {2} for name in names}
+
+
 def test_a_file_and_its_copy_are_counted_together():
     def row(ran, missing, taken, open_branches):
         return {

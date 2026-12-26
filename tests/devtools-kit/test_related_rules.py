@@ -166,6 +166,20 @@ def test_a_changed_constant_counts_and_an_unchanged_one_does_not(repo, select):
     assert select("engine/one.py")[0] == ["tests/test_one.py", "tests/test_two.py"]
 
 
+@pytest.mark.parametrize("setting", ["diff.noprefix", "diff.mnemonicPrefix"])
+def test_git_settings_do_not_hide_what_changed(repo, select, setting):
+    project(
+        repo,
+        engine__one="def open_session():\n    return 1\n",
+        tests__test_one="from engine import one\n",
+        tests__test_two="call('open_session')\n",
+    )
+    repo.commit()
+    repo.git("config", setting, "true")
+    repo.write("engine/one.py", "def open_session():\n    return 2\n")
+    assert select("engine/one.py")[0] == ["tests/test_one.py", "tests/test_two.py"]
+
+
 def test_a_committed_change_is_compared_with_the_base_of_the_run(
     repo, select, monkeypatch
 ):
