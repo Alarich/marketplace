@@ -58,9 +58,9 @@ def cap(tool_input, used=0):
 
 
 def reply_age(payload):
-    """Seconds since the agent's newest reply began, or 0 for its first command.
+    """Seconds since the agent's newest reply was written, or 0 for its first command.
 
-    A long command can take minutes to write. Refusing it would only repeat that.
+    The cache lives from then on, so the time that the writing took does not count.
     The transcript is written late: a command that is not in it starts a new reply,
     and the newest result is still missing.
     """
@@ -71,7 +71,7 @@ def reply_age(payload):
         with open(path, "rb") as transcript:
             transcript.seek(max(0, os.path.getsize(path) - TAIL))
             lines = transcript.read().splitlines()
-        reply, began, commands = None, "", []
+        reply, written, commands = None, "", []
         for line in reversed(lines):
             if b'"assistant"' not in line:
                 continue
@@ -80,13 +80,14 @@ def reply_age(payload):
                 continue
             if reply not in (None, entry["message"]["id"]):
                 break
-            reply, began = entry["message"]["id"], entry["timestamp"]
+            reply = entry["message"]["id"]
+            written = written or entry["timestamp"]
             for block in reversed(entry["message"]["content"]):
                 if block["type"] == "tool_use":
                     commands.append(block["id"])
         if payload["tool_use_id"] not in commands[:-1]:
             return 0
-        start = datetime.fromisoformat(began.replace("Z", "+00:00")).timestamp()
+        start = datetime.fromisoformat(written.replace("Z", "+00:00")).timestamp()
         return max(0, time.time() - start)
     except (OSError, LookupError, ValueError, TypeError, AttributeError):
         return 0

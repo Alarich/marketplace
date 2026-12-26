@@ -338,8 +338,8 @@ def seconds_ago(seconds):
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - seconds))
 
 
-def command_after(folder, ages, tool_input, sub="subagents", position=1):
-    """What the hook answers when the agent's replies began so many seconds ago.
+def command_after(folder, ages, tool_input, sub="subagents", position=1, wrote=1):
+    """What the hook answers when the agent's replies were written so many seconds ago.
 
     Each reply has two commands. The hook runs for the one at `position` of the
     newest. No result is there: a hook can start before the last one is written.
@@ -352,7 +352,7 @@ def command_after(folder, ages, tool_input, sub="subagents", position=1):
             line = tool_use('echo "assistant"')
             line["message"]["id"] = f"msg_{number}"
             line["message"]["content"][0]["id"] = f"toolu_{number}_{block}"
-            lines.append({**line, "timestamp": seconds_ago(age - block)})
+            lines.append({**line, "timestamp": seconds_ago(age + wrote * (1 - block))})
         lines.append({"type": "user", "message": {"content": '"assistant"'}})
     path.write_text("".join(json.dumps(line) + "\n" for line in lines))
     payload = {
@@ -402,6 +402,10 @@ def test_later_commands_get_what_is_left(tmp_path, tool_input, seconds):
 
 def test_a_reply_that_is_not_in_the_transcript_yet_is_new(tmp_path):
     assert command_after(tmp_path, [900, 231], WAIT, position=2) is None
+
+
+def test_the_time_to_write_a_reply_does_not_count(tmp_path):
+    assert command_after(tmp_path, [900, 2], {"command": "ls"}, wrote=280) is None
 
 
 def test_a_command_that_took_long_to_write_is_run(tmp_path):
