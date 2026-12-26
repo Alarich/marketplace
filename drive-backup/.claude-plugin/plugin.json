@@ -1,6 +1,6 @@
 {
   "name": "drive-backup",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Versioned one-way backup of local files to Google Drive with restic and rclone, with an optional encrypted part, recovery of old versions and a restore script stored beside the backup.",
   "author": {
     "name": "alarich",

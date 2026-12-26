@@ -130,6 +130,21 @@ def test_each_backup_gets_its_own_paths_and_rules(home, path, tmp_path):
     assert "(nothing)" in empty["CONTENTS.md"]
 
 
+def test_a_dollar_sign_in_an_exclude_rule_is_no_variable(home, path, tmp_path):
+    # restic replaces $NAME in the file, and "$$" by "$".
+    write(
+        path,
+        password_file="/x/st$x/password",
+        exclude=["$RECYCLE.BIN", "$HOME/a", "${HOME}/b", "${NONE_SUCH}/c", "end$"],
+        private={"exclude": ["$RECYCLE.BIN"]},
+    )
+    files = exported(path, tmp_path / "out")
+    rules = {"$$RECYCLE.BIN", "$HOME/a", "${HOME}/b", "$${NONE_SUCH}/c", "end$$"}
+    assert rules <= set(files["exclude.repo"])
+    for name in ("exclude.repo", "exclude.private"):
+        assert {"$$RECYCLE.BIN", "/x/st$$x/password"} <= set(files[name])
+
+
 def test_every_place_of_the_password_is_left_out_of_both_backups(home, path, tmp_path):
     real = tmp_path / "real [1]"
     real.mkdir()

@@ -7,6 +7,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -95,8 +96,20 @@ def password_file(config, path: Path) -> Path:
 
 
 def literal(path: Path) -> str:
-    """Escape restic pattern characters."""
-    return "".join("\\" + c if c in "[]*?\\" else c for c in str(path))
+    """Escape what restic reads as a pattern or a variable in an exclude file."""
+    escaped = "".join("\\" + c if c in "[]*?\\" else c for c in str(path))
+    return escaped.replace("$", "$$")
+
+
+def pattern(value: str) -> str:
+    """An exclude pattern of the user. restic would replace $RECYCLE by nothing."""
+
+    def keep(match):
+        return (
+            match[0] if (match[1] or match[2] or "") in os.environ else "$" + match[0]
+        )
+
+    return re.sub(r"\$(?:(\w+)|\{(\w+)\})?", keep, expand(value))
 
 
 def settings(config, path: Path):
@@ -118,10 +131,10 @@ def settings(config, path: Path):
         "crontab": "1" if config["recovery"]["crontab"] else "",
         "settings": config["recovery"]["settings"],
         "sources.repo": [expand(s) for s in config["sources"]],
-        "exclude.repo": REINSTALLABLE + [expand(s) for s in config["exclude"]] + never,
+        "exclude.repo": REINSTALLABLE + [pattern(s) for s in config["exclude"]] + never,
         "sources.private": [expand(s) for s in config["private"]["sources"]],
         "exclude.private": REINSTALLABLE
-        + [expand(s) for s in config["private"]["exclude"]]
+        + [pattern(s) for s in config["private"]["exclude"]]
         + never,
     }
 

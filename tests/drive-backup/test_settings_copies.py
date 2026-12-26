@@ -107,6 +107,30 @@ def machine(tmp_path, monkeypatch):
         "run --api-key=LEAK",
         "run -token LEAK",
         "0 * * * * SYNC_PASSWORD=LEAK sync",
+        # .netrc, curl, fish and csh
+        "machine git.example login ann password LEAK",
+        "  password LEAK",
+        "default login ann password LEAK",
+        'user = "ann:LEAK"',
+        'proxy-user "ann:LEAK"',
+        "0 * * * * curl -u ann:LEAK https://git.example",
+        "curl --user ann:LEAK https://git.example",
+        "set -gx API_TOKEN LEAK",
+        "setenv API_TOKEN 'LEAK'",
+        # Short names
+        "pass = LEAK",
+        "pwd=LEAK",
+        "DB_PASS=LEAK",
+        "smtpPass: LEAK",
+        "run --pass LEAK",
+        # XML
+        "<password>LEAK</password>",
+        '<apiKey id="1">LEAK</apiKey>',
+        '<add key="DbPassword" value="LEAK" />',
+        # A name and its value
+        "- {name: DB_PASSWORD, value: LEAK}",
+        # In single quotes a shell replaces nothing.
+        "export DB_PASSWORD='$abcLEAK'",
     ],
 )
 def test_a_line_with_a_key_is_dropped(line):
@@ -131,6 +155,21 @@ def test_a_line_with_a_key_is_dropped(line):
         "run --fast --user ann",
         "[tool.black]",
         "keys = left",
+        "bypass = left",
+        "compass: north",
+        "OLDPWD=/tmp",
+        "PWD=$HOME",
+        "password: '$DB_PASSWORD'",
+        "password: '${DB_PASSWORD}'",
+        "set -gx API_TOKEN (pass show example)",
+        "set -gx EDITOR vim",
+        "PasswordAuthentication no",
+        "user: 1000:1000",
+        "docker run -u 1000:1000 example",
+        "user = ann",
+        "<password></password>",
+        "<name>ann</name>",
+        "- {name: EDITOR, value: vim}",
     ],
 )
 def test_a_line_without_a_key_stays(line):
@@ -151,6 +190,20 @@ def test_a_line_without_a_key_stays(line):
         ("a:\n  password: |\n    LEAK\n  user: ann\n", "a:\n  user: ann\n"),
         ("- passwords:\n    - LEAK\n  host: a\n", "  host: a\n"),
         ("tokens: &shared\n  main: LEAK\n", ""),
+        # A name, and its value on a line below it.
+        (
+            "- name: DB_PASSWORD\n  value: LEAK\n- name: A\n  value: a\n",
+            "- name: DB_PASSWORD\n- name: A\n  value: a\n",
+        ),
+        (
+            "- name: DB_TOKEN\n  value: |\n    LEAK\n  x: 1\n",
+            "- name: DB_TOKEN\n  x: 1\n",
+        ),
+        (
+            "- name: DB_TOKEN\n- name: A\n  value: a\n",
+            "- name: DB_TOKEN\n- name: A\n  value: a\n",
+        ),
+        ("<password>\n  LEAK\n</password>\n", ""),
         # Sections end at the next one.
         ("[secrets] # mine\nmain = LEAK\n\n[ui]\n", "\n[ui]\n"),
         ("[[app.tokens]]\nmain = LEAK\n[ui]\n", "[ui]\n"),
@@ -179,6 +232,11 @@ def test_json_loses_every_text_below_a_secret_name_and_nothing_else():
             "url": "https://ann:LEAK@git.example",
             "args": ["--token", "LEAK", "--fast", "--user", "ann", "--password=LEAK"],
             "after": [["--password", "LEAK"], "kept"],
+            "env": [
+                {"name": "DB_PASSWORD", "value": "LEAK"},
+                {"name": "A", "value": "a"},
+            ],
+            "smtp": {"user": "ann", "pass": "LEAK", "bypass": "kept"},
         },
         removed,
     )
@@ -190,6 +248,8 @@ def test_json_loses_every_text_below_a_secret_name_and_nothing_else():
         "tokens": {"deep": [{"port": 1}], "off": None},
         "args": ["--token", "--fast", "--user", "ann"],
         "after": [["--password"], "kept"],
+        "env": [{"name": "DB_PASSWORD"}, {"name": "A", "value": "a"}],
+        "smtp": {"user": "ann", "bypass": "kept"},
     }
     assert "LEAK" not in "".join(removed)
     assert {"client_secret", "npm_auth", "url"} <= set(removed)
@@ -199,7 +259,8 @@ def test_the_copies_keep_what_a_new_computer_needs(machine):
     same = {
         "app/plain.json": '{"b":1,   "a": "ü"}',
         "app/notes.md": "Set token=your-own-value first.\n",
-        "app/run.py": "token = read_token()\npassword = None\n",
+        "app/run.py": "token = read_token()\npassword = None\nsecret: str = load(1)\n",
+        "app/more.py": 'password = f"{word}"\ntokens = [first, second]\n',
         "app/tool": '#!/bin/sh\nTOKEN="$(get-token)"\n',
         "app/plain.conf": "colour = blue\n",
     }
@@ -237,6 +298,11 @@ def test_a_file_deep_in_a_folder_and_a_folder_listed_twice(machine):
     "name, text",
     [
         ("run.py", 'x = 1\nPASSWORD = "LEAK"\n'),
+        ("list.py", 'token = ["LEAK"]\n'),
+        ("format.py", 'password = f"LEAK"\n'),
+        ("bytes.py", "password = b'LEAK'\n"),
+        ("typed.py", 'password: str = "LEAK"\n'),
+        ("short.py", 'pwd = "LEAK"\n'),
         ("run.js", "const cfg = {apiKey: 'LEAK'}\n"),
         ("run.sh", "x=1\nexport API_TOKEN=LEAK\n"),
         ("run.ts", "fetch('https://ann:LEAK@git.example')\n"),
@@ -251,6 +317,21 @@ def test_a_program_with_a_key_is_left_out_whole(machine, capsys, name, text):
     assert machine.copied() == {"app/other": "x = 1\n"}
     assert f"app/{name}" in capsys.readouterr().err
     assert (machine.home / "app" / name).read_text() == text
+
+
+def test_a_read_only_file_or_folder_is_cleaned_and_refreshed(machine):
+    machine.write("app/rc", "x = 1\ntoken = LEAK\n").chmod(0o400)
+    machine.write("app/run.sh", "TOKEN=LEAK\n").chmod(0o500)
+    folder = machine.home / "app"
+    folder.chmod(0o500)
+    try:
+        for _ in range(2):  # the second run replaces the copies of the first
+            assert machine.run("app/rc", "app") == 0
+            assert machine.copied() == {"app/rc": "x = 1\n"}
+        assert stat.S_IMODE((folder / "rc").stat().st_mode) == 0o400
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o500
+    finally:
+        folder.chmod(0o700)
 
 
 def test_what_gitleaks_still_finds_is_left_out(machine, capsys):

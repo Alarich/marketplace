@@ -595,22 +595,26 @@ class DriveBackupTests(unittest.TestCase):
         self.run_cmd(TOOL, "versions", "notes*")
 
     def test_password_in_a_folder_with_pattern_characters_is_never_backed_up(self):
-        folder = self.root / "keys [a] *"
+        folder = self.root / "keys [a] * $x"
         folder.mkdir()
         for name in ("password", "password.new", "notes"):
             (folder / name).write_text("test-password\n")
+        (folder / "$RECYCLE.BIN").mkdir()
+        (folder / "$RECYCLE.BIN/old").write_text("x")
         (folder / "password").chmod(0o600)
         (self.root / "short").symlink_to(folder)
         self.configure(
             password_file=str(self.root / "short/password"),
             sources=[str(folder)],
-            private={"sources": [str(folder)]},
+            exclude=["$RECYCLE.BIN"],
+            private={"sources": [str(folder)], "exclude": ["$RECYCLE.BIN"]},
         )
         self.run_cmd(TOOL, "backup")
         for which in ([], ["--private"]):
             found = self.run_cmd(TOOL, *which, "versions", "*o*").stdout
             self.assertIn(f"{folder}/notes", found)
             self.assertNotIn("password", found)
+            self.assertNotIn("/old", found)
 
     def test_a_renamed_file_and_an_older_state_come_back(self):
         old, new = self.src / "app/[a] $x.txt", self.src / "app/new.txt"
