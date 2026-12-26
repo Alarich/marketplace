@@ -36,7 +36,7 @@ if [[ ! -f "$env/ready" ]]; then
   # by their real path, and --relocatable keeps their first lines right after the move.
   part="$(mktemp -d "$env.XXXXXX")"
   trap 'rm -rf -- "$part"' EXIT
-  uv venv --quiet --relocatable --clear --python 3.12 "$part"
+  uv venv --quiet --relocatable --clear --python 3.9 "$part"
   uv pip install --quiet --python "$part/bin/python" -r "$lib/requirements.txt"
   touch "$part/ready"
   mv "$part" "$env" 2>/dev/null || [[ -f "$env/ready" ]]

@@ -15,11 +15,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
+
+import tomli
 
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "devtools/lib"
@@ -28,6 +30,8 @@ SETTINGS = f"--rcfile={LIB / 'coveragerc'}"
 COVERAGE = [sys.executable, "-m", "coverage"]
 SHARED = "tests/test_*.py"
 NOTHING = 77
+# Programs without which the tests of a part are skipped, so that its share would fall.
+PROGRAMS = {"drive-backup": ("restic", "rclone")}
 
 
 def output(*command: str) -> str:
@@ -91,15 +95,14 @@ def part_of(name: str, folders: list[str]) -> str:
 
 def tests_for(parts: set[str]) -> list[str]:
     """Test files and folders of these parts."""
-    found = []
+    found: list[str] = []
     for part in sorted(parts):
         if part == "shared":
             found += sorted(str(p.relative_to(ROOT)) for p in ROOT.glob(SHARED))
             found.append("tests/devtools-kit")
             continue
-        for pattern in ("test_*.py", "*_suite.py"):
-            files = (ROOT / "tests" / part).glob(pattern)
-            found += sorted(str(path.relative_to(ROOT)) for path in files)
+        files = (ROOT / "tests" / part).glob("test_*.py")
+        found += sorted(str(path.relative_to(ROOT)) for path in files)
     return found
 
 
@@ -228,6 +231,8 @@ def changed_lines(since: str, names: list[str]) -> dict[str, set[int]]:
 
 def wanted_parts(folders: list[str]) -> set[str]:
     """What this run of devtools/validate tests: everything, one plugin, or what the changes can affect."""
+    if one := os.environ.get("VALIDATE_PLUGIN_FOLDER"):
+        return {part_of(f"{one}/", folders)}
     chosen = subprocess.run(
         [sys.executable, "devtools/lib/plugin-folders.py", "--to-test"],
         cwd=ROOT,
@@ -249,17 +254,22 @@ def check(data: Path) -> int:
     everything = parts >= {part_of(name, folders) for name in names}
     since = base()
     changed = changed_lines(since, names)
-    if not everything and not changed:
-        print("no line of the Python code has changed")
-        return 0
-    if run_tests(tests_for(parts), data):
-        print(
-            "coverage: a test fails when it is measured, with Python 3.12",
-            file=sys.stderr,
-        )
+    tests = tests_for(parts)
+    if not tests:
+        print("this plugin has no pytest tests")
+        return NOTHING
+    for part in sorted(parts):
+        for program in PROGRAMS.get(part, ()):
+            if not shutil.which(program):
+                print(
+                    f"the tests of {part} need {program} (apt or brew install {program})",
+                    file=sys.stderr,
+                )
+                return 1
+    if run_tests(tests, data):
         return 1
     found = read_counts(data)
-    limits = tomllib.loads((ROOT / LIMITS).read_text(encoding="utf-8"))
+    limits = tomli.loads((ROOT / LIMITS).read_text(encoding="utf-8"))
     problems = []
 
     ran = missed = 0
@@ -315,7 +325,7 @@ def check(data: Path) -> int:
                 print(
                     f"note: the floor of {part} in {LIMITS} can go up to {int(percent)}"
                 )
-        before = tomllib.loads(file_at(since, LIMITS))
+        before = tomli.loads(file_at(since, LIMITS))
         for part, floor in before.get("floors", {}).items():
             if part in rows and floors.get(part, 0) < floor:
                 problems.append(

@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# Run the tests that belong to no single plugin, tests/test_*.py.
-# side by side: yes
-# time limit: 20m
-set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-exec devtools/lib/pytest tests/test_*.py

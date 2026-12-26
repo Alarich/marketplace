@@ -120,7 +120,7 @@ def test_validate_plugin_selects_its_checks(validate_tree, selection, folder):
     assert ran == [
         f"{name} {folder}"
         for name in item_names("validate")
-        if name != "80-pytest-shared" and ("-smoke-" not in name or name in smoke)
+        if "-smoke-" not in name or name in smoke
     ]
 
 
@@ -175,15 +175,15 @@ def test_changed_files_select_the_affected_plugins(changed, folders):
 @pytest.mark.parametrize(
     ("name", "expected", "missing"),
     [
-        ("aiusage/lib/new.py", "20 25 40 50 61 81 85 90", "05 21 55 66"),
+        ("aiusage/lib/new.py", "20 25 40 50 61 85", "05 21 55 66"),
         ("html-report/README.md", "16 17 21", "05 55 61"),
-        ("lib/aidt_paths.py", "16 20 25 55 81 85 90", "17 21 61"),
-        ("tests/test_new.py", "20 25 30 50 81 90", "17 61"),
-        ("tests/fixtures/aiusage/prices.json", "61 81 85 90", "17 62"),
-        (".githooks/pre-push", "40", "20 25 81 85 90"),
-        ("devtools/validate.d/40-shellcheck", "05 20 40", "17 61 81"),
-        (".agents/skills/devtools/SKILL.md", "05 15 21", "20 81 90"),
-        ("docs/guide.md", "21", "05 16 20 25 81 85 90"),
+        ("lib/aidt_paths.py", "16 20 25 55 85", "17 21 61"),
+        ("tests/test_new.py", "20 25 30 50", "17 61"),
+        ("tests/fixtures/aiusage/prices.json", "61 85", "17 62"),
+        (".githooks/pre-push", "40", "20 25 85"),
+        ("devtools/validate.d/40-shellcheck", "05 20 40", "17 61"),
+        (".agents/skills/devtools/SKILL.md", "05 15 21", "20"),
+        ("docs/guide.md", "21", "05 16 20 25 85"),
     ],
 )
 def test_a_change_runs_the_items_that_read_it(name, expected, missing):
@@ -210,7 +210,7 @@ def test_a_shared_or_unknown_file_runs_everything(name):
 
 def test_validate_changed_hands_the_changes_to_the_plugin_tests(validate_tree):
     root = validate_tree.parents[1]
-    item = root / "devtools/validate.d/81-pytest-plugins"
+    item = root / "devtools/validate.d/80-pytest"
     item.write_text(
         "#!/usr/bin/env bash\n# inputs: @suites\n"
         "python3 devtools/lib/plugin-folders.py --to-test >folders\n"

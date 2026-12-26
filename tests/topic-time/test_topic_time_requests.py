@@ -24,7 +24,7 @@ def http_error(code, headers=None):
     message = Message()
     for name, value in (headers or {}).items():
         message[name] = value
-    return urllib.error.HTTPError(SERVER, code, "synthetic", message, None)
+    return urllib.error.HTTPError(SERVER, code, "synthetic", message, io.BytesIO())
 
 
 @pytest.fixture

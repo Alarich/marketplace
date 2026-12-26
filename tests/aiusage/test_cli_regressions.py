@@ -1,6 +1,7 @@
 import argparse
 import io
 import json
+import os
 import resource
 import signal
 from datetime import datetime, timedelta, timezone
@@ -114,7 +115,7 @@ def test_report_refuses_active_config_as_output(tmp_path, monkeypatch, capsys):
     config.write_text(SMOKE_CONFIG.read_text())
     before = config.read_text()
     alias = tmp_path / "alias.txt"
-    alias.hardlink_to(config)
+    os.link(config, alias)
     monkeypatch.setattr(aiusage, "DEFAULT_CONFIG_PATH", config)
     db = tmp_path / "usage.db"
     for command in ("report", "trend"):

@@ -141,14 +141,24 @@ def test_check_names_files_that_no_test_runs(repo, monkeypatch, capfd):
 def test_check_fails_when_a_test_fails(repo, capfd):
     (repo / "tests/tool/test_sizes.py").write_text("def test_no():\n    assert 0\n")
     assert measure.main(["check"]) == 1
-    assert "a test fails when it is measured" in capfd.readouterr().err
+    assert "1 failed" in capfd.readouterr().out
     assert measure.main(["gaps"]) == 1
 
 
-def test_check_skips_the_tests_when_no_python_line_changed(repo, monkeypatch, capfd):
-    monkeypatch.setattr(measure, "wanted_parts", lambda _folders: {"shared"})
+def test_check_names_a_missing_program_only_for_the_part_that_needs_it(
+    repo, monkeypatch, capfd
+):
+    monkeypatch.setattr(measure, "PROGRAMS", {"other": ("no-such-program",)})
     assert measure.main(["check"]) == 0
-    assert "no line of the Python code has changed" in capfd.readouterr().out
+    monkeypatch.setattr(measure, "PROGRAMS", {"tool": ("no-such-program",)})
+    assert measure.main(["check"]) == 1
+    assert "tests of tool need no-such-program" in capfd.readouterr().err
+
+
+def test_check_of_a_plugin_without_tests_runs_nothing(repo, capfd):
+    (repo / "tests/tool/test_sizes.py").unlink()
+    assert measure.main(["check"]) == measure.NOTHING
+    assert "no pytest tests" in capfd.readouterr().out
 
 
 def test_a_part_that_was_not_tested_in_full_has_no_floor_to_reach(
@@ -268,12 +278,14 @@ def test_parts_and_their_tests(monkeypatch, tmp_path):
     assert measure.part_of("devtools-kit/kit/help", folders) == "shared"
     assert measure.part_of("lib/zstd_stream.py", folders) == "shared"
     tests = measure.tests_for({"drive-backup", "shared", "ccc"})
-    assert "tests/drive-backup/drive_backup_suite.py" in tests
+    assert "tests/drive-backup/test_drive_backup.py" in tests
     assert "tests/test_measure.py" in tests and "tests/devtools-kit" in tests
     changed = tmp_path / "changed"
     changed.write_text("review/skills/review/SKILL.md\n")
     monkeypatch.setenv("DEVTOOLS_CHANGED", str(changed))
     assert measure.wanted_parts(folders) == {"review", "shared"}
+    monkeypatch.setenv("VALIDATE_PLUGIN_FOLDER", "review")
+    assert measure.wanted_parts(folders) == {"review"}
 
 
 def test_the_base_is_the_one_of_validate(monkeypatch):

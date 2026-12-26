@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run each plugin's own test suite. Python tool suites run under pytest (80 to 82).
-# It is alone, because the drive-backup suite starts four tests at a time itself.
+# Run each plugin's own test suite. The pytest tests run in 80.
+# side by side: yes
 # inputs: @suites
 # needs: node (https://nodejs.org, version 20 or newer)
 # needs: bats (apt install bats, or brew install bats-core)
