@@ -12,7 +12,7 @@ echo "==> skills"
 # Each tool skill lives in its plugin; .agents/skills/<tool> links to it so
 # repo-local Codex and Pi sessions keep finding it. Only devtools, the manual of
 # this repository's own commands, is a real folder there (05-devtools checks it).
-expected=(session-archive aiusage session-analyzer topic-time github-report drive-backup wsl-setup)
+expected=(session-archive aiusage session-analyzer topic-time github-report drive-backup)
 
 if [[ ! -d .agents/skills ]]; then
   echo "    missing .agents/skills" >&2

@@ -22,7 +22,6 @@ Current primary executables (paths relative to the clone):
 | ccc | `ccc/bin/ccc` |
 | skill-guard | `skill-guard/bin/skill-guard` |
 | drive-backup | `drive-backup/bin/drive-backup` |
-| wsl-setup | `wsl-setup/bin/wsl-setup` |
 
 ## Future module boundaries
 

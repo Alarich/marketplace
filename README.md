@@ -59,7 +59,6 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes | yes |
 | [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes | yes |
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes | yes |
-| [wsl-setup](wsl-setup/README.md) | Target layout, setup steps and a read-only checker for a WSL development machine. | yes | yes | yes |
 | [review](review/README.md) | Code review of GitHub pull requests, GitLab merge requests and local work, with one or three independent reviewers. | yes | yes | yes |
 | [worker](worker/README.md) | A lean subagent for delegated work, with a third of the usual starting context. | yes | no | no |
 | [report](html-report/README.md) | Self-contained HTML reports and slide decks from fixed templates. | yes | yes | yes |
