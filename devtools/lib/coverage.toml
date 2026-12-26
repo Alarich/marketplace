@@ -1,6 +1,6 @@
 # How much of the Python code the pytest tests must run, in percent of its lines and branches.
-# devtools/validate compares, and devtools/coverage lists what is open. devtools/ and devtools-kit/kit/ have no tests
-# and are not counted.
+# devtools/validate compares, and devtools/coverage lists what is open. devtools/ has no tests and is not
+# counted.
 changed = 90 # of the lines that differ from the last push or from main
 
 # Programs whose lines the counts can't see. Name why, and never add one only because it has no test.

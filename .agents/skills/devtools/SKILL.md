@@ -60,5 +60,5 @@ A new plugin also needs its folder in `@plugins` in `devtools/lib/inputs.txt`.
 - A new check is a new file in `devtools/validate.d/`. Name its inputs, so that `--changed` can use it. The top of `devtools/lib/run_parts.py` explains all the lines an item can have. macOS runs the items too, with Bash 3.2 and BSD tools: no `mapfile` and no options that only GNU tools have.
 - A check that has nothing to do here ends with exit 77 and has a line in `devtools/lib/allowed-skips.txt`.
 - Helpers that items share are in the folder `devtools/lib`, never in a `.d` folder.
-- Nothing in `devtools/`, `.githooks/` or `devtools-kit/kit/` has tests or counts in coverage. Try a change by running it.
+- Never give anything in `devtools/` or `.githooks/` tests, and never count it in coverage. Try a change by running it. The plugin `devtools-kit/` is a product, so all of it is tested and counted, `kit/` included.
 - Add or change the command's row in the table above. `devtools/validate` fails if one is missing.
