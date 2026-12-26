@@ -591,20 +591,30 @@ def test_claude_a_question_answered_in_the_next_file_is_tagged(tmp_path):
 
 def test_a_decision_answer_stops_the_bracket_extension():
     events = [
-        (at(0), PATH, 1, "user_prompt", 0, "", False, False),
-        (at(30), PATH, 2, "assistant_tool", 0, "Read", False, False),
-        (at(200), PATH, 3, "tool_result", 0, "ExitPlanMode", False, False),
-        (at(230), PATH, 4, "assistant_tool", 0, "Edit", False, False),
+        (at(0), PATH, 1, "user_prompt", 0, "", False, False, False),
+        (at(30), PATH, 2, "assistant_tool", 0, "Read", False, False, False),
+        (at(200), PATH, 3, "tool_result", 0, "ExitPlanMode", False, False, False),
+        (at(230), PATH, 4, "assistant_tool", 0, "Edit", False, False, False),
     ]
 
     assert topic_report.extend_active_window(events, at(0)) == at(30)
 
 
 def test_a_plan_approval_wait_is_not_agent_time():
-    approval = (at(0), PATH, 1, "assistant_tool", 0, "ExitPlanMode", False, False)
-    answer = (at(400), PATH, 2, "tool_result", 0, "ExitPlanMode", False, False)
+    approval = (
+        at(0),
+        PATH,
+        1,
+        "assistant_tool",
+        0,
+        "ExitPlanMode",
+        False,
+        False,
+        False,
+    )
+    answer = (at(400), PATH, 2, "tool_result", 0, "ExitPlanMode", False, False, False)
 
-    beside = (at(0), PATH, 1, "assistant_tool", 0, "Read", False, False)
+    beside = (at(0), PATH, 1, "assistant_tool", 0, "Read", False, False, False)
 
     assert topic_report._gap_seconds(approval, answer) == 0
     # Tagged on the result, it counts even when another tool was named first.

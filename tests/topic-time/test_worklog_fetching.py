@@ -169,6 +169,12 @@ def test_every_page_of_an_issues_worklogs_is_read(provider, worklogs):
     assert starts == ["0", "2", "4", "0"]
 
 
+def test_an_issue_named_in_two_spellings_is_listed_once(provider, worklogs):
+    provider.log("DEMO-1", 0, DAY, 600)
+    code, out, _ = worklogs("--no-tempo", "--issues", "DEMO-1,demo-1")
+    assert (code, hours(out)) == (0, {"DEMO-1": 600})
+
+
 def test_tempo_details_go_to_the_entry_they_belong_to(provider, worklogs):
     provider.log("DEMO-1", 0, "2026-05-01", 600, tempo=11, comment="Working on it")
     provider.log("DEMO-1", 1, "2026-05-02", 600, comment="Code review of the patch")

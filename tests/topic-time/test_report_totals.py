@@ -431,6 +431,14 @@ def test_long_multi_day_sessions_are_flagged(archive):
     assert out["total_active_min"] == 421 + 421 + 301
 
 
+def test_a_session_of_exactly_two_days_is_flagged(archive):
+    rows = talk("gearbox", 7 * 60)
+    end = 2 * 86400
+    write_claude(archive, "s", [*rows, typed(end - 60, "gearbox"), reply(end, "ok")])
+    (flagged,) = topic("gearbox")["inflated_sessions"]
+    assert (flagged["wall_min"], flagged["active_min"]) == (2880, 421)
+
+
 # --- Jira keys ----------------------------------------------------------------
 
 

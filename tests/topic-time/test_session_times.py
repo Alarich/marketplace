@@ -281,6 +281,40 @@ def test_claude_subagents_fill_the_wait_but_do_not_add_to_it(archive):
     assert (row["user_prompt_count"], row["hands_on_min"]) == (1, 0)
 
 
+def test_a_pause_inside_a_tool_run_is_tool_time(archive):
+    rows = [typed(0, "gearbox plan"), call(10, "Agent", "a")]
+    rows += [result(1210, "gearbox a", "a"), reply(1220, "gearbox done")]
+    write_claude(archive, "s", rows)
+    # The subagent thinks from 30 to 1200, longer than a model alone may.
+    rows = [typed(11, "part", isSidechain=True), call(20), result(30)]
+    write_subagent(archive, "s", "a", [*rows, reply(1200, "part done")])
+
+    out = report.run_report(["gearbox"], None, None)
+
+    (row,) = out["per_session"]
+    assert (row["active_min"], row["wall_min"]) == (20, 20)
+    assert out["per_day_active"] == {DAY: 20}
+
+
+def test_a_message_sent_during_a_tool_run_does_not_shorten_it(archive):
+    rows = [typed(0, "gearbox plan"), call(10), typed(900, "gearbox too")]
+    write_claude(archive, "s", [*rows, result(1190), reply(1200, "gearbox done")])
+
+    (row,) = report.run_report(["gearbox"], None, None)["per_session"]
+
+    assert (row["active_min"], row["wall_min"]) == (20, 20)
+
+
+def test_a_tool_that_never_returned_does_not_count_the_time_after_it(archive):
+    rows = [typed(0, "gearbox plan"), call(60)]  # the session died here
+    rows += [typed(86400, "gearbox again"), reply(86460, "gearbox done")]
+    write_claude(archive, "s", rows)
+
+    (row,) = report.run_report(["gearbox"], None, None)["per_session"]
+
+    assert (row["active_min"], row["wall_min"]) == (2, 1441)
+
+
 def test_a_codex_subagent_joins_its_root_and_a_fork_skips_its_copy(archive):
     root = [
         (0, "prompt", "gearbox plan"),
