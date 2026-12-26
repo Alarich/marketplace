@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -378,9 +379,13 @@ def test_values_are_computed_once_per_run_unless_they_failed(module):
     barrier = threading.Barrier(4)
     calls = []
 
+    def compute():
+        time.sleep(0.05)  # long enough for the other threads to ask too
+        calls.append(1)
+
     def ask(_):
         barrier.wait(10)
-        return provider.memoized("key", lambda: calls.append(1))
+        return provider.memoized("key", compute)
 
     with ThreadPoolExecutor(4) as pool:
         assert list(pool.map(ask, range(4))) == [None] * 4

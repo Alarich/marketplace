@@ -789,7 +789,8 @@ def test_ini_value(tool, text, value):
     assert tool.ini_value(text, "user", "default") == value
 
 
-def test_commands_report_what_happened(tool):
+def test_commands_report_what_happened(tool, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
     env = tool.Env()
     code = "import sys; print('out', flush=True); print('err', file=sys.stderr); sys.exit(3)"
     assert env.run(sys.executable, "-c", code) == (3, "out\nerr")

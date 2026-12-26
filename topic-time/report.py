@@ -1188,6 +1188,7 @@ def _link_tool_results(pairs: list[tuple[Event, NormalizedEvent]]) -> list[Event
         call for _, event in pairs if event.parent_scope for call in event.tool_results
     }
     running: set[str] = set()
+    answered: set[str] = set()
     batch_returned = False
     out: list[Event] = []
     for item, event in pairs:
@@ -1200,15 +1201,18 @@ def _link_tool_results(pairs: list[tuple[Event, NormalizedEvent]]) -> list[Event
             if event.kind in ("assistant_text", "assistant_tool"):
                 if batch_returned:
                     # The model replies once its tools are back, so a call
-                    # still open here lost its result.
-                    running.clear()
+                    # still open here lost its result, unless that comes later:
+                    # a quick tool can return before the next call of the same
+                    # message is logged.
+                    running.intersection_update(returned)
                     batch_returned = False
                 running.update(
                     call
                     for call, name in event.tool_calls
-                    if name not in USER_DECISION_TOOLS
+                    if name not in USER_DECISION_TOOLS and call not in answered
                 )
             elif event.kind in ("tool_result", "user_prompt"):
+                answered.update(event.tool_results)
                 running.difference_update(event.tool_results)
                 batch_returned = True
         awaited = not running.isdisjoint(returned)

@@ -296,6 +296,30 @@ def test_a_pause_inside_a_tool_run_is_tool_time(archive):
     assert out["per_day_active"] == {DAY: 20}
 
 
+def test_a_quick_call_of_the_same_message_does_not_end_a_long_one(archive):
+    rows = [typed(0, "gearbox plan"), call(10, "Agent", "a"), call(11, "Read", "b")]
+    # The quick one is back before the last call of the message is logged.
+    rows += [result(12, "ok", "b"), call(13, "Read", "c"), result(14, "ok", "c")]
+    rows += [result(1210, "gearbox a", "a"), reply(1220, "gearbox done")]
+    write_claude(archive, "s", rows)
+    rows = [typed(15, "part", isSidechain=True), call(20), result(30)]
+    write_subagent(archive, "s", "a", [*rows, reply(1200, "part done")])
+
+    (row,) = report.run_report(["gearbox"], None, None)["per_session"]
+
+    assert (row["active_min"], row["wall_min"]) == (20, 20)
+
+
+def test_a_result_logged_before_its_call_keeps_nothing_running(archive):
+    rows = [typed(0, "gearbox plan"), result(9, "ok", "a"), call(10, "Read", "a")]
+    rows += [reply(20, "gearbox done"), typed(4000, "gearbox"), reply(4010, "gearbox")]
+    write_claude(archive, "s", rows)
+
+    (row,) = report.run_report(["gearbox"], None, None)["per_session"]
+
+    assert (row["active_min"], row["wall_min"]) == (0, 66)
+
+
 def test_a_message_sent_during_a_tool_run_does_not_shorten_it(archive):
     rows = [typed(0, "gearbox plan"), call(10), typed(900, "gearbox too")]
     write_claude(archive, "s", [*rows, result(1190), reply(1200, "gearbox done")])

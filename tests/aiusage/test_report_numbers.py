@@ -355,8 +355,12 @@ def test_trend_includes_a_week_that_has_begun_in_utc(book):
     monday = real.datetime(2026, 3, 9, tzinfo=real.timezone.utc)
     book.monkeypatch.setattr(book.aiusage, "_today_utc", lambda: monday)
     book.add("2026-03-08", 1)
+    trend = (book.aiusage.trend_run, book.conn, 1, ("claude",), "cost")
+    # Without usage it does not push out a week that was asked for.
+    _, rows = book.show(*trend)
+    assert [row[0:3:2] for row in rows[1:]] == [["W10", "$1.00"]]
     book.add("2026-03-09", 2)
-    _, rows = book.show(book.aiusage.trend_run, book.conn, 2, ("claude",), "cost")
+    _, rows = book.show(*trend)
     assert [row[0:3:2] for row in rows[1:]] == [["W10", "$1.00"], ["W11", "$2.00"]]
 
 
