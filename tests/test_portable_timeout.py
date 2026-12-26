@@ -140,3 +140,35 @@ def test_timeout_rejects_oversized_deadlines_before_starting(tmp_path):
     )
     assert result.returncode == 125
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("limit", ["soon", "-1", "1.5", "", "10s"])
+def test_timeout_refuses_a_deadline_that_is_no_number(tmp_path, limit):
+    marker = tmp_path / "started"
+    result = subprocess.run(
+        [TIMEOUT, limit, "touch", marker], capture_output=True, timeout=5, check=False
+    )
+    assert result.returncode == 125
+    assert not marker.exists()
+
+
+def test_timeout_without_a_command_is_no_success():
+    for args in ([], ["10"]):
+        result = subprocess.run(
+            [TIMEOUT, *args], capture_output=True, timeout=5, check=False
+        )
+        assert result.returncode == 125
+
+
+def test_timeout_reports_a_command_that_cannot_start(tmp_path):
+    plain = tmp_path / "plain"
+    plain.write_text("exit 0\n")
+    result = subprocess.run(
+        [TIMEOUT, "010", plain], capture_output=True, timeout=5, check=False
+    )
+    assert result.returncode == 126
+
+
+def test_timeout_zero_means_no_deadline():
+    result = subprocess.run([TIMEOUT, "0", "sleep", "0.3"], timeout=5, check=False)
+    assert result.returncode == 0

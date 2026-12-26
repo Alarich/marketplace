@@ -136,6 +136,7 @@ def load_items(command):
                 f"{command}: {path.relative_to(ROOT)} is not executable, so it would never run. Run: chmod +x {path}"
             )
         items.append(Item(path))
+        items[-1].seconds()  # a wrong time limit ends the run before any item starts
     if not items:
         fail(f"{command}: no items named NN-name in {folder.relative_to(ROOT)}")
     return items
@@ -565,6 +566,11 @@ def run(command, items, options, selection, log):
             and group[0].together
             and position + len(group) < len(items)
             and items[position + len(group)].together
+            # One that waits for an item of the group starts the next group.
+            and not any(
+                matches(earlier.name, items[position + len(group)].after)
+                for earlier in group
+            )
         ):
             group.append(items[position + len(group)])
         position += len(group)

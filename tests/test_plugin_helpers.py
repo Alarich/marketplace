@@ -469,3 +469,15 @@ def test_tilde_override_with_relative_home(tmp_path, monkeypatch, kind, override
     with pytest.raises(ValueError, match="HOME"):
         home()
     assert _run_hook(hook, "demo").stdout == ""
+
+
+def test_absolute_homes_need_no_usable_home_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_DEV_TOOLS_CONFIG_HOME", str(tmp_path / "c"))
+    monkeypatch.setenv("AI_DEV_TOOLS_DATA_HOME", str(tmp_path / "d"))
+    for home in ("", "relative"):
+        monkeypatch.setenv("HOME", home)
+        assert aidt_paths.config_home() == tmp_path / "c"
+        assert aidt_paths.data_home() == tmp_path / "d"
+    monkeypatch.delenv("AI_DEV_TOOLS_DATA_HOME")
+    with pytest.raises(ValueError, match="HOME"):
+        aidt_paths.data_home()

@@ -101,6 +101,57 @@ def test_index_paths_that_collide_on_disk_fail_with_an_explanation(
         snapshot(root, tmp_path / "out")
 
 
+def test_a_snapshot_holds_links_as_text_and_refuses_what_it_cannot_copy(tmp_path):
+    snapshot = run_path(str(ROOT / "devtools/lib/git_snapshot.py"))
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init")
+    (root / "text").write_bytes(b"a\r\nb")
+    (root / "link").symlink_to("/outside/place")
+    git(root, "add", ".")
+    commit = "1" * 40
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{commit},module")
+    (root / "text").write_text("not staged")
+    copied = snapshot["copy_index"](root, tmp_path / "out")
+    # The path of a submodule is scanned too, although its content is not here.
+    assert {path.name: path.read_bytes() for path in copied} == {
+        "text": b"a\r\nb",
+        "link": b"/outside/place",
+        "module": b"",
+    }
+    assert not (tmp_path / "out/link").is_symlink()
+
+    copy = snapshot["copy_blobs"]
+    with pytest.raises(ValueError, match="cannot read Git blob for x"):
+        copy(root, [(b"100644", b"2" * 40, b"x")], tmp_path / "missing")
+    for name in (b"../x", b"/x"):
+        with pytest.raises(ValueError, match="unsafe path"):
+            copy(root, [(b"100644", b"2" * 40, name)], tmp_path / "unsafe")
+    with pytest.raises(ValueError, match="no commit read"):
+        snapshot["copy_commits"](root, [commit], tmp_path / "commits")
+
+
+def test_a_snapshot_of_an_unfinished_merge_is_refused(tmp_path):
+    snapshot = run_path(str(ROOT / "devtools/lib/git_snapshot.py"))["copy_index"]
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init")
+    (root / "text").write_text("one")
+    git(root, "add", ".")
+    listed = subprocess.check_output(["git", "ls-files", "--stage"], cwd=root)
+    oid = listed.split()[1].decode()
+    stages = "".join(f"100644 {oid} {stage}\ttext\n" for stage in (1, 2, 3))
+    git(root, "rm", "-q", "--cached", "text")
+    subprocess.run(
+        ["git", "update-index", "--index-info"],
+        cwd=root,
+        input=stages.encode(),
+        check=True,
+    )
+    with pytest.raises(ValueError, match="unmerged"):
+        snapshot(root, tmp_path / "out")
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_gitleaks_receives_index_and_worktree(tmp_path, linked):
     root = tmp_path / "repo"

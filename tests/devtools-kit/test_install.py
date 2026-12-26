@@ -142,3 +142,31 @@ def test_status_sees_a_stale_record_and_a_lost_mode(repo):
     result = status(repo)
     assert result.returncode == 1 and result.stdout.count("not recorded") == 2
     assert repo.install().returncode == 0 and status(repo).returncode == 0
+
+
+def test_a_link_in_place_of_a_file_is_not_written_through(repo, tmp_path):
+    outside = tmp_path / "outside"
+    outside.write_text("mine\n")
+    runner = repo.root / "devtools/lib/run_parts.py"
+    runner.unlink()
+    runner.symlink_to(outside)
+    result = repo.install()
+    assert result.returncode == 1
+    assert "left alone, not a plain file: devtools/lib/run_parts.py" in result.stdout
+    assert runner.is_symlink() and outside.read_text() == "mine\n"
+    assert status(repo).returncode == 1
+
+
+def test_the_home_folder_is_no_repository(tmp_path):
+    import os
+
+    for place in (tmp_path, tmp_path / "missing"):
+        result = subprocess.run(
+            [str(PLUGIN / "bin/devtools-kit"), "install", str(place)],
+            env={**os.environ, "HOME": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 2
+    assert list(tmp_path.iterdir()) == []

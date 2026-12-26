@@ -110,6 +110,15 @@ def test_check_refuses_a_lower_share_and_a_lowered_floor(repo, capfd):
     assert "tool has no floor" in capfd.readouterr().err
 
 
+def test_a_part_exactly_at_its_floor_passes(repo, capfd):
+    limits = repo / measure.LIMITS
+    assert measure.main(["gaps", "tool"]) == 0
+    together = capfd.readouterr().out.rsplit("together: ", 1)[1].split("%")[0]
+    limits.write_text(LIMITS.replace("tool = 50", f"tool = {together}"))
+    assert measure.main(["check"]) == 0
+    assert f"tool: {together}% (floor {together}%)" in capfd.readouterr().out
+
+
 def test_check_names_files_that_no_test_runs(repo, monkeypatch, capfd):
     names = ["tool/sizes.py", "tool/other.py"]
     monkeypatch.setattr(measure, "product", lambda: names)
@@ -140,6 +149,107 @@ def test_check_skips_the_tests_when_no_python_line_changed(repo, monkeypatch, ca
     monkeypatch.setattr(measure, "wanted_parts", lambda _folders: {"shared"})
     assert measure.main(["check"]) == 0
     assert "no line of the Python code has changed" in capfd.readouterr().out
+
+
+def test_a_part_that_was_not_tested_in_full_has_no_floor_to_reach(
+    repo, monkeypatch, capfd
+):
+    # One of two parts ran, so only the changed lines can be judged.
+    names = ["tool/sizes.py", "other/more.py"]
+    (repo / "other").mkdir()
+    (repo / "other/more.py").write_text("VALUE = 1\n")
+    (repo / measure.LIMITS).write_text(LIMITS.replace("50", "99"))
+    monkeypatch.setattr(measure, "product", lambda: names)
+    monkeypatch.setattr(measure, "plugin_folders", lambda: ["tool", "other"])
+    (repo / "tool/sizes.py").write_text(SIZES.replace("many", "lots"))
+    (repo / "tests/tool/test_sizes.py").write_text(TEST.replace("many", "lots"))
+    assert measure.main(["check"]) == 0
+    printed = capfd.readouterr()
+    assert "changed lines: 100.0% of 1" in printed.out and "floor" not in printed.out
+    # A changed file that no test runs is no line less to count.
+    (repo / "tool/hidden").write_text("VALUE = 1\n")
+    names.append("tool/hidden")
+    assert measure.main(["check"]) == 1
+    assert "tool/hidden: no test runs this changed file" in capfd.readouterr().err
+
+
+def test_the_share_of_changed_lines_must_reach_the_limit(repo, capfd):
+    lines = "".join(f"        a{n} = {n}\n" for n in range(8))
+    new = f"\n\ndef new(some):\n    if some:\n{lines}        return 1\n    return 2\n"
+    (repo / "tool/sizes.py").write_text(SIZES + new)
+    (repo / "tests/tool/test_sizes.py").write_text(
+        TEST + "\n\ndef test_new():\n    assert sizes.new(True) == 1\n"
+    )
+    # 11 of 12 changed lines run.
+    limits = repo / measure.LIMITS
+    limits.write_text(LIMITS.replace("90", "91"))
+    assert measure.main(["check"]) == 0
+    assert "changed lines: 91.7% of 12" in capfd.readouterr().out
+    limits.write_text(LIMITS.replace("90", "92"))
+    assert measure.main(["check"]) == 1
+    assert "tool/sizes.py: 22" in capfd.readouterr().err
+
+
+def test_changed_lines(repo):
+    names = ["tool/sizes.py", "tool/new.py", "tool/gone.py", "tool/moved.py"]
+    text = "".join(f"a{n} = {n}\n" for n in range(1, 11))
+    for name in ("tool/sizes.py", "tool/gone.py", "tool/old.py"):
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "more")
+    changed = text.replace("a2 = 2\n", "").replace("a5 = 5\n", "b = 1\nc = 1\n")
+    (repo / "tool/sizes.py").write_text(changed + "end = 1\n")
+    (repo / "tool/gone.py").unlink()
+    (repo / "tool/new.py").write_text("x = 1\ny = 1\n")
+    (repo / "tool/ignored.py").write_text("x = 1\n")
+    git(repo, "mv", "tool/old.py", "tool/moved.py")
+    (repo / "tool/moved.py").write_text(text + "end = 1\n")
+    found = measure.changed_lines("HEAD", names)
+    assert found.pop("tool/moved.py") >= {11}
+    assert found == {"tool/sizes.py": {4, 5, 11}, "tool/new.py": {1, 2}}
+
+
+def test_changed_lines_of_names_that_git_quotes_or_marks(repo):
+    names = ["tool/a b.py", "tool/\u00e4.py"]
+    for name in names:
+        (repo / name).write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "more")
+    for name in names:
+        (repo / name).write_text("x = 1\ny = 1\n")
+    assert measure.changed_lines("HEAD", names) == {name: {2} for name in names}
+
+
+def test_a_file_and_its_copy_are_counted_together():
+    def row(ran, missing, taken, open_branches):
+        return {
+            "executed_lines": ran,
+            "missing_lines": missing,
+            "executed_branches": taken,
+            "missing_branches": open_branches,
+        }
+
+    counts = measure.Counts()
+    counts.add(row([1, 2], [3, 4, 9], [[1, 2]], [[1, 3]]))
+    counts.add(row([1, 3], [2, 4, 9], [[1, 3]], [[1, 2]]))
+    assert counts.missed == {4, 9}
+    # 3 of 5 lines and 2 of 2 branches, and never rounded up to a floor.
+    assert measure.share([counts]) == 71.4
+    assert measure.share([]) == 100.0
+    assert measure.ranges({9, 1, 2, 3, 7}) == "1-3, 7, 9"
+
+
+def test_a_broken_list_of_plugins_ends_the_check(monkeypatch, tmp_path):
+    helper = tmp_path / "devtools/lib/plugin-folders.py"
+    helper.parent.mkdir(parents=True)
+    monkeypatch.setattr(measure, "ROOT", tmp_path)
+    helper.write_text("raise SystemExit(1)\n")
+    with pytest.raises(SystemExit) as end:
+        measure.wanted_parts(["tool"])
+    assert end.value.code == 1
+    # No plugin is affected, but the shared tests always count.
+    helper.write_text(f"raise SystemExit({measure.NOTHING})\n")
+    assert measure.wanted_parts(["tool"]) == {"shared"}
 
 
 def test_copies_count_as_their_original():
