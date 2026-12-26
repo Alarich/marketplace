@@ -6,6 +6,7 @@ source = .
 omit =
     tests/*
     conftest.py
-# The tests start most programs as processes of their own.
-patch = subprocess
+# The tests start most programs as processes of their own. Workers that such a program forks end through os._exit,
+# which skips saving the counts unless it is patched too.
+patch = subprocess,_exit
 disable_warnings = no-data-collected

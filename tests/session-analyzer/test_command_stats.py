@@ -123,6 +123,10 @@ def test_codex_scripts_and_results():
     text = 'Script completed\nWall time 2.5 seconds\nOutput:\n{"exit_code":3}'
     result = stats.codex_result(text, False)
     assert (result["failed"], result["code"], result["seconds"]) == (True, 3, 2.5)
+    # The header names the code, whatever the command printed.
+    text = 'Process exited with code 2\nOutput:\n{"exit_code":1}'
+    assert stats.codex_result(text, True)["code"] is None
+    assert stats.outcome_of(text, True, None, ["rg"]) == ("failed", "exit code 2")
 
 
 def record(log, key, command, seconds, text="", failed=False, session="s"):

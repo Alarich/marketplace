@@ -1571,26 +1571,6 @@ def _content_text(content: object) -> str:
     return "\n".join(parts).strip()
 
 
-def _stringify_values(value: object) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [value] if value else []
-    if isinstance(value, (int, float, bool)):
-        return [str(value)]
-    if isinstance(value, dict):
-        out: list[str] = []
-        for item in value.values():
-            out.extend(_stringify_values(item))
-        return out
-    if isinstance(value, list):
-        out: list[str] = []
-        for item in value:
-            out.extend(_stringify_values(item))
-        return out
-    return []
-
-
 def _new_session(
     harness: str,
     host: str,
@@ -1912,7 +1892,7 @@ def scan_claude_archive(
                 }
                 added = tokens
                 usage_meta = meta
-                usage_bucket = daily[(day, project, host, CLAUDE_HARNESS)]
+                usage_bucket = None
                 if response:
                     # A response spans several records, and early ones can hold
                     # a partial output count. The largest is the final one, as
@@ -1925,6 +1905,10 @@ def scan_claude_archive(
                             name: value - previous[name]
                             for name, value in tokens.items()
                         }
+                # Looking a day up adds its row, so not for a copy counted elsewhere.
+                if usage_bucket is None:
+                    usage_bucket = daily[(day, project, host, CLAUDE_HARNESS)]
+                if response:
                     counted_usage[response] = (tokens, usage_meta, usage_bucket)
                 _add_tokens(result, usage_meta, usage_bucket, **added)
                 if response:
@@ -2386,9 +2370,10 @@ def scan_pi_archive(
                 meta.user_prompt_count += 1
                 if text:
                     meta.text_event_count += 1
-                    if bucket is not None:
-                        _count_prompt_text(bucket, text, profile)
-                    commands.rules.prompted(sid)
+                # A prompt can be an image alone.
+                if bucket is not None:
+                    _count_prompt_text(bucket, text, profile)
+                commands.rules.prompted(sid)
                 continue
             if role == "assistant":
                 meta.assistant_event_count += 1
@@ -2814,9 +2799,10 @@ def scan_codex_archive(
                 meta.user_prompt_count += 1
                 if text:
                     meta.text_event_count += 1
-                    if bucket is not None:
-                        _count_prompt_text(bucket, text, profile)
-                    commands.rules.prompted(sid)
+                # A prompt can be an image alone.
+                if bucket is not None:
+                    _count_prompt_text(bucket, text, profile)
+                commands.rules.prompted(sid)
                 continue
             if role == "assistant" and day:
                 commands.rules.replied(
