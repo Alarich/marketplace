@@ -371,7 +371,8 @@ def test_the_sandbox_keeps_a_changed_program_away_from_everything_else(workplace
         "        socket.create_connection(('192.0.2.1', 80), timeout=2)\n"
         "    open('own', 'w').close()\n"
     )
-    passed, printed = mutate.sandbox(inside, ["test_harm.py"], 60)
+    # bwrap takes a minute to start on a machine with thousands of mounts.
+    passed, printed = mutate.sandbox(inside, ["test_harm.py"], 300)
     assert passed, printed
     assert outside.read_text() == "safe" and (inside / "own").exists()
     passed, printed = mutate.sandbox(inside, ["test_harm.py"], 0.01)
