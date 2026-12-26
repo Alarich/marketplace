@@ -1,19 +1,25 @@
 """Keep the prompt cache of a waiting Claude Code subagent alive.
 
-A subagent's cache expires after 5 minutes without a request. So a command holds
-its turn for 4 minutes at most, and an agent that stops while its background
-command runs is asked every 4 minutes whether it still waits. All state comes
-from the agent's own transcript. Nothing is stored.
+A subagent's cache expires after 5 minutes without a request. So the commands of
+one reply hold its turn for 4 minutes at most, together, and an agent that stops
+while its background command runs is asked every 4 minutes whether it still waits.
+All state comes from the agent's own transcript. Nothing is stored.
 """
 
 import json
+import os
 import re
 import shlex
 import sys
 import time
+from datetime import datetime
+from glob import escape, glob
 
 HOLD = 240  # seconds, safely under the 5 minutes that the cache lives
 POLL = 1
+SHORTEST = 60  # seconds: with less left, a command waits for the next reply
+DEFAULT = 120  # seconds that a command gets without a timeout
+TAIL = 4_000_000  # bytes: more than one reply and the results of its commands
 LIMIT = 10  # rebuilding the cache once costs about as much as 20 checks
 REPORT = 50  # words: agents that wait say so briefly, a longer text is a report
 OFF = re.compile(r"\bcache-timer off\b")
@@ -24,6 +30,12 @@ ASK = (
     "`echo cache-timer off` first, then reply WAITING. You are told when it ends either "
     "way. If you no longer need it, stop it. If your work is done, give your full report."
 )
+LATER = (
+    "Not run yet, only because of timing: the commands of this reply already took %d "
+    "minutes, and your prompt cache expires after 5. The command itself is allowed. If "
+    "you still need it, send it again now, in a new reply. Commands of one reply run one "
+    "after another, so put only one wait in each."
+)
 STAY = (
     "Cache check: your background command is still running and is killed if you finish "
     "now. If you no longer need it, give your report. Otherwise wait for it with this "
@@ -33,15 +45,68 @@ STAY = (
 )
 
 
-def cap(tool_input):
+def cap(tool_input, used=0):
     """The input with a shorter timeout. At the timeout, a command moves to the background."""
+    left = int(HOLD - used) * 1000
     timeout = tool_input.get("timeout")
     waits = "exited with code" in str(tool_input.get("command"))
     if tool_input.get("run_in_background") or not (waits or timeout):
         return None
-    if not waits and timeout <= HOLD * 1000:
+    if not waits and timeout <= left:
         return None
-    return {**tool_input, "timeout": HOLD * 1000}
+    return {**tool_input, "timeout": left}
+
+
+def reply_age(payload):
+    """Seconds since the agent's newest reply began, or 0 for its first command.
+
+    A long command can take minutes to write. Refusing it would only repeat that.
+    The transcript is written late: a command that is not in it starts a new reply,
+    and the newest result is still missing.
+    """
+    try:
+        folder = escape(os.path.splitext(payload["transcript_path"])[0])
+        name = f"agent-{escape(payload['agent_id'])}.jsonl"
+        path = glob(f"{folder}/subagents/**/{name}", recursive=True)[0]
+        with open(path, "rb") as transcript:
+            transcript.seek(max(0, os.path.getsize(path) - TAIL))
+            lines = transcript.read().splitlines()
+        reply, began, commands = None, "", []
+        for line in reversed(lines):
+            if b'"assistant"' not in line:
+                continue
+            entry = json.loads(line)
+            if entry.get("type") != "assistant":
+                continue
+            if reply not in (None, entry["message"]["id"]):
+                break
+            reply, began = entry["message"]["id"], entry["timestamp"]
+            for block in reversed(entry["message"]["content"]):
+                if block["type"] == "tool_use":
+                    commands.append(block["id"])
+        if payload["tool_use_id"] not in commands[:-1]:
+            return 0
+        start = datetime.fromisoformat(began.replace("Z", "+00:00")).timestamp()
+        return max(0, time.time() - start)
+    except (OSError, LookupError, ValueError, TypeError, AttributeError):
+        return 0
+
+
+def on_command(payload):
+    """What to change about a command, so that its reply ends in time, or None."""
+    tool_input = payload["tool_input"]
+    if tool_input.get("run_in_background"):
+        return None
+    used = reply_age(payload)
+    if HOLD - used < SHORTEST:
+        return {
+            "permissionDecision": "deny",
+            "permissionDecisionReason": LATER % (used // 60),
+        }
+    if used > HOLD - DEFAULT and not tool_input.get("timeout"):
+        tool_input = {**tool_input, "timeout": DEFAULT * 1000}
+    changed = cap(tool_input, used)
+    return changed and {"updatedInput": changed}
 
 
 def read_transcript(path, jobs):
@@ -126,14 +191,9 @@ def main():
     payload = json.load(sys.stdin)
     answer = None
     if payload.get("agent_id") and payload.get("hook_event_name") == "PreToolUse":
-        changed = cap(payload["tool_input"])
-        if changed:
-            answer = {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "updatedInput": changed,
-                }
-            }
+        decision = on_command(payload)
+        if decision:
+            answer = {"hookSpecificOutput": {"hookEventName": "PreToolUse", **decision}}
     elif payload.get("agent_id") and payload.get("hook_event_name") == "SubagentStop":
         reason = on_stop(payload)
         if reason:
