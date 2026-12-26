@@ -2,7 +2,7 @@
 
 ## 0.1.3
 
-- Needs Python 3.9 instead of 3.8.
+- Needs Python 3.9 instead of 3.8, and shows failed backups through `notify-send` on every system, no longer through Windows.
 
 ## 0.1.2
 
