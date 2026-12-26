@@ -335,3 +335,14 @@ def test_claude_forked_subagent_and_failed_request(tmp_path):
     assert archive.rows("SELECT reason, count FROM failed_requests") == [
         ("model overloaded", 1)
     ]
+
+
+def test_a_copied_claude_response_adds_no_project(tmp_path):
+    archive = Archive(tmp_path, "claude-code")
+    archive.write("-work-alpha/a.jsonl", reply("u1", "03T10:00:01", 1, (5, 0, 0, 0)))
+    copy = reply("u1", "03T10:00:01", 1, (5, 0, 0, 0), sessionId="b", cwd="/work/beta")
+    archive.write("-work-beta/b.jsonl", copy)
+    archive.sync()
+    assert archive.rows(
+        "SELECT project, assistant_turns, input_tokens FROM daily_metrics"
+    ) == [("alpha", 1, 5)]

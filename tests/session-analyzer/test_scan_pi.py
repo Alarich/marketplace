@@ -204,3 +204,16 @@ def test_pi_header_damage(tmp_path):
     assert "invalid_session_header: session id missing\n" in done.err
     assert "invalid_session_header: missing Pi session header (x2)\n" in done.err
     assert archive.rows("SELECT session_id, input_tokens FROM sessions") == [("blank-id", 10)]  # fmt: skip
+
+
+def test_a_pi_prompt_can_be_an_image_alone(tmp_path):
+    archive = Archive(tmp_path, "pi")
+    image = [{"type": "image", "data": "x"}]
+    archive.write(
+        "--work-alpha--/log.jsonl",
+        header("log", "03T10:00:00"),
+        message("e1", "03T10:00:05", "user", image),
+    )
+    archive.sync()
+    assert archive.session("log")["user_prompt_count"] == 1
+    assert archive.day("2026-02-03", "alpha")["user_prompts"] == 1

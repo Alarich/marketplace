@@ -240,6 +240,38 @@ def test_codex_failed_calls(tmp_path, payload, text, expected):
     assert failed(payload, text) is expected
 
 
+def test_codex_failed_calls_keep_their_exit_code(tmp_path):
+    archive = Archive(tmp_path, "codex")
+    rows = [row("session_meta", "03T10:00:00", id="thread", cwd="/work/alpha")]
+    for number, (command, code) in enumerate(
+        (("git push", 128), ("make slow", 124), ("rg x", 1))
+    ):
+        said = json.dumps({"output": "x", "metadata": {"exit_code": code}})
+        rows.append(
+            call(f"03T10:0{number}:00", f"c{number}", "shell", {"command": command})
+        )
+        rows.append(output(f"03T10:0{number}:02", f"c{number}", said))
+    archive.write("2026/02/03/thread.jsonl", *rows)
+    archive.sync()
+    assert [found[1:4] for found in archive.commands()] == [
+        ("git push", "failed", "exit code 128"),
+        ("make slow", "timeout", "timed out or stopped"),
+        ("rg", "ok", ""),
+    ]
+
+
+def test_a_codex_prompt_can_be_an_image_alone(tmp_path):
+    archive = Archive(tmp_path, "codex")
+    archive.write(
+        "2026/02/03/thread.jsonl",
+        row("session_meta", "03T10:00:00", id="thread", cwd="/work/alpha"),
+        event("03T10:00:02", "user_message", message="", images=["data:x"]),
+    )
+    archive.sync()
+    assert archive.session("thread")["user_prompt_count"] == 1
+    assert archive.day("2026-02-03", "alpha")["user_prompts"] == 1
+
+
 @pytest.mark.parametrize(
     ("model", "expected"),
     [
