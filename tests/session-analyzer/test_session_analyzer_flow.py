@@ -11,7 +11,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Any
 
@@ -20,16 +19,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SESSION_ANALYZER = ROOT / "session-analyzer" / "bin" / "session-analyzer"
 OPEN_MS = 1770120000000  # 2026-02-03T12:00:00Z
-
-
-@pytest.fixture(autouse=True)
-def utc_days(monkeypatch):
-    # Metrics are keyed by local date.
-    with monkeypatch.context() as patch:
-        patch.setenv("TZ", "UTC")
-        time.tzset()
-        yield
-    time.tzset()
 
 
 def load_analyzer():
@@ -83,7 +72,12 @@ def write_opencode(
             sid = session["id"]
             conn.execute(
                 "INSERT INTO session VALUES (?, ?, ?, ?)",
-                (sid, session.get("parent"), "/private/open", session["created"]),
+                (
+                    sid,
+                    session.get("parent"),
+                    session.get("directory", "/private/open"),
+                    session["created"],
+                ),
             )
             for index, (data, parts) in enumerate(session.get("messages", [])):
                 message_id = f"{sid}-{index}"
