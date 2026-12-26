@@ -245,6 +245,32 @@ def test_reader_resolves_provider_and_model(log, fields, expected):
     assert (call["provider"], call["model"]) == expected
 
 
+COUNTS = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
+
+
+@pytest.mark.parametrize("count", COUNTS)
+def test_reader_refuses_a_call_with_an_unusable_count(log, count):
+    odd = [-1, 1.0, "5", True, 2**63]
+    write(log, *[line(f"odd-{i}", **{count: value}) for i, value in enumerate(odd)])
+    report = read(log)
+    assert report["calls"] == []
+    assert report["warnings"] == ["incomplete scan: lines with invalid values=5"]
+
+
+def test_reader_takes_a_missing_count_as_none_used(log):
+    write(log, line("a", **dict.fromkeys(COUNTS)))
+    (call,) = read(log)["calls"]
+    assert [value for key, value in call.items() if key.endswith("_tokens")] == [0] * 5
+
+
+@pytest.mark.parametrize("cost", [None, -0.5, True, "1.5", float("nan"), float("inf")])
+def test_reader_drops_an_unusable_cost_or_counter_but_keeps_the_call(log, cost):
+    write(log, line("a", cost_usd=cost, requests=-1, tool_calls=1.5))
+    (call,) = read(log)["calls"]
+    assert call["input_tokens"] == 100
+    assert call["cost_usd"] is call["requests"] is call["tool_calls"] is None
+
+
 def test_reader_fails_on_a_missing_folder(log):
     assert "folder not found" in read(log, check=False)["error"]
 

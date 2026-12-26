@@ -23,7 +23,7 @@ unmeasured = [
 # A part can't fall below its floor. Raise a floor when you add tests, and never lower one.
 [floors]
 agent-defaults = 87
-aiusage = 77
+aiusage = 90
 drive-backup = 87
 github-report = 92
 html-report = 87
