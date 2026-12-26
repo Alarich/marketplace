@@ -460,3 +460,13 @@ def test_a_price_is_looked_up_from_exact_to_general():
             k: v for k, v in base.items() if k != f"{kind}_cost_per_token_priority"
         }
         assert resolve({"gpt-5.5": partial}, "openai", "gpt-5.5-fast") is None
+    # Nor may it charge cache reads in full if the model has a lower rate for them.
+    no_read = {
+        k: v for k, v in base.items() if k != "cache_read_input_token_cost_priority"
+    }
+    assert resolve({"gpt-5.5": no_read}, "openai", "gpt-5.5-fast") == {
+        "input_cost_per_token": 3,
+        "output_cost_per_token": 4,
+    }
+    no_read["cache_read_input_token_cost"] = 1
+    assert resolve({"gpt-5.5": no_read}, "openai", "gpt-5.5-fast") is None

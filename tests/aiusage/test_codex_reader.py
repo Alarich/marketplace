@@ -470,6 +470,19 @@ def test_codex_prefers_reported_cache_writes(tmp_path):
     assert split(row) == (600, 1500, 7900, None)
 
 
+def test_codex_estimates_do_not_depend_on_the_window(tmp_path):
+    """A write reported on an earlier day ends the estimates in every window."""
+    rows = [
+        token(f"2026-04-{day}T12:00:00Z", model="gpt-6.2-sol", input_tokens=5000)
+        for day in (19, 20)
+    ]
+    rows[0]["payload"]["info"]["last_token_usage"]["cache_write_input_tokens"] = 1500
+    session(tmp_path, *rows, day="19")
+    for since in ("20260419", DAY):
+        report = json.loads(run(tmp_path, since=since).stdout)
+        assert split(report["daily"][-1]) == (4998, 0, 2, None)
+
+
 def test_codex_limits_cache_writes_to_uncached_input(tmp_path):
     row, warnings = write_row(tmp_path, (5000, 3000, 2500))
     assert split(row) == (0, 2000, 3000, None)

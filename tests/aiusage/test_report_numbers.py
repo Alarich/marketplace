@@ -350,6 +350,16 @@ def test_trend_shows_each_metric_per_model(weekly, metric, w09, w10):
     assert "claude-opus-3 (4,000 tok)" in text
 
 
+def test_trend_includes_a_week_that_has_begun_in_utc(book):
+    book.now(real.datetime(2026, 3, 8, 20))  # Sunday here, Monday in UTC
+    monday = real.datetime(2026, 3, 9, tzinfo=real.timezone.utc)
+    book.monkeypatch.setattr(book.aiusage, "_today_utc", lambda: monday)
+    book.add("2026-03-08", 1)
+    book.add("2026-03-09", 2)
+    _, rows = book.show(book.aiusage.trend_run, book.conn, 2, ("claude",), "cost")
+    assert [row[0:3:2] for row in rows[1:]] == [["W10", "$1.00"], ["W11", "$2.00"]]
+
+
 def test_trend_without_data_or_weeks(book):
     book.add("2026-02-22", 1)
     text, rows = book.show(book.aiusage.trend_run, book.conn, 1, ("claude",), "cost")
