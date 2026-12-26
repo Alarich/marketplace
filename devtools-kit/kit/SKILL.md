@@ -39,4 +39,5 @@ Use these commands instead of working a procedure out by hand. `devtools/help` l
 - Line 2 of a command says what it does, and `--help` explains it. A run prints what the reader needs and no more.
 - A command with one clear job is one file. When it grows parts that make sense on their own, move each to `devtools/<command>.d/NN-name`. They are found and run by themselves, and the command only hands over to `devtools/lib/run_parts.py`.
 - A new check is a new file in `devtools/validate.d/`. Name its inputs, so that `--changed` can use it.
+- Commands and checks in `devtools/` have no tests of their own and count in no coverage. Try a change by running it.
 - Add or change the command's row in the table above. `devtools/validate` fails if one is missing.

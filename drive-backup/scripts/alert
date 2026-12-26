@@ -23,16 +23,4 @@ else
     text="The Google sign-in has expired, so nothing is being backed up. Run: rclone config reconnect, with the name of the remote"
   fi
 fi
-powershell=/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe
-if [[ ! -x $powershell ]]; then # not WSL
-  notify-send -u critical "Drive backup is failing" "$text"
-  exit
-fi
-"$powershell" -NoProfile -NonInteractive -Command "
-\$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-\$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
-\$t = \$x.GetElementsByTagName('text')
-\$null = \$t.Item(0).AppendChild(\$x.CreateTextNode('Drive backup is failing'))
-\$null = \$t.Item(1).AppendChild(\$x.CreateTextNode('$text'))
-\$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(\$app).Show([Windows.UI.Notifications.ToastNotification]::new(\$x))"
+notify-send -u critical "Drive backup is failing" "$text"
