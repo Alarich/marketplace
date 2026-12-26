@@ -6,7 +6,7 @@ input="$(cat)"
 [ "${CLAUDE_PLUGIN_OPTION_KEEP_WARM:-}" != false ] || exit 0
 case "$input" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 case "$input" in
-  *'"background_tasks"'*'"shell"'* | *'"timeout"'* | *'exited with code'*) ;;
+  *'"background_tasks"'*'"shell"'* | *'"PreToolUse"'*) ;;
   *) exit 0 ;;
 esac
 printf '%s' "$input" | python3 -E -S "${0%/*}/../scripts/keep_warm.py" 2>/dev/null

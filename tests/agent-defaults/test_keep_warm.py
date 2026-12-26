@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -331,6 +332,103 @@ def test_main_prints_the_block(agent, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     keep_warm.main()
     assert json.loads(capsys.readouterr().out)["decision"] == "block"
+
+
+def seconds_ago(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - seconds))
+
+
+def command_after(folder, ages, tool_input, sub="subagents", position=1):
+    """What the hook answers when the agent's replies began so many seconds ago.
+
+    Each reply has two commands. The hook runs for the one at `position` of the
+    newest. No result is there: a hook can start before the last one is written.
+    """
+    path = folder / "session" / sub / f"agent-{AGENT}.jsonl"
+    path.parent.mkdir(parents=True)
+    lines = []
+    for number, age in enumerate(ages):
+        for block in (0, 1):
+            line = tool_use('echo "assistant"')
+            line["message"]["id"] = f"msg_{number}"
+            line["message"]["content"][0]["id"] = f"toolu_{number}_{block}"
+            lines.append({**line, "timestamp": seconds_ago(age - block)})
+        lines.append({"type": "user", "message": {"content": '"assistant"'}})
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "agent_id": AGENT,
+        "transcript_path": f"{folder}/session.jsonl",
+        "tool_use_id": f"toolu_{len(ages) - 1}_{position}",
+        "tool_input": tool_input,
+    }
+    answer = keep_warm.on_command(payload)
+    # The hook runs the same code with the Python of the system, which can be old.
+    printed = run_hook(payload)
+    output = json.loads(printed)["hookSpecificOutput"] if printed else {}
+    assert output.keys() - {"hookEventName"} == (answer or {}).keys()
+    return answer
+
+
+WAIT = {"command": "./wait", "timeout": 230000}
+
+
+@pytest.mark.parametrize("tool_input", [WAIT, {"command": "make"}])
+@pytest.mark.parametrize("sub", ["subagents", "subagents/workflows/w1"])
+def test_a_second_wait_in_one_reply_is_put_off(tmp_path, tool_input, sub):
+    answer = command_after(tmp_path, [900, 231], tool_input, sub)
+    assert answer["permissionDecision"] == "deny"
+    assert "took 3 minutes" in answer["permissionDecisionReason"]
+    assert "updatedInput" not in answer
+
+
+@pytest.mark.parametrize(
+    ("tool_input", "seconds"),
+    [
+        (WAIT, 100),
+        ({"command": "make"}, 100),
+        ({"command": "ls", "timeout": 9000}, None),
+    ],
+)
+def test_later_commands_get_what_is_left(tmp_path, tool_input, seconds):
+    answer = command_after(tmp_path, [900, 140], tool_input)
+    if seconds is None:
+        assert answer is None
+        return
+    assert "permissionDecision" not in answer
+    assert seconds - 5 <= answer["updatedInput"]["timeout"] / 1000 <= seconds
+    assert answer["updatedInput"]["command"] == tool_input["command"]
+
+
+def test_a_reply_that_is_not_in_the_transcript_yet_is_new(tmp_path):
+    assert command_after(tmp_path, [900, 231], WAIT, position=2) is None
+
+
+def test_a_command_that_took_long_to_write_is_run(tmp_path):
+    assert command_after(tmp_path, [900, 280], {"command": "make"}, position=0) is None
+
+
+def test_without_a_transcript_each_command_is_still_shortened(monkeypatch, capsys):
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "agent_id": AGENT,
+        "transcript_path": "/nonexistent.jsonl",
+        "tool_use_id": "toolu_1",
+        "tool_input": LONG,
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    keep_warm.main()
+    answer = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert answer["updatedInput"]["timeout"] == 240000
+
+
+def test_a_new_reply_has_the_full_time(tmp_path):
+    assert command_after(tmp_path, [900, 2], {"command": "make"}) is None
+
+
+def test_a_background_command_may_start_at_any_time(tmp_path):
+    job = {"command": "make", "run_in_background": True}
+    assert command_after(tmp_path, [280], job) is None
 
 
 def run_hook(payload, **env):

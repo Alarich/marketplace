@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.4
+
+- Several waits in one reply of a subagent no longer let its prompt cache expire.
+
 ## 0.2.3
 
 - The worktree cleanup keeps unfinished rebases and work that Git was told to hide, and the timer guard sees more kinds of waits.
