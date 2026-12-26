@@ -1,7 +1,7 @@
 """collect_settings.py: the copies of settings on Drive are readable, so no key may be in them.
 
 A stand-in for gitleaks reports each file that holds the word FINDING. The real program runs in
-drive_backup_suite.py.
+test_drive_backup.py.
 """
 
 import importlib.util

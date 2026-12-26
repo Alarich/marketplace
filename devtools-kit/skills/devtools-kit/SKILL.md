@@ -7,7 +7,7 @@ description: Set up, unify or update a repository's development commands in devt
 
 "Set up devtools" means: change this repository's tooling until it follows [the standard](references/standard.md). Read that file first. It has every rule with its reason, and you need the reasons when an existing tool does not fit.
 
-`devtools-kit` below is `${CLAUDE_PLUGIN_ROOT}/bin/devtools-kit`. If that variable is not expanded, the plugin root is two folders above this skill's folder. It needs Python 3.8 on Linux or macOS, and so do the copied files. The repository works without the plugin afterwards.
+`devtools-kit` below is `${CLAUDE_PLUGIN_ROOT}/bin/devtools-kit`. If that variable is not expanded, the plugin root is two folders above this skill's folder. It needs Python 3.9 on Linux or macOS, and so do the copied files. The repository works without the plugin afterwards.
 
 ## Dry run
 
@@ -42,7 +42,7 @@ Skip a question that the user or the repository has already answered. If nobody 
 ## 3. Set up
 
 1. Run `devtools-kit install`. It adds the shared files and never replaces a file that is there. If it reports a file as left alone, merge what the kit's version adds, or keep the old one and say why.
-2. **Move the existing checks** into `devtools/validate.d/NN-name`, one clear thing for each item, fast ones first. Every linter, type checker, test suite and other check that exists goes in. None may get lost: compare with your list from step 1. A check of generated output judges the last build and not the code. Build into a temporary folder and check that, or make it a command of its own.
+2. **Move the existing checks** into `devtools/validate.d/NN-name`, one clear thing for each item, fast ones first. Every linter, type checker, test suite and other check that exists goes in. None may get lost: compare with your list from step 1. The one exception is tests of the development commands themselves. Recommend to remove them, and to take `devtools/` out of coverage. A check of generated output judges the last build and not the code. Build into a temporary folder and check that, or make it a command of its own.
 3. Give each item its lines `inputs`, `needs`, `time limit` and `side by side`. `devtools/lib/run_parts.py` explains them at its top. Name inputs generously. A forgotten input means that a check is left out when it matters.
 4. **Connect the tests** to `--changed`, as in [the standard](references/standard.md#related-tests). Give tests the group of their feature where groups are missing and it is clear what they cover. Skip both for an item that takes a few seconds or has one test file, and let it run whole.
 5. **Move the other development commands** to `devtools/<command>`. Give each a description on line 2 and `--help`. Split one into `devtools/<command>.d/` only if it has parts that make sense on their own. Leave a one-line wrapper at the old path if something outside the repository calls it, and see that the options those callers pass still work. Otherwise update the callers.
@@ -62,7 +62,7 @@ Do all of this and read the output. A setup that only looks right is worse than 
   - Run the unchanged copy first. If that control fails, a later failure proves nothing. Keep the logs outside the copy, for example with `DEVTOOLS_STATE`.
   - A copy is not isolated by itself. Tools that find things through the home folder check the original, and may write to shared state. Call them by path, redirect their state folders, and use made-up data for private data.
   - Break values too, not only code: a limit, a threshold, a price or a default that the instructions or comments call approved, measured or fixed. Lowering one is a small edit that no crash gives away.
-  - **If the damage is not noticed, you found a gap.** Report it, list the files under `untested:` in `devtools/lib/inputs.txt` if no check loads them, name it in the manual, and ask before you add a test.
+  - **If the damage is not noticed, you found a gap.** Report it, list the files under `untested:` in `devtools/lib/inputs.txt` if no check loads them, name it in the manual, and ask before you add a test. Never add one for a development command.
 - **`devtools/validate` passes with only the files that Git has.** A check that reads an ignored file, such as private data, a build result or a model, passes here and fails in every worktree, clone and CI job. Copy what Git would keep, your uncommitted files included, into an empty folder and run it there:
 
   ```bash

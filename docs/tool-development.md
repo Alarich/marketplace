@@ -99,7 +99,7 @@ Use [the release checklist](release-checklist.md) to verify new installations an
 
 Each plugin has a suite in `tests/<plugin folder>/` in the marketplace checkout. Use the source folder name, so the report plugin uses `tests/html-report/`. Keep shared tests directly in `tests/`. The [devtools manual](../.agents/skills/devtools/SKILL.md) says which command to run when, and what `--changed` selects.
 
-Every behavior change should include the narrowest useful test:
+Every behavior change of a plugin or of `lib/` should include the narrowest useful test. Development commands get none:
 
 - Unit tests for parsing, path resolution, pricing, public-safe redaction, and edge cases.
 - Smoke tests for CLI flows as `devtools/validate.d/NN-smoke-<tool>` items when command wiring matters; they source `devtools/lib/smoke-env.sh` for throwaway homes.

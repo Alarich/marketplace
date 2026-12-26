@@ -58,7 +58,7 @@ drive-backup get SNAPSHOT PATH [NEW_FOLDER]   # copy one version out
 
 Put `--private` first to use the encrypted backup, for example `drive-backup --private versions ~/.bashrc`. To leave something out once, add a restic flag: `drive-backup backup --exclude '*.mp4'`.
 
-`drive-backup schedule` starts a systemd user timer. It runs a backup 3 minutes after the computer starts and then 1 hour after each run ends. A unit it changes is kept beside the new one as `.bak-XXXXXXXX`. `systemctl --user status drive-backup` shows the last result. A listed path that no longer exists is skipped, and older snapshots keep it. After three failures in a row you get a desktop notification, on Windows if you use WSL.
+`drive-backup schedule` starts a systemd user timer. It runs a backup 3 minutes after the computer starts and then 1 hour after each run ends. A unit it changes is kept beside the new one as `.bak-XXXXXXXX`. `systemctl --user status drive-backup` shows the last result. A listed path that no longer exists is skipped, and older snapshots keep it. After three failures in a row you get a desktop notification through `notify-send`.
 
 ## Configuration
 

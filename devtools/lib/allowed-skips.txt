@@ -1,6 +1,6 @@
 # Items that may exit 77 because they have nothing to do here. The runner counts them and shows the reason.
 16-plugin-claude-validate: claude is not installed
-81-pytest-plugins: none of the selected plugins has pytest tests here
+80-pytest: the selected plugin has no pytest tests
 85-plugin-suites: no plugin is selected
 # devtools/smoke
 05-harnesses: none of Claude Code, Copilot CLI and Codex is installed

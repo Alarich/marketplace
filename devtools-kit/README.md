@@ -69,10 +69,10 @@ The kit writes only into the repository you name. Its commands keep logs and tim
 
 ## Limits
 
-- It needs Python 3.8 on Linux, macOS or WSL.
+- It needs Python 3.9 on Linux, macOS or WSL.
 - The search for related tests reads names and text, not the running program. Groups close that gap, and the full run is still required before a merge.
 - The skill changes tooling, so review its work like any other change.
 
 ## Development
 
-Run `devtools/validate --plugin devtools-kit` from the marketplace root. The files that get copied are in `kit/`, and `tests/devtools-kit/` tries them in throwaway repositories.
+Run `devtools/validate --plugin devtools-kit` from the marketplace root. The files that get copied are in `kit/`. They have no tests of their own. `tests/devtools-kit/` tests only the program that installs them.

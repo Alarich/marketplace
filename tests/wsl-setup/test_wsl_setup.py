@@ -672,9 +672,11 @@ def test_disk(tool, machine, monkeypatch, free, status, text):
     assert text in result.text
 
 
-def test_a_code_folder_linked_to_the_windows_drive_fails(tool, machine):
+def test_a_code_folder_linked_to_the_windows_drive_fails(tool, machine, tmp_path):
+    drives = tmp_path.resolve() / "drives"
+    machine.put("/etc/wsl.conf", f"[automount]\nroot={drives}/\n")
     machine.code_dir.rmdir()
-    machine.code_dir.symlink_to("/mnt/c/no-such-demo-folder/code")
+    machine.code_dir.symlink_to(drives / "c/code")
     result = tool.check_code_dir(machine)
     assert result.status == "fail"
     assert "on the Windows drive" in result.text

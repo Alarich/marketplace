@@ -2,7 +2,7 @@
 
 ## 1. Install the programs
 
-You need Linux or WSL, Python 3.8 or newer, [restic](https://restic.net) 0.17 or newer and [rclone](https://rclone.org/downloads/). Put `restic` and `rclone` in `~/.local/bin` or `/usr/bin`, because the timer looks only there and in `/usr/local/bin`. Each backup uploads a copy of both programs for later restores. Install `gitleaks` too if you use `recovery.settings` or `recovery.crontab`.
+You need Linux or WSL, Python 3.9 or newer, [restic](https://restic.net) 0.17 or newer and [rclone](https://rclone.org/downloads/). Put `restic` and `rclone` in `~/.local/bin` or `/usr/bin`, because the timer looks only there and in `/usr/local/bin`. Each backup uploads a copy of both programs for later restores. Install `gitleaks` too if you use `recovery.settings` or `recovery.crontab`.
 
 ## 2. Connect Google Drive
 
@@ -31,4 +31,4 @@ Copy the password into a password manager. Nobody can open the encrypted backup 
 
 This writes three units to `~/.config/systemd/user/` and starts the timer. The first backup starts at once if the computer has been on for more than 3 minutes. Run the command again if the plugin folder moves or changes with an update. The plugin checks this at the start of a session and offers it.
 
-`scripts/alert` shows a notification after three failures in a row and then about once a day. To see a test, run `drive-backup alert --now`.
+`scripts/alert` shows a notification after three failures in a row and then about once a day. It needs `notify-send` (`libnotify-bin` on Debian and Ubuntu) and a desktop that shows notifications. To see a test, run `drive-backup alert --now`.

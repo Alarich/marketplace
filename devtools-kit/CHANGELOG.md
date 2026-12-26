@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.4
+
+- Keeps development commands free of tests and out of coverage, and needs Python 3.9 instead of 3.8.
+
 ## 0.1.3
 
 - Makes an item wait for a neighbour that it needs, ends a run with a wrong time limit before anything starts, and finds the tests of a changed function whatever the Git settings are.

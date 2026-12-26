@@ -1,5 +1,9 @@
 # report changelog
 
+## 0.2.1
+
+- Needs Python 3.9 instead of 3.8.
+
 ## 0.2.0
 
 - Works in Copilot CLI and Codex too, and returns the file's path where artifacts can't be published.

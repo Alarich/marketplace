@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -64,7 +65,7 @@ def test_report_refuses_database_as_output(tmp_path, alias):
     if alias == "symbolic":
         output.symlink_to(db)
     if alias == "hard":
-        output.hardlink_to(db)
+        os.link(db, output)
     before = db.read_bytes()
     assert (
         aiusage.main(

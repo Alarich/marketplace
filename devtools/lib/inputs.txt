@@ -6,7 +6,7 @@ unchecked: LICENSE AGENTS.md CLAUDE.md ROADMAP.md docs/
 # broad groups: test groups that say how a test runs, not what it is about. They select no other tests.
 broad groups:
 # @name: patterns that several items share. An item uses them with `# inputs: @name`.
-# Every plugin folder in .claude-plugin/marketplace.json. tests/test_validate_runner.py compares the two.
+# Every plugin folder in .claude-plugin/marketplace.json. Keep the two equal.
 @plugins: agent-defaults/ aiusage/ ccc/ devtools-kit/ drive-backup/ github-report/ html-report/ review/
 @plugins: session-analyzer/ session-archive/ skill-guard/ topic-time/ worker/ wsl-setup/
 @code: @plugins devtools/ lib/ tests/ conftest.py

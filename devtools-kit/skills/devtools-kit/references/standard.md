@@ -63,6 +63,7 @@ A command with items gets the repository root as its folder, and what passing it
 
 ## Building tools
 
+- **Development commands have no tests, and coverage and mutation testing leave them out.** That covers `devtools/`, Git hooks and the helpers behind them. Every run uses them, so a fault shows at once, while their tests slow the gate down for the product. Try a new or changed command by running it, a check once with a fault planted.
 - **Never repeat a procedure by hand twice.** Add or fix a command in the same change. Look first whether an existing one can take it.
 - **Not everything is a tool.** A one-time job is not, and neither is a check for something that never happened.
 - When a path, build step or name changes, the command changes, not a note about it.

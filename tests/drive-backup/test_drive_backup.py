@@ -840,7 +840,7 @@ class RestoreOptionTests(unittest.TestCase):
 
 
 class AlertTests(unittest.TestCase):
-    """scripts/alert with programs that only play their part, also for Windows."""
+    """scripts/alert with a notify-send and a journal that only play their part."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -849,16 +849,6 @@ class AlertTests(unittest.TestCase):
         self.state = self.root / "state"
         self.commands = self.root / "commands"
         self.commands.mkdir()
-        # The real path would show notifications in Windows.
-        text = (PLUGIN / "scripts/alert").read_text()
-        text, found = re.subn(
-            r"(?m)^powershell=/mnt/c/.*$",
-            f"powershell='{self.commands}/powershell'",
-            text,
-        )
-        self.assertEqual(found, 1)
-        self.script = self.root / "alert"
-        self.script.write_text(text)
         self.command("systemctl", "echo 1234")
         self.command("journalctl", "echo 'some error'")
         self.command("notify-send", f'printf "%s\\n" "$*" >>"{self.root}/shown"')
@@ -873,7 +863,7 @@ class AlertTests(unittest.TestCase):
         shown.unlink(missing_ok=True)
         path = f"{self.commands}{os.pathsep}{os.environ['PATH']}"
         result = subprocess.run(
-            ["bash", str(self.script), str(self.state), *args],
+            ["bash", str(PLUGIN / "scripts/alert"), str(self.state), *args],
             env={**os.environ, "PATH": path},
             capture_output=True,
             text=True,
@@ -911,12 +901,6 @@ class AlertTests(unittest.TestCase):
         self.state.mkdir()
         self.state.chmod(0o500)
         self.assertEqual((len(self.alert()), len(self.alert())), (1, 1))
-
-    def test_windows_shows_it_where_there_is_one(self):
-        self.command("notify-send", "exit 1")
-        self.command("powershell", f'printf "%s\\n" "$*" >>"{self.root}/shown"')
-        shown = "\n".join(self.alert("--now"))
-        self.assertIn("CreateTextNode('Test: this is how", shown)
 
     def test_a_test_notification_does_not_count(self):
         (text,) = self.alert("--now")
