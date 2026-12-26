@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run each plugin's own test suite. The pytest tests run in 80.
+# Run each plugin's own test suite, all at the same time. The pytest tests run in 80.
 # side by side: yes
 # inputs: @suites
 # needs: node (https://nodejs.org, version 20 or newer)
@@ -13,13 +13,18 @@ cd "$ROOT"
 
 echo "==> plugin suites"
 
-homes="$(mktemp -d)"
+work="$(mktemp -d)"
+plugins=()
+pids=()
 cleanup() {
-  rm -rf "$homes"
+  # Suites that still run when this one is stopped. timeout stops everything they started.
+  if ((${#pids[@]})); then
+    kill "${pids[@]}" 2>/dev/null || true
+    wait
+  fi
+  rm -rf "$work"
 }
 trap cleanup EXIT
-export AI_DEV_TOOLS_CONFIG_HOME="$homes/config"
-export AI_DEV_TOOLS_DATA_HOME="$homes/share"
 unset XDG_CONFIG_HOME XDG_DATA_HOME CLAUDE_PLUGIN_DATA
 
 # A hung suite must not hang validate (and the git hooks that run it).
@@ -30,31 +35,32 @@ fi
 
 folders="$(python3 devtools/lib/plugin-folders.py --to-test)"
 
-run_suite() {
-  local plugin="$1" rerun
-  shift
-  echo "    $plugin"
-  if ! "$ROOT/devtools/lib/portable/timeout" "$SUITE_TIMEOUT" "$@" >"$homes/suite.log" 2>&1; then
-    printf -v rerun '%q ' "$@"
-    echo "    $plugin suite failed (rerun it alone: ${rerun% }):" >&2
-    cat "$homes/suite.log" >&2
-    return 1
-  fi
-}
-
 status=0
 shopt -s nullglob
 while IFS= read -r plugin; do
   suite_dir="tests/$plugin"
   python_tests=("$suite_dir"/test_*.py)
-  if [[ ! -f "$suite_dir/run.sh" && -z "${python_tests[0]:-}" ]]; then
+  if [[ -f "$suite_dir/run.sh" ]]; then
+    AI_DEV_TOOLS_CONFIG_HOME="$work/$plugin/config" AI_DEV_TOOLS_DATA_HOME="$work/$plugin/share" \
+      "$ROOT/devtools/lib/portable/timeout" "$SUITE_TIMEOUT" bash "$suite_dir/run.sh" \
+      </dev/null >"$work/$plugin.log" 2>&1 &
+    plugins+=("$plugin")
+    pids+=("$!")
+  elif [[ -z "${python_tests[0]:-}" ]]; then
     echo "    $plugin: missing test suite in $suite_dir (test_*.py or run.sh)" >&2
     status=1
-    continue
-  fi
-  if [[ -f "$suite_dir/run.sh" ]]; then
-    run_suite "$plugin" bash "$suite_dir/run.sh" </dev/null || status=1
   fi
 done <<<"$folders"
+
+for ((i = 0; i < ${#pids[@]}; i++)); do
+  plugin="${plugins[i]}"
+  echo "    $plugin"
+  if ! wait "${pids[i]}"; then
+    echo "    $plugin suite failed (rerun it alone: bash tests/$plugin/run.sh):" >&2
+    cat "$work/$plugin.log" >&2
+    status=1
+  fi
+done
+pids=()
 
 exit "$status"
