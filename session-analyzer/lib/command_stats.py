@@ -293,7 +293,9 @@ CODEX_RUNNING = re.compile(
 def codex_result(text: str, failed: bool) -> dict:
     """The outcome of a Codex call; a script reports its commands' exit codes inside."""
     head = text[:400]
-    codes = [int(code) for code in CODEX_CODE.findall(text)] if not failed else []
+    # A header with the exit code is right; codes below it can be printed text.
+    header = failed and EXIT_CODE.search(head)
+    codes = [] if header else [int(code) for code in CODEX_CODE.findall(text)]
     wrong = next((code for code in codes if code), None)
     wall = CODEX_WALL.search(head)
     return {

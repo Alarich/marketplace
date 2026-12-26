@@ -1,6 +1,6 @@
 {
   "name": "topic-time",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Reports how much assistant-active time went into a topic, issue key or codebase area by keyword-searching the session-archive mirror, with estimated hands-on and supervised human time. Needs the session-archive plugin's mirror; the worklogs command needs Jira and Tempo credentials in the environment.",
   "author": {
     "name": "alarich",

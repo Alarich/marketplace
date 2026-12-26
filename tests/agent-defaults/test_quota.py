@@ -107,7 +107,7 @@ def test_neon_is_asked_and_an_exhausted_answer_is_remembered(home):
     copilot(home, "429 quota. Resets in 2h30m", 1)
     assert quota(home)["neon"].startswith("skip")
     until = json.loads((home / "neon.json").read_text())["until"]
-    assert until == pytest.approx(NOW + 9000, abs=120)
+    assert until == pytest.approx(time.time() + 9000, abs=120)
     copilot(home, "READY")
     assert "exhausted until" in quota(home)["neon"]
 
