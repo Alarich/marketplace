@@ -1,31 +1,33 @@
 name: validate
 
-# Started by hand only, to save runner minutes: gh workflow run validate.yml
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run advisory validation on Apple Silicon
+        type: boolean
+        default: false
+
+concurrency:
+  group: validate-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   validate:
-    name: ${{ matrix.check }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: ${{ matrix.os == 'farm1' && 'validate' || 'validate-macos' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - check: validate
-            os: ubuntu-latest
-            advisory: false
-            gitleaks: linux_x64
-            sha256: 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
-          - check: validate-macos
-            os: macos-26
-            advisory: true
-            gitleaks: darwin_arm64
-            sha256: cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502
+        os: ${{ fromJSON(inputs.macos && '["farm1","macos-26"]' || '["farm1"]') }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.advisory }}
+    continue-on-error: ${{ matrix.os != 'farm1' }}
     timeout-minutes: 30
     env:
       GITLEAKS_VERSION: 8.21.2
@@ -63,8 +65,8 @@ jobs:
 
       - name: Install Python tools and verified Gitleaks binary
         env:
-          PLATFORM: ${{ matrix.gitleaks }}
-          SHA256: ${{ matrix.sha256 }}
+          PLATFORM: ${{ runner.os == 'Linux' && 'linux_x64' || 'darwin_arm64' }}
+          SHA256: ${{ runner.os == 'Linux' && '5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba' || 'cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502' }}
         run: |
           python -m pip install --upgrade pip
           python -m pip install uv
@@ -105,5 +107,5 @@ jobs:
         run: devtools/validate
 
       - name: Flag macOS failures during rollout
-        if: failure() && matrix.advisory
+        if: failure() && matrix.os != 'farm1'
         run: echo "::warning::macOS validation failed. Inspect validate-macos before making it required."

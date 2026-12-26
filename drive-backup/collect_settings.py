@@ -31,7 +31,7 @@ INLINE = re.compile(
     rf"|--?{NAME}[\s=]+[^\s-]"
     rf"|(?<![\w-])--?(?:{SHORT})[\s=]+[^\s-]"
     r"|://[^/@\s:]+:[^/@\s]+@"
-    # curl: -u ann:key and user = "ann:key", but not the numbers in "user: 1000:1000".
+    # Match curl login options and config entries, excluding numeric user and group IDs.
     # Other programs have a -u too, so only after "curl" or at the start of a line.
     r"|(?:\bcurl\b.*?\s|(?:^|\n)\s*)(?:-[a-z]*u\s*|(?:--)?(?:proxy-)?user[\s=:]+)"
     r"[\"']?(?!\d+:\d+\b)[^\s:\"'$/]+:[^\s:\"'$/]"

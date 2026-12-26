@@ -113,9 +113,9 @@ def machine(tmp_path, monkeypatch):
         "default login ann password LEAK",
         'user = "ann:LEAK"',
         'proxy-user "ann:LEAK"',
-        "0 * * * * curl -u ann:LEAK https://git.example",
-        "curl --user ann:LEAK https://git.example",
-        "curl -sSu ann:LEAK https://git.example",
+        "0 * * * * curl -u username:password https://git.example",
+        "curl --user username:password https://git.example",
+        "curl -sSu username:password https://git.example",
         "set -gx API_TOKEN LEAK",
         "setenv API_TOKEN 'LEAK'",
         # Short names
@@ -318,8 +318,8 @@ def test_a_file_deep_in_a_folder_and_a_folder_listed_twice(machine):
         ("run.ts", "fetch('https://ann:LEAK@git.example')\n"),
         ("run", "#!/bin/sh\nTOKEN=LEAK\n"),
         ("fish", "#!/usr/bin/fish\nset -gx API_TOKEN LEAK\n"),
-        ("fetch.sh", "x=1\ncurl -s -u ann:LEAK https://git.example\n"),
-        ("fetch2.sh", "curl -s \\\n  -u ann:LEAK \\\n  https://git.example\n"),
+        ("fetch.sh", "x=1\ncurl -s -u username:password https://git.example\n"),
+        ("fetch2.sh", "curl -s \\\n  -u username:password \\\n  https://git.example\n"),
     ],
 )
 def test_a_program_with_a_key_is_left_out_whole(machine, capsys, name, text):

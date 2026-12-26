@@ -428,3 +428,24 @@ def test_mutate_without_a_sandbox_changes_nothing(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["mutate", "--all"])
     assert mutate.main() == 1
     assert "bubblewrap is missing" in capsys.readouterr().err
+
+
+def test_sandbox_startup_failure_is_not_a_detected_mutation(
+    repo, workplace, monkeypatch, capfd
+):
+    """A container can pass the namespace probe but refuse the proc mount."""
+    shutil.copy2(ROOT / "conftest.py", repo)
+    bwrap = workplace / "bwrap"
+    bwrap.write_text('#!/bin/sh\nfor arg do [ "$arg" != --proc ] || exit 1; done\n')
+    bwrap.chmod(0o755)
+    monkeypatch.setenv("PATH", str(workplace), prepend=os.pathsep)
+    monkeypatch.setenv("DEVTOOLS_MUTATE", "1")
+    monkeypatch.setattr(mutate, "cache", lambda: workplace)
+    monkeypatch.setattr(mutate.resource, "setrlimit", lambda *_: None)
+    monkeypatch.setattr(sys, "argv", ["mutate", "tool/sizes.py", "--jobs", "1"])
+
+    assert mutate.main() == 0
+    printed = capfd.readouterr().out
+    assert "its tests fail in the sandbox without a change" in printed
+    assert "tests noticed 0 of 6 changes" in printed
+    assert (repo / "tool/sizes.py").read_text() == SIZES

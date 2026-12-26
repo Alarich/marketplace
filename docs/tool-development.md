@@ -107,7 +107,7 @@ Every behavior change should include the narrowest useful test:
 - Provider integrations need an offline/fake path for validation.
 - Tests must not touch the real homes: the root `conftest.py` points pytest at temporary `AI_DEV_TOOLS_CONFIG_HOME`/`AI_DEV_TOOLS_DATA_HOME` dirs (the root `pytest.ini` keeps it loaded when pytest starts in a subfolder), and smoke scripts export temporary homes too.
 
-GitHub Actions runs `validate` on Ubuntu and `validate-macos` on Apple Silicon (`macos-26`) in parallel. It starts only by hand, to save runner minutes: `gh workflow run validate.yml` or Run workflow on the Actions page. Both report all failing checks in one run. During rollout only the macOS job is advisory. After a clean native run, set its matrix entry to `advisory: false` and require both check names in the branch rules.
+GitHub Actions runs `validate` on farm1 for same-repository pull requests and pushes to `main`. Fork pull requests skip the self-hosted runner. Manual runs use Linux by default. To include the advisory `validate-macos` job on Apple Silicon (`macos-26`), select the macOS checkbox under Run workflow or run `gh workflow run validate.yml -f macos=true`.
 
 Run `devtools/install` once on each machine for the pinned checkers and pytest; it needs uv. On macOS, install bats-core, jq, Node, ShellCheck, restic and rclone with Homebrew. A missing program fails the check that needs it. CI uses the system Bash and BSD tools. Plugin suites use `devtools/lib/portable/timeout` on both platforms to stop the whole process group when the deadline expires. The native terminal test requires a working pseudo-terminal in CI. CI uses synthetic fixtures and never runs the live `devtools/smoke` suite.
 
