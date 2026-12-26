@@ -263,17 +263,20 @@ def check_client(name: str) -> list[Checks]:
         first.expect(f"installed {len(plugins(name))} plugins", True)
         prepare(client)
         configs = Path(folder, "configs")
-        # Alone, because it uses up the notes that prepare left.
-        check_first_session(client, first, configs / "none")
 
         def play(check: Callable[[Client, Checks, Path], None]) -> Checks:
             checks = Checks(name)
             own = getattr(check, "__name__", "check")
-            check(client, checks, configs / own)
+            try:
+                check(client, checks, configs / own)
+            except RuntimeError as error:
+                checks.expect(f"{own}: {error}", False)
             return checks
 
+        # Alone, because it uses up the notes that prepare left.
+        opening = play(check_first_session)
         with ThreadPoolExecutor(AT_ONCE) as pool:
-            return [first, *pool.map(play, SESSIONS)]
+            return [first, opening, *pool.map(play, SESSIONS)]
 
 
 def main() -> int:

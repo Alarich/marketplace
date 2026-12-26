@@ -87,18 +87,21 @@ class Client:
         return shutil.which(name) is not None
 
     def command(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [self.name, *args],
-            cwd=self.project,
-            env={**self.env, **env},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            timeout=LIMIT,
-            check=False,
-        )
+        try:
+            return subprocess.run(
+                [self.name, *args],
+                cwd=self.project,
+                env={**self.env, **env},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+                timeout=LIMIT,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"not done after {LIMIT} seconds") from None
 
     def install(self, marketplace: Path, market: str, *plugins: str) -> None:
         """Register the marketplace folder and install plugins with the client's own commands."""

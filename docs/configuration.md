@@ -48,7 +48,7 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `agent-defaults` | No plugin setup file. `git config agentDefaults.cleanWorktrees true` turns on the daily worktree cleanup. `install` adds the rules to the user-level instructions of the clients you name. Claude Code keeps the optional `deny_permission_prompts` and `keep_warm` in its own settings. | Writes only those instruction files. |
 | `devtools-kit` | No plugin configuration. A repository's settings are in its own `devtools/`. | Writes into the repository you name. The copied commands keep logs in `~/.local/state/devtools/`. |
 | `wsl-setup` | No configuration. Run `doctor` inside WSL. | Stores nothing. Reads system, tool and Windows settings. |
-| `review` | No plugin setup file. Remote reviews need the appropriate authenticated provider CLI. | Reads Git and provider data. Reports go to `review/` in the data home. |
+| `review` | No plugin setup file. Remote reviews need the appropriate authenticated provider CLI. | Reads Git and provider data. Reports go to `~/.local/share/ai-dev-tools/review/` whatever the data home is, or to the folder you name. |
 | `worker` | No setup file. | Stores nothing. Its check reads recent subagent sessions, and its evals write to `worker/evals/results/`. |
 | `report` | The `html-report/` plugin accepts an optional `<config home>/report/palette.css`. | Writes standalone files to the chosen destination. |
 

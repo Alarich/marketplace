@@ -414,6 +414,15 @@ def test_mutate_lists_what_no_test_notices(repo, workplace, monkeypatch, capfd):
     assert "fail without any change" in capfd.readouterr().err
 
 
+def test_copies_need_no_signature(repo, tmp_path_factory, monkeypatch):
+    folder = tmp_path_factory.mktemp("copies")
+    config = folder / "gitconfig"
+    config.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    places = mutate.make_copies(folder, 2)
+    assert all((place / ".git/refs/heads").is_dir() for place in places)
+
+
 def test_mutate_without_a_sandbox_changes_nothing(monkeypatch, capsys):
     monkeypatch.setenv("PATH", "/nowhere")
     monkeypatch.setattr(sys, "argv", ["mutate", "--all"])

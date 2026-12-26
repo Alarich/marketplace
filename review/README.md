@@ -16,11 +16,11 @@ Each skill reviews a pull/merge request ("request") or your local changes. The s
 
 `review` and `review-hard` rate findings from P0 (stop the release) to P3 (small), link the evidence and save a report. They come from [review-skills](https://github.com/Alarich/review-skills). Without a subagent tool they stop and say so.
 
-The provider comes from the repo's remote: `github.com`, or a host `gh` is logged in to, uses `gh`; otherwise a host `glab` is logged in to uses `glab`. A request URL selects its own repository. Without a provider CLI, the review skills can compare a named branch to a locally available base. A local review includes unpushed commits when its base is available. A target can be a request number, a request URL, a branch, a ticket key, or `self`/`local`. A ticket is fetched only when the Atlassian MCP or the `jira` CLI is available. OpenSpec artifacts are reviewed only in repos that use OpenSpec.
+The provider comes from the repo's remote: `github.com`, or a host `gh` is logged in to, uses `gh`; otherwise a host `glab` is logged in to uses `glab`. A request URL selects its own repository. Without a provider CLI, the review skills can compare a named branch to a locally available base. A local review includes unpushed commits when its base is available. A target can be a request number, a request URL, a branch, a ticket key, or `self`/`local`. A ticket is fetched only when the Atlassian MCP or the `jira` CLI is available.
 
 ### Cost
 
-The reviewers run on your session's model unless you name one.
+The skills ask for a strong review model at its standard effort. Name a model or effort to choose it yourself.
 
 | Skill | Agents per run |
 |-------|----------------|
@@ -68,11 +68,11 @@ Review has no plugin config file. The skills use the repository’s remote and t
 
 ## Data
 
-The skills read diffs and request context through the provider CLI. `review` and `review-hard` save each report under `~/.local/share/ai-dev-tools/review/` and show the findings in the session.
+The skills read diffs and request context through the provider CLI. `review` and `review-hard` save each report under `~/.local/share/ai-dev-tools/review/`, or in the folder you name, and show the findings in the session.
 
 ## Limits
 
-Request review depends on the provider CLI's access. Ticket context depends on the Atlassian MCP or `jira` CLI, and OpenSpec review depends on artifacts in the repository.
+Request review depends on the provider CLI's access. Ticket context depends on the Atlassian MCP or `jira` CLI.
 
 ## Development
 
