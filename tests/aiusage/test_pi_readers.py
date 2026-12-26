@@ -46,8 +46,8 @@ def session(path, *records):
 def invoke(reader, root, *args, timezone="UTC"):
     path, _ = reader
     return subprocess.run(
-        [sys.executable, "-", "--root", str(root), *args],
-        input=path.read_text(),
+        # By its path, so that coverage and devtools/mutate see which lines run.
+        [sys.executable, "-I", str(path), "--root", str(root), *args],
         text=True,
         capture_output=True,
         env={**os.environ, "TZ": timezone},

@@ -491,6 +491,9 @@ def main(argv: list | None = None) -> int:
                 continue
             previous_info = fingerprint
             if not (since_iso <= date_iso <= until_iso):
+                # A write before the window still ends the estimates in it.
+                if _coerce_int(ltu.get("cache_write_input_tokens"), Counter()):
+                    reports_writes = True
                 continue
             if not (current_model or session_model):
                 unknown_model += 1

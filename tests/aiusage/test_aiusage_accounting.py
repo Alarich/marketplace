@@ -312,6 +312,15 @@ def test_cost_uses_the_input_rate_when_a_write_rate_is_missing():
     assert aiusage.compute_cost_from_pricing({"cache_create_tokens": 3}, entry) == 6.0
 
 
+def test_cost_uses_the_input_rate_when_a_read_rate_is_missing():
+    price = load_aiusage().compute_cost_from_pricing
+    entry = {"input_cost_per_token": 2.0}
+    assert price({"cache_read_tokens": 3}, entry) == 6.0
+    # A listed rate of 0 means that reads are free.
+    free = {**entry, "cache_read_input_token_cost": 0}
+    assert price({"cache_read_tokens": 3}, free) == 0
+
+
 @pytest.mark.parametrize("estimated", [False, True])
 def test_report_says_when_cache_writes_are_estimated(
     tmp_path, monkeypatch, capsys, estimated

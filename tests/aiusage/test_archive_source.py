@@ -431,6 +431,25 @@ def test_reingest_keeps_pruned_usage(machine):
     ]
 
 
+def test_reingest_keeps_higher_rows_when_the_archive_is_unreadable(machine):
+    slug = load_aiusage().archive_source.host_slug(LOCAL)
+    old, new = claude("r1", 100, 30), claude("r2", 40, 30)
+    live = machine.live("claude", "project/a.jsonl", [old])
+    machine.live("claude", "project/b.jsonl", [new, claude("r3", 7, 2)])
+    path = machine.archived(slug, "claude", "project/a.jsonl", [old], 30)
+    machine.sync()
+    before = machine.snapshot()[:2]
+    live.unlink()
+    path.write_bytes(path.read_bytes()[:-20])
+    assert "claude: kept 1 higher stored rows" in machine.sync("--reingest", expect=1)
+    assert machine.rows() == [
+        (LOCAL, "claude", day(30), 140),
+        (LOCAL, "claude", day(2), 7),
+    ]
+    # The row comes back whole, with its counters.
+    assert [table[0] for table in machine.snapshot()[:2]] == [t[0] for t in before]
+
+
 def test_the_archive_is_compared_again_when_a_host_is_back(machine):
     copied, pruned = claude("r1", 100, 30), claude("r2", 40, 30)
     machine.archived("laptop", "claude", "p/a.jsonl", [copied], 30)

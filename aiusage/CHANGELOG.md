@@ -1,5 +1,9 @@
 # aiusage changelog
 
+## 0.2.1
+
+- Counts Codex cache writes the same way whatever dates are synced, charges cache reads at the input rate instead of nothing when a model has no rate for them, and shows a new week in `trend` as soon as it has begun in UTC.
+
 ## 0.2.0
 
 - Counts the model calls that a workflow runner writes to its own usage log, shows them per workflow with `report --by-workflow`, counts the cache writes that OpenAI charges for in Codex usage, reads the logs that Codex compresses, rebuilds missing history from the session archive without counting anything twice, and no longer counts Copilot cache writes twice.

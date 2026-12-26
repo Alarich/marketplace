@@ -46,8 +46,9 @@ def session(root, *rows, day="20", name="session.jsonl"):
 
 def run(root, since=DAY, until=DAY, *, check=True):
     return subprocess.run(
-        [sys.executable, "-", "--root", str(root), "--since", since, "--until", until],
-        input=READER.read_text(),
+        # By its path, so that coverage and devtools/mutate see which lines run.
+        [sys.executable, "-I", str(READER)]
+        + ["--root", str(root), "--since", since, "--until", until],
         text=True,
         capture_output=True,
         check=check,
@@ -467,6 +468,19 @@ def test_codex_estimates_no_writes_for_short_prompts(tmp_path):
 def test_codex_prefers_reported_cache_writes(tmp_path):
     row, _ = write_row(tmp_path, (5000, 3000, 1500), (5000, 4900, 0))
     assert split(row) == (600, 1500, 7900, None)
+
+
+def test_codex_estimates_do_not_depend_on_the_window(tmp_path):
+    """A write reported on an earlier day ends the estimates in every window."""
+    rows = [
+        token(f"2026-04-{day}T12:00:00Z", model="gpt-6.2-sol", input_tokens=5000)
+        for day in (19, 20)
+    ]
+    rows[0]["payload"]["info"]["last_token_usage"]["cache_write_input_tokens"] = 1500
+    session(tmp_path, *rows, day="19")
+    for since in ("20260419", DAY):
+        report = json.loads(run(tmp_path, since=since).stdout)
+        assert split(report["daily"][-1]) == (4998, 0, 2, None)
 
 
 def test_codex_limits_cache_writes_to_uncached_input(tmp_path):
