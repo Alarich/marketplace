@@ -9,4 +9,3 @@
 83-review: this is not a Git working tree
 88-autocleanup: Claude scratchpad cleanup requires Linux
 95-drive-backup: not set up on this machine
-97-wsl-setup: this is not WSL

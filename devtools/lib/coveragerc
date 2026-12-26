@@ -2,7 +2,9 @@
 [run]
 branch = true
 parallel = true
-source = .
+source =
+    .
+    ${DEVTOOLS_KIT_COPIES-.}
 omit =
     tests/*
     conftest.py
@@ -10,3 +12,12 @@ omit =
 # which skips saving the counts unless it is patched too.
 patch = subprocess,_exit
 disable_warnings = no-data-collected
+
+# The tests of devtools-kit run copies of its files in repositories below DEVTOOLS_KIT_COPIES. They count as the originals.
+[paths]
+lib =
+    devtools-kit/kit/lib
+    */kit-copies/*/repo/devtools/lib
+checks =
+    devtools-kit/kit/validate.d
+    */kit-copies/*/repo/devtools/validate.d
