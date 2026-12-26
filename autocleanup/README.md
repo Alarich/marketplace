@@ -1,44 +1,68 @@
 # autocleanup
 
-Reclaim temporary space as each Claude Code session ends on Linux.
+Give Bash commands a private temporary directory and reclaim it when the session ends on Linux.
 
 ## Why
 
-Parallel sessions can leave gigabytes of builds, test fixtures and downloads in their scratchpads.
+Concurrent builds, tests and downloads can fill a shared temporary directory long before the daily cleanup runs.
 
 ## How it works
 
-The SessionEnd hook takes the project name from the transcript path and checks the session ID. It moves the matching scratchpad to a private temporary directory and starts deletion in the background. A new session can reuse the original path immediately.
+The plugin creates a directory under `/tmp/autocleanup-<uid>/<client>-<uuid>`. Claude Code uses its environment file. Copilot CLI adds a TMPDIR export to Bash commands without deciding permissions. Codex reads a Bash startup file. Pi sets the environment for its Bash tool and interactive shell commands.
+
+On exit, a detached process checks for live jobs and mounts before moving each eligible directory aside and removing it. Claude Code also cleans its session scratchpad.
 
 ## Install
 
-Claude Code on Linux with Python 3.8 or newer
+Linux with Python 3.9 or newer. Register the marketplace once per client.
+
+Claude Code
 
 ```text
 /plugin marketplace add https://github.com/alarich/marketplace
 /plugin install autocleanup@ai-dev-tools
 ```
 
-Start a new session or run `/reload-plugins`.
+GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add https://github.com/alarich/marketplace
+copilot plugin install autocleanup@ai-dev-tools
+```
+
+Codex
+
+```sh
+codex plugin marketplace add https://github.com/alarich/marketplace
+codex plugin add autocleanup@ai-dev-tools
+```
+
+Review the plugin in `/hooks` and configure Bash below.
+
+Pi, from a marketplace checkout
+
+```sh
+pi install "$PWD/autocleanup"
+```
 
 ## Usage
 
-Enabling the plugin activates cleanup immediately. Save anything you want to keep outside the scratchpad **before exiting, clearing or switching sessions**. Resuming a conversation does not restore deleted files.
+Start a fresh session and run `mktemp` in Bash. Save anything you want to keep outside the private directory before exiting, clearing or switching sessions. Resuming a conversation does not restore deleted files.
 
 ## Configuration
 
-No configuration. Run `/plugin disable autocleanup@ai-dev-tools` to stop future cleanups.
+For Codex, point `BASH_ENV` in `[shell_environment_policy.set]` in `~/.codex/config.toml` at the absolute path of `autocleanup/hooks/codex-env.bash` in your checkout or installed plugin. If you already use a startup file, source the script from there. Remove this setting when uninstalling. Other clients need no settings.
 
 ## Data
 
-Only `/tmp/claude-<uid>/<project>/<session-id>/scratchpad` is eligible. Transcripts, task output beside the scratchpad and other temporary directories stay in place. The hook checks local process environments for the session ID and reads mount information. It stores and sends no records.
+Cleanup targets only the session directory and, for Claude, `/tmp/claude-<uid>/<project>/<session-id>/scratchpad`. It reads mount information and checks local process environments for the temporary directory or Claude session ID. It saves no records and sends nothing. Transcripts stay in place.
 
 ## Limits
 
-In a Claude Agent SDK host, ending a turn leaves the session open. Closing the SDK query can trigger cleanup. Archiving a thread only works if the host also ends the session.
+Programs that hardcode `/tmp` ignore TMPDIR. Jobs that hide or discard the identifying environment may go undetected. A busy directory, unsafe permissions, a mount, a crash or a forced stop can leave files behind. Keep OS temporary file cleanup enabled.
 
-Cleanup is best effort. A surviving process advertising the session ID, a mount inside the scratchpad, unsafe directory permissions or an unfamiliar layout can leave files behind. Jobs that discard the ID or hide their environment cannot be detected reliably. A crash or forced shutdown may skip the hook. Keep OS temporary file cleanup enabled as a fallback.
+Ending a turn leaves the session open. Closing a Claude Agent SDK query triggers cleanup on a normal exit. In a host application archive behavior depends on whether it closes the session.
 
 ## Development
 
-Run `devtools/validate --plugin autocleanup` and `devtools/smoke --only 05-harnesses` from the marketplace root.
+Run `devtools/validate --plugin autocleanup`, `devtools/smoke --only 88-autocleanup` and `devtools/smoke --only 05-harnesses` from the marketplace root.

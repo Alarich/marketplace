@@ -1,7 +1,7 @@
 {
   "name": "autocleanup",
   "version": "0.1.0",
-  "description": "Removes a Claude Code session's temporary scratchpad when the session ends on Linux.",
+  "description": "Isolates temporary Bash files and cleans them up on session exit in Claude Code, Codex, Copilot CLI and Pi on Linux.",
   "author": {
     "name": "alarich",
     "url": "https://github.com/alarich"

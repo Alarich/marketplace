@@ -22,6 +22,9 @@ EVENT = dict(
 
 @pytest.fixture
 def pad(tmp_path, monkeypatch):
+    monkeypatch.setattr(cleanup, "TEMP", tmp_path / "autocleanup")
+    for key in ("PLUGIN_ROOT", "COPILOT_PLUGIN_ROOT", "CLAUDE_ENV_FILE"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(cleanup, "detach", lambda: True)
     root = tmp_path / "claude"
     monkeypatch.setattr(cleanup, "ROOT", root)
@@ -149,3 +152,65 @@ def test_parent_returns_before_scan(pad, monkeypatch):
     monkeypatch.setattr(cleanup, "detach", lambda: False)
     cleanup.cleanup(EVENT)
     assert pad.exists()
+
+
+@pytest.mark.parametrize("client", ["claude", "codex", "pi", "copilot"])
+def test_temp_lifecycle(client, pad, tmp_path, monkeypatch, capsys):
+    env_file = tmp_path / "env"
+    monkeypatch.setenv("CLAUDE_ENV_FILE", str(env_file))
+    if client == "copilot":
+        monkeypatch.setenv("COPILOT_PLUGIN_ROOT", "plugin")
+    if client == "codex":
+        monkeypatch.setenv("PLUGIN_ROOT", "plugin")
+    event = {**EVENT, "client": client}
+    cleanup.cleanup({**event, "hook_event_name": "SessionStart"})
+    folder = cleanup.TEMP / f"{client}-{SID}"
+    assert folder.stat().st_mode & 0o777 == 0o700
+    if client == "pi":
+        assert capsys.readouterr().out.strip() == str(folder)
+    if client == "claude":
+        assert env_file.read_text() == f"export TMPDIR={folder}\n"
+    if client == "copilot":
+        tool = {
+            **event,
+            "hook_event_name": "PreToolUse",
+            "tool_input": {"command": "mktemp", "timeout": 8},
+        }
+        cleanup.cleanup(tool)
+        assert json.loads(capsys.readouterr().out) == {
+            "modifiedArgs": {"command": f"export TMPDIR={folder}\nmktemp", "timeout": 8}
+        }
+        cleanup.cleanup({**tool, "tool_input": None})
+        assert not capsys.readouterr().out
+    if client == "codex":
+        result = subprocess.check_output(
+            ["bash", "-c", 'printf %s "$TMPDIR"'],
+            env={
+                "BASH_ENV": str(HOOK.with_name("codex-env.bash")),
+                "CODEX_THREAD_ID": "../escape",
+                "TMPDIR": "keep",
+            },
+        )
+        assert result == b"keep"
+    process = cleanup.PROC / "42"
+    process.mkdir()
+    (process / "environ").write_bytes(b"TMPDIR=" + bytes(folder) + b"\0")
+    cleanup.cleanup(event)
+    assert folder.exists()
+    (process / "environ").unlink()
+    cleanup.cleanup(event)
+    assert not folder.exists()
+    assert pad.exists() == (client != "claude")
+
+
+@pytest.mark.parametrize("root", [True, False])
+def test_untrusted_temp_directory(root, pad, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    if root:
+        cleanup.TEMP.symlink_to(other)
+    else:
+        cleanup.TEMP.mkdir(mode=0o700)
+        (cleanup.TEMP / f"claude-{SID}").symlink_to(other)
+    cleanup.cleanup({**EVENT, "hook_event_name": "SessionStart"})
+    assert not list(other.iterdir())

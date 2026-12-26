@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MARKET = "ai-dev-tools"
 NOTHING = 77
 AT_ONCE = 3  # sessions of one client
-CLAUDE_ONLY = {"autocleanup", "worker"}
+CLAUDE_ONLY = {"worker"}
 # Where agent-defaults installs its rules.
 RULES_FILE = {
     "claude": "rules/agent-defaults.md",
@@ -102,6 +102,13 @@ def guard(folder: Path, requirement: dict, enforce: bool = True) -> Path:
 
 def prepare(client: Client) -> None:
     """Give agent-defaults something to report: old rules, and leftovers of a worktree cleanup."""
+    if client.name == "codex" and sys.platform == "linux":
+        script = ROOT / "autocleanup/hooks/codex-env.bash"
+        with (client.profile / "config.toml").open("a") as settings:
+            print(
+                f'\n[shell_environment_policy.set]\nBASH_ENV = "{script}"',
+                file=settings,
+            )
     step = client.project / STEP
     step.parent.mkdir()
     step.write_text("#!/bin/sh\necho checked\n", "utf-8")
@@ -243,6 +250,27 @@ def check_timer_offer(client: Client, checks: Checks, _: Path) -> None:
     checks.expect("drive-backup offers its timer", offered, run)
 
 
+def check_tmpdir(client: Client, checks: Checks, config: Path) -> None:
+    if sys.platform != "linux":
+        return
+    record = client.project / "tmpdir-probe"
+    run = client.run("hello", [("shell", "mktemp > tmpdir-probe"), "done"], config)
+    checks.expect("mktemp ran", record.exists(), run)
+    if not record.exists():
+        return
+    path = Path(record.read_text().strip())
+    expected = Path(f"/tmp/autocleanup-{os.getuid()}")
+    isolated = path.parent.parent == expected and path.parent.name.startswith(
+        client.name + "-"
+    )
+    checks.expect("mktemp used the session directory", isolated, run)
+    if isolated:
+        deadline = time.monotonic() + 15
+        while path.parent.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        checks.expect("exit removed temporary files", not path.parent.exists(), run)
+
+
 def check_autocleanup(client: Client, checks: Checks, config: Path) -> None:
     if client.name != "claude" or sys.platform != "linux":
         return
@@ -296,6 +324,7 @@ SESSIONS = (
     check_reminder,
     check_timer_offer,
     check_autocleanup,
+    check_tmpdir,
 )
 
 
