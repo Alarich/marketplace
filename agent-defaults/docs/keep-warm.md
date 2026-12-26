@@ -7,7 +7,7 @@ Claude Code keeps a subagent's prompt cache for 5 minutes. A subagent that waits
 | Event | What happens |
 | --- | --- |
 | A subagent runs a Bash command with a timeout over 4 minutes | The timeout becomes 4 minutes. Claude Code does not kill the command then, it moves it to the background, and the agent can stop and wait. |
-| The commands of one reply together run for over 4 minutes | Commands of one reply run one after another, so each one only gets what is left of the 4 minutes. With less than a minute left, a command is not run, and the agent is told to send it again in its next reply. |
+| The commands of one reply together run for over 4 minutes | Commands of one reply run one after another, so each one only gets what is left of the 4 minutes, counted from when the reply was written. With less than a minute left, a command is not run, and the agent is told to send it again in its next reply. |
 | A subagent stops while its background command runs | The hook holds the stop. When the command ends, it lets go and the agent is woken as usual. After 4 minutes it asks whether the agent still waits. The answer is one short request, which renews the cache. |
 
 ## When it stops asking

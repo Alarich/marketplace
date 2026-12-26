@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.5
+
+- A subagent that writes a reply for minutes no longer has its later commands refused.
+
 ## 0.2.4
 
 - Several waits in one reply of a subagent no longer let its prompt cache expire.
