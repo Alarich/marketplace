@@ -8,7 +8,7 @@ Concurrent builds, tests and downloads can fill a shared temporary directory lon
 
 ## How it works
 
-The plugin creates a directory under `/tmp/autocleanup-<uid>/<client>-<uuid>`. Claude Code uses its environment file. Copilot CLI adds a TMPDIR export to Bash commands without deciding permissions. Codex reads a Bash startup file. Pi sets the environment for its Bash tool and interactive shell commands.
+The plugin creates a directory under `/tmp/autocleanup-<uid>/<client>-<uuid>`. Claude Code uses its sandbox workspace under `/tmp/claude-<uid>` instead and sets TMPDIR through its environment file. Copilot CLI adds a TMPDIR export to Bash commands without deciding permissions. Codex reads a Bash startup file. Pi sets the environment for its Bash tool and interactive shell commands.
 
 On exit, a detached process checks for live jobs and mounts before moving each eligible directory aside and removing it. Claude Code also cleans its session scratchpad.
 
@@ -55,7 +55,7 @@ For Codex, point `BASH_ENV` in `[shell_environment_policy.set]` in `~/.codex/con
 
 ## Data
 
-Cleanup targets only the session directory and, for Claude, `/tmp/claude-<uid>/<project>/<session-id>/scratchpad`. It reads mount information and checks local process environments for the temporary directory or Claude session ID. It saves no records and sends nothing. Transcripts stay in place.
+Cleanup targets only the session directory and, for Claude, `/tmp/claude-<uid>/<project>/<session-id>/scratchpad`. It reads mount information and checks local process environments for the temporary directory or Claude session ID. Each start creates a local marker so a shared session stays intact until its last client exits. A missed exit can leave a marker until OS cleanup. No data leaves the machine. Transcripts stay in place.
 
 ## Limits
 

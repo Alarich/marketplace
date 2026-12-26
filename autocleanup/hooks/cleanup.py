@@ -3,13 +3,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import stat
 import shutil
 import sys
-import tempfile
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 TEMP = Path(f"/tmp/autocleanup-{os.getuid()}")
@@ -75,15 +77,29 @@ def scratchpad(session: str, transcript: object) -> Path | None:
     return folder
 
 
+@contextmanager
+def locked(root: Path):
+    # Serialize registration and renames, never the scan or recursive deletion.
+    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def start(folder: Path, client: str) -> None:
-    TEMP.mkdir(mode=0o700, exist_ok=True)
-    if not safe(TEMP):
+    root = folder.parent
+    root.mkdir(mode=0o700, exist_ok=True)
+    if not safe(root):
         return
-    folder.mkdir(mode=0o700, exist_ok=True)
-    if not safe(folder):
-        return
-    # Refresh the lease when a conversation resumes during an exit scan.
-    os.utime(folder, follow_symlinks=False)
+    with locked(root):
+        folder.mkdir(mode=0o700, exist_ok=True)
+        if not safe(folder):
+            return
+        # A session can have several clients, even when no shell is running.
+        (root / f".open-{folder.name}-{uuid.uuid4()}").touch(exist_ok=False, mode=0o600)
+        os.utime(folder, follow_symlinks=False)
     if client == "pi":
         print(folder)
     elif client == "claude" and os.environ.get("CLAUDE_ENV_FILE"):
@@ -102,9 +118,11 @@ def cleanup(event: dict) -> None:
         client = "copilot"
     elif os.environ.get("PLUGIN_ROOT"):
         client = "codex"
-    folder = TEMP / f"{client}-{session}"
+    root = ROOT if client == "claude" else TEMP
+    folder = root / f"{client}-{session}"
     if event.get("hook_event_name") == "SessionStart":
-        start(folder, client)
+        if event.get("source") != "compact":
+            start(folder, client)
         return
     if client == "copilot" and event.get("hook_event_name") == "PreToolUse":
         args = event.get("tool_input")
@@ -128,38 +146,62 @@ def cleanup(event: dict) -> None:
         return
     if event.get("hook_event_name") != "SessionEnd":
         return
-    targets = []
-    if TEMP.exists() and safe(TEMP) and folder.exists() and safe(folder):
-        targets.append(folder)
-    if client == "claude":
-        try:
-            pad = scratchpad(session, event.get("transcript_path"))
-            if pad:
-                targets.append(pad)
-        except FileNotFoundError:
-            pass
-    if not targets:
+    if not root.exists() or not safe(root):
         return
-    snapshots = [(target, target.lstat()) for target in targets]
-    if not detach():
+    pattern = f".open-{folder.name}-*"
+    with locked(root):
+        registrations = list(root.glob(pattern))
+        if not registrations:
+            return
+        registrations.pop().unlink()
+        if registrations:
+            return
+        targets = []
+        if folder.exists() and safe(folder):
+            targets.append(folder)
+        if client == "claude":
+            try:
+                pad = scratchpad(session, event.get("transcript_path"))
+                if pad:
+                    targets.append(pad)
+            except FileNotFoundError:
+                pass
+        snapshots = [(target, target.lstat()) for target in targets]
+    if not snapshots or not detach():
         return
     for target, before in snapshots:
-        if not busy(session, target):
-            remove(target, before)
+        try:
+            if busy(session, target):
+                continue
+            with locked(root):
+                if next(root.glob(pattern), None):
+                    return
+                current = target.lstat()
+                if (
+                    not os.path.samestat(before, current)
+                    or current.st_ctime_ns != before.st_ctime_ns
+                ):
+                    continue
+                # A same-parent rename needs no new inode, even on a full disk.
+                trash = target.with_name(f".autocleanup-{uuid.uuid4()}")
+                target.rename(trash)
+            discard(trash)
+        except OSError:
+            # One inaccessible tree must not prevent cleanup of its sibling.
+            continue
 
 
-def remove(folder: Path, before: os.stat_result) -> None:
-    current = folder.lstat()
-    if (
-        not os.path.samestat(before, current)
-        or current.st_ctime_ns != before.st_ctime_ns
-    ):
-        return
-    home = TEMP if folder.parent == TEMP else ROOT
-    # The next session can reuse the original name while deletion runs.
-    trash = Path(tempfile.mkdtemp(prefix=".autocleanup-", dir=home))
-    folder.rename(trash / "contents")
-    shutil.rmtree(trash)
+def discard(trash: Path) -> None:
+    try:
+        shutil.rmtree(trash)
+    except PermissionError:
+        # Repair owner permissions on directories only. Never follow links
+        # or change file permissions on hard links to files outside the tree.
+        for _, _, _, fd in os.fwalk(trash):
+            info = os.fstat(fd)
+            if info.st_uid == os.getuid():
+                os.fchmod(fd, stat.S_IMODE(info.st_mode) | 0o700)
+        shutil.rmtree(trash)
 
 
 if __name__ == "__main__" and sys.platform == "linux":

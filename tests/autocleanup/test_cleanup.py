@@ -36,6 +36,7 @@ def pad(tmp_path, monkeypatch):
     for folder in (root, path.parents[1], path.parent, path):
         folder.mkdir(mode=0o700)
     (path / "keep").touch()
+    cleanup.cleanup({**EVENT, "hook_event_name": "SessionStart"})
     return path
 
 
@@ -156,6 +157,8 @@ def test_parent_returns_before_scan(pad, monkeypatch):
 
 @pytest.mark.parametrize("client", ["claude", "codex", "pi", "copilot"])
 def test_temp_lifecycle(client, pad, tmp_path, monkeypatch, capsys):
+    cleanup.cleanup(EVENT)
+    pad.mkdir()
     env_file = tmp_path / "env"
     monkeypatch.setenv("CLAUDE_ENV_FILE", str(env_file))
     if client == "copilot":
@@ -164,7 +167,8 @@ def test_temp_lifecycle(client, pad, tmp_path, monkeypatch, capsys):
         monkeypatch.setenv("PLUGIN_ROOT", "plugin")
     event = {**EVENT, "client": client}
     cleanup.cleanup({**event, "hook_event_name": "SessionStart"})
-    folder = cleanup.TEMP / f"{client}-{SID}"
+    root = cleanup.ROOT if client == "claude" else cleanup.TEMP
+    folder = root / f"{client}-{SID}"
     assert folder.stat().st_mode & 0o777 == 0o700
     if client == "pi":
         assert capsys.readouterr().out.strip() == str(folder)
@@ -198,19 +202,72 @@ def test_temp_lifecycle(client, pad, tmp_path, monkeypatch, capsys):
     cleanup.cleanup(event)
     assert folder.exists()
     (process / "environ").unlink()
+    cleanup.cleanup({**event, "hook_event_name": "SessionStart"})
     cleanup.cleanup(event)
     assert not folder.exists()
     assert pad.exists() == (client != "claude")
 
 
 @pytest.mark.parametrize("root", [True, False])
-def test_untrusted_temp_directory(root, pad, tmp_path):
+def test_untrusted_temp_directory(root, pad, tmp_path, monkeypatch):
+    monkeypatch.setenv("PLUGIN_ROOT", "plugin")
     other = tmp_path / "other"
     other.mkdir()
     if root:
         cleanup.TEMP.symlink_to(other)
     else:
         cleanup.TEMP.mkdir(mode=0o700)
-        (cleanup.TEMP / f"claude-{SID}").symlink_to(other)
+        (cleanup.TEMP / f"codex-{SID}").symlink_to(other)
     cleanup.cleanup({**EVENT, "hook_event_name": "SessionStart"})
     assert not list(other.iterdir())
+
+
+def test_shared_session(pad):
+    start = {**EVENT, "hook_event_name": "SessionStart"}
+    cleanup.cleanup({**start, "source": "resume"})
+    cleanup.cleanup({**start, "source": "compact"})
+    folder = cleanup.ROOT / f"claude-{SID}"
+    cleanup.cleanup(EVENT)
+    assert folder.exists() and (pad / "keep").exists()
+    cleanup.cleanup(EVENT)
+    assert not folder.exists() and not pad.exists()
+    cleanup.cleanup(EVENT)
+
+
+def test_resume_during_scan(pad, monkeypatch):
+    def resume(*args):
+        cleanup.cleanup({**EVENT, "hook_event_name": "SessionStart"})
+        return False
+
+    monkeypatch.setattr(cleanup, "busy", resume)
+    cleanup.cleanup(EVENT)
+    assert (pad / "keep").exists()
+
+
+def test_read_only_and_full(pad, monkeypatch, tmp_path):
+    module = pad / "module"
+    module.mkdir()
+    (module / "data").touch()
+    (module / "link").symlink_to(tmp_path)
+    module.chmod(0o555)
+
+    def full(*args, **kwargs):
+        raise OSError("no inodes")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", full)
+        cleanup.cleanup(EVENT)
+    assert not pad.exists() and not list(pad.parent.iterdir())
+
+
+def test_independent_failures(pad, monkeypatch):
+    discard = cleanup.discard
+
+    def fail_first(path):
+        if path.parent == cleanup.ROOT:
+            raise OSError("unreadable")
+        discard(path)
+
+    monkeypatch.setattr(cleanup, "discard", fail_first)
+    cleanup.cleanup(EVENT)
+    assert not pad.exists()

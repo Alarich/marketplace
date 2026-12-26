@@ -259,7 +259,8 @@ def check_tmpdir(client: Client, checks: Checks, config: Path) -> None:
     if not record.exists():
         return
     path = Path(record.read_text().strip())
-    expected = Path(f"/tmp/autocleanup-{os.getuid()}")
+    base = "claude" if client.name == "claude" else "autocleanup"
+    expected = Path(f"/tmp/{base}-{os.getuid()}")
     isolated = path.parent.parent == expected and path.parent.name.startswith(
         client.name + "-"
     )

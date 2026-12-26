@@ -37,6 +37,12 @@ with tempfile.TemporaryDirectory(dir=root, prefix="-smoke-") as tmp:
 
     def trigger():
         subprocess.run(
+            [sys.executable, "-I", str(hook)],
+            input=event.replace("SessionEnd", "SessionStart"),
+            text=True,
+            check=True,
+        )
+        subprocess.run(
             [sys.executable, "-I", str(hook)], input=event, text=True, check=True
         )
 
