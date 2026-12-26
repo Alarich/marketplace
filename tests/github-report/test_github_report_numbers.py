@@ -153,6 +153,8 @@ WORLD = {
             "2026-02-01T10:00:00Z",
             merged_by="dev-maintainer",
             sha="ABCDEF1234",
+            # A review of one's own is not an independent one.
+            reviews=[["dev-one", "COMMENTED", "2026-02-01T01:00:00Z"]],
             comments=["dev-one"],
         ),
         pull(
