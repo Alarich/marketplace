@@ -1,5 +1,9 @@
 # topic-time changelog
 
+## 0.1.1
+
+- Counts the whole run of a tool or subagent as assistant time even when the subagent pauses for more than five minutes, lists an issue once in `worklogs --issues` however its key is spelled, and flags sessions of exactly two days as the docs say.
+
 ## 0.1.0
 
 - Searches the whole archive in under a minute by scanning the raw logs in parallel and parsing only sessions that may match.

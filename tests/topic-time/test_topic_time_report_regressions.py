@@ -634,7 +634,7 @@ def test_resumed_session_ends_at_its_last_event_not_the_indexed_one():
     first = datetime(2026, 2, 1, 10, tzinfo=timezone.utc)
     last = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
     events = [
-        (moment, Path("s.jsonl"), 1, "user_prompt", 0, "", False, False)
+        (moment, Path("s.jsonl"), 1, "user_prompt", 0, "", False, False, False)
         for moment in (first, last)
     ]
     stale, newer = "2026-02-01T10:05:00Z", "2026-02-01T12:30:00Z"
