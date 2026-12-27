@@ -17,7 +17,7 @@ root="${CARGO_HOME:-$HOME/.cargo}/devtools-rust"
 SCCACHE_SERVER_UDS="$root/socket" "$root/sccache" --show-stats
 ```
 
-Run `devtools/install --undo` to restore the previous config. Later edits prevent rollback. In that case remove only the managed wrapper setting by hand. Rollback leaves data and running jobs alone.
+Run `devtools/install --undo` to restore the previous config. If the private folder was deleted, rerun setup to repair the wrapper. Later config edits or a missing rollback record prevent automatic rollback. In that case remove only the managed wrapper setting by hand. Rollback leaves data and running jobs alone.
 
 ## CI
 

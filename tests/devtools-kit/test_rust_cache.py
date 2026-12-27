@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -61,9 +62,13 @@ def test_generate(repo):
     assert repo.install().returncode == 0
     assert repo.run("devtools/install", "--help").returncode == 0
     assert repo.validate().returncode == 0
+    manual = repo.root / ".agents/skills/devtools/SKILL.md"
+    manual.unlink()
     repo.write("devtools/install", "mine")
     assert repo.install().returncode == 0
     assert (repo.root / "devtools/install").read_text() == "mine"
+    assert "Run `python3 devtools/lib/rust_cache.py`" in manual.read_text()
+    assert "Run `devtools/install`" not in manual.read_text()
 
 
 @pytest.mark.parametrize(
@@ -189,3 +194,35 @@ def test_long_socket(cache, monkeypatch):
     monkeypatch.setenv("CARGO_HOME", str(home))
     module.main()
     assert not (home / "config.toml").exists()
+
+
+def test_deleted_install_and_manual_rollback(cache, monkeypatch, capsys):
+    module, home, root = cache
+    module.main()
+    config = home / "config.toml"
+    before = config.read_bytes()
+    shutil.rmtree(root)
+    sys.argv.append("--undo")
+    with pytest.raises(SystemExit):
+        module.main()
+    assert "Missing rollback record" in capsys.readouterr().out
+    sys.argv.pop()
+    with monkeypatch.context() as offline:
+
+        def fail():
+            raise OSError("offline")
+
+        offline.setattr(module, "binary", fail)
+        module.main()
+        assert os.access(root / "rustc-cache", os.X_OK)
+    module.main()
+    assert os.access(root / "sccache", os.X_OK)
+    assert config.read_bytes() == before
+    config.write_text("# manual rollback\n")
+    module.main()
+    config.write_text("# another manual rollback\n")
+    module.main()
+    assert "rustc-wrapper" in config.read_text()
+    sys.argv.append("--undo")
+    module.main()
+    assert config.read_text() == "# another manual rollback\n"

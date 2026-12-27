@@ -100,6 +100,8 @@ SYNTHETIC_EMAIL_DOMAINS = re.compile(
 
 
 def real_looking_home(text):
+    if "/home/" not in text and "/Users/" not in text:
+        return False
     for match in HOME_PATH.finditer(text):
         name = match.group(1)
         if len(name) > 1 and name.lower() not in SYNTHETIC_HOME_NAMES:
@@ -108,6 +110,8 @@ def real_looking_home(text):
 
 
 def real_looking_email(text):
+    if "@" not in text:
+        return False
     for match in EMAIL.finditer(text):
         local, domain = match.group(1), match.group(2)
         if not re.search(r"\.[A-Za-z]{2,}$", domain):
@@ -307,7 +311,8 @@ def check(root):
     plugin_folders = plugin_folder_names()
     findings = _tracked_forbidden(_tracked_files(root), plugin_folders)
     rules = SYNTHETIC_RULES + BUILTIN_SECRET_RULES + load_private_rules(root)
-    findings.extend(check_paths(root, iter_files(root), rules, plugin_folders))
+    clean = set()
+    findings.extend(check_paths(root, iter_files(root), rules, plugin_folders, clean))
     # Standalone fixture directories have no index. In the actual checkout,
     # scan the index even when a staged file has disappeared from disk.
     if (root / ".git").exists():
@@ -319,11 +324,13 @@ def check(root):
                 print(f"public-audit: cannot scan index: {exc}", file=sys.stderr)
                 findings.append(("unreadable-index", Path(".")))
             else:
-                findings.extend(check_paths(snapshot, paths, rules, plugin_folders))
+                findings.extend(
+                    check_paths(snapshot, paths, rules, plugin_folders, clean)
+                )
     return list(dict.fromkeys(findings))
 
 
-def check_paths(root, paths, rules, plugin_folders):
+def check_paths(root, paths, rules, plugin_folders, clean=None):
     findings = []
     for path in paths:
         rel = path.relative_to(root)
@@ -365,12 +372,19 @@ def check_paths(root, paths, rules, plugin_folders):
         except OSError:
             findings.append(("unreadable-file", rel))
             continue
+        # The checkout and index usually contain identical text. Always check
+        # each path and read both copies, but remember clean text for this run.
+        known = clean is not None and text in clean
+        before = len(findings)
         for name, pattern in rules:
-            if pattern.search(text):
+            if not known and pattern.search(text):
                 findings.append((name, rel))
         for name, found in BUILTIN_PRIVATE_CHECKS:
-            if found(path_text) or found(text):
+            if found(path_text) or (not known and found(text)):
                 findings.append((name, rel))
+        if clean is not None and len(findings) == before and not known:
+            if len(clean) < 1024 and len(text) <= 65536:
+                clean.add(text)
     return findings
 
 

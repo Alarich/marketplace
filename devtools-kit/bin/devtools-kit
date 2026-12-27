@@ -83,9 +83,16 @@ def install(root):
         else:
             copy(KIT / source, root / name)
             if source == "SKILL.md" and "devtools/install" in STARTERS:
+                installer = root / "devtools/install"
+                command = "devtools/install"
+                if installer.exists() or installer.is_symlink():
+                    manual_note = "\nKeep `devtools/install` for project setup."
+                    command = "python3 devtools/lib/rust_cache.py"
+                else:
+                    manual_note = ""
                 with (root / name).open("a") as manual:
                     manual.write(
-                        "\nRun `devtools/install` once for a trusted developer account to set up Rust caching.\n"
+                        f"{manual_note}\nRun `{command}` once for a trusted developer account to set up Rust caching.\n"
                     )
             print(f"added: {name}. It is this repository's own from now on")
     link = root / ".claude/skills/devtools"

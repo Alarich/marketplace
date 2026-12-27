@@ -77,13 +77,17 @@ def write(path, data, mode=0o600):
     os.replace(handle.name, path)
 
 
-def merge(text, wrapper):
+def parse(text):
     if sys.version_info >= (3, 11):
         import tomllib
     else:
         import tomli as tomllib
 
-    original = tomllib.loads(text)
+    return tomllib.loads(text)
+
+
+def merge(text, wrapper):
+    original = parse(text)
     build = original.setdefault("build", {})
     if (
         not isinstance(build, dict)
@@ -105,11 +109,16 @@ def merge(text, wrapper):
             insertion = ("\n" if offset else "build.") + line
         candidate = text[:offset] + insertion + text[offset:]
         try:
-            if tomllib.loads(candidate) == original:
+            if parse(candidate) == original:
                 return candidate, len(text[:offset].encode())
         except ValueError:
             continue
     raise ValueError("cannot safely extend Cargo build settings")
+
+
+def uses_wrapper(data, wrapper):
+    build = parse(data.decode()).get("build")
+    return isinstance(build, dict) and build.get("rustc-wrapper") == str(wrapper)
 
 
 def configure(home, root, undo, ci):
@@ -120,6 +129,7 @@ def configure(home, root, undo, ci):
         raise ValueError("Cargo config is not a regular file")
     before = path.read_bytes() if path.exists() else b""
     record = root / "install.json"
+    wrapper = root / "rustc-cache"
     if undo:
         if record.exists():
             saved = json.loads(record.read_text())
@@ -137,15 +147,20 @@ def configure(home, root, undo, ci):
                     path.stat().st_mode & 0o777,
                 )
             record.unlink()
+        elif uses_wrapper(before, wrapper):
+            raise ValueError(
+                f"Missing rollback record. Remove build.rustc-wrapper for {wrapper} from {path}"
+            )
         return
-    wrapper = root / "rustc-cache"
     merged, start = merge(before.decode(), wrapper)
     after = merged.encode()
-    if after == before and not record.exists():
+    if after == before and not uses_wrapper(before, wrapper):
         print("Keeping existing Cargo wrapper")
         return
     if len(os.fsencode(root / "socket")) >= 104:
         raise ValueError("socket path too long")
+    # Repair the compiler fallback even if the download is offline.
+    write(wrapper, WRAPPER.replace("CI_MODE", "x" if ci else "").encode(), 0o700)
     exe = root / "sccache"
     stamp = root / "version"
     if (
@@ -157,9 +172,8 @@ def configure(home, root, undo, ci):
         data = binary()
         write(exe, data, 0o700)
         write(stamp, (VERSION + hashlib.sha256(data).hexdigest()).encode())
-    write(wrapper, WRAPPER.replace("CI_MODE", "x" if ci else "").encode(), 0o700)
     if after != before:
-        if record.exists() or (path.read_bytes() if path.exists() else b"") != before:
+        if (path.read_bytes() if path.exists() else b"") != before:
             raise ValueError("Cargo config changed since setup")
         saved = {
             "path": path.name,
