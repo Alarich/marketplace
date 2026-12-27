@@ -17,6 +17,8 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 jobs:
   validate:
@@ -35,17 +37,29 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 2  # verify both parents of the PR merge
+
+      - name: Check for successful PR validation of this merge
+        id: tree
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/github-script@v8
+        with:
+          script: await require('./.github/validation.cjs')({ github, context, core })
 
       - uses: actions/setup-python@v6
+        if: steps.tree.outputs.passed != 'true'
         with:
           python-version: "3.12"
 
       - uses: actions/setup-node@v5
+        if: steps.tree.outputs.passed != 'true'
         with:
           node-version: "20"
 
       - name: Install Linux tools
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.tree.outputs.passed != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends shellcheck bats jq git
@@ -64,6 +78,7 @@ jobs:
           echo "TMPDIR=$(pwd -P)" >> "$GITHUB_ENV"
 
       - name: Install Python tools and verified Gitleaks binary
+        if: steps.tree.outputs.passed != 'true'
         env:
           PLATFORM: ${{ runner.os == 'Linux' && 'linux_x64' || 'darwin_arm64' }}
           SHA256: ${{ runner.os == 'Linux' && '5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba' || 'cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502' }}
@@ -81,7 +96,7 @@ jobs:
           echo "$RUNNER_TEMP/scanner" >> "$GITHUB_PATH"
 
       - name: Install verified restic and rclone for the drive-backup tests
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && steps.tree.outputs.passed != 'true'
         run: |
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o restic.bz2 \
@@ -99,12 +114,24 @@ jobs:
           echo "$RUNNER_TEMP/backup-tools" >> "$GITHUB_PATH"
 
       - name: Git identity for tests that commit in temp repos
+        if: steps.tree.outputs.passed != 'true'
         run: |
           git config --global user.name "ci"
           git config --global user.email "ci@example.com"
 
       - name: devtools/validate
+        if: steps.tree.outputs.passed != 'true'
         run: devtools/validate
+
+      - name: Record successful PR validation for one day
+        if: success() && github.event_name == 'pull_request' && steps.tree.outputs.marker != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.tree.outputs.marker }}
+          path: ${{ runner.temp }}/validation.txt
+          retention-days: 1
+          overwrite: true
 
       - name: Flag macOS failures during rollout
         if: failure() && matrix.os != 'linux'

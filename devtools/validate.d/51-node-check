@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Syntax-check JavaScript in marketplace plugins and repository suites.
-# inputs: .claude-plugin/ @code
+# inputs: .claude-plugin/ .github/ @code
 # needs: node (https://nodejs.org, version 20 or newer)
 # side by side: yes
 set -euo pipefail
@@ -16,7 +16,7 @@ done <<< "$plugins"
 
 files="$(mktemp)"
 trap 'rm -f -- "$files"' EXIT
-find devtools lib tests ${plugin_folders[@]+"${plugin_folders[@]}"} \
+find .github devtools lib tests ${plugin_folders[@]+"${plugin_folders[@]}"} \
   \( -name node_modules -o -name .run -o -name __pycache__ -o -name .git \) -prune -o \
   -type f \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) -print0 > "$files"
 
