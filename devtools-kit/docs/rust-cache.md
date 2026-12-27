@@ -6,9 +6,9 @@ In a trusted Rust project, run `devtools/install` once. The kit detects root and
 python3 devtools/lib/rust_cache.py
 ```
 
-Setup needs Python 3.11 or Python 3.9–3.10 with tomli. It checks the SHA-256 of Mozilla's sccache 0.23.0 archive for Linux (including WSL) or macOS on x86-64 or ARM64. If setup is unavailable, read the warning and continue with ordinary Cargo.
+Setup needs Python 3.11+ or Python 3.9–3.10 with tomli. If python3 lacks a TOML reader, the generated installer looks for an existing interpreter on PATH or through uv with downloads disabled. It checks the SHA-256 of Mozilla's sccache 0.23.0 archive for Linux (including WSL) or macOS on x86-64 or ARM64. If setup is unavailable, read the warning and continue with ordinary Cargo.
 
-The default applies to the whole trusted account. It adds only `build.rustc-wrapper` to Cargo home's config, preferring legacy `config` over `config.toml`. Existing wrappers win. No shell profile changes. Set `RUSTC_WRAPPER=` for one uncached command. A missing binary, explicit sccache settings, incremental compilation and server connection failures fall back to the compiler. Keep Cargo's target directory warm. Reuse helps most when dependencies have to build again in another target.
+The default applies to the whole trusted account. It adds only `build.rustc-wrapper` to Cargo home's config, preferring legacy `config` over `config.toml`. Existing wrappers win. The adapter resolves rustup proxies in the checkout so the cache server sees the project toolchain even without a default. No shell profile changes. Set `RUSTC_WRAPPER=` for one uncached command. A missing binary, explicit sccache settings, incremental compilation and server connection failures fall back to the compiler. Keep Cargo's target directory warm. Reuse helps most when dependencies have to build again in another target.
 
 The private `devtools-rust` folder in Cargo home holds the binary, wrapper, rollback metadata and one server's socket and 2 GiB disk cache. Use a local filesystem. Inspect counters with:
 
@@ -17,7 +17,7 @@ root="${CARGO_HOME:-$HOME/.cargo}/devtools-rust"
 SCCACHE_SERVER_UDS="$root/socket" "$root/sccache" --show-stats
 ```
 
-Run `devtools/install --undo` to restore the previous config. If the private folder was deleted, rerun setup to repair the wrapper. Later config edits or a missing rollback record prevent automatic rollback. In that case remove only the managed wrapper setting by hand. Rollback leaves data and running jobs alone.
+Run `devtools/install --undo` to restore the previous config. Rerun setup after moving Cargo home, copying the generated config or deleting the private folder. It repairs the wrapper and points Cargo to the current home. Later config edits or a missing rollback record prevent automatic rollback. In that case remove only the managed wrapper setting by hand. Rollback leaves data and running jobs alone.
 
 ## CI
 

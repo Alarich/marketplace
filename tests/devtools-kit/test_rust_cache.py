@@ -226,3 +226,99 @@ def test_deleted_install_and_manual_rollback(cache, monkeypatch, capsys):
     sys.argv.append("--undo")
     module.main()
     assert config.read_text() == "# another manual rollback\n"
+
+
+def test_checkout_only_rustup(cache, monkeypatch):
+    module, home, root = cache
+    module.main()
+    project = home / "project"
+    project.mkdir()
+    proxy = home / "rustup"
+    proxy.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = which ] && [ "$2" = rustc ]; then\n'
+        "    cat rust-toolchain || exit 1\n"
+        "else\n"
+        "    test -f rust-toolchain || exit 9\n"
+        "    echo local\n"
+        "fi\n"
+    )
+    proxy.chmod(0o700)
+    compiler = home / "rustc"
+    compiler.symlink_to(proxy)
+    real = project / "tool chain" / "rustc"
+    real.parent.mkdir()
+    real.write_text('#!/bin/sh\nprintf "selected %s\\n" "$1"\n')
+    real.chmod(0o700)
+    selection = project / "rust-toolchain"
+    selection.write_text(str(real))
+    (root / "sccache").write_text('#!/bin/sh\ncd / || exit 1\nexec "$@"\n')
+    monkeypatch.setenv("PATH", str(home) + os.pathsep + os.environ["PATH"])
+
+    def run(command):
+        return subprocess.check_output(
+            [root / "rustc-cache", command, "my crate"], cwd=project, text=True
+        )
+
+    assert run("rustc") == run(compiler) == "selected my crate\n"
+    selection.write_text("/nonexistent/compiler")
+    assert run(compiler) == "local\n"
+    compiler.unlink()
+    compiler.write_text("#!/bin/sh\necho explicit\n")
+    compiler.chmod(0o700)
+    selection.write_text(str(real))
+    assert run(compiler) == "explicit\n"
+
+
+def test_installer_finds_existing_python(repo):
+    repo.write("Cargo.toml")
+    (repo.root / ".agents/skills/devtools/SKILL.md").unlink()
+    assert repo.install().returncode == 0
+    tools = repo.root / "tools"
+    repo.write(
+        "tools/python3", '#!/bin/sh\n[ "$1" = -c ] && exit 1\necho fallback\n', 0o755
+    )
+    (tools / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
+
+    def run():
+        result = repo.run("devtools/install", "--undo", PATH=str(tools))
+        assert result.returncode == 0
+        return result.stdout.strip()
+
+    assert run() == "fallback"
+    repo.write(
+        "tools/uv",
+        """#!/bin/sh
+[ "$*" = "python find --no-python-downloads >=3.11" ] || exit 1
+echo "$PATH/new python"
+""",
+        0o755,
+    )
+    repo.write("tools/new python", '#!/bin/sh\necho "uv $*"\n', 0o755)
+    assert run() == f"uv {repo.root}/devtools/lib/rust_cache.py --undo"
+    repo.write("tools/python3.12", "#!/bin/sh\necho path\n", 0o755)
+    assert run() == "path"
+
+
+@pytest.mark.parametrize("copy_only", [False, True])
+@pytest.mark.parametrize("undo", [False, True])
+def test_moved_cargo_home(cache, monkeypatch, copy_only, undo):
+    module, home, root = cache
+    original = b"[build]\njobs=2\n" if copy_only else b"# original\n"
+    (home / "config.toml").write_bytes(original)
+    module.main()
+    new = home / "new"
+    new.mkdir()
+    config = new / "config.toml"
+    (home / "config.toml").rename(config)
+    if not copy_only:
+        root.rename(new / root.name)
+    monkeypatch.setenv("CARGO_HOME", str(new))
+    if not undo:
+        module.main()
+        wrapper = new / root.name / "rustc-cache"
+        assert module.configured_wrapper(config.read_bytes()) == str(wrapper)
+        assert os.access(wrapper, os.X_OK)
+    sys.argv.append("--undo")
+    module.main()
+    assert config.read_bytes() == original

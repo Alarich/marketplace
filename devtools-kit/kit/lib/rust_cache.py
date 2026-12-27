@@ -37,6 +37,15 @@ if [ ! -x "$root/sccache" ] || [ ! -w "$root" ] ||
    [ "${CI+x}" != "CI_MODE" ] || env | grep -q '^SCCACHE_'; then
     exec "$@"
 fi
+# The server probes from outside the checkout, where rustup may have no default.
+compiler=$(command -v "$1") || exec "$@"
+rustup=${compiler%/*}/rustup
+if [ "$compiler" -ef "$rustup" ]; then
+    resolved=$("$rustup" which rustc 2>/dev/null) || exec "$@"
+    [ -x "$resolved" ] || exec "$@"
+    shift
+    set -- "$resolved" "$@"
+fi
 export SCCACHE_SERVER_UDS="$root/socket" SCCACHE_DIR="$root/cache"
 export SCCACHE_CACHE_SIZE=2G SCCACHE_CONF=/dev/null SCCACHE_IGNORE_SERVER_IO_ERROR=1
 exec "$root/sccache" "$@"
@@ -116,9 +125,26 @@ def merge(text, wrapper):
     raise ValueError("cannot safely extend Cargo build settings")
 
 
-def uses_wrapper(data, wrapper):
+def configured_wrapper(data):
     build = parse(data.decode()).get("build")
-    return isinstance(build, dict) and build.get("rustc-wrapper") == str(wrapper)
+    return build.get("rustc-wrapper") if isinstance(build, dict) else None
+
+
+def moved_config(data, wrapper):
+    """Recognize a copied setting only if our installer reproduces it byte for byte."""
+    value = configured_wrapper(data)
+    if not isinstance(value, str) or value == str(wrapper):
+        return None
+    old = Path(value)
+    if not old.is_absolute() or old.parts[-2:] != wrapper.parts[-2:]:
+        return None
+    text = data.decode()
+    line = "rustc-wrapper = " + json.dumps(value, ensure_ascii=False) + "\n"
+    for prefix in ("build.", ""):
+        candidate = text.replace(prefix + line, "", 1)
+        if candidate != text and merge(candidate, old)[0] == text:
+            return candidate.encode()
+    return None
 
 
 def configure(home, root, undo, ci):
@@ -130,7 +156,8 @@ def configure(home, root, undo, ci):
     before = path.read_bytes() if path.exists() else b""
     record = root / "install.json"
     wrapper = root / "rustc-cache"
-    if undo:
+    moved = moved_config(before, wrapper)
+    if undo or moved is not None:
         if record.exists():
             saved = json.loads(record.read_text())
             if (
@@ -147,14 +174,18 @@ def configure(home, root, undo, ci):
                     path.stat().st_mode & 0o777,
                 )
             record.unlink()
-        elif uses_wrapper(before, wrapper):
+        elif moved is not None:
+            write(path, moved, path.stat().st_mode & 0o777)
+        elif configured_wrapper(before) == str(wrapper):
             raise ValueError(
                 f"Missing rollback record. Remove build.rustc-wrapper for {wrapper} from {path}"
             )
-        return
+        if undo:
+            return
+        before = path.read_bytes() if path.exists() else b""
     merged, start = merge(before.decode(), wrapper)
     after = merged.encode()
-    if after == before and not uses_wrapper(before, wrapper):
+    if after == before and configured_wrapper(before) != str(wrapper):
         print("Keeping existing Cargo wrapper")
         return
     if len(os.fsencode(root / "socket")) >= 104:
