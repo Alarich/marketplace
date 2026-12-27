@@ -4,6 +4,45 @@
 # plugin's; otherwise has the agent ask whether to run "drive-backup schedule". The units
 # name the plugin folder, so they go stale when an update or a move changes it.
 
+# A second client can have its own cache. Never run code from the unit.
+current_install() {
+  python3 -I - "$root" "$units" <<'PYTHON'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+
+def read(path):
+    if not path.is_file():
+        sys.exit(1)
+    return path.read_bytes()
+
+
+def version(root):
+    manifest = json.loads(read(root / ".claude-plugin/plugin.json"))
+    value = manifest["version"]
+    if manifest["name"] != "drive-backup" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
+        sys.exit(1)
+    return tuple(map(int, value.split(".")))
+
+
+root, units = map(Path, sys.argv[1:])
+service = read(units / "drive-backup.service")
+match = re.search(rb'^ExecStart="(/[^"\n]+)/bin/drive-backup" backup$', service, re.M)
+if not match:
+    sys.exit(1)
+installed = Path(os.fsdecode(match[1]))
+program = installed / "bin/drive-backup"
+if not program.is_file() or not os.access(program, os.X_OK) or version(installed) < version(root):
+    sys.exit(1)
+for template in (root / "systemd").iterdir():
+    if read(units / template.name) != read(template).replace(b"@ROOT@", match[1]):
+        sys.exit(1)
+PYTHON
+}
+
 main() {
   case "${HOME:-}" in /*) ;; *) return 0 ;; esac
   for tool in systemctl cmp sed; do
@@ -44,6 +83,7 @@ main() {
   [ "$differs" = yes ] || return 0
 
   if [ "$found" = yes ]; then
+    current_install && return 0
     state="The drive-backup systemd units in $units differ from the ones this plugin ships ($root/systemd, where @ROOT@ stands for $root). They may still run an older or removed plugin folder, and then hourly backups stop without a warning. Before asking, compare them and summarise the difference for the user, and say whether the program named in ExecStart still exists. If the installed units run a newer copy of the plugin (this one may be a stale cached version), say so and do not offer to replace them."
     question="whether to update them"
   else

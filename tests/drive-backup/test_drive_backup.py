@@ -759,6 +759,10 @@ class TimerTests(unittest.TestCase):
         self.assertIn(f"'{plugin}/bin/drive-backup' schedule", note)
         return note
 
+    def set_version(self, plugin, version):
+        manifest = plugin / ".claude-plugin/plugin.json"
+        manifest.write_text(json.dumps({"name": "drive-backup", "version": version}))
+
     def test_hook_offers_the_timer_until_it_matches(self):
         self.assertIn("is not installed", self.note(self.plugin))
         self.assertFalse(self.units.exists())
@@ -778,6 +782,8 @@ class TimerTests(unittest.TestCase):
         # An update that moves the plugin: offered, and the old units are kept.
         before = (self.units / "drive-backup.service").read_text()
         newer = self.copy("newer")
+        self.set_version(self.plugin, "0.1.9")
+        self.set_version(newer, "0.1.10")
         self.assertIn("differ from", self.note(newer))
         self.run_in(newer, "bin/drive-backup", "schedule")
         self.assertEqual(self.note(newer), "")
@@ -787,6 +793,27 @@ class TimerTests(unittest.TestCase):
 
         (self.units / "drive-backup.timer").unlink()
         self.assertIn("differ from", self.note(newer))
+
+    def test_hook_accepts_a_working_copy_at_the_same_or_newer_version(self):
+        other = self.copy("other client")
+        self.run_in(other, "bin/drive-backup", "schedule")
+        self.assertEqual(self.note(self.plugin), "")
+
+        self.set_version(self.plugin, "0.1.9")
+        self.set_version(other, "0.1.10")
+        self.assertEqual(self.note(self.plugin), "")
+        self.set_version(other, "unknown")
+        self.assertIn("differ from", self.note(self.plugin))
+        self.set_version(other, "0.1.10")
+        program = other / "bin/drive-backup"
+        program.chmod(0o644)
+        self.assertIn("differ from", self.note(self.plugin))
+        program.chmod(0o755)
+        (self.units / "drive-backup-alert.service").write_text("broken")
+        self.assertIn("differ from", self.note(self.plugin))
+        self.run_in(other, "bin/drive-backup", "schedule")
+        program.unlink()
+        self.assertIn("differ from", self.note(self.plugin))
 
     def test_hook_is_silent_when_it_cannot_or_need_not_help(self):
         self.config.unlink()  # setup-check asks instead
