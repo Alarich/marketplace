@@ -10,14 +10,14 @@ Setup needs Python 3.11+ or Python 3.9–3.10 with tomli. If python3 lacks a TOM
 
 The default applies to the whole trusted account. It adds only `build.rustc-wrapper` to Cargo home's config, preferring legacy `config` over `config.toml`. Existing wrappers win. The adapter resolves rustup proxies in the checkout so the cache server sees the project toolchain even without a default. No shell profile changes. Set `RUSTC_WRAPPER=` for one uncached command. A missing binary, explicit sccache settings, incremental compilation and server connection failures fall back to the compiler. Keep Cargo's target directory warm. Reuse helps most when dependencies have to build again in another target.
 
-The private `devtools-rust` folder in Cargo home holds the binary, wrapper, rollback metadata and one server's socket and 2 GiB disk cache. Use a local filesystem. Inspect counters with:
+The private `devtools-rust` folder in Cargo home holds the binary, wrapper, rollback metadata and one server's socket and 2 GiB disk cache. Use a local filesystem. A copied adapter bypasses another platform’s binary. Rerun setup to install the verified native executable. Inspect counters with:
 
 ```sh
 root="${CARGO_HOME:-$HOME/.cargo}/devtools-rust"
 SCCACHE_SERVER_UDS="$root/socket" "$root/sccache" --show-stats
 ```
 
-Run `devtools/install --undo` to restore the previous config. Rerun setup after moving Cargo home, copying the generated config or deleting the private folder. It repairs the wrapper and points Cargo to the current home. Later config edits or a missing rollback record prevent automatic rollback. In that case remove only the managed wrapper setting by hand. Rollback leaves data and running jobs alone.
+Run `devtools/install --undo` to restore the previous config. Rerun setup after moving Cargo home, copying the generated config or deleting the private folder. It repairs the wrapper and points Cargo to the current home. For a moved home, setup or undo removes only the verified stale wrapper line and preserves other edits. In the original home, later config edits or a missing rollback record prevent automatic rollback. In that case remove only the managed wrapper setting by hand. Rollback leaves data and running jobs alone.
 
 ## CI
 

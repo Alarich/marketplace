@@ -23,6 +23,14 @@ DIGESTS = {
     "aarch64-apple-darwin": "7fb58b9f629842d2922912ba81ef27b06c41f32e2b5b44db389b4a98da55753b",
 }
 
+# Executables from the verified archives, including installs with targetless stamps.
+EXECUTABLES = {
+    "x86_64-unknown-linux-musl": "6c3cd5513749fdeb4f53ccf5ac77aba3a4664388cd78807efbf65d9a9d239b28",
+    "aarch64-unknown-linux-musl": "3d1332a811c82c7ec5a9007e511332e75a49b5c14094557631f7db161e76ba0a",
+    "x86_64-apple-darwin": "3d91632b4b27224ae4b23e3914adc3db32ed4531d570df3639d79645c73b0e39",
+    "aarch64-apple-darwin": "657d635e1250b2c427abdfd0dda5cfbbbb17201d4001e4b8cf57192d91046525",
+}
+
 WRAPPER = r"""#!/bin/sh
 root=${0%/*}
 # Keep probes and incremental compiles local. Never route a custom backend to our server.
@@ -37,6 +45,9 @@ if [ ! -x "$root/sccache" ] || [ ! -w "$root" ] ||
    [ "${CI+x}" != "CI_MODE" ] || env | grep -q '^SCCACHE_'; then
     exec "$@"
 fi
+# A copied Cargo home can contain another platform's executable.
+IFS= read -r host 2>/dev/null < "$root/version" || exec "$@"
+[ "$host" = "$(uname -sm)" ] || exec "$@"
 # The server probes from outside the checkout, where rustup may have no default.
 compiler=$(command -v "$1") || exec "$@"
 rustup=${compiler%/*}/rustup
@@ -52,12 +63,17 @@ exec "$root/sccache" "$@"
 """
 
 
-def binary():
+def native_target():
     arch = platform.machine().replace("arm64", "aarch64")
     system = {"Darwin": "apple-darwin", "Linux": "unknown-linux-musl"}
     target = f"{arch}-{system.get(platform.system())}"
     if target not in DIGESTS:
         raise ValueError(f"unsupported target {target}")
+    return target
+
+
+def binary():
+    target = native_target()
     name = f"sccache-v{VERSION}-{target}"
     url = (
         f"https://github.com/mozilla/sccache/releases/download/v{VERSION}/{name}.tar.gz"
@@ -131,18 +147,25 @@ def configured_wrapper(data):
 
 
 def moved_config(data, wrapper):
-    """Recognize a copied setting only if our installer reproduces it byte for byte."""
-    value = configured_wrapper(data)
+    """Remove only a generated line whose deletion changes exactly the stale setting."""
+    text = data.decode()
+    original = parse(text)
+    build = original.get("build")
+    if not isinstance(build, dict):
+        return None
+    value = build.pop("rustc-wrapper", None)
     if not isinstance(value, str) or value == str(wrapper):
         return None
     old = Path(value)
     if not old.is_absolute() or old.parts[-2:] != wrapper.parts[-2:]:
         return None
-    text = data.decode()
-    line = "rustc-wrapper = " + json.dumps(value, ensure_ascii=False) + "\n"
-    for prefix in ("build.", ""):
-        candidate = text.replace(prefix + line, "", 1)
-        if candidate != text and merge(candidate, old)[0] == text:
+    line = "rustc-wrapper = " + json.dumps(value, ensure_ascii=False)
+    pattern = r"(?m)^(?:build\.)?" + re.escape(line) + r"(?:\r?\n|$)"
+    for match in re.finditer(pattern, text):
+        candidate = text[: match.start()] + text[match.end() :]
+        remaining = parse(candidate)
+        remaining.setdefault("build", {})
+        if remaining == original:
             return candidate.encode()
     return None
 
@@ -158,7 +181,10 @@ def configure(home, root, undo, ci):
     wrapper = root / "rustc-cache"
     moved = moved_config(before, wrapper)
     if undo or moved is not None:
-        if record.exists():
+        if moved is not None:
+            write(path, moved, path.stat().st_mode & 0o777)
+            record.unlink(missing_ok=True)
+        elif record.exists():
             saved = json.loads(record.read_text())
             if (
                 saved["path"] != path.name
@@ -174,8 +200,6 @@ def configure(home, root, undo, ci):
                     path.stat().st_mode & 0o777,
                 )
             record.unlink()
-        elif moved is not None:
-            write(path, moved, path.stat().st_mode & 0o777)
         elif configured_wrapper(before) == str(wrapper):
             raise ValueError(
                 f"Missing rollback record. Remove build.rustc-wrapper for {wrapper} from {path}"
@@ -194,15 +218,18 @@ def configure(home, root, undo, ci):
     write(wrapper, WRAPPER.replace("CI_MODE", "x" if ci else "").encode(), 0o700)
     exe = root / "sccache"
     stamp = root / "version"
-    if (
-        not os.access(exe, os.X_OK)
-        or not exe.is_file()
-        or not stamp.exists()
-        or stamp.read_text() != VERSION + hashlib.sha256(exe.read_bytes()).hexdigest()
-    ):
+    target = native_target()
+    digest = EXECUTABLES[target]
+    if not exe.is_file() or hashlib.sha256(exe.read_bytes()).hexdigest() != digest:
+        stamp.unlink(missing_ok=True)
         data = binary()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("sccache executable checksum mismatch")
         write(exe, data, 0o700)
-        write(stamp, (VERSION + hashlib.sha256(data).hexdigest()).encode())
+    elif not os.access(exe, os.X_OK):
+        exe.chmod(0o700)
+    host = f"{platform.system()} {platform.machine()}"
+    write(stamp, f"{host}\n{VERSION} {target} {digest}\n".encode())
     if after != before:
         if (path.read_bytes() if path.exists() else b"") != before:
             raise ValueError("Cargo config changed since setup")

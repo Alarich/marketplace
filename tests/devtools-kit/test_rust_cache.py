@@ -43,6 +43,11 @@ def cache(monkeypatch):
             module.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(data)
         )
         module.DIGESTS[target] = hashlib.sha256(data).hexdigest()
+        module.EXECUTABLES[target] = hashlib.sha256(script).hexdigest()
+        uname = home / "uname"
+        uname.write_text("#!/bin/sh\necho Darwin arm64\n")
+        uname.chmod(0o700)
+        monkeypatch.setenv("PATH", str(home) + os.pathsep + os.environ["PATH"])
         yield module, home, home / "devtools-rust"
 
 
@@ -167,9 +172,11 @@ def test_edit_during_download(cache, monkeypatch):
     module, home, root = cache
     config = home / "config.toml"
 
+    data = module.binary()
+
     def concurrent_edit():
         config.write_text("# another edit")
-        return b"fake"
+        return data
 
     monkeypatch.setattr(module, "binary", concurrent_edit)
     module.main()
@@ -322,3 +329,79 @@ def test_moved_cargo_home(cache, monkeypatch, copy_only, undo):
     sys.argv.append("--undo")
     module.main()
     assert config.read_bytes() == original
+
+
+@pytest.mark.parametrize("undo", [False, True])
+@pytest.mark.parametrize("initial", [b"", b"[build]\njobs=3\n"])
+def test_move_after_edit(cache, monkeypatch, undo, initial):
+    module, home, root = cache
+    config = home / "config.toml"
+    if initial:
+        config.write_bytes(initial)
+    module.main()
+    new = home / "new"
+    new.mkdir()
+    edited = b"# keep me\n" + config.read_bytes() + b"[net]\noffline=true\n"
+    moved = new / config.name
+    moved.write_bytes(edited)
+    root.rename(new / root.name)
+    monkeypatch.setenv("CARGO_HOME", str(new))
+    if not undo:
+        module.main()
+        assert module.configured_wrapper(moved.read_bytes()) == str(
+            new / root.name / "rustc-cache"
+        )
+    sys.argv.append("--undo")
+    module.main()
+    assert moved.read_bytes() == b"# keep me\n" + initial + b"[net]\noffline=true\n"
+
+
+def test_native_stamp_and_foreign_fallback(cache, monkeypatch):
+    module, home, root = cache
+    module.main()
+    stamp = root / "version"
+    exe = root / "sccache"
+    native = exe.read_bytes()
+    stamp.write_text(module.VERSION + hashlib.sha256(native).hexdigest())
+    exe.chmod(0o600)
+    with monkeypatch.context() as offline:
+        offline.setattr(module, "binary", lambda: pytest.fail("native redownload"))
+        module.main()
+    assert stamp.read_text().startswith("Darwin arm64\n")
+    compiler = home / "rustc"
+    compiler.write_text("#!/bin/sh\necho local\n")
+    compiler.chmod(0o700)
+
+    def run():
+        return subprocess.check_output(
+            [root / "rustc-cache", compiler, "src.rs"], text=True
+        )
+
+    assert "socket" in run()
+    (home / "uname").write_text("#!/bin/sh\necho Linux x86_64\n")
+    assert run() == "local\n"
+    (home / "uname").write_text("#!/bin/sh\necho Darwin arm64\n")
+    exe.write_text("#!/bin/sh\nexit 9\n")
+    with monkeypatch.context() as offline:
+
+        def unavailable():
+            raise OSError("offline")
+
+        offline.setattr(module, "binary", unavailable)
+        module.main()
+        assert run() == "local\n"
+        offline.setattr(module, "binary", lambda: b"bad")
+        module.main()
+        assert run() == "local\n"
+    module.main()
+    assert exe.read_bytes() == native
+    assert "socket" in run()
+
+
+def test_moved_config_ignores_lookalikes(cache):
+    module, home, root = cache
+    wrapper = root / "rustc-cache"
+    line = f'build.rustc-wrapper = "{home}/old/devtools-rust/rustc-cache"'
+    note = f'note = """\n{line}\n"""\n'
+    assert module.moved_config((note + line + "\n").encode(), wrapper) == note.encode()
+    assert module.moved_config((line + " # custom\n").encode(), wrapper) is None
