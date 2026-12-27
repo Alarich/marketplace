@@ -77,7 +77,7 @@
     {
       "name": "devtools-kit",
       "source": "./devtools-kit",
-      "description": "Sets up and unifies devtools/ in a repository: one validate command with --changed, checks that load by themselves, a manual for agents, and optional coverage, mutation testing and linting."
+      "description": "Sets up devtools/ with one validate command, --changed and a manual for agents. Diagnoses and speeds up local checks and GitHub Actions workflows."
     }
   ]
 }
