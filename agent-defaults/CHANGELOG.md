@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.7
+
+- The new `pull-request-review` skill explains the automatic reviewer: who answers it, how, when it looks again and what to check before a merge.
+
 ## 0.2.6
 
 - A new rule: hand in every change as a pull request, and merge it after its review with every thread resolved.
