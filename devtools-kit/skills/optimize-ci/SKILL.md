@@ -21,7 +21,9 @@ Build a timeline from queued, started and finished times. Work backwards from th
 
 ## Choose a change
 
-For the same workload and time horizon, divide gross savings by added cost. Compare wall seconds with wall seconds or CPU seconds with CPU seconds. Exclude agent work. Report both amounts and the ratio. Keep only options above 1×. For positive savings with zero added cost, say so explicitly instead of dividing by zero. Treat unknown costs as unmeasured.
+Pair comparable runs over the same workload and time horizon. Across all affected work, divide gross time removed by all time added, including downstream slowdowns. Exclude agent work. Compute wall and CPU ratios separately and report resource tradeoffs. A net CPU saving divided by the cost of setting a flag misses the work that flag triggers.
+
+Report both amounts and keep only ratios above 1×. For positive savings with verified zero added cost, state that explicitly. If the amounts cannot be separated, show whole-run before and after, mark the ratio unknown and leave the option unproven.
 
 Rank qualifying candidates by recoverable time on the critical path and total work saved. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
 
