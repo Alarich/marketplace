@@ -11,7 +11,7 @@ Start with the repository's development manual and the user's target. Time to fi
 
 Trace each relevant entry point (local command, hook, push, pull request) through filters, cancellation, matrix expansion, job dependencies, reusable workflows and actions. Resolve aliases and wrappers to the executable and arguments they actually launch. Follow scripts and subprocesses to the individual test IDs and parameters actually run. Record who selects them and how failures reach the required status. Include retries and post-job actions.
 
-Build a timeline from queued, started and finished times. Work backwards from the last required result through the dependencies that held it up. Account for runner and worker availability, locks and gaps between steps. Count overlapping time once for elapsed time. For example, cutting a 60-second parallel job to 30 seconds saves no wall time if its 90-second sibling still determines the finish.
+Build a timeline from queued, started and finished times. Trace the critical path backwards from the event the user cares about, such as the first visible failure, local result or merge readiness. Account for runner and worker availability, locks and gaps between steps. Count overlapping time once for elapsed time. A job that fails after 30 seconds instead of 60 can halve the wait for feedback even if a parallel job still takes 90 seconds.
 
 ## Measure where the time goes
 
@@ -25,7 +25,7 @@ Pair comparable runs over the same workload and time horizon. Across all affecte
 
 Report both amounts and keep only ratios above 1×. For positive savings with verified zero added cost, state that explicitly. If the amounts cannot be separated, show whole-run before and after, mark the ratio unknown and leave the option unproven.
 
-Rank qualifying candidates by recoverable time on the critical path and total work saved. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
+Rank qualifying changes by time saved to that same event, or by total runner minutes saved when cost is the target. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
 
 Before combining runs, compare inputs, environments, assertions, failure behavior and outputs. A source tree and an installed package can run the same tests against different code. Share work only where contracts match. Keep each check independently runnable from a clean state, with isolated writable files, ports and fixtures. Exercise cache misses and invalidation as well as hits.
 
