@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.1.4
+
+- Stops prompting when the timer already uses another working copy of the same or a newer version.
+
 ## 0.1.3
 
 - Needs Python 3.9 instead of 3.8, and shows failed backups through `notify-send` on every system, no longer through Windows.
