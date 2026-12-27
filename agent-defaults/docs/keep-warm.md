@@ -30,3 +30,17 @@ When the parent runs a subagent in the foreground, Claude Code kills the subagen
 - Codex and Copilot CLI do not report background commands to hooks, so nothing happens there.
 
 The state comes from the agent's own transcript. If that cannot be read, the agent stops as usual. Turn the hook off with the `keep_warm` option in `/plugin configure agent-defaults@ai-dev-tools`.
+
+## Measured and left out
+
+Counted in December 2026 over the author's 915 Claude Code subagents of that month, which finished 1,150 times. Reading from the cache costs 0.1 of the normal input price, writing to it 1.25, or 2 for the 1-hour cache.
+
+| Idea | Result |
+| --- | --- |
+| The 1-hour cache, `subagentPromptCacheTtl` | Pays only when about 39% of the cache writes repeat an expired one. That was 43% before this hook (1% cheaper) and 9% on its first day (21% dearer). |
+| Go on asking after a subagent has handed in its report | Saves 0.25 for each 1 spent with one question, less with more. Only 105 of the 1,150 got a message more than 5 minutes later. |
+| The same, only for subagents that already got a second task | Saves 0.8 to 0.9 for each 1 spent. |
+| Compact a finished subagent just before its cache expires | No documented way to start it. It would save an estimated 0.5 to 0.9 for each 1 spent, and about break even above 200,000 tokens. |
+| Compact earlier in general | Context above 200,000 tokens was 7 to 11% of the cost, before paying for the summaries. |
+
+These numbers and the 4 minutes hold only for Claude's 5-minute subagent cache. Other model families keep their cache for other times, so a hook for them needs its own limit: OpenAI's guide gives 30 minutes, not confirmed for Codex subagents.
