@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.5
+
+- Adds the `optimize-ci` skill to speed up local checks and GitHub Actions while verifying that they still catch faults.
+
 ## 0.1.4
 
 - Keeps development commands free of tests and out of coverage, and needs Python 3.9 instead of 3.8.

@@ -50,6 +50,8 @@ Register the marketplace once per client. Start a new session after installation
 
 Ask: "Set up devtools in this repository", or later "Update devtools".
 
+Ask "Why do pull request checks take longer than local validation? Do a dry run." The [optimize-ci skill](skills/optimize-ci/SKILL.md) follows the slowest checks down to individual tests. It also works in repositories without the kit.
+
 The files alone, without the judgement of an agent:
 
 ```sh
