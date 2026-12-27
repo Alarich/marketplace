@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.8
+
+A new rule: compare optimizations by what they save for every 1 they spend.
+
 ## 0.2.7
 
 - The new `pull-request-review` skill explains the automatic reviewer: who answers it, how, when it looks again and what to check before a merge.
