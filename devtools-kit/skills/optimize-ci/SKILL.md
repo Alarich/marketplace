@@ -21,7 +21,9 @@ Build a timeline from queued, started and finished times. Work backwards from th
 
 ## Choose a change
 
-Rank candidates by recoverable time on the critical path and total work saved. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
+For the same workload and time horizon, divide gross savings by added cost. Compare wall seconds with wall seconds or CPU seconds with CPU seconds. Exclude agent work. Report both amounts and the ratio. Keep only options above 1×. For positive savings with zero added cost, say so explicitly instead of dividing by zero. Treat unknown costs as unmeasured.
+
+Rank qualifying candidates by recoverable time on the critical path and total work saved. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
 
 Before combining runs, compare inputs, environments, assertions, failure behavior and outputs. A source tree and an installed package can run the same tests against different code. Share work only where contracts match. Keep each check independently runnable from a clean state, with isolated writable files, ports and fixtures. Exercise cache misses and invalidation as well as hits.
 
