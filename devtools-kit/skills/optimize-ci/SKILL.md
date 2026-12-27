@@ -5,7 +5,7 @@ description: Diagnose slow devtools commands, test suites and GitHub Actions wor
 
 # Optimize checks
 
-Start with the repository's development manual and the user's target. Time to first failure, time until a pull request can merge, local feedback and total runner minutes can favor different changes. For diagnosis or a dry run, use saved evidence or isolated scratch runs and leave the project untouched.
+Start with the repository's development manual and the user's target. Time to first failure, time until a pull request can merge, local feedback, runner minutes and billed cost can favor different changes. For diagnosis or a dry run, use saved evidence or isolated scratch runs and leave the project untouched.
 
 ## Follow one run end to end
 
@@ -15,17 +15,17 @@ Build a timeline from queued, started and finished times. Trace the critical pat
 
 ## Measure where the time goes
 
-- Retrieve existing logs by run ID before considering a rerun. Save the raw run logs, timings, exit statuses, test results and coverage privately before another run overwrites them. Record revision, command, inputs, tool versions, runner, concurrency, load and cache hits. Compare equivalent saved runs. Separate clean setup and cold caches from warm reruns, and say which layers were actually cold.
+- Retrieve logs for the relevant run ID and attempt number before considering a rerun. Save the raw run logs, timings, exit statuses, test results and coverage privately before another run overwrites them. Record revision, command, inputs, tool versions, runner, concurrency, load and cache hits. Compare equivalent saved runs. Separate clean setup and cold caches from warm reruns, and say which layers were actually cold.
 - Measure elapsed time and user plus system CPU seconds including children. Divide CPU seconds by elapsed seconds for average cores used. Avoid double counting parent totals and children. Compare with effective capacity. On Linux follow the process's cgroup up through its ancestors for CPU quota/period and throttling deltas, and check affinity and effective cpuset. Check nested worker counts and competing load before adding parallelism.
 - Split slow steps into collection, shared setup, per-test fixtures and assertions, teardown and reporting. Charge shared setup once. Match per-test durations to the outer clock. Trace unexplained gaps through process startup, service readiness, polling, retries, timeouts, child shutdown and artifact transfers. Use I/O counters, pressure and wait traces to distinguish storage, network and synchronization delays. Low CPU alone cannot identify the cause.
 
 ## Choose a change
 
-Pair comparable runs over the same workload and time horizon. For latency, count gross wait removed before the chosen event, even when reordering leaves total work unchanged. For runner cost, count gross runner time removed. Divide by all added time in the same units across affected work, including downstream slowdowns. Exclude agent work. Compute wall and CPU ratios separately and report resource tradeoffs. A net CPU saving divided by the cost of setting a flag misses the work that flag triggers.
+Pair comparable runs over the same workload and time horizon. For latency, count gross wait removed before the chosen event, even when reordering leaves total work unchanged. For runner usage, count gross runner minutes saved. For billed cost, use actual charges or apply the relevant rates and billing rules per job. Divide gross savings by all added costs in matching units across affected work, including downstream slowdowns. Exclude agent work. Compute wall and CPU ratios separately and report resource tradeoffs. A net CPU saving divided by the cost of setting a flag misses the work that flag triggers.
 
 Report both amounts and require a ratio above 1× for the chosen metric. For positive savings with verified zero added cost, state that explicitly. If the amounts cannot be separated, show the target and whole-run measurements before and after, mark the ratio unknown and leave the option unproven.
 
-Rank qualifying changes by time saved to that same event, or by total runner minutes saved when cost is the target. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
+Rank qualifying changes by net savings in the chosen metric. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
 
 Before combining runs, compare inputs, environments, assertions, failure behavior and outputs. A source tree and an installed package can run the same tests against different code. Share work only where contracts match. Keep each check independently runnable from a clean state, with isolated writable files, ports and fixtures. Exercise cache misses and invalidation as well as hits.
 
