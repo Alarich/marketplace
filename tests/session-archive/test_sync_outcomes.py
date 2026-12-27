@@ -202,7 +202,7 @@ def test_limit_holds_after_a_harness_that_is_off_or_fails(
         box.write(box.pi / "p" / f"{index}.jsonl", log({"n": index}))
     if disabled:
         box.settings["harnesses"]["claude-code"]["enabled"] = False
-    ssh = refusing_ssh(tmp_path, "*claude*", "exit 9")
+    ssh = refusing_ssh(tmp_path, "*.claude/projects*", "exit 9")
     box.settings.update(local=False, hosts=[{"name": "far", "ssh": ssh}])
     assert box.run("sync", "--limit", "2") == 0
     assert len(box.archived()) == 2
