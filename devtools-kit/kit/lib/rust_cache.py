@@ -171,10 +171,14 @@ def moved_config(data, wrapper):
 
 
 def configure(home, root, undo, ci):
-    path = home / "config"
-    if not path.exists() and not path.is_symlink():
-        path = home / "config.toml"
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    names = ("config", "config.toml")
+    legacy, current = (home / name for name in names)
+    if legacy.is_symlink() or current.is_symlink():
+        raise ValueError("Cargo config is a symlink")
+    if legacy.exists() and current.exists():
+        raise ValueError("Both config and config.toml exist in Cargo home")
+    path = legacy if legacy.exists() else current
+    if path.exists() and not path.is_file():
         raise ValueError("Cargo config is not a regular file")
     before = path.read_bytes() if path.exists() else b""
     record = root / "install.json"
@@ -187,7 +191,7 @@ def configure(home, root, undo, ci):
         elif record.exists():
             saved = json.loads(record.read_text())
             if (
-                saved["path"] != path.name
+                saved["path"] not in names
                 or saved["digest"] != hashlib.sha256(before).hexdigest()
             ):
                 raise ValueError("Cargo config changed since setup")

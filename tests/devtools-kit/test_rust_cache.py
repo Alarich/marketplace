@@ -405,3 +405,55 @@ def test_moved_config_ignores_lookalikes(cache):
     note = f'note = """\n{line}\n"""\n'
     assert module.moved_config((note + line + "\n").encode(), wrapper) == note.encode()
     assert module.moved_config((line + " # custom\n").encode(), wrapper) is None
+
+
+@pytest.mark.parametrize(
+    "old,new", [("config", "config.toml"), ("config.toml", "config")]
+)
+def test_undo_renamed_config(cache, old, new):
+    module, home, root = cache
+    source, target = home / old, home / new
+    original = b"# keep\r\n[build]\r\njobs=3"
+    source.write_bytes(original)
+    module.main()
+    source.rename(target)
+    installed = target.read_bytes()
+    record = root / "install.json"
+    saved = record.read_bytes()
+    sys.argv.append("--undo")
+
+    def refused():
+        before = target.read_bytes()
+        with pytest.raises(SystemExit):
+            module.main()
+        assert target.read_bytes() == before
+        assert record.read_bytes() == saved
+
+    target.write_bytes(installed + b"\n# edited")
+    refused()
+    target.write_bytes(installed)
+    source.write_bytes(installed)
+    refused()
+    assert source.read_bytes() == installed
+    source.unlink()
+    source.symlink_to(home / "missing")
+    refused()
+    source.unlink()
+    other = target.rename(home / "other")
+    target.symlink_to(other)
+    refused()
+    target.unlink()
+    other.rename(target)
+    module.main()
+    assert target.read_bytes() == original
+    assert not source.exists() and not record.exists()
+
+
+def test_undo_renamed_generated_config(cache):
+    module, home, _ = cache
+    module.main()
+    (home / "config.toml").rename(home / "config")
+    sys.argv.append("--undo")
+    module.main()
+    assert not (home / "config").exists()
+    assert not (home / "config.toml").exists()
