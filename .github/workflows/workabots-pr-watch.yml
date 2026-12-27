@@ -1,0 +1,25 @@
+name: Notify Workabots
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, synchronize, review_requested, labeled, closed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      github.event.repository.private &&
+      (github.event_name == 'pull_request_target' ||
+       (github.event.issue.pull_request && contains(github.event.comment.body, 'review')))
+    runs-on: workabots-pr-notify
+    timeout-minutes: 2
+    steps:
+      # Metadata only. Never check out the PR or execute anything from it.
+      - name: Wake the local PR watcher
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          curl --fail --silent --show-error --max-time 30 --retry 2 --retry-connrefused \
+            --unix-socket /signal/notify --request POST "http://localhost/$PR_NUMBER"
