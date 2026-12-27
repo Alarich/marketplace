@@ -1,6 +1,6 @@
 # agent-defaults
 
-General working rules for coding agents, a skill for splitting work, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting subagents cached, for Claude Code, Copilot CLI, Codex and Pi.
+General working rules for coding agents, skills for splitting work and handling reviews, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting subagents cached, for Claude Code, Copilot CLI, Codex and Pi.
 
 ## Why
 
@@ -19,6 +19,8 @@ It allows loops that end on a condition, `tail --pid`, background commands, and 
 **Rules.** [rules.md](rules.md) holds 15 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
 
 **Delegation.** The `delegate-work` skill tells an agent when to hand work over, to which model and machine, how to start the worker inside and outside T3 Code, and how to check the result. It names the author's subscriptions and models, so adapt a copy if yours differ.
+
+**Pull request reviews.** The `pull-request-review` skill tells an agent how to work with the author's automatic reviewer, which is not part of this plugin.
 
 ## Install
 
@@ -95,4 +97,4 @@ The guard reads the command, and the warm-up reads the subagent's transcript. Bo
 
 ## Development
 
-Run `devtools/validate --plugin agent-defaults` from the marketplace root. `scripts/timers.py` decides, and `tests/agent-defaults/` lists every case. All four clients run the same `hooks/timer-guard`. It starts Python only when a command mentions something that can wait, so an ordinary command costs about 2 ms.
+Run `devtools/validate --plugin agent-defaults` from the marketplace root. `scripts/timers.py` decides, and `tests/agent-defaults/` lists every case. All four clients run the same `hooks/timer-guard`.
