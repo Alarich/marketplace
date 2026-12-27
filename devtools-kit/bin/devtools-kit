@@ -78,10 +78,15 @@ def install(root):
         (root / name).chmod(0o755)
         record["files"][name] = digest(root / name)
     for name, source in STARTERS.items():
-        if (root / name).exists():
+        if (root / name).exists() or (root / name).is_symlink():
             print(f"kept: {name}")
         else:
             copy(KIT / source, root / name)
+            if source == "SKILL.md" and "devtools/install" in STARTERS:
+                with (root / name).open("a") as manual:
+                    manual.write(
+                        "\nRun `devtools/install` once for a trusted developer account to set up Rust caching.\n"
+                    )
             print(f"added: {name}. It is this repository's own from now on")
     link = root / ".claude/skills/devtools"
     if (
@@ -112,6 +117,22 @@ def status(root):
     return 1 if old else 0
 
 
+def rust_project(root):
+    for folder, dirs, files in os.walk(root):
+        if folder != str(root) and ".git" in dirs + files:
+            dirs.clear()
+            continue
+        if "Cargo.toml" in files:
+            return True
+        dirs[:] = [
+            d
+            for d in dirs
+            if not d.startswith(".")
+            and d not in {"node_modules", "target", "vendor", "fixtures"}
+        ]
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -128,6 +149,15 @@ def main():
         parser.error(f"{root} is not a folder")
     if root == Path.home() or root == Path("/"):
         parser.error(f"{root} is not a repository")
+    if rust_project(root):
+        MANAGED["devtools/lib/rust_cache.py"] = "lib/rust_cache.py"
+        manual = root / ".agents/skills/devtools/SKILL.md"
+        if not manual.exists() or (root / "devtools/install").exists():
+            STARTERS["devtools/install"] = "install"
+        else:
+            print(
+                "Kept existing manual. Run python3 devtools/lib/rust_cache.py for Rust caching."
+            )
     return install(root) if args.command == "install" else status(root)
 
 

@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.5
+
+- Adds a reversible, checksum-verified sccache installer for Rust repositories.
+
 ## 0.1.4
 
 - Keeps development commands free of tests and out of coverage, and needs Python 3.9 instead of 3.8.

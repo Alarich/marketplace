@@ -1,0 +1,191 @@
+"""Rust setup in disposable Cargo homes, with a synthetic release archive."""
+
+import hashlib
+import importlib.util
+import io
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+import pytest
+
+SOURCE = Path(__file__).resolve().parents[2] / "devtools-kit/kit/lib/rust_cache.py"
+
+
+@pytest.fixture
+def cache(monkeypatch):
+    spec = importlib.util.spec_from_file_location("rust_cache", SOURCE)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for key in list(os.environ):
+        if key.startswith(("RUSTC_", "CARGO_BUILD_", "SCCACHE_")) or key == "CI":
+            monkeypatch.delenv(key)
+    monkeypatch.setattr(sys, "argv", ["install"])
+    with tempfile.TemporaryDirectory() as name:
+        home = Path(name).resolve()
+        monkeypatch.setenv("CARGO_HOME", str(home))
+        monkeypatch.setattr(module.platform, "machine", lambda: "arm64")
+        monkeypatch.setattr(module.platform, "system", lambda: "Darwin")
+        target = "aarch64-apple-darwin"
+        blob = io.BytesIO()
+        with tarfile.open(fileobj=blob, mode="w:gz") as archive:
+            script = b'#!/bin/sh\necho "$SCCACHE_SERVER_UDS $SCCACHE_CACHE_SIZE $SCCACHE_DIR"\n'
+            item = tarfile.TarInfo(f"sccache-v{module.VERSION}-{target}/sccache")
+            item.size = len(script)
+            archive.addfile(item, io.BytesIO(script))
+        data = blob.getvalue()
+        monkeypatch.setattr(
+            module.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(data)
+        )
+        module.DIGESTS[target] = hashlib.sha256(data).hexdigest()
+        yield module, home, home / "devtools-rust"
+
+
+def test_generate(repo):
+    repo.write("fixtures/Cargo.toml")
+    repo.write("nested/.git")
+    repo.write("nested/Cargo.toml")
+    assert repo.install().returncode == 0
+    assert not (repo.root / "devtools/install").exists()
+    repo.write("backend/rust/Cargo.toml")
+    assert repo.install().returncode == 0
+    assert (repo.root / "devtools/lib/rust_cache.py").exists()
+    assert not (repo.root / "devtools/install").exists()
+    assert repo.validate().returncode == 0
+    (repo.root / ".agents/skills/devtools/SKILL.md").unlink()
+    assert repo.install().returncode == 0
+    assert repo.install().returncode == 0
+    assert repo.run("devtools/install", "--help").returncode == 0
+    assert repo.validate().returncode == 0
+    repo.write("devtools/install", "mine")
+    assert repo.install().returncode == 0
+    assert (repo.root / "devtools/install").read_text() == "mine"
+
+
+@pytest.mark.parametrize(
+    "filename,text",
+    [
+        ("config.toml", None),
+        ("config.toml", "[build]"),
+        ("config", "# old\r\n[net]\r\noffline=true\r\n[build] # ours\r\njobs=3"),
+        ("config.toml", "build.jobs = 3\n"),
+    ],
+)
+def test_install_and_undo(cache, filename, text, monkeypatch):
+    module, home, root = cache
+    config = home / filename
+    if text:
+        config.write_bytes(text.encode())
+    module.main()
+    before = config.read_bytes()
+    assert before.count(b"rustc-wrapper") == 1
+    monkeypatch.setattr(module, "binary", lambda: pytest.fail("downloaded twice"))
+    module.main()
+    assert config.read_bytes() == before
+    wrapper = root / "rustc-cache"
+    compiler = home / "rustc"
+    compiler.write_text("#!/bin/sh\necho local\nexit 7\n")
+    compiler.chmod(0o700)
+
+    def run(arg="file.rs", **env):
+        return subprocess.run(
+            [wrapper, compiler, arg],
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+        )
+
+    assert run().stdout.strip() == f"{root}/socket 2G {root}/cache"
+    assert (
+        run(CI="1").returncode
+        == run(SCCACHE_DIR="custom").returncode
+        == run("-Cincremental=yes").returncode
+        == 7
+    )
+    (root / "sccache").unlink()
+    assert run().returncode == 7
+    sys.argv.append("--undo")
+    config.write_bytes(before + b"\n# edit")
+    with pytest.raises(SystemExit):
+        module.main()
+    config.write_bytes(before)
+    module.main()
+    module.main()
+    assert (config.read_bytes().decode() if config.exists() else None) == text
+
+
+def test_overrides_and_failures(cache, monkeypatch):
+    module, home, root = cache
+    monkeypatch.setenv("RUSTC_WRAPPER", "")
+    module.main()
+    assert not root.exists()
+    monkeypatch.delenv("RUSTC_WRAPPER")
+    config = home / "config.toml"
+    for text in ['build.rustc-wrapper="mine"', "build = {jobs=1}", "invalid ="]:
+        config.write_text(text)
+        module.main()
+        assert config.read_text() == text
+    config.unlink()
+    config.symlink_to(home / "missing")
+    module.main()
+    assert config.is_symlink()
+    config.unlink()
+    module.DIGESTS["aarch64-apple-darwin"] = "invalid"
+    module.main()
+    assert not config.exists()
+    monkeypatch.setattr(module.platform, "machine", lambda: "unsupported")
+    module.main()
+    assert not config.exists()
+    root.chmod(0o755)
+    module.main()
+    assert not config.exists()
+    monkeypatch.setenv("CARGO_HOME", "relative")
+    with pytest.raises(SystemExit):
+        module.main()
+
+
+def test_ci(cache, monkeypatch):
+    module, home, root = cache
+    monkeypatch.setenv("CI", "1")
+    module.main()
+    assert not root.exists()
+    sys.argv.append("--ci")
+    module.main()
+    assert str(home / "devtools-ci") in (home / "config.toml").read_text()
+
+
+def test_edit_during_download(cache, monkeypatch):
+    module, home, root = cache
+    config = home / "config.toml"
+
+    def concurrent_edit():
+        config.write_text("# another edit")
+        return b"fake"
+
+    monkeypatch.setattr(module, "binary", concurrent_edit)
+    module.main()
+    assert config.read_text() == "# another edit"
+    assert not (root / "install.json").exists()
+    write = module.write
+
+    def fail_config(path, *args):
+        if path == config:
+            raise OSError("read only")
+        write(path, *args)
+
+    monkeypatch.setattr(module, "write", fail_config)
+    module.main()
+    assert not (root / "install.json").exists()
+    assert config.read_text() == "# another edit"
+
+
+def test_long_socket(cache, monkeypatch):
+    module, home, _ = cache
+    home = home / ("x" * 105)
+    monkeypatch.setenv("CARGO_HOME", str(home))
+    module.main()
+    assert not (home / "config.toml").exists()

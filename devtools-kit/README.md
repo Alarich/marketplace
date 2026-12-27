@@ -59,13 +59,15 @@ devtools-kit/bin/devtools-kit status PATH    # what is current, outdated or edit
 
 `install` never replaces a file that was there before or that someone edited.
 
+For a project with a root or nested Cargo manifest, run the generated `devtools/install` once on a trusted account. It installs [Rust compiler caching](docs/rust-cache.md). If the repository already has an installer, integrate the helper there.
+
 ## Configuration
 
 The plugin has none. A repository's own settings are in its `devtools/lib/inputs.txt` and in the first lines of each check. `DEVTOOLS_JOBS` sets how many checks run at once.
 
 ## Data
 
-The kit writes only into the repository you name. Its commands keep logs and timings of the last 20 runs in `~/.local/state/devtools/`, or in the folder that `DEVTOOLS_STATE` names. Logs can contain what your checks print.
+The kit writes into the repository you name. Running the optional Rust installer also updates your Cargo home. Its commands keep logs and timings of the last 20 runs in `~/.local/state/devtools/`, or in the folder that `DEVTOOLS_STATE` names. Logs can contain what your checks print.
 
 ## Limits
 

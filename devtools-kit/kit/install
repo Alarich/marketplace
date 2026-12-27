@@ -1,0 +1,3 @@
+#!/bin/sh
+# Install the optional Rust compiler cache. Use --help for options.
+exec python3 "$(dirname "$0")/lib/rust_cache.py" "$@"
