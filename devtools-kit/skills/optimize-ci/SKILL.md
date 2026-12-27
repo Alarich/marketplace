@@ -21,9 +21,9 @@ Build a timeline from queued, started and finished times. Trace the critical pat
 
 ## Choose a change
 
-Pair comparable runs over the same workload and time horizon. Across all affected work, divide gross time removed by all time added, including downstream slowdowns. Exclude agent work. Compute wall and CPU ratios separately and report resource tradeoffs. A net CPU saving divided by the cost of setting a flag misses the work that flag triggers.
+Pair comparable runs over the same workload and time horizon. For latency, count gross wait removed before the chosen event, even when reordering leaves total work unchanged. For runner cost, count gross runner time removed. Divide by all added time in the same units across affected work, including downstream slowdowns. Exclude agent work. Compute wall and CPU ratios separately and report resource tradeoffs. A net CPU saving divided by the cost of setting a flag misses the work that flag triggers.
 
-Report both amounts and keep only ratios above 1×. For positive savings with verified zero added cost, state that explicitly. If the amounts cannot be separated, show whole-run before and after, mark the ratio unknown and leave the option unproven.
+Report both amounts and require a ratio above 1× for the chosen metric. For positive savings with verified zero added cost, state that explicitly. If the amounts cannot be separated, show the target and whole-run measurements before and after, mark the ratio unknown and leave the option unproven.
 
 Rank qualifying changes by time saved to that same event, or by total runner minutes saved when cost is the target. Prefer the simplest readable change that beats run-to-run noise. Check whether moving work shifts the bottleneck to another job or slows a common standalone run.
 
