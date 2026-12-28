@@ -1,0 +1,14 @@
+#!/bin/sh
+# Install the optional Rust compiler cache. Use --help for options.
+helper="$(dirname "$0")/lib/rust_cache.py"
+if ! python3 -c 'import tomllib' 2>/dev/null && ! python3 -c 'import tomli' 2>/dev/null; then
+    for python in python3.14 python3.13 python3.12 python3.11; do
+        if command -v "$python" >/dev/null; then
+            exec "$python" "$helper" "$@"
+        fi
+    done
+    if python=$(uv python find --no-python-downloads '>=3.11' 2>/dev/null) && [ -x "$python" ]; then
+        exec "$python" "$helper" "$@"
+    fi
+fi
+exec python3 "$helper" "$@"

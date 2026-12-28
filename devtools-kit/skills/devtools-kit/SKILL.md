@@ -50,6 +50,8 @@ Skip a question that the user or the repository has already answered. If nobody 
 7. **Fill in the manual**, `.agents/skills/devtools/SKILL.md`: a row for each command with when to use it, and what is special here, such as a slow item, a shared device or a command that costs money. Then replace old command lists in `AGENTS.md`, `CLAUDE.md` and the README by one line that says to read it.
 8. Add the options that the user chose.
 
+For Rust, connect the generated [cache helper](../../docs/rust-cache.md) to any existing installer, document it in the manual and use the isolated CI setup only in trusted jobs with repeated builds. Preserve existing Cargo wrappers and warm targets.
+
 Keep the project's own good solutions. If it already has a runner that does what the standard asks, extend that one instead of replacing it, and copy only what is missing.
 
 ## 4. Prove it

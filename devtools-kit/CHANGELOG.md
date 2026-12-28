@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.6
+
+- Adds a reversible, checksum-verified sccache installer for Rust repositories.
+
 ## 0.1.5
 
 - Adds the `optimize-ci` skill to speed up local checks and GitHub Actions while verifying that they still catch faults.
