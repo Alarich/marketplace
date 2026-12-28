@@ -1,6 +1,6 @@
 {
   "name": "report",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "HTML reports and slide decks from fixed templates: an indexed structured report, a figure-led stylized report with inline SVG charts, and a 16:9 presentation for a projector or TV.",
   "author": {
     "name": "alarich",

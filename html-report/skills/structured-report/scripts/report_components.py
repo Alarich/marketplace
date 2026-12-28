@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report components: HTML and inline-SVG snippets for structured-report and stylized-report.
 
-Stdlib only, Python 3.9+. Every function returns a string. Every text argument is
+Stdlib only, Python 3.12+. Every function returns a string. Every text argument is
 HTML-escaped; the only markup argument is figure()'s `svg`, which takes the output of
 another component. Colours are palette token names (see TOKENS) or #rgb / #rrggbb.
 The classes used here are styled by references/components.css, which both report

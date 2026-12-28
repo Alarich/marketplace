@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the pytest tests with Python 3.9, the oldest that is supported, and compare the lines they ran with coverage.toml.
+# Run the pytest tests with Python 3.12, the oldest that is supported, and compare the lines they ran with coverage.toml.
 # With --changed or --plugin it runs the tests that this needs. See devtools/coverage for the lines that no test runs.
 # time limit: 20m
 set -euo pipefail

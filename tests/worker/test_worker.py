@@ -275,7 +275,7 @@ def test_check_start_judges_the_request_of_the_worker(monkeypatch, capsys) -> No
 )
 def test_check_does_both_and_reports_the_worst(monkeypatch, results, code) -> None:
     names = ["instructions", "start"]
-    checks = {n: lambda r=r: r for n, r in zip(names, results)}
+    checks = {n: lambda r=r: r for n, r in zip(names, results, strict=False)}
     monkeypatch.setattr(check, "CHECKS", checks)
     monkeypatch.setattr(sys, "argv", ["check"])
     assert check.main() == code
@@ -599,4 +599,4 @@ def test_the_meetings_hold_both_decisions(tmp_path) -> None:
     texts = [f.read_text("utf-8") for f in sorted((tmp_path / "records").iterdir())]
     assert len(texts) == 6
     ends = ["school yard", "Thursdays", "rent one", "at thirty", "it is Finn", "White"]
-    assert all(end in text for end, text in zip(ends, texts))
+    assert all(end in text for end, text in zip(ends, texts, strict=False))

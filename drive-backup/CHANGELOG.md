@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.1.5
+
+- Requires Python 3.12 or newer.
+
 ## 0.1.4
 
 - Stops prompting when the timer already uses another working copy of the same or a newer version.

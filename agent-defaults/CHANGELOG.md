@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.9
+
+The timer guard and quota check now require Python 3.12 or newer.
+
 ## 0.2.8
 
 A new rule: compare optimizations by what they save for every 1 they spend.

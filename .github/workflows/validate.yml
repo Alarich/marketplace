@@ -83,9 +83,8 @@ jobs:
           SHA256: ${{ runner.os == 'Linux' && '5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba' || 'cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502' }}
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r .github/requirements.txt
-          # Validation disables bytecode writes. Compile once for the many Python subprocesses.
-          uv python install --no-bin --compile-bytecode 3.9
-          UV_COMPILE_BYTECODE=1 devtools/install
+          # Reuse setup-python's 3.12 and precompile dependencies for the test subprocesses.
+          UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 devtools/install
           cd "$RUNNER_TEMP"
           archive="gitleaks_${GITLEAKS_VERSION}_${PLATFORM}.tar.gz"
           curl -fsSL --retry 3 -o "$archive" \

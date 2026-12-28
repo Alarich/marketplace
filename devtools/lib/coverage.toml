@@ -24,6 +24,6 @@ github-report = 95
 html-report = 87
 session-analyzer = 95
 session-archive = 88
-shared = 89 # lib/
+shared = 92 # lib/
 topic-time = 87
 worker = 95

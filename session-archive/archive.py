@@ -3080,7 +3080,7 @@ def host_marker(stats: HostStats) -> str:
 
 def print_sync_summary(hosts: list[Host], stats_by_host: list[HostStats]) -> None:
     print("\n=== sync summary ===")
-    for host, stats in zip(hosts, stats_by_host):
+    for host, stats in zip(hosts, stats_by_host, strict=False):
         marker = host_marker(stats)
         errors = stats.errors or []
         print(f"{marker} {host.slug}:")
@@ -3580,7 +3580,7 @@ def cmd_sync(_args: argparse.Namespace) -> int:
     total_downloads = sum(stats.files_downloaded for stats in stats_by_host)
     hard_local_errors = sum(
         1
-        for host, stats in zip(config.hosts, stats_by_host)
+        for host, stats in zip(config.hosts, stats_by_host, strict=False)
         for err in (stats.errors or [])
         if err["phase"] in {"local_io", "local_write"}
         or (
@@ -3945,6 +3945,7 @@ def _prune_host(host: Host, config: Config, args: argparse.Namespace, days: int)
 
 
 def main(argv: list[str] | None = None) -> int:
+    aidt_paths.require_python()
     parser = argparse.ArgumentParser(prog="session-archive")
     subparsers = parser.add_subparsers(dest="command")
 

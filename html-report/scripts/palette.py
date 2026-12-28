@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Resolve the report palette and write it into a generated report or deck.
 
-Stdlib only, Python 3.9+. Linux and macOS; Windows is not supported.
+Stdlib only, Python 3.12+. Linux and macOS; Windows is not supported.
 
 The palette is a CSS file holding one :root block of colour tokens. The plugin ships
 the default at theme/palette.css. A user palette overrides it, looked up in order:

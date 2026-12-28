@@ -1,5 +1,9 @@
 # ccc changelog
 
+## 0.1.2
+
+- Codex and Copilot session lookup now requires Python 3.12 or newer.
+
 ## 0.1.1
 
 - Offers its launcher in Codex too.

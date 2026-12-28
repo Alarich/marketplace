@@ -1,5 +1,9 @@
 # session-archive changelog
 
+## 0.1.3
+
+- Requires Python 3.12 or newer.
+
 ## 0.1.2
 
 - Keeps the longer archive of a compressed Codex log that was shortened on this machine, takes the longer of two copies, and no longer counts tool results as sessions.

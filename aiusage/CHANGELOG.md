@@ -1,5 +1,9 @@
 # aiusage changelog
 
+## 0.2.2
+
+- Requires Python 3.12 or newer.
+
 ## 0.2.1
 
 - Counts Codex cache writes the same way whatever dates are synced, charges cache reads at the input rate instead of nothing when a model has no rate for them, and shows a new week in `trend` as soon as it has usage in UTC; `sync --reingest` corrects days that are already stored.

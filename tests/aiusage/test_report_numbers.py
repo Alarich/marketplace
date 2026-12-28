@@ -38,7 +38,14 @@ class Book:
         names += ("cache_create_tokens", "cache_read_tokens")
         key = (fields.get("host", "a"), fields.get("tool", "claude"), "p", model)
         self.aiusage.upsert_daily_row(
-            self.conn, date, *key, dict(zip(names, tokens)), cost, "{}", "x", date
+            self.conn,
+            date,
+            *key,
+            dict(zip(names, tokens, strict=False)),
+            cost,
+            "{}",
+            "x",
+            date,
         )
         if counters := fields.get("counters"):
             self.aiusage.upsert_shape_row(

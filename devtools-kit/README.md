@@ -73,7 +73,7 @@ The kit writes into the repository you name. Running the optional Rust installer
 
 ## Limits
 
-- It needs Python 3.9 on Linux, macOS or WSL.
+- The kit and its development commands require Python 3.12 or newer on Linux, macOS or WSL.
 - The search for related tests reads names and text, not the running program. Groups close that gap, and the full run is still required before a merge.
 - The skill changes tooling, so review its work like any other change.
 

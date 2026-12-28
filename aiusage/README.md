@@ -19,6 +19,8 @@ Counting rules per tool: [docs/accounting.md](docs/accounting.md).
 
 ## Install
 
+Use Python 3.12 or newer as `python3`.
+
 Claude Code
 
 ```text

@@ -1,7 +1,7 @@
 # Settings of the static type check, devtools/validate.d/25-ty.
 [environment]
 # The oldest Python that the README promises for the tools.
-python-version = "3.9"
+python-version = "3.12"
 # Plugins put these folders on sys.path when they start.
 extra-paths = [
   "devtools/lib",
@@ -25,8 +25,6 @@ extra-paths = [
 [analysis]
 # Only Python 3.14 has it; lib/zstd_stream.py falls back to a program without it.
 allowed-unresolved-imports = ["compression.**"]
-# ty 1.5 reads the types of skip and fail in pytest 8 wrongly.
-replace-imports-with-any = ["_pytest.outcomes"]
 
 [[overrides]]
 include = ["tests/**"]

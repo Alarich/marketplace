@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.7
+
+- Raises the minimum supported Python version for the kit and its development commands to 3.12.
+
 ## 0.1.6
 
 - Adds a reversible, checksum-verified sccache installer for Rust repositories.

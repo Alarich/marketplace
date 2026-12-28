@@ -19,9 +19,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
-
-import tomli
 
 ROOT = Path(__file__).resolve().parents[2]
 LIB = ROOT / "devtools/lib"
@@ -266,7 +265,7 @@ def check(data: Path) -> int:
     if run_tests(tests, data):
         return 1
     found = read_counts(data)
-    limits = tomli.loads((ROOT / LIMITS).read_text(encoding="utf-8"))
+    limits = tomllib.loads((ROOT / LIMITS).read_text(encoding="utf-8"))
     problems = []
 
     ran = missed = 0
@@ -322,7 +321,7 @@ def check(data: Path) -> int:
                 print(
                     f"note: the floor of {part} in {LIMITS} can go up to {int(percent)}"
                 )
-        before = tomli.loads(file_at(since, LIMITS))
+        before = tomllib.loads(file_at(since, LIMITS))
         for part, floor in before.get("floors", {}).items():
             if part in rows and floors.get(part, 0) < floor:
                 problems.append(

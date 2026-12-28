@@ -1,6 +1,6 @@
 ---
 name: stylized-report
-version: 0.1.1
+version: 0.1.2
 description: Renders data that already exists as a linear, figure-led HTML report from a versioned template, with key figures, inline SVG charts, a recommendations table and a method section, and publishes it as an Artifact where the client can. Use for data-led reads whose argument is carried by figures (survey results, metrics, management summaries) or when the user names this style. Not for method documents, runbooks or handovers, which go to structured-report. Gathers nothing itself; research and verify the numbers first, then render.
 when_to_use: "Trigger phrases: 'survey results', 'metrics report', 'management summary', 'show the numbers', 'make it visual', 'charts', 'stylized report', 'data report'."
 argument-hint: "[TOPIC or REPORT-PATH to update]"
@@ -63,7 +63,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/stylized-report/scripts/report_components.
 
 Whenever any value comes from source material (answers, tickets, quotes), write the JSON to a file with your file-writing tool, not a shell command, and pass `--json-file PATH`. An apostrophe inside inline `--json '…'` ends the shell quote, and crafted text could run as a command. Inline `--json` is for literal, hand-written values only.
 
-The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It sizes the label column from the longest label, and wraps or ellipsizes labels so they never overflow. Wrap each chart with `figure` so the footnote sits under it. `--demo` prints a page with every component, to help pick a variant. The classes it emits are styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block as it is. The script needs python3 3.9 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep everything inline.
+The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It sizes the label column from the longest label, and wraps or ellipsizes labels so they never overflow. Wrap each chart with `figure` so the footnote sits under it. `--demo` prints a page with every component, to help pick a variant. The classes it emits are styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block as it is. The script needs python3 3.12 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep everything inline.
 
 ## Design options
 

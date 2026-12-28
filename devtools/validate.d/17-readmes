@@ -86,7 +86,7 @@ def supported_clients(row: str) -> set[str] | None:
         return None
     return {
         client
-        for (client, _, _), answer in zip(CLIENTS, cells.groups())
+        for (client, _, _), answer in zip(CLIENTS, cells.groups(), strict=False)
         if answer == "yes"
     }
 

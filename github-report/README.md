@@ -15,6 +15,8 @@ It gives one view of your GitHub output and review quality.
 
 ## Install
 
+Use Python 3.12 or newer as `python3`.
+
 Claude Code
 
 ```text

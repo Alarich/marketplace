@@ -47,7 +47,7 @@ The current templates fit wide report content on mobile and reflow deck tables f
 
 ## Configuration
 
-The templates work with the bundled palette. To customize colours, initialize a user palette with Python 3.9 or later and edit it:
+The templates work with the bundled palette. To customize colours, initialize a user palette with Python 3.12 or later and edit it:
 
 ```bash
 python3 <plugin root>/scripts/palette.py init   # creates a copy if absent and prints its path

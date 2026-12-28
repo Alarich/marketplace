@@ -1,5 +1,9 @@
 # report changelog
 
+## 0.2.2
+
+- The palette and chart scripts now require Python 3.12 or newer.
+
 ## 0.2.1
 
 - Needs Python 3.9 instead of 3.8.

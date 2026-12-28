@@ -17,6 +17,8 @@ Each run also uploads `restore.sh`, instructions for people (`RESTORE.md`) and f
 
 ## Install
 
+Use Python 3.12 or newer as `python3`.
+
 Claude Code
 
 ```text

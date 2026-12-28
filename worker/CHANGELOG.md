@@ -1,5 +1,9 @@
 # worker changelog
 
+## 0.1.4
+
+- The check and evaluation scripts now require Python 3.12 or newer.
+
 ## 0.1.3
 
 - The worker's text again covers Claude Code's harness, sending and deleting, and long conversations, in short words, and it tells the worker to keep changes made by others.

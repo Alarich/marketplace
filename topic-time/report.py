@@ -638,7 +638,7 @@ def api_seconds(events: list[Event]) -> int:
 
 def _bracketed_api_calls(events: list[Event], start: datetime, end: datetime):
     """Yield the request time and duration of calls inside the bracket."""
-    for prev, curr in zip(events, events[1:]):
+    for prev, curr in zip(events, events[1:], strict=False):
         if prev[0] >= start and curr[0] <= end:
             seconds = _api_gap_seconds(prev, curr)
             if seconds:
@@ -1167,7 +1167,9 @@ def _timeline(
     pairs.sort(key=lambda pair: (pair[0][0], str(pair[0][1]), pair[0][2]))
     events = _link_tool_results(pairs)
     flags = [_is_human_input(event) for _, event in pairs]
-    if all(e[3] == "tool_result" for e, flag in zip(events, flags) if flag):
+    if all(
+        e[3] == "tool_result" for e, flag in zip(events, flags, strict=False) if flag
+    ):
         flags = [False] * len(flags)
     words = [
         sum(surface.words for surface in event.text_surfaces) - event.thinking_words
