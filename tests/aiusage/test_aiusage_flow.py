@@ -235,7 +235,8 @@ def test_codex_family_trend_includes_harness_labels(tmp_path):
     aiusage = load_aiusage()
     db = tmp_path / "aiusage.db"
     conn = aiusage.open_db(db)
-    today = aiusage._today_utc().date().isoformat()
+    # The one-week trend starts on local Monday, when UTC may still be Sunday.
+    today = datetime.now().date().isoformat()
     ingested = aiusage._now_iso()
     for model in ["gpt-5", "codex-auto-review"]:
         assert aiusage.upsert_daily_row(
