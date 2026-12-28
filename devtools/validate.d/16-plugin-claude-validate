@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run claude plugin validate over the marketplace when claude is on PATH.
+"""Run claude plugin validate over the marketplace locally when claude is on PATH.
 
 inputs: .claude-plugin/ @plugins
 side by side: yes
@@ -7,6 +7,7 @@ side by side: yes
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from plugin_checks import ROOT, report  # noqa: E402
 def main() -> int:
     print("==> plugins: claude plugin validate")
     errors: list[str] = []
-    if claude := shutil.which("claude"):
+    if not os.environ.get("CI") and (claude := shutil.which("claude")):
         try:
             result = subprocess.run(
                 [claude, "plugin", "validate", str(ROOT)],

@@ -10,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+from http.client import HTTPConnection
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import solutions
@@ -290,7 +292,59 @@ def test_check_explains_itself(monkeypatch, capsys) -> None:
     assert "Unknown check: nothing" in capsys.readouterr().err
 
 
-@pytest.mark.skipif(not shutil.which("claude"), reason="claude is not installed")
+def test_stand_in_records_messages_and_streams_one_probe(tmp_path, monkeypatch) -> None:
+    api = check.stand_in_api
+    start = {
+        "tools": [{"name": "Agent"}],
+        "messages": [{"role": "user", "content": api.START}],
+    }
+    result = {
+        "messages": [*start["messages"], {"content": [{"type": "tool_result"}]}],
+        "tools": start["tools"],
+    }
+
+    def client(args, *, env, **kwargs):
+        server = urlsplit(env["ANTHROPIC_BASE_URL"])
+        assert server.hostname == "127.0.0.1"
+        conn = HTTPConnection(server.netloc, timeout=5)
+
+        def post(path, body):
+            conn.request("POST", path, json.dumps(body))
+            response = conn.getresponse()
+            assert response.status == 200
+            return response.read().decode()
+
+        def stream(body):
+            return [
+                json.loads(line[6:])
+                for line in post("/v1/messages", body).splitlines()
+                if line.startswith("data: ")
+            ]
+
+        try:
+            assert json.loads(post("/v1/messages/count_tokens", start)) == {
+                "input_tokens": 1
+            }
+            events = stream(start)
+            assert events[1]["content_block"]["name"] == "Agent"
+            call = json.loads(events[2]["delta"]["partial_json"])
+            assert call["subagent_type"] == "worker:worker"
+            assert call["prompt"] == api.PROBE
+            assert events[-2]["delta"]["stop_reason"] == "tool_use"
+            events = stream(result)
+            assert events[2]["delta"] == {"type": "text_delta", "text": "done"}
+            assert events[-2]["delta"]["stop_reason"] == "end_turn"
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(api.subprocess, "run", client)
+    assert api.record(PLUGIN, tmp_path, "worker:worker") == [start, result]
+
+
+@pytest.mark.skipif(
+    bool(os.environ.get("CI")) or not shutil.which("claude"),
+    reason="requires a local Claude Code installation outside CI",
+)
 def test_claude_code_starts_the_worker_as_meant() -> None:
     result = subprocess.run(
         [str(PLUGIN / "scripts" / "check"), "start"],

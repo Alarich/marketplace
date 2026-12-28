@@ -1,5 +1,5 @@
 # Items that may exit 77 because they have nothing to do here. The runner counts them and shows the reason.
-16-plugin-claude-validate: claude is not installed
+16-plugin-claude-validate: requires a local Claude Code installation outside CI
 80-pytest: the selected plugin has no pytest tests
 85-plugin-suites: no plugin is selected
 # devtools/smoke
