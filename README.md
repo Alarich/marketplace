@@ -73,9 +73,11 @@ Several tools read session logs locally or from configured SSH hosts. Session Ar
 
 Most plugins with settings use `~/.config/ai-dev-tools/<plugin>/config.json`. Most runtime data lives under `~/.local/share/ai-dev-tools/<plugin>/`. XDG variables and `AI_DEV_TOOLS_CONFIG_HOME` / `AI_DEV_TOOLS_DATA_HOME` override these paths. Some hooks keep session state in the client’s plugin data folder. See [docs/configuration.md](docs/configuration.md) and [docs/privacy.md](docs/privacy.md).
 
+Report bugs in [Issues](https://github.com/Alarich/marketplace/issues). Remove private details from logs before posting. For vulnerabilities, use [private reporting](SECURITY.md).
+
 ## Development
 
-Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/install` once for the pinned checkers; it needs [uv](https://docs.astral.sh/uv/). While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. The GitHub workflow runs the same gate when started by hand. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
+Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/install` once for the pinned checkers; it needs [uv](https://docs.astral.sh/uv/). While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. GitHub runs the same gate on pull requests, pushes to `main` and manual runs. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
 
 ## License
 
