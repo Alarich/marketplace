@@ -2536,6 +2536,16 @@ def _codex_content(payload: dict[str, Any]) -> str:
                 if isinstance(block, dict) and isinstance(block.get("text"), str)
             ]
             if parts:
+                # Code mode puts printed output between the header and the
+                # actual error. Check the last item before joining them.
+                if (
+                    key == "output"
+                    and parts[0].startswith("Script failed\n")
+                    and parts[-1].startswith(
+                        "Script error:\n" + command_stats.CODEX_HOOK_DENIAL
+                    )
+                ):
+                    return parts[-1].removeprefix("Script error:\n")
                 return "\n".join(parts)
     return ""
 
@@ -2549,7 +2559,7 @@ CODEX_EXIT_CODE = re.compile(
     r"(?:Process exited with code|Exit code:) (-?\d+)"
 )
 CODEX_FAILURE_PREFIXES = (
-    "Command blocked by PreToolUse hook:",
+    command_stats.CODEX_HOOK_DENIAL,
     "Script failed\n",
     "exec_command failed",
     "write_stdin failed",

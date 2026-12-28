@@ -325,11 +325,10 @@ REFUSALS = (
     (re.compile(r"Permission to (?:use|run) |Permission for this command |denied by your permission setting"), "permission rule"),
     (re.compile(r"Sandbox\(Denied|rejected by user approval settings"), "sandbox"),
 )  # fmt: skip
-# Codex reports a hook denial directly or in a failed script's error header.
+CODEX_HOOK_DENIAL = "Command blocked by PreToolUse hook:"
 # Pi records only the extension's reason, so match known guards explicitly.
 HOOK_BLOCK = re.compile(
-    r"(?:Script failed\n(?:Wall time:? [\d.]+ seconds\n)?Output:\n\n?Script error:\n)?"
-    r"Command blocked by PreToolUse hook:"
+    rf"{CODEX_HOOK_DENIAL}"
     r"|Blocked: this command only waits out a clock\."
     r'|Guard "[^"\n]+" blocked transition:'
 )

@@ -269,6 +269,31 @@ def test_codex_hook_blocks_and_printed_denials(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("blocked", [True, False])
+def test_codex_only_the_final_script_error_can_deny_a_call(tmp_path, blocked):
+    archive = Archive(tmp_path, "codex")
+    denial = "Script error:\nCommand blocked by PreToolUse hook: example"
+    archive.write(
+        "2026/02/03/thread.jsonl",
+        row("session_meta", "03T10:00:00", id="thread", cwd="/work/alpha"),
+        item("03T10:00:01", "custom_tool_call", name="exec", call_id="c1",
+             input='text("log"); text(await tools.exec_command({"cmd":"make"}))'),
+        item("03T10:00:02", "custom_tool_call_output", call_id="c1", output=[
+            {"type": "input_text", "text": "Script failed\nWall time 0.1 seconds\nOutput:\n"},
+            {"type": "input_text", "text": "log" * 300 if blocked else denial},
+            {"type": "input_text", "text": denial if blocked else "Script error:\nError: failed"},
+        ]),
+    )  # fmt: skip
+    archive.sync()
+    day = archive.day("2026-02-03", "alpha")
+    assert day.get("hook_blocks", 0) == int(blocked)
+    assert day.get("tool_errors", 0) == int(not blocked)
+    assert archive.session("thread").get("tool_error_count", 0) == int(not blocked)
+    assert archive.errors()[0][3] == ("hook" if blocked else "tool")
+    expected = ("refused", "hook") if blocked else ("failed", "error reported")
+    assert archive.commands()[0][2:4] == expected
+
+
 def test_undated_codex_errors_count_only_in_the_session(tmp_path):
     archive = Archive(tmp_path, "codex")
     archive.write(
