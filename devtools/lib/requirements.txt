@@ -2,7 +2,7 @@
 # them. After a change here run it again. A new version of a checker can find new faults: fix them in the same change.
 # The last versions of these three for Python 3.9, which runs the tests.
 coverage==7.10.7
-pytest==8.4.2
+pytest==9.0.3
 pytest-xdist==3.8.0
 ruff==0.15.5
 rumdl==0.4.4
