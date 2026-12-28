@@ -26,4 +26,4 @@ session-analyzer = 95
 session-archive = 88
 shared = 89 # lib/
 topic-time = 87
-worker = 83
+worker = 95
