@@ -55,8 +55,8 @@ def file_at(commit: str, name: str) -> str:
 
 
 def workers() -> int:
-    """Three quarters of the processors, because this runs alone."""
-    return max(2, min(12, (os.cpu_count() or 2) * 3 // 4))
+    """Cap workers at six because the tests also launch their own processes."""
+    return max(2, min(6, (os.cpu_count() or 2) * 3 // 4))
 
 
 def copies() -> dict[str, str]:
