@@ -606,7 +606,7 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
             )
         }
         assert "input_tokens" in pi_counters
-        assert "hook_blocks" not in pi_counters
+        assert "hook_blocks" in pi_counters
         assert "edits_blind" not in pi_counters
         codex_counters = {
             row[0]
@@ -615,6 +615,7 @@ def test_mixed_harness_sync_public_safe_coverage_and_report(tmp_path):
             )
         }
         assert "input_tokens" in codex_counters
+        assert "hook_blocks" in codex_counters
         assert "reads" not in codex_counters
         dump = "\n".join(conn.iterdump())
         forbidden = [
@@ -2192,7 +2193,8 @@ def test_mixed_harness_volume_threshold_applies_per_metric(tmp_path):
     ]
     assert day_lines
     for line in day_lines:
-        assert [line[index] for index in (5, 6, 8)] == ["—", "—", "—"]
+        assert line[5:7] == ["—", "—"]
+        assert line[8] == ("0.0%" if int(line[3]) >= 10 else "—")
 
 
 def test_calibration_without_observations_preserves_profile(tmp_path):

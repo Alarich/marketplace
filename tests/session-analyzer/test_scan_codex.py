@@ -240,6 +240,48 @@ def test_codex_failed_calls(tmp_path, payload, text, expected):
     assert failed(payload, text) is expected
 
 
+def test_codex_hook_blocks_and_printed_denials(tmp_path):
+    archive = Archive(tmp_path, "codex")
+    denial = "Command blocked by PreToolUse hook: example"
+    archive.write(
+        "2026/02/03/thread.jsonl",
+        row("session_meta", "03T10:00:00", id="thread", cwd="/work/alpha"),
+        call("03T10:00:01", "c1", "exec_command", {"cmd": "make"}),
+        output("03T10:00:02", "c1", "Exit code: 2\nOutput:\n" + denial),
+        call("03T10:00:03", "c2", "exec_command", {"cmd": "git push"}),
+        output("03T10:00:04", "c2", denial),
+        item("03T23:59:59", "custom_tool_call", name="exec", call_id="c3",
+             input='text(await tools.exec_command({"cmd":"sleep 10"}))'),
+        item("04T00:00:01", "custom_tool_call_output", call_id="c3", output=[
+            {"type": "input_text", "text": "Script failed\nWall time 0.1 seconds\nOutput:\n"},
+            {"type": "input_text", "text": "Script error:\n" + denial},
+        ]),
+    )  # fmt: skip
+    archive.sync()
+    day = archive.day("2026-02-03", "alpha")
+    assert (day["hook_blocks"], day["tool_errors"]) == (2, 1)
+    assert archive.session("thread")["tool_error_count"] == 1
+    assert sum(row[4] for row in archive.errors() if row[3] == "hook") == 2
+    assert [row[:4] for row in archive.commands()] == [
+        ("2026-02-03", "git push", "refused", "hook"),
+        ("2026-02-03", "make", "failed", "exit code 2"),
+        ("2026-02-03", "sleep", "refused", "hook"),
+    ]
+
+
+def test_undated_codex_errors_count_only_in_the_session(tmp_path):
+    archive = Archive(tmp_path, "codex")
+    archive.write(
+        "2026/02/03/thread.jsonl",
+        row("session_meta", "03T10:00:00", id="thread", cwd="/work/alpha"),
+        output("bad", "a", "Exit code: 2"),
+        output("bad", "b", "Command blocked by PreToolUse hook: example"),
+    )
+    archive.sync()
+    assert archive.session("thread")["tool_error_count"] == 1
+    assert archive.errors() == []
+
+
 def test_codex_failed_calls_keep_their_exit_code(tmp_path):
     archive = Archive(tmp_path, "codex")
     rows = [row("session_meta", "03T10:00:00", id="thread", cwd="/work/alpha")]

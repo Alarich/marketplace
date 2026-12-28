@@ -347,6 +347,7 @@ PI_SUPPORTED_COUNTERS = (
     "positive_words",
     "negative_words",
     "tool_errors",
+    "hook_blocks",
     "assistant_turns",
     "input_tokens",
     "output_tokens",
@@ -361,6 +362,7 @@ CODEX_SUPPORTED_COUNTERS = (
     "positive_words",
     "negative_words",
     "tool_errors",
+    "hook_blocks",
     "assistant_turns",
     "input_tokens",
     "output_tokens",
@@ -2143,6 +2145,12 @@ def scan_claude_archive(
     return result
 
 
+# Pi expands /skill:name into the instructions followed by the user's arguments.
+PI_SKILL = re.compile(
+    r'^<skill name="[^"\n]+" location="[^"\n]+">\n.*?\n</skill>(?:\n\n|\Z)', re.S
+)
+
+
 def _pi_entry_ts(record: dict[str, Any]) -> datetime | None:
     ts = _parse_ts(record.get("timestamp"))
     if ts is not None:
@@ -2343,6 +2351,7 @@ def scan_pi_archive(
                 "model_change",
                 "thinking_level_change",
                 "custom",
+                "custom_message",
             }:
                 continue
             if rtype != "message":
@@ -2365,6 +2374,8 @@ def scan_pi_archive(
                 )
                 continue
             role = message.get("role")
+            if role == "system":
+                continue
             if role == "user":
                 text = _content_text(message.get("content"))
                 meta.user_prompt_count += 1
@@ -2372,7 +2383,7 @@ def scan_pi_archive(
                     meta.text_event_count += 1
                 # A prompt can be an image alone.
                 if bucket is not None:
-                    _count_prompt_text(bucket, text, profile)
+                    _count_prompt_text(bucket, PI_SKILL.sub("", text, count=1), profile)
                 commands.rules.prompted(sid)
                 continue
             if role == "assistant":
@@ -2481,19 +2492,14 @@ def scan_pi_archive(
                 )
                 error_day, project = call or (day, meta.project)
                 if is_error and error_day is not None:
-                    meta.tool_error_count += 1
-                    daily[(error_day, project, host, PI_HARNESS)]["tool_errors"] += 1
-                    errors[
-                        (
-                            error_day,
-                            host,
-                            PI_HARNESS,
-                            project,
-                            tool,
-                            "tool",
-                            _error_signature(text),
-                        )
-                    ] += 1
+                    _count_agent_error(
+                        meta,
+                        AgentCall(error_day, project, tool, [], None),
+                        "hook" if command_stats.HOOK_BLOCK.match(text) else "tool",
+                        text,
+                        daily,
+                        errors,
+                    )
                 continue
             if role == "bashExecution":
                 meta.tool_call_count += 1
@@ -2543,6 +2549,7 @@ CODEX_EXIT_CODE = re.compile(
     r"(?:Process exited with code|Exit code:) (-?\d+)"
 )
 CODEX_FAILURE_PREFIXES = (
+    "Command blocked by PreToolUse hook:",
     "Script failed\n",
     "exec_command failed",
     "write_stdin failed",
@@ -2919,34 +2926,35 @@ def scan_codex_archive(
                 if text:
                     meta.text_event_count += 1
                 call = calls.get(call_id) if isinstance(call_id, str) else None
+                failed = _codex_call_failed(payload, text)
                 if isinstance(call_id, str):
                     commands.finish(
                         (path, call_id),
                         ended=ts,
-                        **command_stats.codex_result(
-                            text, _codex_call_failed(payload, text)
-                        ),
+                        **command_stats.codex_result(text, failed),
                     )
-                if _codex_call_failed(payload, text):
-                    meta.tool_error_count += 1
+                if failed:
+                    kind = "hook" if command_stats.HOOK_BLOCK.match(text) else "tool"
                     name, error_day, project = call or (None, None, meta.project)
                     if error_day is None:
                         error_day, project = day, meta.project
                     if error_day is not None:
-                        daily[(error_day, project, host, CODEX_HARNESS)][
-                            "tool_errors"
-                        ] += 1
-                        errors[
-                            (
+                        _count_agent_error(
+                            meta,
+                            AgentCall(
                                 error_day,
-                                host,
-                                CODEX_HARNESS,
                                 project,
                                 name or _tool_name(tool_name),
-                                "tool",
-                                _error_signature(text),
-                            )
-                        ] += 1
+                                [],
+                                None,
+                            ),
+                            kind,
+                            text,
+                            daily,
+                            errors,
+                        )
+                    elif kind == "tool":
+                        meta.tool_error_count += 1
                 continue
             # Without an earlier request the log starts from a shortened history.
             if rtype == "compacted" and context_tokens is not None:
@@ -3034,7 +3042,7 @@ PATCHED_FILE = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+?)\s*$", re.M)
 
 @dataclass
 class AgentCall:
-    """A Copilot or OpenCode tool call, counted where and when it started."""
+    """A tool call, counted where and when it started."""
 
     day: str
     project: str

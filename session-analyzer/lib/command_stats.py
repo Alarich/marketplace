@@ -325,6 +325,14 @@ REFUSALS = (
     (re.compile(r"Permission to (?:use|run) |Permission for this command |denied by your permission setting"), "permission rule"),
     (re.compile(r"Sandbox\(Denied|rejected by user approval settings"), "sandbox"),
 )  # fmt: skip
+# Codex reports a hook denial directly or in a failed script's error header.
+# Pi records only the extension's reason, so match known guards explicitly.
+HOOK_BLOCK = re.compile(
+    r"(?:Script failed\n(?:Wall time:? [\d.]+ seconds\n)?Output:\n\n?Script error:\n)?"
+    r"Command blocked by PreToolUse hook:"
+    r"|Blocked: this command only waits out a clock\."
+    r'|Guard "[^"\n]+" blocked transition:'
+)
 HOOK = re.compile(
     r"(?:PreToolUse|PostToolUse):[^\n]{0,60}?hook error:\s*(?:\[[^\]]*\]:\s*)?"
 )
@@ -336,6 +344,8 @@ HOOK_RULE = re.compile(
 def refusal(text: str) -> str | None:
     """Who or what refused a call, or None when it was allowed to run."""
     head = text.lstrip().replace("<tool_use_error>", "", 1)[:400]
+    if HOOK_BLOCK.match(head):
+        return "hook"
     hook = HOOK.match(head)
     if hook:
         head = head[hook.end() :]
