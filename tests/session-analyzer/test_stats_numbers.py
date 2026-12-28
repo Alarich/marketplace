@@ -260,8 +260,8 @@ def test_what_ran_while_the_cache_expired(calls, waited):
 def test_cache_prices_need_all_three_rates(tmp_path):
     keys = ("cache_creation_input_token_cost", "cache_creation_input_token_cost_above_1hr", "cache_read_input_token_cost")  # fmt: skip
     models = {
-        "full": dict(zip(keys, (5e-6, 1e-5, 5e-7))),
-        "free": dict(zip(keys, (5e-6, 1e-5, 0))),
+        "full": dict(zip(keys, (5e-6, 1e-5, 5e-7), strict=False)),
+        "free": dict(zip(keys, (5e-6, 1e-5, 0), strict=False)),
         "partial": {keys[0]: 5e-6},
     }
     path = tmp_path / "prices.json"

@@ -52,7 +52,7 @@ git clone https://github.com/alarich/marketplace
 pi install "$PWD/marketplace/agent-defaults"
 ```
 
-Do this once on each machine when you set it up, then install the rules as shown below. Agents that you start on another machine read that machine's rules, not yours here. Register the marketplace once per client. Start a new session after installation. The guard needs `python3` and does nothing without it.
+Do this once on each machine when you set it up, then install the rules as shown below. Agents that you start on another machine read that machine's rules, not yours here. Register the marketplace once per client. Start a new session after installation. The guard needs Python 3.12+ as `python3` and does nothing without it.
 
 ## Usage
 

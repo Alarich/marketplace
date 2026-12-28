@@ -128,7 +128,7 @@ def staged_paths() -> list[str]:
     records = result.stdout.rstrip(b"\0").split(b"\0") if result.stdout else []
     return [
         path.decode("utf-8", errors="surrogateescape")
-        for meta, path in zip(records[::2], records[1::2])
+        for meta, path in zip(records[::2], records[1::2], strict=False)
         if meta.split()[1] != b"160000"  # Gitlinks name commits, not file blobs.
     ]
 

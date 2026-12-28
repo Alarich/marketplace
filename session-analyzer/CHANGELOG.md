@@ -1,5 +1,9 @@
 # session-analyzer changelog
 
+## 0.1.4
+
+- Requires Python 3.12 or newer.
+
 ## 0.1.3
 
 - Counts Codex and Pi guard refusals separately from tool failures and excludes Pi system messages and expanded skill instructions from prompt scoring.

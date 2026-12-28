@@ -2472,7 +2472,9 @@ def test_codex_request_user_input_wait_is_not_active_time(tmp_path):
     assert [e.kind for e in asks] == ["assistant_tool", "tool_result"]
     events, flags, _words = topic_report._timeline(session)
     # The answer is the person's input; the question call is not.
-    assert [f for e, f in zip(events, flags) if e[5] == "AskUserQuestion"] == [
+    assert [
+        f for e, f in zip(events, flags, strict=False) if e[5] == "AskUserQuestion"
+    ] == [
         False,
         True,
     ]
@@ -2731,7 +2733,9 @@ def test_opencode_folds_child_sessions_and_reads_parts(tmp_path, monkeypatch):
     asks = [e.kind for e in session.events if e.tool_name == "AskUserQuestion"]
     assert asks == ["assistant_tool", "tool_result"]
     events, flags, _words = topic_report._timeline(session)
-    assert [f for e, f in zip(events, flags) if e[5] == "AskUserQuestion"] == [
+    assert [
+        f for e, f in zip(events, flags, strict=False) if e[5] == "AskUserQuestion"
+    ] == [
         False,
         True,
     ]

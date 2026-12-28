@@ -19,6 +19,12 @@ import aidt_paths  # noqa: E402
 SETUP_CHECK = ROOT / "lib" / "setup-check"
 
 
+def test_old_python_explains_how_to_upgrade(monkeypatch):
+    with pytest.raises(SystemExit, match="Python 3.12 or newer"):
+        monkeypatch.setattr(sys, "version_info", (3, 11, 0))
+        aidt_paths.require_python()
+
+
 def test_isolation_points_homes_at_temp(isolated_storage_homes):
     real_config = Path.home() / ".config" / "ai-dev-tools"
     assert (

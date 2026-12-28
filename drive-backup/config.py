@@ -241,6 +241,7 @@ def doctor(path: Path) -> int:
 
 
 def main() -> int:
+    aidt_paths.require_python()
     parser = argparse.ArgumentParser(prog="drive-backup")
     parser.add_argument("--config", type=Path)
     parser.add_argument(

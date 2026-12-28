@@ -112,7 +112,7 @@ def join_parts(
     decision_calls: dict[str, str] = {}
     decision_results: dict[tuple[Path, int], tuple] = {}
     billed: _Billed = {}
-    for path, part in zip(descriptor.paths, parts):
+    for path, part in zip(descriptor.paths, parts, strict=False):
         if session.cwd is None:
             session.cwd = part.cwd
         offset = len(session.events)

@@ -29,6 +29,8 @@ If the archive volume treats different names as identical (for example, `Work` a
 
 ## Install
 
+Use Python 3.12 or newer as `python3`.
+
 Claude Code
 
 ```text

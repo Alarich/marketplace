@@ -1,5 +1,5 @@
 # The lint rules, devtools/validate.d/20-ruff-lint. They look for likely mistakes. Style is the formatter's job.
-target-version = "py39"
+target-version = "py312"
 
 [lint]
 select = [

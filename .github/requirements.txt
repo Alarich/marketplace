@@ -1,0 +1,5 @@
+# Bootstrap for validate.yml on Linux x86-64 and macOS arm64, in that order for uv.
+pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
+uv==0.14.0 \
+    --hash=sha256:db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66 \
+    --hash=sha256:facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee

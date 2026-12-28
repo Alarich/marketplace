@@ -103,6 +103,7 @@ def write(path, data, mode=0o600):
 
 
 def parse(text):
+    # Older generated installers are repository-owned and can still select these interpreters.
     if sys.version_info >= (3, 11):
         import tomllib
     else:

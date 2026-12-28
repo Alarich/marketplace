@@ -31,8 +31,8 @@ Use these commands instead of working a procedure out by hand. `devtools/help` l
 - `devtools/pi-pii-review` sends the staged text to the model behind the `pi` command, which can cost money. It is no part of `validate`, and an opt-in setting adds it to the pre-commit hook.
 - The pre-commit and pre-push hooks run the full `validate` in a temporary clone of what is staged or pushed, so a commit takes as long as the full run. After a failure the full output stays for a day in the folder that the report names, inside the Git folder.
 - The checkers and pytest have pinned versions in `devtools/lib/requirements.txt`. Items start them with `devtools/lib/tool NAME`, never from the `PATH`.
-- `80-pytest` runs the pytest tests once, with Python 3.9, the oldest version that the README promises. It counts the lines that ran and compares them with `devtools/lib/coverage.toml`. Changed lines need the share named there, and no part may fall below its floor. Raise a floor when you add tests, and never lower one.
-- `25-ty` checks types for Python 3.9 with the settings in `ty.toml`. Fix the cause of a finding. `# ty: ignore[RULE]` is only for one that is wrong, with the reason.
+- `80-pytest` runs the pytest tests once, with Python 3.12, the oldest version that the README promises. It counts the lines that ran and compares them with `devtools/lib/coverage.toml`. Changed lines need the share named there, and no part may fall below its floor. Raise a floor when you add tests, and never lower one.
+- `25-ty` checks types for Python 3.12 with the settings in `ty.toml`. Fix the cause of a finding. `# ty: ignore[RULE]` is only for one that is wrong, with the reason.
 - `22-typos` reads all files. A word that is right goes into `typos.toml`.
 - `devtools/mutate` changes the code and runs it, so it works only in a sandbox (bubblewrap, Linux). Never take that away, because a changed program could end your processes or delete your files. A file takes minutes, so give it a path, or `--sample 50`.
 - `85-plugin-suites` runs `tests/<plugin folder>/run.sh` of each plugin that has one.

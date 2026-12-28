@@ -17,6 +17,8 @@ Answer "how long did I spend on X?" for a feature, ticket or area of the code. A
 
 ## Install
 
+Use Python 3.12 or newer as `python3`.
+
 Claude Code
 
 ```text

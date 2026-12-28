@@ -7,7 +7,7 @@ description: Set up, unify or update a repository's development commands in devt
 
 "Set up devtools" means: change this repository's tooling until it follows [the standard](references/standard.md). Read that file first. It has every rule with its reason, and you need the reasons when an existing tool does not fit.
 
-`devtools-kit` below is `${CLAUDE_PLUGIN_ROOT}/bin/devtools-kit`. If that variable is not expanded, the plugin root is two folders above this skill's folder. It needs Python 3.9 on Linux or macOS, and so do the copied files. The repository works without the plugin afterwards.
+`devtools-kit` below is `${CLAUDE_PLUGIN_ROOT}/bin/devtools-kit`. If that variable is not expanded, the plugin root is two folders above this skill's folder. The kit and the copied development commands require Python 3.12 or newer on Linux, macOS or WSL. The repository works without the plugin afterwards.
 
 ## Dry run
 

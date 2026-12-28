@@ -669,6 +669,7 @@ def _add_workers_flag(parser: argparse.ArgumentParser) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    aidt_paths.require_python()
     parser = argparse.ArgumentParser(prog="topic-time")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

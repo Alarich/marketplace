@@ -554,7 +554,7 @@ def test_records_are_ordered_by_time_not_by_line(archive):
 
 def test_pi_entries_dated_only_inside_the_message_keep_their_time(archive):
     entries = pi_entries([(0, "prompt", "gearbox"), (240, "reply", "done")])
-    for entry, second in zip(entries, (0, 240)):
+    for entry, second in zip(entries, (0, 240), strict=False):
         del entry["timestamp"]
         entry["message"]["timestamp"] = (START.timestamp() + second) * 1000
     write_pi(archive, "s", [pi_header("s"), *entries])

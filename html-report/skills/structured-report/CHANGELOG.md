@@ -2,6 +2,10 @@
 
 Newest first. Headings are the skill `version` from `SKILL.md`; every change bumps it. The template has its own version, which moves only when the template changes.
 
+## 0.1.2
+
+- The chart script now requires Python 3.12 or newer.
+
 ## 0.1.1
 
 - Finds its files in Copilot CLI and Codex, and returns the file's path where artifacts can't be published.

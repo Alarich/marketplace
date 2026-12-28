@@ -66,7 +66,7 @@ Resume looks up sessions in the selected harness's own history. For Copilot, the
 
 ## Limits
 
-Unix only. The selected harness must be on `PATH`. Copilot and Codex session lookup needs `python3`; without it, ccc starts a new session.
+Unix only. The selected harness must be on `PATH`. Copilot and Codex session lookup needs Python 3.12+ as `python3`; without it, ccc starts a new session.
 
 ## Development
 

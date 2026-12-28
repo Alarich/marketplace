@@ -7,9 +7,15 @@ that uses it; edit lib/aidt_paths.py there, not a plugin's copy.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 APP_DIR = "ai-dev-tools"
+
+
+def require_python() -> None:
+    if sys.version_info < (3, 12):
+        raise SystemExit("Put Python 3.12 or newer on PATH as python3.")
 
 
 def _absolute_env(name: str) -> Path | None:

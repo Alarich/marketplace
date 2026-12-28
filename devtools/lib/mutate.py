@@ -374,7 +374,9 @@ def main() -> int:
         noticed = skipped = 0
         # Each survivor is printed at once. A run that is stopped then loses nothing.
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            for (name, change), result in zip(work, pool.map(attempt, work)):
+            for (name, change), result in zip(
+                work, pool.map(attempt, work), strict=False
+            ):
                 if result == SKIPPED:
                     skipped += 1
                 elif result:
