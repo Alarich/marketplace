@@ -1,5 +1,9 @@
 # session-analyzer changelog
 
+## 0.1.3
+
+- Counts Codex and Pi guard refusals separately from tool failures and excludes Pi system messages and expanded skill instructions from prompt scoring.
+
 ## 0.1.2
 
 - Keeps the exit code of failed Codex commands, so that timeouts and searches without a match are told apart from failures, counts prompts that are only an image in the daily numbers of Pi and Codex, and no longer lists a project for a Claude Code session that was only copied there.

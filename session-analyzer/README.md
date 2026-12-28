@@ -95,7 +95,7 @@ To rebuild the index after a schema migration, or to roll back a bad one, stop t
 
 ## Limits
 
-Indexed: Claude Code, Pi, Codex, Copilot CLI and OpenCode archives. Not every harness records every counter, and ratio columns skip those that do not. Input paths, session identity, forks and unsupported counters: [docs/harness-coverage.md](docs/harness-coverage.md).
+Indexes Claude Code, Pi, Codex, Copilot CLI and OpenCode. Ratios skip [unsupported counters](docs/harness-coverage.md). Run `sync` after upgrading to reclassify guard refusals and rescore Pi skill prompts.
 
 Archive mirrors are often partial, so treat warnings about incomplete sync metadata, absent harnesses and missing costs as a possible undercount.
 

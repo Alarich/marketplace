@@ -71,7 +71,7 @@ WINDOW = ("--days", "3", "--end-date", "2026-02-05")
 def fill_report(archive: Archive) -> None:
     rows = (
         daily("2026-02-03", 40, reads=12, edits=5, edits_blind=1, user_prompts=8, frustrated=2, hook_blocks=2, tool_errors=3),
-        # Pi logs neither blind edits nor hooks, so it is left out of those two.
+        # Pi contributes to the hook rate but has no blind edit counts.
         daily("2026-02-03", 60, "pi", project="misc", reads=3, edits=5, user_prompts=2, tool_errors=5),
         daily("2026-02-04", 10, reads=3),
         # Just outside the window.
@@ -89,7 +89,7 @@ def test_report_ratios(index, tmp_path, monkeypatch):
     monkeypatch.setattr(index.tool, "AIUSAGE_DB", tmp_path / "usage.db")
     text = index.run("report", *WINDOW).out
     assert day_lines(text) == [
-        "Feb 03 Tue 100 $1.25 1.5 20.0% 20.0% 5.0% 8.0%".split(),
+        "Feb 03 Tue 100 $1.25 1.5 20.0% 20.0% 2.0% 8.0%".split(),
         "Feb 04 Wed 10 — ∞ — — 0.0% 0.0%".split(),
         "Feb 05 Thu 0 — — — — — —".split(),
     ]
@@ -110,7 +110,7 @@ def test_report_of_one_project_and_of_each(index):
     # The whole, then misc with more calls, then alpha.
     assert each.index("--- misc ---") < each.index("--- alpha ---")
     lines = day_lines(each)
-    assert lines[3] == "Feb 03 Tue 60 — 0.6 — 0.0% — 8.3%".split()
+    assert lines[3] == "Feb 03 Tue 60 — 0.6 — 0.0% 0.0% 8.3%".split()
     assert lines[6] == first
     assert len(lines) == 9
 
@@ -118,9 +118,9 @@ def test_report_of_one_project_and_of_each(index):
 @pytest.mark.parametrize(
     ("volume", "expected"),
     [
-        ("40", "1.5 20.0% 20.0% 5.0% 8.0%"),
-        # Blind and hook rates come from the 40 calls that support them.
-        ("41", "1.5 — 20.0% — 8.0%"),
+        ("40", "1.5 20.0% 20.0% 2.0% 8.0%"),
+        # Only the blind edit rate depends on the 40 Claude Code calls alone.
+        ("41", "1.5 — 20.0% 2.0% 8.0%"),
         ("101", "— — — — —"),
     ],
 )

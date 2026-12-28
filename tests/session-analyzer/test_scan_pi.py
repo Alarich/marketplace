@@ -43,6 +43,57 @@ def text(value: str) -> list[dict]:
     return [{"type": "text", "text": value}]
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Blocked: this command only waits out a clock. Try again.",
+        'Guard "example" blocked transition:\n- check missing',
+    ],
+)
+def test_pi_guard_blocks(tmp_path, reason):
+    archive = Archive(tmp_path, "pi")
+    archive.write(
+        "--work-alpha--/log.jsonl",
+        header("log", "03T10:00:00"),
+        message("e1", "03T23:59:59", "assistant", [call("k1", "bash", command="sleep 10")]),
+        message("e2", "04T00:00:01", "toolResult", text(reason), toolName="bash", toolCallId="k1", isError=True),
+    )  # fmt: skip
+    archive.sync()
+    assert archive.day("2026-02-03", "alpha")["hook_blocks"] == 1
+    assert "tool_error_count" not in archive.session("log")
+    assert archive.errors() == [("2026-02-03", "alpha", "Bash", "hook", 1, 1)]
+    assert archive.commands() == [("2026-02-03", "sleep", "refused", "hook", [])]
+
+
+def test_pi_scores_only_the_users_part_of_skill_prompts(tmp_path):
+    archive = Archive(tmp_path, "pi")
+    skill = (
+        '<skill name="demo" location="/demo/SKILL.md">\nStop, this is broken\n</skill>'
+    )
+    archive.write(
+        "--work-alpha--/log.jsonl",
+        header("log", "03T10:00:00"),
+        message("e1", "03T10:00:01", "system", "Stop, this is broken"),
+        message("e2", "03T10:00:02", "user", text(skill + "\n\nNice")),
+        message("e3", "03T10:00:03", "user", text(skill)),
+        message("e4", "03T10:00:04", "user", text("Quoted " + skill)),
+        entry(
+            "e5",
+            "03T10:00:05",
+            "custom_message",
+            customType="skill-guard",
+            content="Stop, this is broken",
+        ),
+    )
+    assert not archive.sync().err
+    assert archive.day("2026-02-03", "alpha") == {
+        "user_prompts": 3,
+        "positive_words": 1,
+        "negative_words": 1,
+        "frustrated": 1,
+    }
+
+
 def test_pi_archive_totals(tmp_path):
     archive = Archive(tmp_path, "pi")
     model = {"provider": "openai", "model": "gpt-5.5"}
