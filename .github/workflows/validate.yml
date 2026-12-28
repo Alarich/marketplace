@@ -82,8 +82,7 @@ jobs:
           PLATFORM: ${{ runner.os == 'Linux' && 'linux_x64' || 'darwin_arm64' }}
           SHA256: ${{ runner.os == 'Linux' && '5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba' || 'cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502' }}
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install uv
+          python -m pip install --only-binary=:all: --require-hashes -r .github/requirements.txt
           # Validation disables bytecode writes. Compile once for the many Python subprocesses.
           uv python install --no-bin --compile-bytecode 3.9
           UV_COMPILE_BYTECODE=1 devtools/install
