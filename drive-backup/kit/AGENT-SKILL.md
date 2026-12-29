@@ -32,7 +32,7 @@ You are helping the owner of this backup. If they have not said what they want, 
 
 You need Linux or WSL. The programs in `tools/` run only on the same processor type as the computer that made the backup. Compare the architectures in `CONTENTS.md` with `uname -m`. If they differ or are unknown, use installed programs as described in `RESTORE.md`. Check `restic version` and, for remote access, `rclone version`. Add `--system-tools` to each restore command and use `rclone config` instead of the bundled program. Check free space first with `df -h ~ /tmp`. On WSL, also check `/mnt/c`, because WSL's disk file grows there. `restore.sh` uses some space in `/tmp` and removes it afterwards.
 
-Check whether rclone is connected: `rclone lsf gdrive:` lists `@FOLDER@/` if it is. Then choose one of these.
+Use the remote name before the colon in `@REMOTE@` wherever these instructions say `gdrive`. Check the connection with `rclone lsf gdrive:`. It should list `@FOLDER@/`. Then choose one of these.
 
 **rclone is connected.** Download the script, instructions and tool architectures first.
 
