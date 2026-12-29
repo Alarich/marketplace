@@ -2,6 +2,8 @@
 
 To have an AI agent do the restore, give it `AGENT-SKILL.md` from this folder.
 
+If the encrypted backup includes `sqlite-exports`, these files are standalone SQLite copies. Restore into an empty folder, run `PRAGMA integrity_check` on each copy and stop the application before switching databases. Keep old journal and WAL files separate from restored copies.
+
 You need Linux or WSL. The programs in `tools/` run only on the same processor type as the computer that made the backup. This folder holds two backups:
 
 - `repo/` is the ordinary backup. It has no password.

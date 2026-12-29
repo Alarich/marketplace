@@ -23,7 +23,7 @@ DEFAULTS = {
     "password_file": "",  # empty: <data folder>/password
     "sources": [],
     "exclude": [],
-    "private": {"sources": [], "exclude": []},
+    "private": {"sources": [], "exclude": [], "sqlite": []},
     "recovery": {"settings": [], "crontab": False},
 }
 # Only things a package manager or build recreates. bin/drive-backup also skips tagged
@@ -112,6 +112,37 @@ def pattern(value: str) -> str:
     return re.sub(r"\$(?:(\w+)|\{(\w+)\})?", keep, expand(value))
 
 
+def databases(config, path, stage):
+    sources = [Path(expand(item)) for item in config["private"]["sqlite"]]
+    if not sources:
+        return []
+    public = [path.parent / "recovery", stage.parent / "recovery-settings"]
+    public.extend(
+        Path.home() / item.removeprefix("~/") for item in config["recovery"]["settings"]
+    )
+    if any(
+        not file.is_absolute()
+        or file.resolve() != file
+        or str(file).splitlines() != [str(file)]
+        or str(file).strip() != str(file)
+        or file.is_relative_to(folder.resolve())
+        or folder.resolve().is_relative_to(stage)
+        for file in [stage, *sources]
+        for folder in public
+    ):
+        raise ConfigError(
+            "private.sqlite needs absolute paths outside recovery without symlinks"
+        )
+    if len({file.name for file in sources}) != len(sources) or any(
+        file.name.endswith(("-wal", "-shm", "-journal")) or file.is_relative_to(stage)
+        for file in sources
+    ):
+        raise ConfigError(
+            "private.sqlite needs distinct filenames outside staging. Keep auxiliary files separate."
+        )
+    return [str(file) for file in sources]
+
+
 def settings(config, path: Path):
     """Every value bin/drive-backup needs; lists become one file each, one item per line."""
     secret = password_file(config, path)
@@ -123,7 +154,15 @@ def settings(config, path: Path):
         for file in {default, default.resolve(), secret, secret.resolve()}
         for end in ("", ".new")
     ]
+    stage = aidt_paths.data_dir(PLUGIN) / "sqlite-exports"
+    sqlite = databases(config, path, stage)
+    never.extend(
+        literal(Path(file)) + suffix
+        for file in sqlite
+        for suffix in ("", "-wal", "-shm", "-journal")
+    )
     return {
+        "sqlite": sqlite,
         "remote": config["remote"],
         "password_file": str(secret),
         "data": str(aidt_paths.data_dir(PLUGIN)),
@@ -131,7 +170,10 @@ def settings(config, path: Path):
         "crontab": "1" if config["recovery"]["crontab"] else "",
         "settings": config["recovery"]["settings"],
         "sources.repo": [expand(s) for s in config["sources"]],
-        "exclude.repo": REINSTALLABLE + [pattern(s) for s in config["exclude"]] + never,
+        "exclude.repo": REINSTALLABLE
+        + [pattern(s) for s in config["exclude"]]
+        + never
+        + [literal(stage)],
         "sources.private": [expand(s) for s in config["private"]["sources"]],
         "exclude.private": REINSTALLABLE
         + [pattern(s) for s in config["private"]["exclude"]]
@@ -207,10 +249,13 @@ def doctor(path: Path) -> int:
             problems.append(f"install {tool}")
     if any(config["recovery"].values()) and not shutil.which("gitleaks"):
         problems.append("install gitleaks, or turn off both recovery settings")
-    if not config["sources"] and not config["private"]["sources"]:
+    exports = settings(config, path)["sqlite"]
+    if any(not Path(item).is_file() for item in exports):
+        problems.append("check the files listed in private.sqlite")
+    if not config["sources"] and not config["private"]["sources"] and not exports:
         problems.append("add at least one path to sources or private.sources")
     secret = password_file(config, path)
-    if config["private"]["sources"] and not (
+    if (config["private"]["sources"] or exports) and not (
         secret.is_file() and secret.stat().st_size
     ):
         problems.append("run: drive-backup set-password")

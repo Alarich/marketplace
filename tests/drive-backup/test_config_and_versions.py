@@ -2,9 +2,11 @@
 
 import importlib.util
 import json
+import sqlite3
 import stat
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -79,14 +81,18 @@ def test_missing_keys_take_the_default_and_unknown_ones_are_named(path):
     loaded, warnings = config.load(path)
     assert loaded == {
         **config.DEFAULTS,
-        "private": {"sources": ["~/.ssh"], "exclude": []},
+        "private": {"sources": ["~/.ssh"], "exclude": [], "sqlite": []},
     }
     assert sorted(warnings) == [
         "unknown key ignored: private.leave_out",
         "unknown key ignored: source",
     ]
     # The next config starts from the defaults again.
-    assert config.load(write(path))[0]["private"] == {"sources": [], "exclude": []}
+    assert config.load(write(path))[0]["private"] == {
+        "sources": [],
+        "exclude": [],
+        "sqlite": [],
+    }
 
 
 def exported(path, target):
@@ -403,3 +409,64 @@ def test_the_listing_names_the_snapshot_to_get(tmp_path, monkeypatch, capsys):
         found.write_text(nothing)
         assert versions.main() == 1
         assert "Not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "names", [["relative.db"], ["/one/app.db", "/two/app.db"], ["/tmp/app.db-wal"]]
+)
+def test_reject_ambiguous_sqlite_sources(path, tmp_path, names):
+    write(path, private={"sqlite": names})
+    with pytest.raises(config.ConfigError, match="private.sqlite"):
+        exported(path, tmp_path / "out")
+
+
+def test_sqlite_paths_private_and_literal(home, path, tmp_path):
+    base = home / "folder" / "reading[1].db"
+    write(path, private={"sqlite": ["~/folder/reading[1].db"]})
+    files = exported(path, tmp_path / "out")
+    assert files["sqlite"] == [str(base)]
+    for target in ("repo", "private"):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            assert config.literal(base) + suffix in files["exclude." + target]
+    assert "reading" not in files["CONTENTS.md"]
+    write(path, private={"sqlite": [str(base)]}, recovery={"settings": ["folder"]})
+    with pytest.raises(config.ConfigError, match="private.sqlite"):
+        exported(path, tmp_path / "overlap")
+
+
+def test_sqlite_snapshot_rejects_bad_evidence(tmp_path):
+    module = load("sqlite_export")
+    with pytest.raises(ValueError):
+        module.snapshot_id([{"message_type": "summary", "snapshot_id": "latest"}])
+    (tmp_path / "test.db").write_bytes(b"not empty")
+    with pytest.raises(ValueError, match="missing"):
+        module.verify(tmp_path, ["/state/test.db"], [])
+    with pytest.raises(ValueError, match="missing"):
+        module.verify(tmp_path, ["/state/gone.db"], [])
+    module.verify(
+        tmp_path,
+        ["/state/test.db"],
+        [{"path": str(tmp_path / "test.db"), "type": "file", "size": 9}],
+    )
+
+
+def test_sqlite_backup_rejects_journalled_apps_and_interruptions(tmp_path, monkeypatch):
+    module = load("sqlite_export")
+    source = tmp_path / "input.db"
+    stage = tmp_path / "export.db"
+    with pytest.raises(ValueError, match="invalid"):
+        module.copy(source, stage)
+    with closing(sqlite3.connect(source)) as live:
+        live.execute("CREATE TABLE knowledge_decisions(n)")
+        with pytest.raises(ValueError, match="checkpoint"):
+            module.copy(source, stage)
+        live.execute("DROP TABLE knowledge_decisions")
+        live.execute("CREATE TABLE edits(n)")
+        live.execute("INSERT INTO edits VALUES(7)")
+        live.commit()
+        ticks = iter([0, 301])
+        with monkeypatch.context() as context:
+            context.setattr(module.time, "monotonic", lambda: next(ticks))
+            with pytest.raises(TimeoutError):
+                module.copy(source, stage)
+        assert live.execute("SELECT n FROM edits").fetchone() == (7,)
