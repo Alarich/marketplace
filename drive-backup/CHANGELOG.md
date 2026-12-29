@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.2.0
+
+- Backs up selected live SQLite databases as checked copies in the encrypted snapshot.
+
 ## 0.1.5
 
 - Requires Python 3.12 or newer.

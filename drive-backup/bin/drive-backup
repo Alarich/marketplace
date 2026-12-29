@@ -34,7 +34,10 @@ settings() { python3 "$HERE/config.py" ${config_args[@]+"${config_args[@]}"} "$@
 load_config() {
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
-  settings export "$work"
+  case $command in
+  backup | dry-run) settings export "$work" ;;
+  *) settings export "$work" --read-only ;;
+  esac
   REMOTE="$(<"$work/remote")"
   PASSWORD_FILE="$(<"$work/password_file")"
   DATA="$(<"$work/data")"
@@ -66,6 +69,10 @@ literal() { printf '%s' "$1" | sed 's/[][*?\\]/\\&/g'; }
 # The replacement side of "s|...|...|".
 sed_text() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
 
+has_sources() {
+  [[ -s $work/sources.$1 || ( $1 == private && -s $work/sqlite ) ]]
+}
+
 load_sources() {
   local line matches path
   source_args=()
@@ -84,12 +91,39 @@ load_sources() {
       source_args+=("$path") # a symlink is saved as the link, not what it points to
     done <<<"$matches"
   done <"$work/sources.$repo"
+  if [[ $repo == private && -s $work/sqlite ]]; then
+    source_args+=("$DATA/sqlite-exports")
+  fi
   ((${#source_args[@]})) || { echo "Nothing to back up; add paths to $([[ $repo == repo ]] || echo private.)sources in the config" >&2; exit 1; }
 }
 
-snapshot() {
-  r backup --one-file-system --exclude-file "$work/exclude.$repo" --exclude-caches --pack-size 64 "$@" -- "${source_args[@]}"
-}
+snapshot() (
+  local stage="$DATA/sqlite-exports" id
+  local args=(backup --one-file-system --exclude-file "$work/exclude.$repo" --exclude-caches --pack-size 64)
+  if [[ $repo != private || ! -s $work/sqlite ]]; then
+    r "${args[@]}" "$@" -- "${source_args[@]}"
+    return
+  fi
+  # The fixed path is also the restore address. Never overwrite another run or a stranded export.
+  umask 077
+  mkdir -p -- "$DATA" || return
+  mkdir -- "$stage" || return
+  trap 'rm -rf -- "$stage"' EXIT
+  python3 "$HERE/sqlite_export.py" prepare "$stage" "$work/sqlite" || return
+  # Try the actual exclusion flags against just the exports before publishing any private snapshot.
+  r "${args[@]}" "$@" --dry-run --json --verbose=2 -- "$stage" >"$work/preview" || return
+  python3 "$HERE/sqlite_export.py" preview "$stage" "$work/preview" || return
+  if [[ $command == dry-run ]]; then
+    r "${args[@]}" "$@" -- "${source_args[@]}"
+    return
+  fi
+  # An exclusion can silently omit an export. Inspect this exact snapshot, never "latest".
+  r "${args[@]}" --json "$@" -- "${source_args[@]}" >"$work/result" || return
+  id="$(python3 "$HERE/sqlite_export.py" id "$stage" "$work/result")" || return
+  r --no-lock ls --json "$id" "$stage" >"$work/listing" || return
+  python3 "$HERE/sqlite_export.py" verify "$stage" "$work/listing" || return
+  echo "Verified SQLite exports in private snapshot $id"
+)
 
 # Everything needed to restore lives next to the backup itself.
 upload_restore_kit() {
@@ -103,7 +137,7 @@ upload_restore_kit() {
   done
   # Lets "restore.sh --check" notice a download that skipped a snapshot.
   for file in repo private; do
-    [[ -s $work/sources.$file ]] || continue
+    has_sources "$file" || continue
     # A failed listing must not replace the good one on Drive.
     rclone lsf "$REMOTE/$file/snapshots" >"$kit/snapshots-$file.txt" || rm -f "$kit/snapshots-$file.txt"
   done
@@ -237,7 +271,7 @@ backup)
   python3 "$HERE/collect_settings.py" "$work" || echo "Could not refresh the recovery settings" >&2
   failed=0 ran=0
   for repo in repo private; do
-    [[ -s $work/sources.$repo ]] || continue
+    has_sources "$repo" || continue
     ran=1
     (backup_one "${@:2}") || failed=1
   done

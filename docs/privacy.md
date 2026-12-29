@@ -6,7 +6,7 @@ Real config and runtime state live outside the repo, in the config and data home
 
 Keep real Skill Guard rules in the user config home. The marketplace ignores and rejects project overrides in `.claude/skill-guards.json` and legacy `skill-guard/guards.json` files. Public examples use synthetic workflows.
 
-Drive Backup uploads the files its config lists to the user's Google Drive. Anyone who can open that Drive folder can read the ordinary backup, so keys and sign-ins belong under `private`, which is encrypted. The backup password never leaves the machine.
+Drive Backup uploads the files its config lists to the user's Google Drive. Anyone who can open that Drive folder can read the ordinary backup, so keys and sign-ins belong under `private`, which is encrypted. The backup password never leaves the machine. Optional `private.sqlite` exports stay in a temporary owner-only directory under Drive Backup data and the encrypted snapshot. Keep the databases, their aliases and the data directory out of readable recovery material.
 
 Keep OpenSpec working files local. The public audit rejects everything under `openspec/` except `openspec/config.yaml`, even if force-added.
 

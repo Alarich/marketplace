@@ -23,7 +23,7 @@ DEFAULTS = {
     "password_file": "",  # empty: <data folder>/password
     "sources": [],
     "exclude": [],
-    "private": {"sources": [], "exclude": []},
+    "private": {"sources": [], "exclude": [], "sqlite": []},
     "recovery": {"settings": [], "crontab": False},
 }
 # Only things a package manager or build recreates. bin/drive-backup also skips tagged
@@ -112,7 +112,60 @@ def pattern(value: str) -> str:
     return re.sub(r"\$(?:(\w+)|\{(\w+)\})?", keep, expand(value))
 
 
-def settings(config, path: Path):
+def databases(config, path, stage):
+    sources = [Path(expand(item)) for item in config["private"]["sqlite"]]
+    if not sources:
+        return []
+    public = [path.parent / "recovery", stage.parent / "recovery-settings"]
+    public.extend(
+        Path.home() / item.removeprefix("~/") for item in config["recovery"]["settings"]
+    )
+    if any(
+        not file.is_absolute()
+        or file.resolve() != file
+        or str(file).splitlines() != [str(file)]
+        or str(file).strip() != str(file)
+        or file.is_relative_to(folder.resolve())
+        or folder.resolve().is_relative_to(stage)
+        for file in [stage, *sources]
+        for folder in public
+    ):
+        raise ConfigError(
+            "private.sqlite needs absolute paths outside recovery without symlinks"
+        )
+    if len({file.name for file in sources}) != len(sources) or any(
+        file.name.endswith(("-wal", "-shm", "-journal")) or file.is_relative_to(stage)
+        for file in sources
+    ):
+        raise ConfigError(
+            "private.sqlite needs distinct filenames outside staging. Keep auxiliary files separate."
+        )
+    # Older timers ignore private.sqlite. Their ordinary excludes must already protect the data.
+    if config["sources"]:
+        # A later negation can restore an excluded file. Count only the final literal rules.
+        exclusions = set()
+        for value in config["exclude"]:
+            rule = pattern(value)
+            if rule.lstrip().startswith(("!", "$")) or rule.splitlines() != [rule]:
+                exclusions.clear()
+            else:
+                exclusions.add(rule)
+        for file in [stage, *sources]:
+            if any(
+                literal(parent) in exclusions
+                for parent in file.parents
+                if parent != Path("/")
+            ):
+                continue
+            suffixes = ("",) if file == stage else ("", "-wal", "-shm", "-journal")
+            if any(literal(file) + suffix not in exclusions for suffix in suffixes):
+                raise ConfigError(
+                    "protect private.sqlite files, sidecars and staging in exclude before enabling backup"
+                )
+    return [str(file) for file in sources]
+
+
+def settings(config, path: Path, *, reading=False):
     """Every value bin/drive-backup needs; lists become one file each, one item per line."""
     secret = password_file(config, path)
     # The key to the encrypted backup must never be in a backup, whatever the sources are.
@@ -123,7 +176,15 @@ def settings(config, path: Path):
         for file in {default, default.resolve(), secret, secret.resolve()}
         for end in ("", ".new")
     ]
+    stage = aidt_paths.data_dir(PLUGIN) / "sqlite-exports"
+    sqlite = [] if reading else databases(config, path, stage)
+    never.extend(
+        literal(Path(file)) + suffix
+        for file in sqlite
+        for suffix in ("", "-wal", "-shm", "-journal")
+    )
     return {
+        "sqlite": sqlite,
         "remote": config["remote"],
         "password_file": str(secret),
         "data": str(aidt_paths.data_dir(PLUGIN)),
@@ -131,7 +192,10 @@ def settings(config, path: Path):
         "crontab": "1" if config["recovery"]["crontab"] else "",
         "settings": config["recovery"]["settings"],
         "sources.repo": [expand(s) for s in config["sources"]],
-        "exclude.repo": REINSTALLABLE + [pattern(s) for s in config["exclude"]] + never,
+        "exclude.repo": REINSTALLABLE
+        + [pattern(s) for s in config["exclude"]]
+        + never
+        + [literal(stage)],
         "sources.private": [expand(s) for s in config["private"]["sources"]],
         "exclude.private": REINSTALLABLE
         + [pattern(s) for s in config["private"]["exclude"]]
@@ -139,8 +203,8 @@ def settings(config, path: Path):
     }
 
 
-def export(config, path: Path, target: Path) -> None:
-    for name, value in settings(config, path).items():
+def export(config, path: Path, target: Path, *, reading=False) -> None:
+    for name, value in settings(config, path, reading=reading).items():
         text = (
             value if isinstance(value, str) else "".join(item + "\n" for item in value)
         )
@@ -207,10 +271,13 @@ def doctor(path: Path) -> int:
             problems.append(f"install {tool}")
     if any(config["recovery"].values()) and not shutil.which("gitleaks"):
         problems.append("install gitleaks, or turn off both recovery settings")
-    if not config["sources"] and not config["private"]["sources"]:
+    exports = settings(config, path)["sqlite"]
+    if any(not Path(item).is_file() for item in exports):
+        problems.append("check the files listed in private.sqlite")
+    if not config["sources"] and not config["private"]["sources"] and not exports:
         problems.append("add at least one path to sources or private.sources")
     secret = password_file(config, path)
-    if config["private"]["sources"] and not (
+    if (config["private"]["sources"] or exports) and not (
         secret.is_file() and secret.stat().st_size
     ):
         problems.append("run: drive-backup set-password")
@@ -248,6 +315,7 @@ def main() -> int:
         "command", choices=("init", "paths", "doctor", "export", "data")
     )
     parser.add_argument("target", nargs="?", type=Path)
+    parser.add_argument("--read-only", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     path = (args.config or aidt_paths.default_config(PLUGIN)).expanduser().absolute()
@@ -263,7 +331,7 @@ def main() -> int:
     config, warnings = load(path)
     for text in warnings:
         print(f"drive-backup: {text}", file=sys.stderr)
-    export(config, path, args.target)
+    export(config, path, args.target, reading=args.read_only)
     return 0
 
 

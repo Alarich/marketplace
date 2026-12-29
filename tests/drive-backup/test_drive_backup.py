@@ -5,10 +5,12 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[2] / "drive-backup"
@@ -95,6 +97,83 @@ class DriveBackupTests(unittest.TestCase):
 
     def restore(self, *args, ok=True):
         return self.run_cmd("bash", self.drive / "restore.sh", *args, ok=ok)
+
+    def test_wal_copy_in_the_same_encrypted_snapshot(self):
+        source = self.src / "state" / "reading #1.db"
+        source.parent.mkdir()
+        stage = self.root / "data/drive-backup/sqlite-exports"
+        self.configure(private={"sources": ["~/.conf*"], "sqlite": [str(source)]})
+        self.assertIn(
+            "protect private.sqlite", self.run_cmd(TOOL, "backup", ok=False).stderr
+        )
+        self.configure(exclude=[str(source.parent), str(stage)])
+        with closing(sqlite3.connect(source)) as live:
+            live.execute("PRAGMA journal_mode=WAL")
+            live.execute("CREATE TABLE edits(n)")
+            live.execute("INSERT INTO edits VALUES (42)")
+            live.commit()
+            live.execute("INSERT INTO edits VALUES (43)")
+            self.run_cmd(TOOL, "--private", "dry-run")
+            self.assertFalse(stage.exists())
+            self.run_cmd(TOOL, "backup")
+            self.assertFalse(stage.exists())
+            self.assertNotIn(source.name, (self.drive / "CONTENTS.md").read_text())
+            public = self.run_cmd(
+                "restic",
+                "--insecure-no-password",
+                "-r",
+                self.drive / "repo",
+                "ls",
+                "latest",
+            )
+            self.assertNotIn(source.name, public.stdout)
+            self.run_cmd(
+                TOOL, "--private", "get", "latest", self.secret, self.root / "secret"
+            )
+            dest = self.root / "restored"
+            self.run_cmd(TOOL, "--private", "get", "latest", stage / source.name, dest)
+            with closing(sqlite3.connect(dest / source.name)) as saved:
+                self.assertEqual(
+                    saved.execute("PRAGMA integrity_check").fetchall(), [("ok",)]
+                )
+                self.assertEqual(
+                    saved.execute("SELECT n FROM edits").fetchall(), [(42,)]
+                )
+            self.configure(
+                sources=[],
+                private={
+                    "sources": ["~/.conf*"],
+                    "sqlite": [str(source)],
+                    "exclude": ["*.db"],
+                },
+            )
+            before = set((self.drive / "private/snapshots").iterdir())
+            self.assertIn("excluded", self.run_cmd(TOOL, "backup", ok=False).stderr)
+            self.assertEqual(set((self.drive / "private/snapshots").iterdir()), before)
+            self.assertFalse(stage.exists())
+            self.configure(private={"sqlite": [str(source)]})
+            self.run_cmd(TOOL, "backup")
+            stage.mkdir()
+            (stage / "unfinished").write_text("another run")
+            self.run_cmd(TOOL, "backup", ok=False)
+            self.assertEqual((stage / "unfinished").read_text(), "another run")
+
+        moved = source.rename(source.with_name("relocated.db"))
+        source.symlink_to(moved)
+        self.run_cmd(
+            TOOL, "--private", "get", "latest", stage / source.name, self.root / "again"
+        )
+        self.run_cmd(TOOL, "--private", "dry-run", ok=False)
+
+    def test_invalid_export_does_not_publish_a_private_snapshot(self):
+        source = self.src / "bad.db"
+        source.write_text("invalid")
+        self.configure(sources=[], private={"sqlite": [str(source)]})
+        failure = self.run_cmd(TOOL, "backup", ok=False)
+        self.assertIn("entry 1", failure.stderr)
+        self.assertIn("SQLITE_NOTADB", failure.stderr)
+        self.assertFalse((self.root / "data/drive-backup/sqlite-exports").exists())
+        self.assertEqual(list((self.drive / "private/snapshots").iterdir()), [])
 
     def test_restore_brings_back_latest_state_without_reinstallables(self):
         self.run_cmd(TOOL, "backup")
