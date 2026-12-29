@@ -283,6 +283,10 @@ def test_audit_rejects_bad_reports_and_selection_options(repo):
     for path in ("/wrong.py", "../other", "."):
         failed.write_text(path)
         assert repo.run(*args).returncode == 2
+    failed.write_text("tests/with spaces.py::TestOrders::test_total[param]")
+    invalid = repo.run(*args)
+    assert invalid.returncode == 2 and "remove the :: test ID" in invalid.stderr
+    assert "missed" not in invalid.stderr
     failed.unlink()
     assert repo.run(*args).returncode == 2
     assert repo.run(args[0]).returncode == 2

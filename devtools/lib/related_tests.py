@@ -383,6 +383,10 @@ def audit(selected, failed):
         for line in Path(path).read_text(encoding="utf-8").splitlines():
             if not line:
                 continue
+            if "::" in line:
+                raise ValueError(
+                    f"expected a test file in {path}, remove the :: test ID suffix"
+                )
             name = Path(line)
             if name.is_absolute() or ".." in name.parts or not name.parts:
                 raise ValueError(f"expected a repository-relative test path in {path}")
