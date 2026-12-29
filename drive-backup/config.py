@@ -142,7 +142,14 @@ def databases(config, path, stage):
         )
     # Older timers ignore private.sqlite. Their ordinary excludes must already protect the data.
     if config["sources"]:
-        exclusions = {pattern(value) for value in config["exclude"]}
+        # A later negation can restore an excluded file. Count only the final literal rules.
+        exclusions = set()
+        for value in config["exclude"]:
+            rule = pattern(value)
+            if rule.lstrip().startswith(("!", "$")) or rule.splitlines() != [rule]:
+                exclusions.clear()
+            else:
+                exclusions.add(rule)
         for file in [stage, *sources]:
             if any(
                 literal(parent) in exclusions

@@ -34,7 +34,7 @@ A `recovery/` folder beside `config.json` is uploaded as it is, without encrypti
 
 ## Live SQLite databases
 
-Before enabling this, rerun `drive-backup schedule` from version 0.2.0 or later if a timer is installed. Older versions ignore `private.sqlite`. When ordinary sources are configured, first put literal parent directories for each database and the export folder in the ordinary `exclude` list. Keep those exclusions during rollback. You can instead list a database plus its `-wal`, `-shm` and `-journal` paths individually. Existing ordinary snapshots are unchanged.
+Before enabling this, rerun `drive-backup schedule` from version 0.2.0 or later if a timer is installed. Older versions ignore `private.sqlite`. When ordinary sources are configured, first put literal parent directories for each database and the export folder in the ordinary `exclude` list. Put these exclusions after all negated (`!`) and variable-led rules. Keep them during rollback. You can instead list a database plus its `-wal`, `-shm` and `-journal` paths individually. Existing ordinary snapshots are unchanged.
 
 For example, for a dedicated private state directory and default data location, add `"exclude": ["~/state", "~/.local/share/ai-dev-tools/drive-backup/sqlite-exports"]` at the top level and `"sqlite": ["~/state/library.db"]` inside `private`. Merge any existing exclusions and keep other files you want to back up under that directory in `private.sources`. Use absolute or home-relative paths with distinct filenames. Keep links, recovery settings, the readable recovery folder and any alternate names for the same files separate. The original paths and their journal, WAL and SHM files are excluded from both file backups. Older backups remain unchanged.
 

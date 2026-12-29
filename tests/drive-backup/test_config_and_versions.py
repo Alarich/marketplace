@@ -470,3 +470,16 @@ def test_sqlite_backup_rejects_journalled_apps_and_interruptions(tmp_path, monke
             with pytest.raises(TimeoutError):
                 module.copy(source, stage)
         assert live.execute("SELECT n FROM edits").fetchone() == (7,)
+
+
+def test_sqlite_rollback_protections_must_follow_reinclusions(home, path, tmp_path):
+    db = home / "state" / "app.db"
+    stage = tmp_path / "data/drive-backup/sqlite-exports"
+    rules = [str(stage)] + [str(db) + end for end in ("", "-wal", "-shm", "-journal")]
+    options = dict(sources=[str(home)], private={"sqlite": [str(db)]})
+    for i, negate in enumerate(("!*.db", "  !*-wal", "!**/sqlite-exports", "$RULE")):
+        write(path, **options, exclude=[*rules, negate])
+        with pytest.raises(config.ConfigError, match="protect private.sqlite"):
+            exported(path, tmp_path / f"bad{i}")
+        write(path, **options, exclude=[negate, *rules])
+        assert exported(path, tmp_path / f"good{i}")["sqlite"] == [str(db)]
