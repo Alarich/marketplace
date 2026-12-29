@@ -423,6 +423,25 @@ class DriveBackupTests(unittest.TestCase):
         )
         self.run_cmd(TOOL, "check", "rotate", "extra", ok=False)
 
+    def test_rotating_check_reads_config_without_lock_and_stages_the_cursor_before_download(
+        self,
+    ):
+        stub = self.root / "restic"
+        folder = self.root / "data/drive-backup/check-groups"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'case " $* " in\n'
+            '  *" --no-lock cat config "*) printf \'{"id":"%064d"}\\n\' 1 ;;\n'
+            '  *" check --read-data-subset 1/20 "*) grep -qx 2 "$CURSORS"/tmp* ;;\n'
+            "  *) exit 11 ;;\nesac\n"
+        )
+        stub.chmod(0o755)
+        self.env["CURSORS"] = str(folder)
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
+        self.run_cmd(TOOL, "check", "rotate")
+        self.assertEqual((folder / f"{1:064d}").read_text(), "2\n")
+        self.assertFalse(list(folder.glob("tmp*")))
+
     def test_rotating_check_refuses_an_invalid_identity(self):
         stub = self.root / "restic"
         stub.write_text("#!/bin/sh\nprintf '%s\\n' '{\"id\":\"../outside\"}'\n")

@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,7 +13,9 @@ GROUPS = 20
 
 
 def rotate(folder, restic):
-    config = json.loads(subprocess.check_output([*restic, "cat", "config"]))
+    config = json.loads(
+        subprocess.check_output([*restic, "--no-lock", "cat", "config"])
+    )
     identity = config["id"]
     if not re.fullmatch("[0-9a-f]{64}", identity):
         raise ValueError("Invalid repository identity")
@@ -27,11 +30,19 @@ def rotate(folder, restic):
         if not 1 <= group <= GROUPS:
             raise ValueError("Invalid check position")
         part = f"{group}/{GROUPS}"
-        print(f"Checking pack group {part}", flush=True)
-        subprocess.run([*restic, "check", "--read-data-subset", part], check=True)
         with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as pending:
-            pending.write(f"{group % GROUPS + 1}\n")
-        Path(pending.name).replace(state)
+            path = Path(pending.name)
+            try:
+                pending.write(f"{group % GROUPS + 1}\n")
+                pending.flush()
+                os.fsync(pending.fileno())
+                print(f"Checking pack group {part}", flush=True)
+                subprocess.run(
+                    [*restic, "check", "--read-data-subset", part], check=True
+                )
+                path.replace(state)
+            finally:
+                path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
