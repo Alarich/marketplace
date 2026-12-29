@@ -26,6 +26,112 @@ def load(name):
 
 config = load("config")
 versions = load("versions")
+growth = load("growth")
+
+
+def test_growth_ranges():
+    day = growth.DAY
+    samples = [(0, 100), (day, 110), (day * 3, 150)]
+    result = growth.report(samples, 250)
+    assert "+50 bytes in 3.0 days (+16.7 bytes/day)" in result
+    assert "5.0 to 10.0" in result
+    flat = [*samples, (4 * day, 150)]
+    assert "5.0 to unknown" in growth.report(flat, 250)
+    assert "4.0 to unknown" in growth.report(flat, 250, 170)
+    assert "No measured growth" in growth.report([(0, 99), (day, 98)], 110)
+    assert "No measured growth" in growth.report([(0, 99), (day, 99)], 110)
+    assert "Measure again" in growth.report([(0, 99)], None)
+
+
+@pytest.mark.parametrize(
+    "before,after,last", [(b"busy", b"", b""), (b"", b"busy", b""), (b"", b"", b"new")]
+)
+def test_growth_rejects_an_overlapping_backup(
+    tmp_path, monkeypatch, before, after, last
+):
+    identity = "a" * 64
+    state = tmp_path / identity
+    state.write_text("[[0, 100]]")
+    replies = iter(
+        [
+            json.dumps({"id": identity}),
+            b"",
+            before,
+            b'{"bytes":200,"count":2,"sizeless":0}',
+            after,
+            last,
+        ]
+    )
+    monkeypatch.setattr(
+        growth.subprocess, "check_output", lambda command: next(replies)
+    )
+    with pytest.raises(ValueError, match="Retry between backups"):
+        growth.measure(tmp_path, "remote:repo", None, ["restic"])
+    assert state.read_text() == "[[0, 100]]"
+
+
+def test_growth_holds_only_complete_daily_samples(tmp_path, monkeypatch):
+    state = tmp_path / ("a" * 64)
+    config = {"id": state.name}
+    data = {"count": 2, "bytes": 100, "sizeless": 0}
+
+    def read(command):
+        if command == ["restic", "--no-lock", "cat", "config"]:
+            return json.dumps(config)
+        if command in (
+            ["restic", "--no-lock", "list", "locks"],
+            ["restic", "--no-lock", "list", "snapshots"],
+        ):
+            return b""
+        assert command == ["rclone", "size", "--json", "--", "remote:repo"]
+        return json.dumps(data)
+
+    monkeypatch.setattr(growth.subprocess, "check_output", read)
+    now = 0
+    monkeypatch.setattr(growth.time, "time", lambda: now)
+
+    def measure():
+        return growth.measure(tmp_path, "remote:repo", 1000, ["restic"])
+
+    for tick in range(32):
+        now = tick * growth.DAY
+        data["bytes"] += 1
+        measure()
+    saved = state.read_bytes()
+    assert len(json.loads(saved)) == 31
+    assert json.loads(saved)[0] == [growth.DAY, 102]
+    now += 10
+    data["bytes"] += 10
+    result = measure()
+    assert "+30 bytes" in result and "Repository: 142 bytes" in result
+    assert saved == state.read_bytes()
+    for field, invalid in (
+        ("sizeless", 1),
+        ("count", 0),
+        ("bytes", -1),
+        ("bytes", True),
+    ):
+        previous = data[field]
+        data[field] = invalid
+        with pytest.raises(ValueError):
+            measure()
+        data[field] = previous
+    del data["sizeless"]
+    with pytest.raises(KeyError):
+        measure()
+    data["sizeless"] = 0
+    now = 0
+    with pytest.raises(ValueError, match="Clock"):
+        measure()
+    assert state.read_bytes() == saved
+    for content in ("{}", "[]", "[[1,2],[0,3]]", "broken"):
+        state.write_text(content)
+        with pytest.raises(ValueError):
+            measure()
+        assert state.read_text() == content
+    config["id"] = "../invalid"
+    with pytest.raises(ValueError, match="identity"):
+        measure()
 
 
 def test_recovery_architectures(tmp_path, monkeypatch):

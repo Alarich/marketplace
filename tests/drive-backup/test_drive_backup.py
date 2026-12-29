@@ -76,6 +76,28 @@ class DriveBackupTests(unittest.TestCase):
             for folder in ("data", "index", "locks", "snapshots"):
                 (self.drive / store / folder).mkdir()
 
+    def test_growth_measures_each_repository_without_changing_it(self):
+        def contents():
+            return {p: p.read_bytes() for p in self.drive.rglob("*") if p.is_file()}
+
+        original = contents()
+        for flags, store in (([], "repo"), (["--private"], "private")):
+            result = self.run_cmd(TOOL, *flags, "growth", "1")
+            size = sum(
+                len(v)
+                for p, v in original.items()
+                if p.is_relative_to(self.drive / store)
+            )
+            self.assertIn(f"Repository: {size:,} bytes", result.stdout)
+            self.assertIn("budget reached", result.stdout)
+        self.assertIn("budget unknown", self.run_cmd(TOOL, "growth").stdout)
+        self.assertEqual(
+            len(list((self.root / "data/drive-backup/growth").glob("*.lock"))), 2
+        )
+        self.run_cmd(TOOL, "growth", "-1", ok=False)
+        self.run_cmd(TOOL, "growth", "1", "2", ok=False)
+        self.assertEqual(original, contents())
+
     def start_without_stores(self):
         shutil.rmtree(self.drive)
 

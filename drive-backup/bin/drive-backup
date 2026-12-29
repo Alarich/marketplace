@@ -19,12 +19,13 @@ Usage: drive-backup [--config FILE] [--private] <command>
               (extra restic flags allowed, e.g. --exclude PATTERN)
   dry-run     show what a backup would upload, without uploading (add -vv to list files)
   check       verify a random 5%, check rotate for the next group, or check 100% for all packs
+  growth      measure repository bytes and net growth (growth [BUDGET_BYTES])
   snapshots   list saved versions
   versions    list the versions of a file or folder; also finds deleted ones
               (versions PATH, or versions '*part-of-name*')
   get         copy an old version out, never over the original
               (get SNAPSHOT PATH [NEW_FOLDER], default ~/restored/<time>)
---private makes dry-run, check, snapshots, versions and get use the encrypted backup.
+--private makes dry-run, check, growth, snapshots, versions and get use the encrypted backup.
 EOF
 }
 
@@ -51,7 +52,9 @@ r() {
     auth=(--password-file "$PASSWORD_FILE")
   fi
   local cmd=(restic "${auth[@]}" --retry-lock 5m -r "rclone:$REMOTE/$repo")
-  if [[ ${1:-} == rotate ]]; then
+  if [[ ${1:-} == growth ]]; then
+    python3 "$HERE/growth.py" "$DATA/growth" "$REMOTE/$repo" "${2:-}" "${cmd[@]}"
+  elif [[ ${1:-} == rotate ]]; then
     python3 "$HERE/rotation.py" "$DATA/check-groups" "${cmd[@]}"
   else
     "${cmd[@]}" "$@"
@@ -265,7 +268,7 @@ case "$command" in
 init | paths | doctor) settings "$@"; exit ;;
 alert) exec "$HERE/scripts/alert" "$(settings data)" "${@:2}" ;; # run by systemd after a failure
 schedule) schedule; exit ;;
-backup | set-password | dry-run | check | snapshots | versions | get) load_config ;;
+backup | set-password | dry-run | check | growth | snapshots | versions | get) load_config ;;
 -h | --help | help) usage; exit ;;
 *) usage >&2; exit 2 ;;
 esac
@@ -305,6 +308,10 @@ check)
   else
     r check --read-data-subset "${2:-5%}"
   fi
+  ;;
+growth)
+  (( $# <= 2 )) || { usage >&2; exit 2; }
+  r growth "${2:-}"
   ;;
 snapshots) r snapshots ;;
 versions) versions "${2:?Usage: drive-backup versions PATH}" ;;
