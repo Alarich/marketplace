@@ -8,6 +8,7 @@ Usage: restore.sh [options] DESTINATION
   DESTINATION       a new or empty folder
   --from REMOTE     read straight from Drive, e.g. gdrive:my-backup
                     (default: the folder this script is in)
+  --system-tools    use programs from PATH only, ignoring the bundled copies
   --private         use the encrypted backup (settings and sign-ins); asks for its password
   --snapshot ID     restore an older version (default: latest)
   --include PATH    restore only this file or folder, given by its full original path;
@@ -34,10 +35,11 @@ is_empty_dir() {
 literal() { printf '%s' "$1" | sed 's/[][*?\\]/\\&/g'; }
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-name=repo from="" snapshot=latest list=0 check=0 lost=0 dest="" include=() wanted=()
+system_tools=0 name=repo from="" snapshot=latest list=0 check=0 lost=0 dest="" include=() wanted=()
 while (($#)); do
   case "$1" in
   --from) from="${2:?--from needs a value}"; shift 2 ;;
+  --system-tools) system_tools=1; shift ;;
   --private) name=private; shift ;;
   --snapshot) snapshot="${2:?--snapshot needs a value}"; shift 2 ;;
   --include)
@@ -68,13 +70,19 @@ fi
 tools="$(mktemp -d)"
 trap 'rm -rf "$tools"' EXIT
 for tool in restic rclone; do
-  if [[ -f $here/tools/$tool ]]; then
+  if ((system_tools == 0)) && [[ -f $here/tools/$tool ]]; then
     install -m 755 "$here/tools/$tool" "$tools/$tool"
     # Made for another kind of processor, or damaged: use an installed one instead.
     "$tools/$tool" version >/dev/null 2>&1 || rm -f "$tools/$tool"
   fi
 done
 PATH="$tools:$PATH"
+if ((system_tools)); then
+  restic version >/dev/null || { echo "Install a working restic on PATH for --system-tools" >&2; exit 1; }
+  if [[ -n $from ]]; then
+    rclone version >/dev/null || { echo "Install a working rclone on PATH for --from with --system-tools" >&2; exit 1; }
+  fi
+fi
 command -v restic >/dev/null || { echo "restic is missing or does not run: keep the tools/ folder next to this script, or install restic" >&2; exit 1; }
 
 if [[ -n $from ]]; then
