@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.8
+
+- Compares a saved test selection with failures from the full run and flags missing dependencies.
+
 ## 0.1.7
 
 - Raises the minimum supported Python version for the kit and its development commands to 3.12.

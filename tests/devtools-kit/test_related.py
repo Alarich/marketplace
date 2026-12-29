@@ -1,5 +1,8 @@
 """Which tests a change selects, in several languages and test systems."""
 
+import subprocess
+import sys
+
 import pytest
 
 
@@ -205,3 +208,85 @@ def test_declared_inputs(repo):
     repo.write("tests/unit/test_other.py", "# inputs: engine/ *.toml\n")
     assert "tests/unit/test_other.py" in select(repo, ["engine/text.py"], PY)[0]
     assert select(repo, ["conf/a.toml"], PY)[0] == ["tests/unit/test_other.py"]
+
+
+def test_audit_catches_indirect_inputs_and_keeps_failures_visible(repo):
+    repo.write("engine/prices.py", "cost = 0\n")
+    repo.write("data/renamed.csv", "0\n")
+    repo.write("engine/shared.py", "ready = False\n")
+    repo.write("tests/test_prices.py", "pass\n")
+    repo.write("tests/test_renamed.py", "pass\n")
+    repo.write(
+        "tests/test_import.py", "from engine.shared import ready\nassert ready\n"
+    )
+    dynamic = "from importlib import import_module\nassert import_module('engine.' + 'prices').cost\n"
+    lookup = 'from pathlib import Path\nassert next(Path("data").glob("*.csv")).read_text().strip() == "1"\n'
+    repo.write("tests/test_lookup.py", lookup)
+    repo.write("tests/test_dynamic.py", dynamic)
+    changed = ["engine/prices.py", "data/renamed.csv", "engine/shared.py"]
+    chosen, _ = select(repo, changed, PY)
+    assert chosen == [
+        "tests/test_import.py",
+        "tests/test_prices.py",
+        "tests/test_renamed.py",
+    ]
+    selected = repo.write("selected.txt", "\n".join(chosen))
+    report = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from pathlib import Path
+import runpy
+for path in sorted(Path("tests").glob("test_*.py")):
+    try:
+        runpy.run_path(str(path))
+    except AssertionError:
+        print(path.as_posix())
+""",
+        ],
+        cwd=repo.root,
+        env=repo.env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    failed = repo.write("failed.txt", report.stdout + "./tests/test_lookup.py\n")
+    args = ("devtools/lib/related_tests.py", "--audit", str(selected), str(failed))
+    repo.write("tests/test_dynamic.py", "# inputs: engine/prices.py\n" + dynamic)
+    repo.write("tests/test_lookup.py", "# inputs: data/\n" + lookup)
+    # The audit uses the saved selection, even after the dependency comments change.
+    result = repo.run(*args, DEVTOOLS_CHANGED="unused")
+    assert result.returncode == 1 and not result.stdout
+    assert "3 selected, 3 failed, 2 missed" in result.stderr
+    assert "missed tests/test_dynamic.py" in result.stderr
+    assert "missed tests/test_lookup.py" in result.stderr
+    assert "missed tests/test_import.py" not in result.stderr
+    assert "inputs:" in result.stderr
+    chosen, _ = select(repo, changed, PY)
+    selected.write_text("\n".join(chosen))
+    result = repo.run(*args)
+    assert result.returncode == 1
+    assert "5 selected, 3 failed, 0 missed" in result.stderr
+    failed.write_text("")
+    assert repo.run(*args).returncode == 0
+
+
+def test_audit_rejects_bad_reports_and_selection_options(repo):
+    selected = repo.write("chosen files", "tests/with spaces.py\n")
+    failed = repo.write("failed", "tests/with spaces.py\n")
+    args = ("devtools/lib/related_tests.py", "--audit", str(selected), str(failed))
+    assert "1 selected, 1 failed, 0 missed" in repo.run(*args).stderr
+    for extra in ("--explain", "--all", PY):
+        assert repo.run(*args, extra).returncode == 2
+    for path in ("/wrong.py", "../other", "."):
+        failed.write_text(path)
+        assert repo.run(*args).returncode == 2
+    failed.write_text("tests/with spaces.py::TestOrders::test_total[param]")
+    invalid = repo.run(*args)
+    assert invalid.returncode == 2 and "remove the :: test ID" in invalid.stderr
+    assert "missed" not in invalid.stderr
+    failed.unlink()
+    assert repo.run(*args).returncode == 2
+    assert repo.run(args[0]).returncode == 2

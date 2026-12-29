@@ -2,6 +2,10 @@
 """Print the test files that the changed files can affect, one per line, for a test item of devtools/validate.
 
 Usage: related_tests.py [--explain] [--all] [--changed FILE] PATTERN...
+       related_tests.py --audit SELECTED FAILED
+  --audit         compare two lists of repository-relative test files, one path per line.
+                  Use the saved selection and the failures from the full run at the same revision.
+                  Any failed test returns 1, including a failure the selection caught.
   PATTERN         which files are tests, such as 'tests/**/test_*.py' or 'src/**/*.test.ts'
   --changed FILE  a list of changed files. Default: $DEVTOOLS_CHANGED, which `devtools/validate --changed` sets.
                   Without either, every test is printed
@@ -371,15 +375,62 @@ def is_shared_by_folder(name):
     )
 
 
+def audit(selected, failed):
+    """Compare the actual lists without running selection again on a different tree."""
+
+    def paths(path):
+        files = set()
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            if not line:
+                continue
+            if "::" in line:
+                raise ValueError(
+                    f"expected a test file in {path}, remove the :: test ID suffix"
+                )
+            name = Path(line)
+            if name.is_absolute() or ".." in name.parts or not name.parts:
+                raise ValueError(f"expected a repository-relative test path in {path}")
+            files.add(name.as_posix())
+        return files
+
+    chosen, failures = paths(selected), paths(failed)
+    missed = failures - chosen
+    print(
+        f"{len(chosen)} selected, {len(failures)} failed, {len(missed)} missed"
+        f" (test files)",
+        file=sys.stderr,
+    )
+    for test in sorted(missed):
+        print(
+            f"  missed {test}: declare the dependency with an inputs: comment or a shared group",
+            file=sys.stderr,
+        )
+    return int(bool(failures))
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("patterns", nargs="+", metavar="PATTERN")
-    parser.add_argument("--changed", default=os.environ.get("DEVTOOLS_CHANGED"))
+    parser.add_argument("patterns", nargs="*", metavar="PATTERN")
+    parser.add_argument("--audit", nargs=2, metavar=("SELECTED", "FAILED"))
+    parser.add_argument("--changed")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--explain", action="store_true")
     args = parser.parse_args()
+    if args.audit:
+        if args.patterns or args.changed is not None or args.all or args.explain:
+            parser.error(
+                "--audit takes only the saved selection and the full-run failure list"
+            )
+        try:
+            return audit(*args.audit)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    if not args.patterns:
+        parser.error("at least one test pattern is required")
+    if args.changed is None:
+        args.changed = os.environ.get("DEVTOOLS_CHANGED")
     names = all_files()
     tests = sorted(name for name in names if is_test(name, args.patterns))
     if not tests:
