@@ -30,14 +30,18 @@ You are helping the owner of this backup. If they have not said what they want, 
 
 ## 1. Reach the backup
 
-You need Linux or WSL. The programs in `tools/` run only on the same processor type as the computer that made the backup. Check free space first with `df -h ~ /tmp`. On WSL, also check `/mnt/c`, because WSL's disk file grows there. `restore.sh` uses some space in `/tmp` and removes it afterwards.
+You need Linux or WSL. The programs in `tools/` run only on the same processor type as the computer that made the backup. Compare the architectures in `CONTENTS.md` with `uname -m`. If they differ or are unknown, use installed programs as described in `RESTORE.md`. Check `restic version` and, for remote access, `rclone version`. Add `--system-tools` to each restore command and use `rclone config` instead of the bundled program. Check free space first with `df -h ~ /tmp`. On WSL, also check `/mnt/c`, because WSL's disk file grows there. `restore.sh` uses some space in `/tmp` and removes it afterwards.
 
-Check whether rclone is connected: `rclone lsf gdrive:` lists `@FOLDER@/` if it is. Then choose one of these.
+Use the remote name before the colon in `@REMOTE@` wherever these instructions say `gdrive`. Check the connection with `rclone lsf gdrive:`. It should list `@FOLDER@/`. Then choose one of these.
 
-**rclone is connected.** Download only the script and restic, about 40 MB. `restore.sh` then downloads only what the restore needs.
+**rclone is connected.** Download the script, instructions and tool architectures first.
 
-    rclone copy "@REMOTE@" ~/backup-kit --include /restore.sh --include /tools/restic
+    rclone copy "@REMOTE@" ~/backup-kit --include /restore.sh --include /CONTENTS.md --include /RESTORE.md
     cd ~/backup-kit
+
+Compare `CONTENTS.md` with `uname -m` now. When using installed tools, skip the next download. Only if the bundled restic matches this machine and you want to use it, run this from `~/backup-kit`.
+
+    rclone copyto "@REMOTE@/tools/restic" tools/restic
 
 Add `--from "@REMOTE@"` to every `restore.sh` command below.
 
@@ -50,7 +54,7 @@ Add `--from "@REMOTE@"` to every `restore.sh` command below.
 
 If the check names a missing file, the user downloads that file again into the same folder.
 
-**The user wants a few files and rclone is not connected.** The user downloads `restore.sh` and `tools/` in a browser, about 120 MB. `tools/` arrives as a zip. Unpack it so that `tools/` is beside `restore.sh`. In that folder the user runs this to connect Google Drive as `gdrive`:
+**The user wants a few files and rclone is not connected.** The user downloads `restore.sh`, `CONTENTS.md` and `RESTORE.md` in a browser. For installed tools, skip the tool download and run `rclone config`. For matching bundled tools, download `tools/` as well. `tools/` arrives as a zip. Unpack it so that `tools/` is beside `restore.sh`. In that folder the user runs this to connect Google Drive as `gdrive`:
 
     chmod +x tools/rclone && tools/rclone config
 

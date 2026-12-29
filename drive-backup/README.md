@@ -85,7 +85,7 @@ Keep the password in a password manager as well. Nobody can open the encrypted b
 
 ## Limits
 
-- It needs Linux or WSL with systemd. The uploaded copies of restic and rclone run only on the same processor type as the computer that made the backup.
+- It needs Linux or WSL with systemd. The uploaded copies of restic and rclone run only on the same processor type as the computer that made the backup. On another processor, follow [the recovery guide](kit/RESTORE.md#restore-on-another-processor) and use `--system-tools` if `bash restore.sh --help` lists it. With an older kit, omit the flag. The older script tries installed tools when the bundled copies cannot run.
 - The timer runs the plugin folder that `schedule` was run from. A hosted install gets a new folder with each version, so accept the update when the agent offers it. Before you uninstall the plugin, run `systemctl --user disable --now drive-backup.timer`.
 - It never deletes old versions, so the Drive folder keeps growing.
 - A changing file may be saved half-written. For standalone SQLite databases, list absolute file paths in `private.sqlite` to capture committed writes, including those in the write-ahead log. Follow [the restore instructions](skills/drive-backup/references/configuration.md#live-sqlite-databases). Keep applications with coordinated checkpoints or decision journals on their own recovery procedure.

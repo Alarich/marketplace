@@ -212,12 +212,29 @@ def export(config, path: Path, target: Path, *, reading=False) -> None:
     (target / "CONTENTS.md").write_text(contents(config), encoding="utf-8")
 
 
+def tool_architecture(name: str) -> str:
+    """Read the binary's ELF machine type without executing it or exposing its path."""
+    found = shutil.which(name)
+    if found:
+        try:
+            with Path(found).open("rb") as program:
+                header = program.read(20)
+        except OSError:
+            return "unknown"
+        if len(header) == 20 and header[:6] == b"\x7fELF\x02\x01":
+            machine = int.from_bytes(header[18:20], "little")
+            return {62: "x86_64", 183: "aarch64"}.get(machine, "unknown")
+    return "unknown"
+
+
 def contents(config) -> str:
     def block(items):
         return "".join(f"    {item}\n" for item in items) or "    (nothing)\n"
 
     return (
         "# What this backup contains\n\n`~` is the home folder of the computer that made it.\n\n"
+        "## Bundled tools\n\n"
+        f"restic: {tool_architecture('restic')}, rclone: {tool_architecture('rclone')}\n\n"
         "## repo (no password)\n\n" + block(config["sources"]) + "\n"
         "## private (encrypted)\n\n" + block(config["private"]["sources"]) + "\n"
         "## Left out\n\nBoth leave out files that can be installed or built again:\n\n"

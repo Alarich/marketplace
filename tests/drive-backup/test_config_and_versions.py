@@ -28,6 +28,20 @@ config = load("config")
 versions = load("versions")
 
 
+def test_recovery_architectures(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    tool = tmp_path / "restic"
+    assert config.tool_architecture("restic") == "unknown"
+    for machine, label in ((62, "x86_64"), (183, "aarch64"), (0, "unknown")):
+        tool.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+        tool.chmod(0o755)
+        assert config.tool_architecture("restic") == label
+    tool.write_bytes(b"#!/bin/sh\nexit 1\n")
+    assert config.tool_architecture("restic") == "unknown"
+    monkeypatch.setattr(config.shutil, "which", lambda name: str(tmp_path / "gone"))
+    assert config.tool_architecture("restic") == "unknown"
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))

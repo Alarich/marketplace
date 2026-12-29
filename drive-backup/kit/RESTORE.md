@@ -17,6 +17,18 @@ The commands below restore `repo/`. For the other backup, add `--private` and ty
 
 `restore.sh` writes only to a new or empty folder and never changes the backup. You cannot open the files in `repo/` and `private/` directly, because restic packs them.
 
+## Restore on another processor
+
+Compare `uname -m` with the tool architectures in `CONTENTS.md`. If they differ, the entry is unknown or you prefer local programs, install [restic](https://restic.net/) 0.17 or newer for this Linux machine. For option C also install [rclone](https://rclone.org/). Use the copies on your PATH. For a downloaded backup, run these commands from its folder.
+
+    restic version
+    bash restore.sh --system-tools --check
+    bash restore.sh --system-tools ~/restored
+
+For option C, run `rclone version` and `rclone config` instead of running the bundled rclone. Add `--system-tools` to each restore command. Check the version and run `--check` before restoring.
+
+## Choose a source
+
 Choose one way to reach the backup. A and B work without rclone.
 
 ## A. Download it in a browser
@@ -48,7 +60,7 @@ In the Drive folder, right-click `@FOLDER@`, make it available offline and wait 
 
 ## C. Read it from Drive with rclone
 
-This way uses the least disk space and suits a few folders. Download `restore.sh` and `tools/` into one folder. Then connect a remote called `gdrive`:
+This way uses the least disk space and suits a few folders. Download `restore.sh` and `CONTENTS.md` into one folder. In rclone, name the remote after the part before the colon in `@REMOTE@` (normally `gdrive`). If using installed tools, run `rclone config` and `bash restore.sh --system-tools --from "@REMOTE@" ~/restored`. Otherwise download the matching `tools/` folder as well and configure that same remote.
 
     chmod +x tools/rclone && tools/rclone config
     bash restore.sh --from "@REMOTE@" ~/restored

@@ -290,6 +290,36 @@ esac
         self.assertEqual([p.name for p in dest.iterdir()], ["mine.txt"])
         self.assertEqual((dest / "mine.txt").read_text(), "mine")
 
+    def test_system_tools_skip_bundled_copies(self):
+        self.run_cmd(TOOL, "backup")
+        contents = (self.drive / "CONTENTS.md").read_text()
+        self.assertIn("restic: ", contents)
+        self.assertIn("rclone: ", contents)
+        marker = self.root / "touched"
+        for name in ("restic", "rclone"):
+            (self.drive / "tools" / name).write_text(
+                f'#!/bin/sh\ntouch "{marker}"\nexit 1\n'
+            )
+        self.restore("--system-tools", "--check")
+        dest = self.root / "system"
+        self.restore("--system-tools", "--from", self.drive, dest)
+        source = self.src / "app/main.py"
+        self.assertEqual(
+            (dest / source.relative_to("/")).read_bytes(), source.read_bytes()
+        )
+        commands = self.root / "commands"
+        commands.mkdir()
+        self.env["PATH"] = f"{commands}{os.pathsep}{self.env['PATH']}"
+        for name in ("rclone", "restic"):
+            broken = commands / name
+            broken.write_text("#!/bin/sh\nexit 2\n")
+            broken.chmod(0o755)
+            failed = self.restore(
+                "--system-tools", "--from", self.drive, "--list", ok=False
+            )
+            self.assertIn(f"working {name}", failed.stderr)
+        self.assertFalse(marker.exists())
+
     def test_browser_download_restores_without_rclone(self):
         self.run_cmd(TOOL, "backup")
         # Zip round trip: loses executable bits and empty folders, like a Drive download.
