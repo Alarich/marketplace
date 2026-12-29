@@ -1,10 +1,10 @@
 # Full-text fallback
 
-Choose Markdown or plain-text project docs that benefit from exact retrieval, such as a runbook with examples, tables, literal values and exceptions. Review the complete contents of each file first. Exclude secrets, test and evaluation keys, answer material, raw logs, history, third-party trees and generated content. The explicit selection is the scope control. The helper does not scan for secrets or apply `.openwikiignore`. If a document mixes approved and excluded information, leave it out and record the gap. Keep the selection and snapshot on access-controlled storage outside the checkout. A copied document has the same sensitivity as its source.
+Confirm [source scope and model access](setup.md#scope-and-installation) before reading any document. Choose approved Markdown or plain-text files that benefit from exact retrieval, such as a runbook with examples, tables, literal values and exceptions. The helper processes every byte of each selected file. It does not scan for secrets or apply `.openwikiignore`. If access to the entire document is uncertain, leave it out and record the gap. Keep the selection and snapshot on access-controlled storage outside the checkout. A copied document has the same sensitivity as its source.
 
 ## Build and verify
 
-Save one canonical Git-root-relative path per line in a UTF-8 selection file. Use plain paths with forward slashes and no blank lines or comments. For example, a project might select these two documents.
+Save one canonical Git-root-relative path per line in a UTF-8 selection file. Use forward slashes. Omit colons, backslashes, blank lines and comments. For example, a project might select these two documents.
 
 ```text
 README.md

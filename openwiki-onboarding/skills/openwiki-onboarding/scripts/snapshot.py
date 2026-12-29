@@ -1,6 +1,7 @@
 """Build or verify a lossless, searchable snapshot of explicitly selected docs."""
 
 import argparse
+import codecs
 import hashlib
 import json
 import re
@@ -10,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 HEADING = re.compile(rb"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 FENCE = re.compile(rb"^ {0,3}(`{3,}|~{3,})(.*)")
+LIST_ITEM = re.compile(rb"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?= |$)")
 SUFFIXES = {".md", ".markdown", ".txt"}
 
 
@@ -20,18 +22,32 @@ def sections(data: bytes) -> list[dict]:
     start, first = 0, 1
     stack: list[tuple[int, str]] = []
     fence = b""
+    list_indent = 0
     lines = data.split(b"\n")
     if lines[-1] == b"":
         lines.pop()
     for number, line in enumerate(lines, 1):
         content = line.rstrip(b"\r")
+        if number == 1:
+            content = content.removeprefix(codecs.BOM_UTF8)
+        # A blank line can separate blocks belonging to the same list item.
+        if not fence and content.strip():
+            expanded = content.expandtabs(4)
+            if list_indent and expanded.startswith(b" " * list_indent):
+                offset += len(line) + 1
+                continue
+            list_indent = 0
+            if item := LIST_ITEM.match(expanded):
+                rest = expanded[item.end() :]
+                spaces = len(rest) - len(rest.lstrip(b" "))
+                list_indent = item.end() + (spaces if 1 <= spaces <= 4 else 1)
         marker = FENCE.match(content)
         if fence:
             if marker:
                 run, rest = marker.groups()
                 if run.startswith(fence) and not rest.strip():
                     fence = b""
-        elif marker:
+        elif marker and (marker[1].startswith(b"~") or b"`" not in marker[2]):
             fence = marker[1]
         elif match := HEADING.match(content):
             if offset > start:
@@ -62,6 +78,8 @@ def source_path(root: Path, name: str) -> Path:
     relative = PurePosixPath(name)
     if (
         relative.as_posix() != name
+        or "\\" in name
+        or ":" in name
         or relative.is_absolute()
         or not relative.parts
         or any(part.startswith(".") for part in relative.parts)
@@ -112,7 +130,7 @@ def build(output: Path, files: dict[str, bytes]) -> None:
             dest = output / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
-    except OSError:
+    except BaseException:
         shutil.rmtree(output)
         raise
 

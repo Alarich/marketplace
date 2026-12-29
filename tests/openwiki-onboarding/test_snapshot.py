@@ -70,6 +70,27 @@ def test_round_trip(project, tmp_path):
     assert (second / "index.json").read_bytes() == (output / "index.json").read_bytes()
 
 
+def test_bom_and_inline_backticks_preserve_heading_ranges():
+    data = b"\xef\xbb\xbf# Start\r\n```a ` b```\r\n## End"
+    assert snapshot["sections"](data) == [
+        {"path": ["Start"], "lines": [1, 2], "bytes": [0, data.index(b"##")]},
+        {
+            "path": ["Start", "End"],
+            "lines": [3, 3],
+            "bytes": [data.index(b"##"), len(data)],
+        },
+    ]
+
+
+@pytest.mark.parametrize("item", [b"- example", b"+", b"1. item", b"*     code"])
+def test_list_blocks_do_not_split_or_hide_sections(item):
+    data = b"# Start\n" + item + b"\n\n   ## Nested\n   ```\n# End\n  ## Real"
+    rows = snapshot["sections"](data)
+    assert [row["path"] for row in rows] == [["Start"], ["End"], ["End", "Real"]]
+    assert rows[0]["bytes"] == [0, data.index(b"# End")]
+    assert rows[0]["lines"] == [1, 5]
+
+
 @pytest.mark.parametrize(
     "change",
     ["source", "index", "bytes", "extra", "missing", "link", "missing-output"],
@@ -126,6 +147,12 @@ def test_build_rejects_invalid_selection(project, paths):
     assert not output.exists()
 
 
+@pytest.mark.parametrize("path", ["docs\\guide.md", "C:/guide.md", "docs/D:guide.md"])
+def test_nonportable_paths_rejected_before_io(tmp_path, path):
+    with pytest.raises(ValueError, match="canonical"):
+        snapshot["source_path"](tmp_path, path)
+
+
 @pytest.mark.parametrize("data", [b"\x00", b"\xff", b"legacy\rtext\r"])
 def test_build_rejects_non_text(project, data):
     root, _, output = project
@@ -147,13 +174,14 @@ def test_refuse_overwrite_or_in_tree_output(project):
     assert not (root / "snapshot").exists()
 
 
-def test_failed_build_cleans_up_its_own_output(project, monkeypatch):
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_failed_build_cleans_up_its_own_output(project, monkeypatch, error):
     _, _, output = project
 
     def fail(_path, _data):
-        raise OSError("write failed")
+        raise error("write failed")
 
     monkeypatch.setattr(Path, "write_bytes", fail)
-    with pytest.raises(SystemExit, match="1"):
+    with pytest.raises(SystemExit if error is OSError else KeyboardInterrupt):
         main(["build", *map(str, project)])
     assert not output.exists()

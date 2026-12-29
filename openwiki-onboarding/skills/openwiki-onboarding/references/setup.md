@@ -2,7 +2,9 @@
 
 ## Scope and installation
 
-Inventory authoritative project docs and code, ownership, runtime entrypoints, operational workflows, config defaults, edge cases, and focused assertions that establish behavior. Review paths before sending any content to the host model. Use approved, current repository sources. Exclude credentials, environment dumps, private runtime state, generated output, raw history or logs, archives, third-party trees, and test or evaluation keys and answer material. A focused test may establish behavior without reproducing its data. Record exclusions by category and path pattern. Add relevant directory and file patterns to any existing `.openwikiignore`, preserve its existing rules, and honor the same scope in agent file reads. For repositories with mixed access, run in a checkout that exposes only approved sources. Reconcile conflicting authoritative sources with the maintainer or mark the uncertainty.
+Establish model access and approved paths from existing authorization or ask the maintainer before opening files. For mixed access, use a checkout exposing only approved sources. Exclude credentials, environment dumps, private runtime state, generated output, raw history or logs, archives, third-party trees, and test or evaluation keys and answer material. Record exclusions by category and path pattern. Preserve existing `.openwikiignore` rules, add missing exclusions and honor the same scope in agent file reads.
+
+Inventory approved docs, ownership, runtime entrypoints, workflows, config defaults, edge cases and focused assertions. A test may establish behavior without reproducing its data. Reconcile conflicting authoritative sources with the maintainer or mark the uncertainty.
 
 Use Node.js 22.22.0 or later and the pinned LangChain release. Check `node --version`, `openwiki --version`, and `openwiki integrations list`. Install or change the integration when the user has authorized setup on that host. Use the existing host's authenticated model and restart the agent to load its native OpenWiki skill and tools.
 
