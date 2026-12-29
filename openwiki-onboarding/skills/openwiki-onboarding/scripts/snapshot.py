@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 HEADING = re.compile(rb"^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)")
 FENCE = re.compile(rb"^ {0,3}(`{3,}|~{3,})(.*)")
 LIST_ITEM = re.compile(rb"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?= |$)")
+THEMATIC_BREAK = re.compile(rb" {0,3}([*_-])(?: *\1){2,} *")
 SUFFIXES = {".md", ".markdown", ".txt"}
 
 
@@ -37,7 +38,9 @@ def sections(data: bytes) -> list[dict]:
                 offset += len(line) + 1
                 continue
             list_indent = 0
-            if item := LIST_ITEM.match(expanded):
+            if not THEMATIC_BREAK.fullmatch(expanded) and (
+                item := LIST_ITEM.match(expanded)
+            ):
                 rest = expanded[item.end() :]
                 spaces = len(rest) - len(rest.lstrip(b" "))
                 list_indent = item.end() + (spaces if 1 <= spaces <= 4 else 1)

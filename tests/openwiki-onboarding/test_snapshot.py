@@ -82,7 +82,18 @@ def test_bom_and_inline_backticks_preserve_heading_ranges():
     ]
 
 
-@pytest.mark.parametrize("item", [b"- example", b"+", b"1. item", b"*     code"])
+@pytest.mark.parametrize("divider", [b"* * *", b"- - -", b"*\t**  * ", b"_ _ _"])
+def test_thematic_break_does_not_start_a_list(divider):
+    data = divider + b"\n  # Start\n" + divider + b"\n  ~~~sh\n# comment\n  ~~~\n## End"
+    rows = snapshot["sections"](data)
+    assert [row["path"] for row in rows] == [[], ["Start"], ["Start", "End"]]
+    assert rows[1]["lines"] == [2, 6]
+    assert rows[1]["bytes"] == [len(divider) + 1, data.index(b"## End")]
+
+
+@pytest.mark.parametrize(
+    "item", [b"- example", b"+", b"1. item", b"*     code", b"- * -"]
+)
 def test_list_blocks_do_not_split_or_hide_sections(item):
     data = b"# Start\n" + item + b"\n\n   ## Nested\n   ```\n# End\n  ## Real"
     rows = snapshot["sections"](data)
