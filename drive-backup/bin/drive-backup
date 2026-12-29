@@ -18,7 +18,7 @@ Usage: drive-backup [--config FILE] [--private] <command>
   backup      upload new snapshots of "sources" and, encrypted, of "private.sources"
               (extra restic flags allowed, e.g. --exclude PATTERN)
   dry-run     show what a backup would upload, without uploading (add -vv to list files)
-  check       verify the backup; downloads and re-checksums a random 5% (or: check 100%)
+  check       verify a random 5%, check rotate for the next group, or check 100% for all packs
   snapshots   list saved versions
   versions    list the versions of a file or folder; also finds deleted ones
               (versions PATH, or versions '*part-of-name*')
@@ -50,7 +50,12 @@ r() {
     [[ -s $PASSWORD_FILE ]] || { echo "No password for the encrypted backup; run: drive-backup set-password" >&2; return 1; }
     auth=(--password-file "$PASSWORD_FILE")
   fi
-  restic "${auth[@]}" --retry-lock 5m -r "rclone:$REMOTE/$repo" "$@"
+  local cmd=(restic "${auth[@]}" --retry-lock 5m -r "rclone:$REMOTE/$repo")
+  if [[ ${1:-} == rotate ]]; then
+    python3 "$HERE/rotation.py" "$DATA/check-groups" "${cmd[@]}"
+  else
+    "${cmd[@]}" "$@"
+  fi
 }
 
 # True only for a folder we can read and that holds nothing, hidden files included.
@@ -293,7 +298,14 @@ dry-run)
   fi
   snapshot --dry-run --no-lock "${@:2}"
   ;;
-check) r check --read-data-subset "${2:-5%}" ;;
+check)
+  if [[ ${2:-} == rotate ]]; then
+    [[ $# == 2 ]] || { usage >&2; exit 2; }
+    r rotate
+  else
+    r check --read-data-subset "${2:-5%}"
+  fi
+  ;;
 snapshots) r snapshots ;;
 versions) versions "${2:?Usage: drive-backup versions PATH}" ;;
 get) get "${2:?Usage: drive-backup get SNAPSHOT PATH [NEW_FOLDER]}" "${3:?Give the path of the file or folder}" "${4:-}" ;;

@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.3.0
+
+- Adds an optional rotating integrity check that retries a failed pack group next time.
+
 ## 0.2.0
 
 - Backs up selected live SQLite databases as checked copies in the encrypted snapshot.
