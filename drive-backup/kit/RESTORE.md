@@ -60,7 +60,7 @@ In the Drive folder, right-click `@FOLDER@`, make it available offline and wait 
 
 ## C. Read it from Drive with rclone
 
-This way uses the least disk space and suits a few folders. Download `restore.sh` and `tools/` into one folder. Then connect a remote called `gdrive`:
+This way uses the least disk space and suits a few folders. Download `restore.sh` and `CONTENTS.md` into one folder. If using installed tools, run `rclone config` and `bash restore.sh --system-tools --from "@REMOTE@" ~/restored`. Otherwise download the matching `tools/` folder as well and connect a remote called `gdrive`.
 
     chmod +x tools/rclone && tools/rclone config
     bash restore.sh --from "@REMOTE@" ~/restored
