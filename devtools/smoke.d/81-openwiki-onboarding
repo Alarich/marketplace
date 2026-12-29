@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# openwiki-onboarding: build and verify a snapshot from temporary docs.
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+
+snapshot="$REPO/openwiki-onboarding/skills/openwiki-onboarding/scripts/snapshot.py"
+mkdir "$SMOKE_TMP/source"
+printf '# Retry\n\nRetry once.\n' >"$SMOKE_TMP/source/guide.md"
+printf 'guide.md\n' >"$SMOKE_TMP/selection"
+step "build a snapshot" python3 "$snapshot" build "$SMOKE_TMP/source" "$SMOKE_TMP/selection" "$SMOKE_TMP/snapshot"
+step "verify the snapshot" python3 "$snapshot" verify "$SMOKE_TMP/source" "$SMOKE_TMP/selection" "$SMOKE_TMP/snapshot"

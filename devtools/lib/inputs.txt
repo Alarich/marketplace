@@ -7,7 +7,7 @@ unchecked: LICENSE AGENTS.md CLAUDE.md ROADMAP.md docs/
 broad groups:
 # @name: patterns that several items share. An item uses them with `# inputs: @name`.
 # Every plugin folder in .claude-plugin/marketplace.json. Keep the two equal.
-@plugins: agent-defaults/ aiusage/ autocleanup/ ccc/ devtools-kit/ drive-backup/ github-report/ html-report/ review/
+@plugins: agent-defaults/ aiusage/ autocleanup/ ccc/ devtools-kit/ drive-backup/ github-report/ html-report/ openwiki-onboarding/ review/
 @plugins: session-analyzer/ session-archive/ skill-guard/ topic-time/ worker/
 @code: @plugins devtools/ lib/ tests/ conftest.py
 # What the plugin suites use.
