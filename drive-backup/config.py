@@ -140,10 +140,25 @@ def databases(config, path, stage):
         raise ConfigError(
             "private.sqlite needs distinct filenames outside staging. Keep auxiliary files separate."
         )
+    # Older timers ignore private.sqlite. Their ordinary excludes must already protect the data.
+    if config["sources"]:
+        exclusions = {pattern(value) for value in config["exclude"]}
+        for file in [stage, *sources]:
+            if any(
+                literal(parent) in exclusions
+                for parent in file.parents
+                if parent != Path("/")
+            ):
+                continue
+            suffixes = ("",) if file == stage else ("", "-wal", "-shm", "-journal")
+            if any(literal(file) + suffix not in exclusions for suffix in suffixes):
+                raise ConfigError(
+                    "protect private.sqlite files, sidecars and staging in exclude before enabling backup"
+                )
     return [str(file) for file in sources]
 
 
-def settings(config, path: Path):
+def settings(config, path: Path, *, reading=False):
     """Every value bin/drive-backup needs; lists become one file each, one item per line."""
     secret = password_file(config, path)
     # The key to the encrypted backup must never be in a backup, whatever the sources are.
@@ -155,7 +170,7 @@ def settings(config, path: Path):
         for end in ("", ".new")
     ]
     stage = aidt_paths.data_dir(PLUGIN) / "sqlite-exports"
-    sqlite = databases(config, path, stage)
+    sqlite = [] if reading else databases(config, path, stage)
     never.extend(
         literal(Path(file)) + suffix
         for file in sqlite
@@ -181,8 +196,8 @@ def settings(config, path: Path):
     }
 
 
-def export(config, path: Path, target: Path) -> None:
-    for name, value in settings(config, path).items():
+def export(config, path: Path, target: Path, *, reading=False) -> None:
+    for name, value in settings(config, path, reading=reading).items():
         text = (
             value if isinstance(value, str) else "".join(item + "\n" for item in value)
         )
@@ -293,6 +308,7 @@ def main() -> int:
         "command", choices=("init", "paths", "doctor", "export", "data")
     )
     parser.add_argument("target", nargs="?", type=Path)
+    parser.add_argument("--read-only", action="store_true")
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     path = (args.config or aidt_paths.default_config(PLUGIN)).expanduser().absolute()
@@ -308,7 +324,7 @@ def main() -> int:
     config, warnings = load(path)
     for text in warnings:
         print(f"drive-backup: {text}", file=sys.stderr)
-    export(config, path, args.target)
+    export(config, path, args.target, reading=args.read_only)
     return 0
 
 

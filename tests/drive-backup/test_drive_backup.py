@@ -99,9 +99,14 @@ class DriveBackupTests(unittest.TestCase):
         return self.run_cmd("bash", self.drive / "restore.sh", *args, ok=ok)
 
     def test_wal_copy_in_the_same_encrypted_snapshot(self):
-        source = self.src / "reading #1.db"
+        source = self.src / "state" / "reading #1.db"
+        source.parent.mkdir()
         stage = self.root / "data/drive-backup/sqlite-exports"
         self.configure(private={"sources": ["~/.conf*"], "sqlite": [str(source)]})
+        self.assertIn(
+            "protect private.sqlite", self.run_cmd(TOOL, "backup", ok=False).stderr
+        )
+        self.configure(exclude=[str(source.parent), str(stage)])
         with closing(sqlite3.connect(source)) as live:
             live.execute("PRAGMA journal_mode=WAL")
             live.execute("CREATE TABLE edits(n)")
@@ -135,9 +140,16 @@ class DriveBackupTests(unittest.TestCase):
                     saved.execute("SELECT n FROM edits").fetchall(), [(42,)]
                 )
             self.configure(
-                sources=[], private={"sqlite": [str(source)], "exclude": ["*.db"]}
+                sources=[],
+                private={
+                    "sources": ["~/.conf*"],
+                    "sqlite": [str(source)],
+                    "exclude": ["*.db"],
+                },
             )
-            self.run_cmd(TOOL, "backup", ok=False)
+            before = set((self.drive / "private/snapshots").iterdir())
+            self.assertIn("excluded", self.run_cmd(TOOL, "backup", ok=False).stderr)
+            self.assertEqual(set((self.drive / "private/snapshots").iterdir()), before)
             self.assertFalse(stage.exists())
             self.configure(private={"sqlite": [str(source)]})
             self.run_cmd(TOOL, "backup")
@@ -146,11 +158,20 @@ class DriveBackupTests(unittest.TestCase):
             self.run_cmd(TOOL, "backup", ok=False)
             self.assertEqual((stage / "unfinished").read_text(), "another run")
 
+        moved = source.rename(source.with_name("relocated.db"))
+        source.symlink_to(moved)
+        self.run_cmd(
+            TOOL, "--private", "get", "latest", stage / source.name, self.root / "again"
+        )
+        self.run_cmd(TOOL, "--private", "dry-run", ok=False)
+
     def test_invalid_export_does_not_publish_a_private_snapshot(self):
         source = self.src / "bad.db"
         source.write_text("invalid")
         self.configure(sources=[], private={"sqlite": [str(source)]})
-        self.run_cmd(TOOL, "backup", ok=False)
+        failure = self.run_cmd(TOOL, "backup", ok=False)
+        self.assertIn("entry 1", failure.stderr)
+        self.assertIn("SQLITE_NOTADB", failure.stderr)
         self.assertFalse((self.root / "data/drive-backup/sqlite-exports").exists())
         self.assertEqual(list((self.drive / "private/snapshots").iterdir()), [])
 

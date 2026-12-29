@@ -34,7 +34,10 @@ settings() { python3 "$HERE/config.py" ${config_args[@]+"${config_args[@]}"} "$@
 load_config() {
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
-  settings export "$work"
+  case $command in
+  backup | dry-run) settings export "$work" ;;
+  *) settings export "$work" --read-only ;;
+  esac
   REMOTE="$(<"$work/remote")"
   PASSWORD_FILE="$(<"$work/password_file")"
   DATA="$(<"$work/data")"
@@ -107,6 +110,9 @@ snapshot() (
   mkdir -- "$stage" || return
   trap 'rm -rf -- "$stage"' EXIT
   python3 "$HERE/sqlite_export.py" prepare "$stage" "$work/sqlite" || return
+  # Try the actual exclusion flags against just the exports before publishing any private snapshot.
+  r "${args[@]}" "$@" --dry-run --json --verbose=2 -- "$stage" >"$work/preview" || return
+  python3 "$HERE/sqlite_export.py" preview "$stage" "$work/preview" || return
   if [[ $command == dry-run ]]; then
     r "${args[@]}" "$@" -- "${source_args[@]}"
     return
