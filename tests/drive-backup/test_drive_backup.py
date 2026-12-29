@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -98,6 +99,74 @@ class DriveBackupTests(unittest.TestCase):
 
     def restore(self, *args, ok=True):
         return self.run_cmd("bash", self.drive / "restore.sh", *args, ok=ok)
+
+    def test_scheduled_backup_after_plugin_move(self):
+        # Model only the manager's reload and enable state. Run the actual
+        # ExecStart against the local remote, never the user's systemd.
+        home = self.root / "home"
+        config = home / ".config/ai-dev-tools/drive-backup/config.json"
+        config.parent.mkdir(parents=True)
+        self.config.rename(config)
+        del self.env["AI_DEV_TOOLS_CONFIG_HOME"]
+        self.env["XDG_CONFIG_HOME"] = str(home / ".config")
+        commands = self.root / "commands"
+        commands.mkdir()
+        self.env["PATH"] = f"{commands}{os.pathsep}{self.env['PATH']}"
+        manager = commands / "systemctl"
+        manager.write_text(
+            """#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+    "--user daemon-reload")
+        mkdir -p loaded
+        cp .config/systemd/user/*.service .config/systemd/user/*.timer loaded/
+        ;;
+    "--user enable --now drive-backup.timer")
+        mkdir -p active
+        ln -sf ../loaded/drive-backup.timer active/drive-backup.timer
+        ;;
+    "--user list-timers drive-backup.timer --no-pager") test -f active/drive-backup.timer ;;
+    *) exit 2 ;;
+esac
+"""
+        )
+        manager.chmod(0o755)
+        old = self.root / "previous"
+        new = self.root / "new install"
+        shutil.copytree(PLUGIN, old)
+        shutil.copytree(PLUGIN, new)
+        service = home / "loaded/drive-backup.service"
+        timer = home / "active/drive-backup.timer"
+        program = new / "bin/drive-backup"
+        hook = new / "hooks/install-check"
+        original = (old / "systemd/drive-backup.timer").read_text()
+        (old / "systemd/drive-backup.timer").write_text(
+            original.replace("OnUnitInactiveSec=1h", "OnUnitInactiveSec=2h")
+        )
+        self.run_cmd(old / "bin/drive-backup", "schedule")
+        self.assertIn("OnUnitInactiveSec=2h", timer.read_text())
+        self.assertIn("differ from", self.run_cmd(hook).stdout)
+        shutil.rmtree(old)
+        self.assertIn(str(old), service.read_text())
+        self.assertIn("differ from", self.run_cmd(hook).stdout)
+
+        # A client with hooks disabled can still repair the stale timer.
+        hook.unlink()
+        self.run_cmd(program, "schedule")
+        self.assertEqual(list((home / "active").iterdir()), [timer])
+        self.assertEqual(timer.read_text(), original)
+        (line,) = re.findall(r"^ExecStart=(.+)$", service.read_text(), re.M)
+        command = shlex.split(line)
+        self.assertEqual(command, [str(program), "backup"])
+        source = self.src / "app/main.py"
+        source.write_text("updated after move\n")
+        self.run_cmd(*command)
+        dest = self.root / "restored"
+        self.restore(dest)
+        self.assertEqual(
+            (dest / source.relative_to("/")).read_bytes(), source.read_bytes()
+        )
 
     def test_wal_copy_in_the_same_encrypted_snapshot(self):
         source = self.src / "state" / "reading #1.db"
