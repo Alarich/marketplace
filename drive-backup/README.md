@@ -60,7 +60,7 @@ drive-backup versions PATH                    # every saved version, including d
 drive-backup get SNAPSHOT PATH [NEW_FOLDER]   # copy one version out
 ```
 
-Run `growth` between backups. It lists every object in the selected repository and keeps up to 31 local size samples at least a day apart. A repeat within a day shows the current size without saving another point. The fastest and slowest intervals give a range in days. Flat or falling intervals leave the upper end unknown. Omit the budget to see growth alone. This measures one repository, excluding the restore kit and unrelated Drive storage. The timer never runs this scan.
+Run `growth` between backups. It scans one repository on demand and keeps 31 local samples at least a day apart. A lock at either end or a changed snapshot list invalidates the scan. Same-day rechecks update only displayed size and remaining budget. Saved rates give a range in days. Flat or falling intervals leave its upper end unknown. Omit the budget for growth alone.
 
 Use `drive-backup check rotate` repeatedly to cover old packs. Each success advances one of [restic’s numbered groups](https://restic.readthedocs.io/en/stable/045_working_with_repos.html#checking-integrity-and-consistency). A failed group stays due. The next group is saved per repository in the local data folder, so a new machine starts at group 1. Packs added to a group already checked wait for the next cycle. Use `check 100%` for an immediate full read. These checks do not prune data or change the timer.
 
