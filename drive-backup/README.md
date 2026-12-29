@@ -53,10 +53,13 @@ drive-backup doctor                           # check the setup
 drive-backup dry-run                          # show what would be uploaded
 drive-backup backup
 drive-backup check                            # download and verify 5%; "check 100%" does everything
+drive-backup check rotate                     # verify the next of 20 pack groups
 drive-backup snapshots
 drive-backup versions PATH                    # every saved version, including deleted files
 drive-backup get SNAPSHOT PATH [NEW_FOLDER]   # copy one version out
 ```
+
+Use `drive-backup check rotate` repeatedly to cover old packs. Each success advances one of [restic’s numbered groups](https://restic.readthedocs.io/en/stable/045_working_with_repos.html#checking-integrity-and-consistency). A failed group stays due. The next group is saved per repository in the local data folder, so a new machine starts at group 1. Packs added to a group already checked wait for the next cycle. Use `check 100%` for an immediate full read. These checks do not prune data or change the timer.
 
 Put `--private` first to use the encrypted backup, for example `drive-backup --private versions ~/.bashrc`. To leave something out once, add a restic flag: `drive-backup backup --exclude '*.mp4'`.
 

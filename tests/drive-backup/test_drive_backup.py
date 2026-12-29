@@ -1,6 +1,7 @@
 """End-to-end tests: a temporary folder plays Google Drive; no real location is touched."""
 
 import importlib.util
+import fcntl
 import json
 import os
 import re
@@ -383,6 +384,71 @@ class DriveBackupTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode == 0, ok, result.stderr)
             self.assertEqual(self.password.exists(), ok)
+
+    def test_rotating_checks_are_separate_and_resume_after_a_failure(self):
+        self.run_cmd(TOOL, "backup")
+        self.assertIn("pack group 1/20", self.run_cmd(TOOL, "check", "rotate").stdout)
+        self.assertIn(
+            "pack group 1/20", self.run_cmd(TOOL, "--private", "check", "rotate").stdout
+        )
+        group_dir = self.root / "data/drive-backup/check-groups"
+        repo = self.drive / "repo"
+        config = self.run_cmd(
+            "restic", "-r", repo, "--insecure-no-password", "cat", "config"
+        )
+        state = group_dir / json.loads(config.stdout)["id"]
+        self.assertEqual(state.read_text().strip(), "2")
+        self.run_cmd(TOOL, "check")
+        self.assertEqual(state.read_text().strip(), "2")
+        with state.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn(
+                "already running",
+                self.run_cmd(TOOL, "check", "rotate", ok=False).stderr,
+            )
+        state.write_text("0")
+        self.run_cmd(TOOL, "check", "rotate", ok=False)
+        self.assertEqual(state.read_text(), "0")
+        state.write_text("20")
+        pack = next(p for p in (repo / "data").rglob("*") if p.is_file())
+        hidden = self.root / "held"
+        pack.rename(hidden)
+        self.run_cmd(TOOL, "check", "rotate", ok=False)
+        self.assertEqual(state.read_text(), "20")
+        hidden.rename(pack)
+        self.assertIn("pack group 20/20", self.run_cmd(TOOL, "check", "rotate").stdout)
+        self.assertEqual(state.read_text().strip(), "1")
+        self.assertIn(
+            "pack group 2/20", self.run_cmd(TOOL, "--private", "check", "rotate").stdout
+        )
+        self.run_cmd(TOOL, "check", "rotate", "extra", ok=False)
+
+    def test_rotating_check_reads_config_without_lock_and_stages_the_cursor_before_download(
+        self,
+    ):
+        stub = self.root / "restic"
+        folder = self.root / "data/drive-backup/check-groups"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'case " $* " in\n'
+            '  *" --no-lock cat config "*) printf \'{"id":"%064d"}\\n\' 1 ;;\n'
+            '  *" check --read-data-subset 1/20 "*) grep -qx 2 "$CURSORS"/tmp* ;;\n'
+            "  *) exit 11 ;;\nesac\n"
+        )
+        stub.chmod(0o755)
+        self.env["CURSORS"] = str(folder)
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
+        self.run_cmd(TOOL, "check", "rotate")
+        self.assertEqual((folder / f"{1:064d}").read_text(), "2\n")
+        self.assertFalse(list(folder.glob("tmp*")))
+
+    def test_rotating_check_refuses_an_invalid_identity(self):
+        stub = self.root / "restic"
+        stub.write_text("#!/bin/sh\nprintf '%s\\n' '{\"id\":\"../outside\"}'\n")
+        stub.chmod(0o755)
+        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
+        self.run_cmd(TOOL, "check", "rotate", ok=False)
+        self.assertFalse((self.root / "data/drive-backup/check-groups").exists())
 
     def test_check_detects_corruption(self):
         self.run_cmd(TOOL, "backup")
