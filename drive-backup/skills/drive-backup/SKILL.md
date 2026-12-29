@@ -42,6 +42,7 @@ If you find no version, check three things: whether `exclude` leaves the file ou
 | All snapshots | `drive-backup snapshots` |
 | Back up now | `systemctl --user start drive-backup.service` |
 | Preview without uploading | `drive-backup dry-run` |
+| Measure storage | `drive-backup growth` or `drive-backup growth BUDGET_BYTES`. Use a separate budget for each repository. |
 | Look for damage | `drive-backup check` (random 5%), `drive-backup check rotate` (next of 20 groups) or `drive-backup check 100%` (downloads everything) |
 | Include or exclude | edit the config, then `drive-backup dry-run` |
 | Turn on or update the timer | `drive-backup schedule`; run it again if the tool moves. A session hook offers this when the installed units are missing or differ. Ask the user first |

@@ -55,9 +55,12 @@ drive-backup backup
 drive-backup check                            # download and verify 5%; "check 100%" does everything
 drive-backup check rotate                     # verify the next of 20 pack groups
 drive-backup snapshots
+drive-backup growth 10000000000               # measure against a 10 GB repository budget
 drive-backup versions PATH                    # every saved version, including deleted files
 drive-backup get SNAPSHOT PATH [NEW_FOLDER]   # copy one version out
 ```
+
+Run `growth` between backups. It lists every object in the selected repository and keeps up to 31 local size samples at least a day apart. A repeat within a day shows the current size without saving another point. The fastest and slowest intervals give a range in days. Flat or falling intervals leave the upper end unknown. Omit the budget to see growth alone. This measures one repository, excluding the restore kit and unrelated Drive storage. The timer never runs this scan.
 
 Use `drive-backup check rotate` repeatedly to cover old packs. Each success advances one of [restic’s numbered groups](https://restic.readthedocs.io/en/stable/045_working_with_repos.html#checking-integrity-and-consistency). A failed group stays due. The next group is saved per repository in the local data folder, so a new machine starts at group 1. Packs added to a group already checked wait for the next cycle. Use `check 100%` for an immediate full read. These checks do not prune data or change the timer.
 
