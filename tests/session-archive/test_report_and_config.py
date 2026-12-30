@@ -108,8 +108,10 @@ def test_report_shows_the_state_of_the_last_sync(archive, capsys):
     last_sync(archive, "gamma", {"harnesses": "damaged"})
     assert archive.main(["report"]) == 0
     assert table(capsys.readouterr().out)[:3] == [
-        "alpha 3 +3 3B +3B 3 claude-code:1/error,pi:1,codex:absent,"
-        "later-tool:1,retired-tool:disabled",
+        (
+            "alpha 3 +3 3B +3B 3 claude-code:1/error,pi:1,codex:absent,"
+            "later-tool:1,retired-tool:disabled"
+        ),
         "beta 0 0 0B 0 0 -",
         "gamma 0 0 0B 0 0 -",
     ]
@@ -239,9 +241,11 @@ def test_doctor_lists_what_the_config_changes(archive, tmp_path, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert lines[:5] == [
         f"ok config: {archive.CONFIG_PATH}",
-        "ok keys changed from defaults: local, local_name, hosts, sources, "
-        "harnesses.pi, harnesses.codex, sinks.local.path, logging.enabled, "
-        "logging.path, prune.days",
+        (
+            "ok keys changed from defaults: local, local_name, hosts, sources, "
+            "harnesses.pi, harnesses.codex, sinks.local.path, logging.enabled, "
+            "logging.path, prune.days"
+        ),
         "ok hosts: 2 enabled",
         f"ok logs: {tmp_path / 'logs'}",
         f"ok writable data: {tmp_path / 'mirror'}",

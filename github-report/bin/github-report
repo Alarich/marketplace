@@ -2712,16 +2712,20 @@ def _render_quality(
         lines.extend(
             [
                 "",
-                "> Revert scan skipped (too many default-branch commits or "
-                f"unreadable). Their PRs are excluded from the rate: {', '.join(skipped)}",
+                (
+                    "> Revert scan skipped (too many default-branch commits or "
+                    f"unreadable). Their PRs are excluded from the rate: {', '.join(skipped)}"
+                ),
             ]
         )
     lines.extend(
         [
             "",
-            "> Cohort = PRs *created in the window* and merged; reverts are "
-            "counted as of now on the default branch. Recently merged PRs can "
-            "read clean because they have not had time to fail. Churn ratio is gross.",
+            (
+                "> Cohort = PRs *created in the window* and merged; reverts are "
+                "counted as of now on the default branch. Recently merged PRs can "
+                "read clean because they have not had time to fail. Churn ratio is gross."
+            ),
         ]
     )
     return lines

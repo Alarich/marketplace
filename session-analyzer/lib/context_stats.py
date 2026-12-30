@@ -291,10 +291,14 @@ def headline(rows: ContextRows) -> list[str]:
     sessions = {row[1:3] + (row.session,) for row in rows.loads}
     shrunk = {row[1:3] + (row.session,) for row in rows.compactions}
     lines = [
-        f"{results:,} tool results put {_short(chars)} characters into context. "
-        f"{large:,} were over {LARGE:,}",
-        f"characters: {cs._percent(large, results)} of the results, "
-        f"{cs._percent(large_chars, chars)} of the text.",
+        (
+            f"{results:,} tool results put {_short(chars)} characters into context. "
+            f"{large:,} were over {LARGE:,}"
+        ),
+        (
+            f"characters: {cs._percent(large, results)} of the results, "
+            f"{cs._percent(large_chars, chars)} of the text."
+        ),
     ]
     if rows.compactions:
         lines.append(

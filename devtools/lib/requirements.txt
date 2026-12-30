@@ -1,9 +1,9 @@
 # The checkers and the test runner, pinned so that every machine gives the same answer. devtools/install installs
 # them. After a change here run it again. A new version of a checker can find new faults: fix them in the same change.
-coverage==7.10.7
-pytest==9.0.3
-pytest-xdist==3.8.0
-ruff==0.15.5
+coverage==7.18.0
+pytest==9.2.0
+pytest-xdist==3.9.0
+ruff==0.17.8
 rumdl==0.4.4
 ty==1.5.0
 typos==1.53.0

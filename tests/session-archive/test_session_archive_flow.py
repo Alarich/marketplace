@@ -2092,8 +2092,10 @@ def test_removed_s3_sink_only_warns(tmp_path, capsys, command, enabled):
     assert [
         line for line in capsys.readouterr().err.splitlines() if "warning" in line
     ] == [
-        "warning: S3 support was removed; sinks[1] in the config is ignored and can "
-        "be deleted"
+        (
+            "warning: S3 support was removed; sinks[1] in the config is ignored and can "
+            "be deleted"
+        )
     ]
     mirrored = tmp_path / "mirror/hosts/example-host/projects/a.jsonl.gz"
     assert mirrored.is_file() == (command == "sync")
