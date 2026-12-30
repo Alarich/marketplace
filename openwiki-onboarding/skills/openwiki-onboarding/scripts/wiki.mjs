@@ -79,14 +79,14 @@ async function call(tool, toolArgs) {
   if (error || result.isError) throw Error(error?.message ?? result.content.map((part) => part.text).join("\n"));
   return result.structuredContent ?? result;
 }
-// OpenWiki adds its own block to the agent instructions. Drop it unless the project has committed one. Comparing with
-// the commit also cleans up after an interrupted run, and leaves other edits alone.
+// OpenWiki adds its own block to the agent instructions. Drop it unless the project has staged or committed one. Comparing
+// with Git's index also cleans up after an interrupted run, and leaves other edits alone.
 function dropBlock(name) {
   if (!existsSync(join(root, name))) return;
   const file = realpathSync(join(root, name)); // one of the two is often a link to the other
-  const show = ["-C", dirname(file), "show", `HEAD:./${basename(file)}`];
-  const committed = spawnSync("git", show, { encoding: "utf8" }).stdout ?? "";
-  if (committed.includes("<!-- OPENWIKI:START -->")) return;
+  const show = ["-C", dirname(file), "show", `:./${basename(file)}`];
+  const tracked = spawnSync("git", show, { encoding: "utf8" }).stdout ?? "";
+  if (tracked.includes("<!-- OPENWIKI:START -->")) return;
   const text = readFileSync(file, "utf8");
   const clean = text.replace(/\n*<!-- OPENWIKI:START -->[\s\S]*?<!-- OPENWIKI:END -->\n?/, "\n");
   if (clean !== text) writeFileSync(file, clean);
