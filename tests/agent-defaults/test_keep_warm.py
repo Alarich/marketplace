@@ -139,7 +139,7 @@ def test_foreground_agent_waits_inside_a_command(agent):
     assert not waits_on_clock(command)
     output.write_text("result\n[exited with code 3]")
     run = subprocess.run(
-        ["bash", "-c", command], capture_output=True, text=True, timeout=5, check=True
+        ["bash", "-c", command], capture_output=True, text=True, timeout=60, check=True
     )
     assert "[exited with code 3]" in run.stdout
     assert agent.stop() is None

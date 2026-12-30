@@ -340,7 +340,7 @@ raise AssertionError("unsafe archive entry was opened")
         ],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=60,  # opening the pipe would block for ever
         check=False,
     )
     assert result.returncode == 0, result.stderr

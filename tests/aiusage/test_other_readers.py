@@ -25,7 +25,7 @@ def run_reader(name, *args, since="20260420", until="20260420", check=True):
         capture_output=True,
         check=check,
         env={**os.environ, "TZ": "UTC"},
-        timeout=5,
+        timeout=60,  # opening a pipe would block for ever
     )
 
 

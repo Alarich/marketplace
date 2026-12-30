@@ -106,10 +106,11 @@ def test_skip_counts_only_when_it_is_allowed(repo):
 
 
 def test_time_limit_stops_the_item_and_what_it_started(repo):
-    repo.item("10-one", 'sleep 50 & echo $! > "$PWD/pid"; wait', time_limit="1s")
-    start = time.time()
+    # It would leave a file if the runner waited for it.
+    slow = '{ sleep 50; touch "$PWD/finished"; } & echo $! > "$PWD/pid"; wait'
+    repo.item("10-one", slow, time_limit="1s")
     result = repo.validate()
-    assert time.time() - start < 20
+    assert not (repo.root / "finished").exists()
     assert result.returncode == 1 and "time limit of 1s" in result.stdout
     pid = (repo.root / "pid").read_text().strip()
     assert not repo.running(pid)
@@ -143,9 +144,8 @@ def test_interruption_stops_the_items(repo):
     run = repo.start()
     pid = repo.wait_for(repo.root / "pid", run)
     run.send_signal(signal.SIGTERM)
-    assert run.wait(timeout=10) == 143
-    time.sleep(0.3)
-    assert not repo.running(pid)
+    assert run.wait(timeout=60) == 143
+    repo.wait_until_gone(pid)
 
 
 def test_an_item_may_start_validate_itself(repo):

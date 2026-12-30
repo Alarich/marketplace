@@ -5,7 +5,8 @@ from __future__ import annotations
 import gzip
 import json
 import os
-import time
+import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -381,12 +382,16 @@ def test_stalled_download_is_stopped_and_keeps_the_archive(
     ssh = fake_remote(tmp_path)
     box.settings.update(local=False, hosts=[{"name": "far", "ssh": ssh}])
     assert box.run("sync") == 0
-    refusing_ssh(tmp_path, "*a.jsonl*", "exec sleep 20")
+    # A sync that waits for the download instead of ending it lets it finish.
+    finished = tmp_path / "finished"
+    stall = f"import pathlib, time; time.sleep(60); pathlib.Path('{finished}').touch()"
+    refusing_ssh(
+        tmp_path, "*a.jsonl*", f"exec {shlex.join([sys.executable, '-c', stall])}"
+    )
     box.write(path, content * 2, 5)
     monkeypatch.setattr(box.archive, "SSH_DOWNLOAD_TIMEOUT", 0.3)
-    started = time.monotonic()
     assert box.run("sync") == 0
-    assert time.monotonic() - started < 10
+    assert not finished.exists()
     (error,) = last_sync(box, "far")["errors"]
     assert "timed out" in error["msg"]
     assert list(box.archived().values()) == [content]
