@@ -51,6 +51,7 @@ def invoke(reader, root, *args, timezone="UTC"):
         text=True,
         capture_output=True,
         env={**os.environ, "TZ": timezone},
+        timeout=60,  # opening a pipe would block for ever
     )
 
 

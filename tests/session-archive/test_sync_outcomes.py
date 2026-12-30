@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -384,7 +385,9 @@ def test_stalled_download_is_stopped_and_keeps_the_archive(
     # A sync that waits for the download instead of ending it lets it finish.
     finished = tmp_path / "finished"
     stall = f"import pathlib, time; time.sleep(60); pathlib.Path('{finished}').touch()"
-    refusing_ssh(tmp_path, "*a.jsonl*", f'exec {sys.executable} -c "{stall}"')
+    refusing_ssh(
+        tmp_path, "*a.jsonl*", f"exec {shlex.join([sys.executable, '-c', stall])}"
+    )
     box.write(path, content * 2, 5)
     monkeypatch.setattr(box.archive, "SSH_DOWNLOAD_TIMEOUT", 0.3)
     assert box.run("sync") == 0

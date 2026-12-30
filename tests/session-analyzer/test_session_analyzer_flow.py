@@ -2834,6 +2834,7 @@ def test_fifo_at_default_config_paths_fails_instead_of_blocking(
             AI_DEV_TOOLS_CONFIG_HOME=str(tmp_path / "cfg"),
             AI_DEV_TOOLS_DATA_HOME=str(tmp_path / "share"),
         ),
+        timeout=60,  # opening a pipe would block for ever
     )
     assert result.returncode in (1, 2)
     assert message in result.stderr
