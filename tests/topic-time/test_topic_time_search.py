@@ -433,7 +433,7 @@ def test_repeated_search_caches_only_verified_negative_gzip_results(
         search = module.RawSearch([word], cache)
         misses = set()
         found = search.in_file(path, misses)
-        module.save_misses(cache, misses)
+        module.save_misses(cache, misses, search.query)
         return found
 
     assert not run("private-query")
@@ -537,7 +537,7 @@ def test_cache_safety_and_large_log_fallback(tmp_path, monkeypatch, capsys):
     cache.symlink_to(private)
     search = module.RawSearch(["keyword"], cache)
     assert search.in_file(path, set())
-    module.save_misses(cache, {b"x" * 32})
+    module.save_misses(cache, {b"x" * 32}, search.query)
     assert "cache unavailable" in capsys.readouterr().err
     assert private.read_bytes() == b"untouched" and cache.is_symlink()
     monkeypatch.setattr(module, "_MAX_LOG", 1)
@@ -567,7 +567,14 @@ def test_cold_cache_stops_reading_at_early_hit(tmp_path, monkeypatch):
 
     monkeypatch.setattr(module, "open_regular_file", capture)
     misses = set()
-    assert module.RawSearch(["keyword"], cache).in_file(path, misses)
+    search = module.RawSearch(["keyword"], cache)
+    assert search.in_file(path, misses)
     assert not misses and reads == [64]
-    module.save_misses(cache, misses)
+    module.save_misses(cache, misses, search.query)
     assert not cache.exists()
+    other = module.RawSearch(["unrelated"], cache)
+    assert not other.in_file(path, misses)
+    module.save_misses(cache, misses, other.query)
+    reads.clear()
+    assert search.in_file(path, set())
+    assert reads[-1] == 64

@@ -141,7 +141,7 @@ class RawSearch:
                     and misses is not None
                     and os.fstat(raw.fileno()).st_size <= _MAX_LOG
                 ):
-                    previous = _previous(self.cache)
+                    previous = _previous(self.cache, self.query)
                     if not previous:
                         # Keep early exit on a cold search. Only complete misses
                         # need the digest of every compressed byte.
@@ -198,8 +198,8 @@ def _trusted_cache(path: Path) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _previous(path: Path) -> set[bytes]:
-    # Only the previous search is retained. A damaged or absent file costs a scan.
+def _previous(path: Path, query: bytes) -> set[bytes]:
+    # Bind the checksum to the query so unrelated searches can stream hits.
     try:
         if not _trusted_cache(path):
             return set()
@@ -211,15 +211,15 @@ def _previous(path: Path) -> set[bytes]:
     if (
         len(body) % 32
         or len(body) > 32 * MAX_MISSES
-        or hashlib.sha256(body).digest() != data[:32]
+        or hashlib.sha256(query + body).digest() != data[:32]
     ):
         return set()
     return {body[i : i + 32] for i in range(0, len(body), 32)}
 
 
-def save_misses(path: Path, misses: set[bytes]) -> None:
+def save_misses(path: Path, misses: set[bytes], query: bytes) -> None:
     try:
-        if not misses or misses == _previous(path):
+        if not misses or misses == _previous(path, query):
             return
         body = b"".join(sorted(misses)[:MAX_MISSES])
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -228,7 +228,7 @@ def save_misses(path: Path, misses: set[bytes]) -> None:
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
             temporary = Path(out.name)
             try:
-                out.write(hashlib.sha256(body).digest() + body)
+                out.write(hashlib.sha256(query + body).digest() + body)
                 out.close()
                 temporary.replace(path)
             finally:

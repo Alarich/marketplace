@@ -1425,7 +1425,7 @@ def _sessions_to_parse(
         if search_cache is not None and len(misses) < MAX_MISSES:
             misses.update(rejected)
     if search_cache is not None:
-        save_misses(search_cache, misses)
+        save_misses(search_cache, misses, raw_search.query)
     return sorted(keep)
 
 
