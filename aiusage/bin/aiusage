@@ -36,6 +36,8 @@ PRICING_FRESHNESS_DAYS = 7
 SCRIPT_DIR = Path(__file__).resolve().parent
 TOOL_ROOT = SCRIPT_DIR.parent
 TOOL_NAME = "aiusage"
+if __name__ == "__main__" and "--read-only" in sys.argv[1:]:
+    sys.dont_write_bytecode = True
 sys.path.insert(0, str(TOOL_ROOT / "lib"))
 import aidt_paths  # noqa: E402
 import archive_source  # noqa: E402
@@ -825,6 +827,44 @@ def _json_union(left: object, right: object) -> str:
         if isinstance(values, list):
             out.update(str(item) for item in values if isinstance(item, str))
     return json.dumps(sorted(out), separators=(",", ":"))
+
+
+def open_snapshot(path: Path) -> sqlite3.Connection:
+    """A closed, standalone database only. Do not recover journals or create WAL sidecars."""
+    if not path.is_file() or any(
+        os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")
+    ):
+        raise ValueError(
+            "use a standalone SQLite backup with no journal, WAL or shared memory files"
+        )
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA trusted_schema=OFF")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        with contextlib.closing(sqlite3.connect(":memory:")) as expected:
+            _create_schema(expected)
+            for (table,) in expected.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table'"
+            ):
+                if not set(_table_columns(expected, table)) <= set(
+                    _table_columns(conn, table)
+                ) or (_pk_columns(expected, table) != _pk_columns(conn, table)):
+                    raise ValueError(
+                        "incompatible schema. Migrate a working copy with --no-sync first"
+                    )
+        for table in ("daily_usage", "daily_usage_shape"):
+            for alias in TOOL_ALIASES:
+                if conn.execute(
+                    f"SELECT 1 FROM {table} WHERE tool=? LIMIT 1", (alias,)
+                ).fetchone():
+                    raise ValueError(
+                        "legacy tool names. Migrate a working copy with --no-sync first"
+                    )
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
 
 def open_db(path: Path) -> sqlite3.Connection:
@@ -4899,6 +4939,11 @@ def _add_universal_flags(
 
 def _add_no_sync_flag(p: argparse.ArgumentParser) -> None:
     p.add_argument(
+        "--read-only",
+        action="store_true",
+        help="report to stdout from a closed --db snapshot without sync, migrations or logs",
+    )
+    p.add_argument(
         "--no-sync",
         action="store_true",
         help="render from the local DB only: no SSH, no host readers, no price fetch",
@@ -5259,6 +5304,15 @@ def main(argv: list | None = None) -> int:
         # Bare invocation runs report with default flags, per the universal contract.
         args = parser.parse_args(["report"])
     _resolve_verbosity(args)
+    read_only = getattr(args, "read_only", False)
+    if read_only:
+        if not args.db or args.output is not _OUTPUT_NONE or args.no_cache:
+            print(
+                "ERROR: --read-only requires --db and excludes --output and --no-cache",
+                file=sys.stderr,
+            )
+            return 2
+        args.no_sync = True
     if getattr(args, "no_sync", False) and getattr(args, "no_cache", False):
         print("ERROR: --no-sync and --no-cache contradict each other", file=sys.stderr)
         return 2
@@ -5326,9 +5380,15 @@ def main(argv: list | None = None) -> int:
             print(f"ERROR: cannot write output: {exc}", file=sys.stderr)
             return 1
 
-    _write_internal_log(cfg, f"start command={args.cmd}")
-
-    conn = open_db(db_path)
+    if read_only:
+        try:
+            conn = open_snapshot(db_path)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"ERROR: cannot open read-only snapshot: {exc}", file=sys.stderr)
+            return 2
+    else:
+        _write_internal_log(cfg, f"start command={args.cmd}")
+        conn = open_db(db_path)
     try:
         if args.cmd == "sync":
             with _route_stdout_for_sync(quiet=args.quiet):
