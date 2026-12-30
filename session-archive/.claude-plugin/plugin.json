@@ -1,6 +1,6 @@
 {
   "name": "session-archive",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Mirrors raw AI session files (Claude Code, Pi, Codex, Copilot CLI, OpenCode, Antigravity CLI) from this machine and optional SSH hosts into a local host-partitioned archive. session-analyzer and topic-time read this mirror.",
   "author": {
     "name": "alarich",
