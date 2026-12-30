@@ -334,6 +334,7 @@ class SourceFile:
     rel_path: str
     size: int | None  # uncompressed; None when a compressed file does not say
     mtime_ns: int | None = None
+    compressed_size: int | None = None
 
     @property
     def compressed(self) -> bool:
@@ -1002,6 +1003,9 @@ def enumerate_local(
                                     if entry.name.endswith(COMPRESSED_LOG)
                                     else metadata.st_size,
                                     metadata.st_mtime_ns,
+                                    metadata.st_size
+                                    if entry.name.endswith(COMPRESSED_LOG)
+                                    else None,
                                 )
                             )
                             if limit is not None and len(files) >= limit:
@@ -1246,7 +1250,9 @@ def enumerate_remote(
         errors.append(f"remote enumeration is incomplete: {stderr}")
     # A remote listing only knows the compressed size.
     return [
-        replace(source, size=None) if source.compressed else source
+        replace(source, size=None, compressed_size=source.size)
+        if source.compressed
+        else source
         for source in parse_manifest(result.stdout)
     ]
 
@@ -2027,14 +2033,15 @@ def _preserve_rewrite(archive: Path, candidate: Path) -> str:
 def _comparison_stamp(source: SourceFile, final: Path) -> tuple[Path, str]:
     # Unlike the canonical mtime, this stamp never authorizes pruning the source.
     info = final.stat()
-    key = f"{source.size}:{source.mtime_ns}:{info.st_ino}:{info.st_ctime_ns}"
+    key = f"{source.size}:{source.compressed_size}:{source.mtime_ns}:{info.st_ino}:{info.st_ctime_ns}"
     return final.with_name(final.name + ".shorter"), key
 
 
-def _check_shorter_log(host: Host, item: PlannedFile) -> None:
+def _check_shorter_log(host: Host, item: PlannedFile) -> bool:
+    """False when a fresh comparison needs an unavailable decoder."""
     source, final, root = item.source, item.final_path, item.root
     if source.size == 0 or os.path.lexists(pruned_marker(final)):
-        return
+        return True
     stamp, key = _comparison_stamp(source, final)
     if source.mtime_ns is not None:
         try:
@@ -2055,9 +2062,11 @@ def _check_shorter_log(host: Host, item: PlannedFile) -> None:
                     and source.size in (None, meta[0])
                 )
             ):
-                return
+                return True
         except (FileNotFoundError, UnicodeError):
             pass
+    if source.compressed and zstd_stream.decoder() is None:
+        return False
     if isinstance(root, Path):
         fetched = _fetched_local(source.rel_path, final, root)
     else:
@@ -2069,6 +2078,19 @@ def _check_shorter_log(host: Host, item: PlannedFile) -> None:
             raise HostError("shorter source changed during transfer. Retry sync")
         checksum = _preserve_rewrite(final, candidate) or "prefix"
     if source.mtime_ns is not None and source.size in (count, None):
+        _atomic_text_write(stamp, f"{key} {checksum}\n", "ascii")
+    return True
+
+
+def _save_shorter(final: Path, candidate: Path, source: SourceFile | None) -> None:
+    checksum = _preserve_rewrite(final, candidate) or "prefix"
+    if (
+        source is not None
+        and source.size is None
+        and source.mtime_ns is not None
+        and not os.path.lexists(pruned_marker(final))
+    ):
+        stamp, key = _comparison_stamp(source, final)
         _atomic_text_write(stamp, f"{key} {checksum}\n", "ascii")
 
 
@@ -2085,6 +2107,7 @@ def download_local(
     final_path: Path,
     root: Path = LOCAL_PROJECTS_ROOT,
     expected_size: int = 0,
+    source: SourceFile | None = None,
 ) -> bool:
     """Archive a file. False if the archive stays because it is longer."""
     with _fetched_local(rel_path, final_path, root) as (tmp_path, tmp_sidecar, count):
@@ -2093,7 +2116,7 @@ def download_local(
                 f"local download truncated: expected at least {expected_size}, got {count}"
             )
         if _keeps_longer(final_path, rel_path, count):
-            _preserve_rewrite(final_path, tmp_path)
+            _save_shorter(final_path, tmp_path, source)
             return False
         promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
         return True
@@ -2201,6 +2224,7 @@ def download_remote(
     final_path: Path,
     expected_size: int,
     root: str = REMOTE_PROJECTS_ROOT_SHELL,
+    source: SourceFile | None = None,
 ) -> bool:
     """Archive a file. False if the archive stays because it is longer."""
     with _fetched_remote(ssh_prefix, rel_path, final_path, expected_size, root) as (
@@ -2209,7 +2233,7 @@ def download_remote(
         count,
     ):
         if _keeps_longer(final_path, rel_path, count):
-            _preserve_rewrite(final_path, tmp_path)
+            _save_shorter(final_path, tmp_path, source)
             return False
         promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
         return True
@@ -3410,10 +3434,9 @@ def _mirror_jsonl_harness(
                 # Old versions also stamped shorter, unknown-length compressed
                 # files without comparing them. Check those once after upgrade.
                 if kept_longer or (source.compressed and source.size is None):
-                    if source.compressed and zstd_stream.decoder() is None:
+                    if not _check_shorter_log(host, item):
                         undecodable += 1
                         continue
-                    _check_shorter_log(host, item)
                 if verbose:
                     reason = "keep longer archive" if kept_longer else "skip"
                     print(
@@ -3456,7 +3479,7 @@ def _mirror_jsonl_harness(
                 )
             if isinstance(item.root, Path):
                 archived = download_local(
-                    source.rel_path, final_path, item.root, source.size or 0
+                    source.rel_path, final_path, item.root, source.size or 0, source
                 )
             else:
                 archived = download_remote(
@@ -3465,6 +3488,7 @@ def _mirror_jsonl_harness(
                     final_path,
                     source.size or 0,
                     item.root,
+                    source,
                 )
             _write_source_mtime(final_path, source, identical=archived)
             hstats.files_downloaded += archived
