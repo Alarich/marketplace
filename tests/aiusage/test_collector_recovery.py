@@ -297,6 +297,29 @@ def test_codex_nul_gaps_do_not_claim_complete_sync(tmp_path, monkeypatch, capsys
     assert aiusage.main(args) == 1
     assert not marker.exists()
     session.write_bytes(event(50) + b"\0" * 50)
+    capsys.readouterr()
+    with monkeypatch.context() as guard:
+
+        def forbidden(*args, **kwargs):
+            pytest.fail("preview must not write or refresh prices")
+
+        for name in (
+            "open_db",
+            "load_litellm_pricing",
+            "_write_internal_log",
+            "_lastsync_write",
+        ):
+            guard.setattr(aiusage, name, forbidden)
+        guard.setattr(aiusage, "_read_pricing_cache", lambda: (PRICES, None))
+        before = db.read_bytes()
+        assert aiusage.main([*args, "--reingest", "--preview"]) == 3
+        output = capsys.readouterr()
+        plan = json.loads(output.out)
+        assert plan["sync_status"] == 3
+        assert "NUL-only lines=1" in output.err
+        assert plan["changes"][0]["token_delta"] == 50
+        assert plan["changes"][0]["added"] == 1
+        assert db.read_bytes() == before and not marker.exists()
     assert aiusage.main(args) == 3
     assert "NUL-only lines=1" in capsys.readouterr().err
     assert not marker.exists()

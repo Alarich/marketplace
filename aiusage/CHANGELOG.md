@@ -1,5 +1,9 @@
 # aiusage changelog
 
+## 0.4.0
+
+- Preview historical usage changes on a standalone backup with cached prices before reingesting.
+
 ## 0.3.0
 
 - Report and trend can read a standalone usage snapshot without migrating it, collecting usage or writing logs.
