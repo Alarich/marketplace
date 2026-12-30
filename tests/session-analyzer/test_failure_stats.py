@@ -223,6 +223,30 @@ def test_a_call_without_a_usable_tool_name_is_still_counted(tool):
     assert len(log.finished) == 1
 
 
+@pytest.mark.parametrize("search", ["rg -n help README.md", "rg man", "rg -- --help"])
+@pytest.mark.parametrize("tool", ["Read", "Edit"])
+def test_corrected_search_after_a_tool_call(tool, search):
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run("rg --broken", "Exit code 2\nunknown option --broken", seconds=60)
+    session.run(tool=tool)
+    session.run(search)
+    found = log.failures()
+    assert len(found.retries) == 1
+    assert stats.retry_table(found.retries, 1)[1].split()[1] == "1.00"
+
+
+def test_help_subcommand_is_not_a_correction():
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run("git --broken", "Exit code 2\nunknown option --broken")
+    session.run(tool="Read")
+    session.run("git help status")
+    assert not log.failures().retries
+
+
 def test_rank_ten_repeated_failures_by_measured_time():
     log = stats.CallLog()
     for i in range(1, 11):

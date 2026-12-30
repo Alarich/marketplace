@@ -156,8 +156,23 @@ EDITED = "edited a file"
 LOOKED = "looked at files or output"
 OTHER = "ran another command"
 OTHER_TOOL = "used another tool"
-HELP_CALL = re.compile(r"(^|\s)(--help|-h|help|man)(\s|$)")
+HELP_OPTION = re.compile(r"(^|\s)(--help|-h)(\s|$)")
 EDITING = re.compile(r"edit|write|patch|replace|create", re.I)
+
+
+def _asks_help(command: str, names: tuple[str, ...]) -> bool:
+    # Bare "help" and "man" are ordinary operands in searches and file names.
+    if any(name in {"man", "help"} or name.endswith(" help") for name in names):
+        return True
+    if not HELP_OPTION.search(command):
+        return False
+    for words in cs._segments(command[: cs.MAX_TEXT]):
+        for word in words:
+            if word == "--":
+                break
+            if word in ("--help", "-h"):
+                return True
+    return False
 
 
 class Call(NamedTuple):
@@ -255,6 +270,8 @@ def follow(
     for stream in streams.values():
         stream.sort(key=lambda c: c.begun)
         begun = [call.begun for call in stream]
+        commands = [c for c in stream if c.is_command]
+        starts = [c.begun for c in commands]
         last: dict[tuple, Call] = {}
         for call in stream:
             key = (call.session, call.where[1:], call.text)
@@ -267,7 +284,9 @@ def follow(
             following = stream[at] if at < len(stream) else None
             if retries is not None and call.retry:
                 # A series of identical failed retries can share one correction.
-                correction = following
+                # A file read or edit is still the immediate reaction, not the next command.
+                next_at = bisect_right(starts, call.ended)
+                correction = commands[next_at] if next_at < len(commands) else None
                 for _ in range(FIX_WINDOW - 1):
                     if (
                         correction is None
@@ -278,8 +297,10 @@ def follow(
                         or correction.session != call.session
                     ):
                         break
-                    later_at = bisect_right(begun, correction.ended)
-                    correction = stream[later_at] if later_at < len(stream) else None
+                    later_at = bisect_right(starts, correction.ended)
+                    correction = (
+                        commands[later_at] if later_at < len(commands) else None
+                    )
                 if retry := _failed_retry(call, previous, correction):
                     retries.append(retry)
             group = groups[
@@ -393,7 +414,7 @@ class CallLog(cs.CommandLog):
             Call(
                 call.where, call.session, call.stream, call.begun, self._clock - 1,
                 call.tool, call.names, bool(call.names), call.text,
-                bool(HELP_CALL.search(call.command)), outcome, reason, seconds or 0.0,
+                _asks_help(call.command, call.names), outcome, reason, seconds or 0.0,
                 ended.timestamp() if ended else None, bool(self._runs[-1][-1]),
             )
         )  # fmt: skip
