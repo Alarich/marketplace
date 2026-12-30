@@ -578,3 +578,55 @@ def test_cold_cache_stops_reading_at_early_hit(tmp_path, monkeypatch):
     reads.clear()
     assert search.in_file(path, set())
     assert reads[-1] == 64
+
+
+def test_bounded_inflate_across_chunks_members_and_truncation(tmp_path):
+    import io
+
+    import_report_module()
+    from topic_time import raw_search as module
+
+    limit = 1 << 20
+    first = b"a" * (limit - 3) + b"keyword" + b"x" * (2 * limit)
+    packed = gzip.compress(first) + b"\0" * 7 + gzip.compress(b"end")
+    chunks = list(module._inflate(io.BytesIO(packed)))
+    assert max(map(len, chunks)) <= limit
+    assert b"".join(chunks) == first + b"end"
+    path = tmp_path / "large.jsonl.gz"
+    path.write_bytes(packed)
+    assert raw_search("keyword").in_file(path)
+    assert not raw_search("missing").in_file(path)
+    path.write_bytes(packed[:-1])
+    misses = set()
+    assert module.RawSearch(["missing"], tmp_path / "cache.bin").in_file(path, misses)
+    assert not misses
+
+
+def test_cache_is_bound_to_a_private_local_key(tmp_path, capsys):
+    import_report_module()
+    from topic_time import raw_search as module
+
+    cache = tmp_path / "search-misses.bin"
+    key = cache.with_suffix(".key")
+    path = tmp_path / "sample.gz"
+    path.write_bytes(gzip.compress(b"neutral"))
+    search = module.RawSearch(["example"], cache)
+    misses = set()
+    assert not search.in_file(path, misses)
+    module.save_misses(cache, misses, search.query)
+    assert key.stat().st_mode & 0o077 == 0
+    assert key.read_bytes() not in cache.read_bytes()
+    key.unlink()
+    replacement = module.RawSearch(["example"], cache)
+    assert replacement.query != search.query
+    assert not module._previous(cache, replacement.query)
+    key.write_bytes(b"broken")
+    for unsafe in ("damaged", "symlink"):
+        if unsafe == "symlink":
+            key.unlink()
+            key.symlink_to(path)
+        fallback = module.RawSearch(["example"], cache)
+        assert fallback.cache is None
+        assert not fallback.in_file(path, set())
+        assert module.RawSearch(["neutral"], cache).in_file(path, set())
+        assert "cache unavailable" in capsys.readouterr().err
