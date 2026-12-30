@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:b66f762e13e29c25f3c4af9705deeb412ca7becf09090096340bfbfbb1c8a59e",
+  "claims": [
+    {
+      "id": "claim_326d484f317040779747cf42cb47ca66",
+      "statement": "List installed plugins in the active client and start a fresh session. For a hosted install, verify the installed version and use that client's update command. For a local clone, Claude Code and Copilot CLI read the folder live, while Codex needs another codex plugin add NAME@ai-dev-tools. For a Codex hook that never fires, check trust in /hooks after install or an update that changed the hook.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L29-L30",
+          "version": "repo-lines-v1:sha256:f730413bf27a2c61be583e063a98f3b0240c9b3a524eb203438ab7598681cf3c:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiZmIyMGFmNjZlNzU2MTI0NmEzZDEwZDlmMzRkOGU2YmYxYjJkM2JmZGUyNjJmNmQ5YmRhZWMzNTA3MjkyYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWYxZWNmMGJhMGVmMDIwODEwMGZmNjA0NzY1YzA4YjhjNzc2N2MxYWU0MDU2NTliMDdhZDFmYjFhNDA4ZmU3NCJ9"
+        },
+        {
+          "resource": "repo://README.md#L79-L81",
+          "version": "repo-lines-v1:sha256:bea318d22fdba7165852d572f6bf6e6bad6f62d212b56d54ecf858134aa1cc1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNhMTY1NTViNmRlYWRkMjYwY2E3MmM5MmJkNzQ2ZjZiMGM4ZjY4YmIxNjlkYWRjNDUxYjc2NTE0YjIzYmQ2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2IwY2Y3ZTc0MTcwYTc3MzBkMmYwNWE1ZDg0N2Y2NTgyZTMyZTg3NGZkZDJkYzBmOGQyODAyYjA1YWFjNDYzOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjM0MWI3YmQyYzJjZjExMzMwZjc3ZDJjOGYzNDA2YWViOGU1ZjczYzdlOWRiOGFjMjZhYjQ4YmI1MWViYWFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_5ef677bb69b84cc88486273e919a2005",
+      "statement": "If a Python plugin fails on launch, run python3 --version in the shell that starts the client. Put Python 3.12 or later on its PATH and restart the client. For ccc, Copilot and Codex session lookup falls back to a new session when Python is too old or unavailable.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L29-L32",
+          "version": "repo-lines-v1:sha256:176687ada4ecb636a02eff6300a3a99a279430294dc2a8916cc17e21adb8a232:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTI5NzA3ZjQyYjVkYzgyODkyNDdhZGQ2YTU0YTc0ZWFlOWU3YmNmMTY0NTllNjg5NDg0MGNiNDc2ZmIwMWVhYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODkyZjMyNzYwODg4NTJjOGVmYzI3NThmNDRkY2U4YmFmOTM3OTc5MGRmZTJmODA5MWU5YjkxYTUyYThlZmM2YyJ9"
+        },
+        {
+          "resource": "repo://ccc/README.md#L63-L69",
+          "version": "repo-lines-v1:sha256:6457ba488d1f447e94c33839fea4e664c5f84a0238c9edb8662330000798da92:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDU0ZWNmNTAzNjA5ZTMxNzI5MzM4ZDlmZmY3MWY3MWQ4ZGVkNWI2ZGRjMzRhYjRhNThmMjU4NzY5OTY0MTMyYiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZmQxMDMwYTIzZThhOTM4OTdiY2RmMDNkN2M5MzVkNTg2ZmFkMWVhODAzZDY1OGJmZDRmZDAxZDkxOWYxYmI0ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzZiOTEyOTkzY2M2YWFhMWJhM2RlNjdhZjAyYTQyMTBlYzljYTA2NWExNTA3Yzc5NDk0MDc1MWU0YTVkZTAyNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjdmMzIwMTgyZWE5YjEwYTNhNTE0OTlkOWI1YzY3MzkxYTE1Y2ZiNWFmNDIxOTBmMWFjYjU2MjI2NTVhYWIwOSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_13de1a52f87e40cb8030f4705b65f80c",
+      "statement": "Check the client's working directory and output schema. Claude Code runs hooks from the project and passes agent context under hookSpecificOutput. Copilot CLI runs hooks from the plugin folder, exports the project as CLAUDE_PROJECT_DIR, and expects top-level additionalContext. Codex runs hooks from the project, uses hookSpecificOutput, and rejects unknown top-level fields. Run devtools/smoke --only 05-harnesses to exercise real clients in throwaway profiles using a stand-in model, with no login required.",
+      "evidence": [
+        {
+          "resource": "repo://docs/tool-development.md#L82-L94",
+          "version": "repo-lines-v1:sha256:c4d19ef049ad85dbf3a1d36c57f3f3bc33abd4ca6532901bc326b338775a7a9b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1ZmVmMTFlZDgyZjViYWVjMGZlZjhiMjViMjA3OWI4MjVmMzhmZjZkOThjZWQ2NjMyMWI5NTdlNjVhNWJhMzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVhZjk4MDljNjQ5YWE2N2QxMDRmNGE5NGZhZWIwMWI1MjNhMzRmNjE0ZjFkZGM1Nzg4Zjg1YzA5YWEwZjQ2OWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI0YTZmY2VjYmU1MzI1ZGQ4Mzc0MjFlN2Y4MjA5YmU1OGVhZWU3MWQyMDRhMDcyYTI5ODIzNTcyOTFjYjFkODQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVkMmQ5ZGFhN2EzMTIxZDBkNWU4MDI3NTk2OTFmYjRkYTU3MjQyNDQ4MWNiODI3YmFjZGE5ZDUxN2RlMDQyZDMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_15350e844c8247f788e11dbf4db68985",
+      "statement": "For Skill Guard, use /guard-status to inspect tiers and requirements. A transition outside the harness is invisible. Codex lacks a skill-use event, so Skill Guard relies on an explicit skill reference in the prompt or a shell read of the installed skill; implicit skill selection can be missed. Set SKILL_GUARD_DEBUG=1 for hook failures on stderr.",
+      "evidence": [
+        {
+          "resource": "repo://skill-guard/README.md#L55-L59",
+          "version": "repo-lines-v1:sha256:e29857ff368e883b3a2188a16bec3712ab90946703133b3412afa94234d65437:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNWEyYmY4MjA3ODQzNjQ2ZDgwMWNlYWEyMjhiZWU3M2JiN2I2ZWFhYjI1YWQzOTIyMzcwMjRlNjNhMjA2YmNiMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDIzMzBmMjAzYzA4YjcwNTZjMTgzZDY1MzVkZWVlOTNjYjE4NzYxYzNmMTYxMzIzMjNjZjZiNWUyY2M4NmM2NCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYWZmMjg1OGNiNWFhZmViYTJhZjg3NjU3ZjE1MTdmNGRjNTZmNTQ2NTMxMTc1OTk1NTAyZDViNzAzYmNjZWQ2NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTdkN2FmMzgwYzBkNmU2OGI3ZjRhOWFlYzVjMzA5M2QzMTc5YWQ2M2RkZDNiZDJiYTE1M2JlNmEwMTBlNjI2MyJ9"
+        },
+        {
+          "resource": "repo://skill-guard/README.md#L76-L88",
+          "version": "repo-lines-v1:sha256:93c3f254694305a131bece972360a8b415d6f7fd787c4d03f27bc9df695b5afb:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ1NGVjZjUwMzYwOWUzMTcyOTMzOGQ5ZmZmNzFmNzFkOGRlZDViNmRkYzM0YWI0YTU4ZjI1ODc2OTk2NDEzMmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ2YmUxNmVjNmNlNzQyODAwZWFhYTJhNWEzNThhY2E0YjQ2NWZhNjlmZTdmOWE3NWVlYTA5MzViOGQ0N2NhYTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImVjZmEwM2Y3NjUxY2QyNjFiYzZjNTRlODRmNjliYjIwMTQwMzZjYTA3ZTljNzU5YzYzZDk0NWRjYmUwYWJhNTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijc0NzExOTEyODZkYjBlMDI1Mzc1NGI5NmE0ODBhNDNiNDM5ZTg1MDhhYmUwNzFlZDY5M2QwNTY0MTliZTBkMjgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3b6651ae424c4e2691462771a1ef0b57",
+      "statement": "For Session Analyzer, run paths and verify the configured archive exists. Populate a missing mirror with session-archive sync or point archive_root at an existing mirror, then run session-analyzer sync with the profile you plan to report on.",
+      "evidence": [
+        {
+          "resource": "repo://session-analyzer/README.md#L102-L106",
+          "version": "repo-lines-v1:sha256:a512964e2235ec7cfffbbae64b46a6382ec001dbde643ba76ff312cad565ae03:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTIxMmRlYjZiOTg0ZGNlMTJiYzVjMTRmNjY1NzExMjg0NjI5ZWUyMTM5NDllOTNmMzg1ZmUzZTZhNWQ5MzJkZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODgwM2JjYjMzMWFkNzIwMTUyZWRhYjA0ODMyOTQzYjczZDY0OTQ0ZDNlYmYzMTQwYTlmM2EyMjQ0MDIxMzZiNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjBkYmU3MjllNTg3YmRmZmExY2YwMDlmMTUwN2E3NDQwZDMxY2UyNWMxZDRmOTVlMTBmMDc2Zjc4ZTUyMzgxZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjdmMzIwMTgyZWE5YjEwYTNhNTE0OTlkOWI1YzY3MzkxYTE1Y2ZiNWFmNDIxOTBmMWFjYjU2MjI2NTVhYWIwOSJ9"
+        },
+        {
+          "resource": "repo://session-analyzer/README.md#L48-L68",
+          "version": "repo-lines-v1:sha256:8c5a3e55e142b003ccb98dfd69040ba285ebd124d7d9f2f96011432cc5d9d601:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVhMmJmODIwNzg0MzY0NmQ4MDFjZWFhMjI4YmVlNzNiYjdiNmVhYWIyNWFkMzkyMjM3MDI0ZTYzYTIwNmJjYjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1NzE3ZDJhM2M3MjQzMzM5MjE2NjkyMzJmMDEyYjBjMTk2NTVhMDMxMTFhYzAyMjdkMGEzNGQyYzQ0ZDdiODAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNhNWJjMmM2YzcwMjI5MWNjMDYyNmEyYjI1NzIzNTA4MDlkNTgyM2YyZjY2N2NmNmNlYTYyOTI3ODQ3OWVkMWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRjZGVhYTViOTA5NzdmOTgzOGUxYzI2OGY1YzNlN2UwY2Y1NzgzNzRjNzA4MmFiYzNhYjY2OWNjMjFmOGJiMzMifQ"
+        },
+        {
+          "resource": "repo://session-analyzer/README.md#L73-L76",
+          "version": "repo-lines-v1:sha256:d79a0b24ab86552a788de6267ad61ca74bafad4d2ff035a70c27e90cfde3dce0:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjlhYzMzNTFiMTFmZmFmMmNmZDI3MWFlZDc0MTdjODcwNDAxYTMzZmQzM2E5ZjI1ZTExNzQwZjI1Yjc0ZWU0YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGE1MzRmMmIxZTQzNjExMDk5NDM0OTdkOTI3NWViOTdiY2RjMzU3ZmE5YzEwNjhjMWY5YzAyZGJlMzg5ZWZlNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWUwOGZlMzllMWVhYTI4ODU2ZjlkMmZlYjZjYWMzZGEwZWViYjAwMjRkOGM1ZDEwYmFlODAxYmI0NDZhMzI5OCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTdkN2FmMzgwYzBkNmU2OGI3ZjRhOWFlYzVjMzA5M2QzMTc5YWQ2M2RkZDNiZDJiYTE1M2JlNmEwMTBlNjI2MyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b5b6ec138768427fb1f2e4dcd6f62af9",
+      "statement": "If a previous source becomes unreadable, missing or damaged with fewer records, the analyzer keeps its previous index. Repair or remount the source and retry. Use sync --allow-empty after an intentional removal or archive-root change when the index should shrink. An intact file that got shorter is indexed with a warning.",
+      "evidence": [
+        {
+          "resource": "repo://session-analyzer/README.md#L102-L106",
+          "version": "repo-lines-v1:sha256:a512964e2235ec7cfffbbae64b46a6382ec001dbde643ba76ff312cad565ae03:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTIxMmRlYjZiOTg0ZGNlMTJiYzVjMTRmNjY1NzExMjg0NjI5ZWUyMTM5NDllOTNmMzg1ZmUzZTZhNWQ5MzJkZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODgwM2JjYjMzMWFkNzIwMTUyZWRhYjA0ODMyOTQzYjczZDY0OTQ0ZDNlYmYzMTQwYTlmM2EyMjQ0MDIxMzZiNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjBkYmU3MjllNTg3YmRmZmExY2YwMDlmMTUwN2E3NDQwZDMxY2UyNWMxZDRmOTVlMTBmMDc2Zjc4ZTUyMzgxZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjdmMzIwMTgyZWE5YjEwYTNhNTE0OTlkOWI1YzY3MzkxYTE1Y2ZiNWFmNDIxOTBmMWFjYjU2MjI2NTVhYWIwOSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2026-12-30T10:28:49.339Z"
+  }
+}

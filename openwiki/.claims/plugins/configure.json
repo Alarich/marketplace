@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:86e1e2b79a02cfe63b3a4d6291423eeba53ae008d89c105560e27c9e418b3db0",
+  "claims": [
+    {
+      "id": "claim_4e332bcbd39e413ba5486d004ebc9a66",
+      "statement": "For most plugins, the default config is <config home>/<plugin>/config.json. The config home resolves from absolute AI_DEV_TOOLS_CONFIG_HOME, then absolute XDG_CONFIG_HOME with ai-dev-tools appended, then ~/.config/ai-dev-tools. For data, the order is AI_DEV_TOOLS_DATA_HOME, then XDG_DATA_HOME/ai-dev-tools, then ~/.local/share/ai-dev-tools. Relative values for these overrides are ignored. Only the two AI Dev Tools overrides expand ~ or ~/, and require an absolute HOME for expansion.",
+      "evidence": [
+        {
+          "resource": "repo://docs/configuration.md#L3-L6",
+          "version": "repo-lines-v1:sha256:7c5bd6927460abfc748183270dba60e962c56f8219d0f553d5d960d245b7be0a:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTAxMTRmMzQxYmE3OGM3MTcyMjRmZTNhMjZjOTg4MzU4NjQxNjcwYzUwYTQ4ZjU4YWVlNzMzNTYzYzYyODhlNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWI3YzNmOGJiODRlZjEyNDAzMjM0OGRlOWZmOWRhYWM3OWQ3YTk3OGQ4ZTZlMjhiNTA3MDU0ZDE5OTU2OWMxNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjIsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDYzYThmY2IzYWIzNWM4ZWYxZmRkMmY3YzNmMzYxYmU5YzUzYWFmY2U0NmM0MzM1YTAyMTEyYmY1NGYyOGMxOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTA0MTRhODE0ODVmNDQ2YTA4ZjUyMDg5MzY0ZTk1ZGNhODVlNWE1YjAxYmQ5NmEzMWVkYjIzY2UxMTkzMmM3ZiJ9"
+        },
+        {
+          "resource": "repo://lib/aidt_paths.py#L21-L29",
+          "version": "repo-lines-v1:sha256:480227bd928fd0c0d375cb4301597a204a62ab78bb7eb68deda080683923253a:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmVkOGI2ZWU1NTVmZDhkODEyMGE4YmI0NzZlZmZmYzllOWZlMWUyOTRmNzU3M2YyNzgyMGVlYTdhZGRjMzU4NCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWJjODVmNDcyMGE1OWRlNzljZDQ1ZDhhMDBkZmVlNThlMmFiY2JiNzBlNjE3MDVjM2U5NTU1YjM2OTg0MTZkOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDdhNGVlNzYxMGQwMWNlZTQ0NTgwOTViY2MwNDVlYTU4MzY0ZjE0OTcyMmY5YWY1YzIxMmQwMzk1NTg5Yzk4NiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODYxZmM1NjI2OTRlNjNiMmNmMzRjODJhZWQyMzlkNzNlYTQ1OWY4NzI2MjlmYTUxMTRiMTkzOGFjOGJkM2ZiZCJ9"
+        },
+        {
+          "resource": "repo://lib/aidt_paths.py#L33-L55",
+          "version": "repo-lines-v1:sha256:ee64019761c4246bfe24931fc1d9cd0b2eaa510f40fe7097d58bf62b68192879:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3ZjgzZDg5MDZhZTZhMTIxY2Q1MTAzNjc2YzMxNDkyMjVmZDgzMWZkNGEwYjhiNzBiNjg5MjNlNTU1Nzc3ZmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiYTFlZWZmODdmZmY2NjI5N2JmM2ZmYTc2YzJmNzdhMGY0Mjg0NDNiZjg1MjkzNDMzMDQ4MTRkMWMxODlhYzQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg2MWZjNTYyNjk0ZTYzYjJjZjM0YzgyYWVkMjM5ZDczZWE0NTlmODcyNjI5ZmE1MTE0YjE5MzhhYzhiZDNmYmQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM0NTY3ZDgxZjdlZWFjNTJiMmIzNTk4ZjhiNjIyMTM2OTM4MTBjZmQ5ZjA1YmUyZDVjMzljYjE3YWIyZDA5MzAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8a88f087737547d6aae27ae6860b390b",
+      "statement": "For an isolated trial, set both home overrides to separate absolute directories and give cooperating tools the same trial roots. Changing a home does not migrate files. Relative paths in a config resolve against its directory. A relative command-line --archive-root resolves against the current directory. Use paths to check the resolved locations.",
+      "evidence": [
+        {
+          "resource": "repo://docs/configuration.md#L24-L26",
+          "version": "repo-lines-v1:sha256:8fa634ac02effb4ad86e518eac78744002ce26113f66b66d595dd777c360fe6c:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjU1MjQwYTcwYzJjOWYxNWM4ZTI2MmY4ODE1YjVkNjE0MjVkMDAyN2RiNjFiMDkzYzEwMmI1NjdmMTYwMDk2MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDg3Yzg5NTY3N2M1Mzg0OThjOGExZDUxNzQxOGZiZmViYzYyMGM4ZTcxMWRiMTFjZjhkMTE2MDgxZWFhZDE3NSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjgyODI4NTU2M2M1Yzg2Y2RiODc1MTY0MTNmMjMwM2Y1ZDUxZmU1MTQwMGUyNDkxMTYyZWFhNWQyYWNlZDg5ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzBkNzI4OGY4MDZlNTcwZTFmYTZhMGQyZWNlZmM1MzhlZWNlN2E1YzAxNmYyYzE1MjJiNDU2NGZiNjRmMzY1YiJ9"
+        },
+        {
+          "resource": "repo://docs/configuration.md#L32-L36",
+          "version": "repo-lines-v1:sha256:d1b5f105d237fee99c9bbc5107de0ebb9375ca869f1a17fb2dff07b1322825c3:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTk5MWQ1ZTcyNGE5MGRiMmY2Yjk0ZGZkYmQ4NGJiMTZiOGYwMTZmYTE5ZGM2MDljYWEwZjFkOWU3ZjBlNjc5NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWUwMDhmODQwMDllZGYyYmFjOGFiMTU3ZDQzOTE0NjI5YmE5MzRhMTc4ZGVjZjc3NGIyNTA1OGFjOWNkOWQ0ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWEzMzNmNmRkYjM3ODcxODA3M2ViMTg3OTM1ZGRlNGI0YzI3MjViNzVhZGZkOTdkNGNiMmQ3NmUzMTk0NzkzYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzgwYmRkNWYyZGIyZTViMzE5ZGVhMDhjZGE3YjdhMDY5YzgwY2E0NDU0YmVlOWVhMzNlYWFlNjZhNmJhYzE2OSJ9"
+        },
+        {
+          "resource": "repo://docs/configuration.md#L53-L55",
+          "version": "repo-lines-v1:sha256:eb48d4a4d8ca3407e3477d6449f55e841ee58df1ccac49e0c53d7986987269cf:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTMzMzBhODMwZDgxOTEzNGI3OWNlNWM4MjkyYzU0NTMwZGZjMTg4YmEwZWRkZDQ4M2Q1NjM4MGE2ZTgzYjNkMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWM1Y2JmMjYwN2QzYTdkMWY1MzdmZmY3OWE5ZGQ2YTUxNjZjOGI1YjcxNWQxMzQzZmM3NjhlMzI5NjBjMDk4MCJ9"
+        },
+        {
+          "resource": "repo://lib/aidt_paths.py#L70-L75",
+          "version": "repo-lines-v1:sha256:90b1592f415ce02418a75236b055350599d55353cd610d19ba7643196c46e612:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDViY2U0NDRiYzM0NzMzNWQyMThkYzRmYjNlYzM1ZWI3NDliMzY0NDQ5NjI5NDQ3Njk5MThkNTk4MmJjNjQwMyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDNhZDg1N2QwMDA3MTE2OWRmZDdhN2FhM2MzYmU3MThiNjYyMmI5OWY3NmQ2ZDYwM2U5YmRkYzg5YWFhNzk5ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2EyMGIxYmI3MzUyNzJiMDE2NjkyZTYyMjg1NzUzZDUzZGZjMjM4YjY5NmY4ZDFkMGFjMGQxMzQxNDQ3MjcxMCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjJjMzZmNjZjNjU1MDU3MmJjMWYwOGIzYWNmOTg3YzU4YTUzM2I0OWJlY2MyMmE3MWI1ZmVhMTI1M2MwYjVmMSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_332ca12403c046f2baba59075b229d09",
+      "statement": "AI Usage, Session Archive, Session Analyzer, Topic Time and GitHub Report have built-in defaults. Start with paths and doctor, then use init only if you want editable settings. An explicitly selected missing --config PATH is an error for operations that read it. GitHub Report also supports previewing prospective config locations with paths. Keep credentials in provider authentication or environment variables.",
+      "evidence": [
+        {
+          "resource": "repo://docs/configuration.md#L24-L30",
+          "version": "repo-lines-v1:sha256:f4b78d3939565389a7a35edc608020f9f39d7fbeb116636eb41584b760e5cc7a:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjU1MjQwYTcwYzJjOWYxNWM4ZTI2MmY4ODE1YjVkNjE0MjVkMDAyN2RiNjFiMDkzYzEwMmI1NjdmMTYwMDk2MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzA1YmM2ZmJlZTIwZWIyMWI2NmVhNjM3ZGE0ZTJlMzViMTk5ZmQzZjczMTgwOTAyZWY2N2UzYzhmMmQzYmM0YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjgyODI4NTU2M2M1Yzg2Y2RiODc1MTY0MTNmMjMwM2Y1ZDUxZmU1MTQwMGUyNDkxMTYyZWFhNWQyYWNlZDg5ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTcwYmUyNDBlNjFlMDkzYmQ5OWNjYTQ3ZGJhZmI5NmUxMTkwODZhNjFiODJiYTZmMGUwNDc0YjkyMGRkM2JkYSJ9"
+        },
+        {
+          "resource": "repo://docs/configuration.md#L54-L58",
+          "version": "repo-lines-v1:sha256:eeabdf98f9bb0ddcb0edf7c024cde23c6dc2d858548169059c2ab75e95475257:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTc2MWJkZTdjZDg4ZmZkOGRiNWQ4YTFmMjc2MDZjNmEwZmJlOTNmNGQwMjdiNjAxNzIxYjRlODg4MTFkMjkyNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTA4MWQyYmNkYzU1NjE3NWExYmM0YjUyNDE0Yjg5Yzk3MTM0MWMzZmZhOWVlYmI5Njg5MjFlYWM0Yzk0NzNjZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTEwZTkyOTkzNTAwZjJhZWYyMGY0YjAzMDE3OGRlYzkwM2FjYzllNTQzMWEwZWQwZTQ0ZWJmMjkxYmIwNDViNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_9d7c498166714e70a76385d4b8241531",
+      "statement": "To report with Session Analyzer, populate the Session Archive mirror with session-archive sync, then run session-analyzer sync to index the selected profile before session-analyzer report. Topic Time also needs a populated mirror. GitHub Report needs an authenticated gh profile.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L44-L46",
+          "version": "repo-lines-v1:sha256:d06e7ba4bd16ad242adc91f30c004cc99fe4a884fdb51ada0df61a05437cd284:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzk3ZTA5M2QyNDQ3YWFkZDE3NTIwNmE5MTYyNTg5NDM2MzBlODA3NDlmNzk2ZThiNzM5NTdkZDE2YzIyNDQ0YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjJjMTQ2ZDNmMmYyMDNmYzlkNjU3ZTZlYjMzZDUwMzkzOGJhYjcwYjdjMzM4MGIyNWMwYWViYTBkMDJhZWU3NiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTcxNmNjZTNiNzliZmQyZGY3MjJkYzU2MTVjZjliNzlmZWIyODA3NTY3NDEzM2VhYTU5N2Q2NjUyNTdlMjIyOSJ9"
+        },
+        {
+          "resource": "repo://docs/configuration.md#L40-L44",
+          "version": "repo-lines-v1:sha256:32a3c6764393d07a77358629e99e3a36f436557f593be3329309cd4cd932a645:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzEyM2YwODAzMGU1ZWI5ZGQyZDBkODIxNWQ1OTlmMjAxZWZiYzEyOWNkZjVmYjgxYmVlY2FkNzk2YmMwZmQyNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjBiNjQ3NTcwMDgwZmI0OTAyYzNhMWQ1MmM5ODY3NmI1ZTVhMzhiZjZkNmM4NTg1NTIwZTM5MmMxMzRkYzQ5NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzgwYmRkNWYyZGIyZTViMzE5ZGVhMDhjZGE3YjdhMDY5YzgwY2E0NDU0YmVlOWVhMzNlYWFlNjZhNmJhYzE2OSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZmU1OTI4NWUyOGQ1ZWU3MGUwODBiYjI1ODFhNjljMWQ3ZTFiZTgyODZjNmZkZTZkMDgzZGQ0ZGUyYTU5N2QzZSJ9"
+        },
+        {
+          "resource": "repo://session-analyzer/README.md#L48-L64",
+          "version": "repo-lines-v1:sha256:2f299022ff3508a357009183203520bb71d643f4939b615963308ef934450c51:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVhMmJmODIwNzg0MzY0NmQ4MDFjZWFhMjI4YmVlNzNiYjdiNmVhYWIyNWFkMzkyMjM3MDI0ZTYzYTIwNmJjYjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJjNDVlZWU0ZTljMTI4YTM5MmE4YzgwNzk5NDRhYjI1OGExNDI2MDBmNjJhZTU0MmQwOGVkYjUzNTkxNjgyZjIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNhNWJjMmM2YzcwMjI5MWNjMDYyNmEyYjI1NzIzNTA4MDlkNTgyM2YyZjY2N2NmNmNlYTYyOTI3ODQ3OWVkMWQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcyNWYzZGE0ODRiYjU2YjBmNWI0OWEwMDZlODM0ZDViNDY2ZjMwZGIwZjg0OWZmZWNmMTMzZWY0YzE0Zjc5ZjUifQ"
+        },
+        {
+          "resource": "repo://session-analyzer/README.md#L73-L76",
+          "version": "repo-lines-v1:sha256:d79a0b24ab86552a788de6267ad61ca74bafad4d2ff035a70c27e90cfde3dce0:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjlhYzMzNTFiMTFmZmFmMmNmZDI3MWFlZDc0MTdjODcwNDAxYTMzZmQzM2E5ZjI1ZTExNzQwZjI1Yjc0ZWU0YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGE1MzRmMmIxZTQzNjExMDk5NDM0OTdkOTI3NWViOTdiY2RjMzU3ZmE5YzEwNjhjMWY5YzAyZGJlMzg5ZWZlNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMWUwOGZlMzllMWVhYTI4ODU2ZjlkMmZlYjZjYWMzZGEwZWViYjAwMjRkOGM1ZDEwYmFlODAxYmI0NDZhMzI5OCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTdkN2FmMzgwYzBkNmU2OGI3ZjRhOWFlYzVjMzA5M2QzMTc5YWQ2M2RkZDNiZDJiYTE1M2JlNmEwMTBlNjI2MyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_2b7c566bb29041fe826fe4cb40166564",
+      "statement": "Skill Guard prompts when the primary and legacy user settings are both missing. With consent, initialize user rules and run skill-guard doctor. A project rule may replace or disable a loaded user rule. Enforcement is honored only from user rules, and project rules stay inactive without the user file.",
+      "evidence": [
+        {
+          "resource": "repo://skill-guard/README.md#L61-L72",
+          "version": "repo-lines-v1:sha256:fb34c5d9e321d48300b25fd737ab6e09a5a2bc4e00ba0023077f70d1a93b499c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFmMjc2NGI4MjViNGI5NDE3ZGJmNjM3YTcwYjRlOTViZTAxZTBmNDU2MjYxMzQxODlmNDdkOWIwYzA0NmQwYzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkOWM1OGZjNTk4NTExMTFlZDA1ZWM0MTViNTM0ZDI1NjA0ZmI3MTM3ZmE3ZmQ5MzllNGIwNTQwMWFhMTJiNTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNjMmViZjFjZDAwNTFkYmY5Mzc4YTRhZmJkNzg4OGI3Y2E2ZTlmM2YyZmVjOGUyY2M4YzBmZDYyMjQ5OTAyYjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVjZmEwM2Y3NjUxY2QyNjFiYzZjNTRlODRmNjliYjIwMTQwMzZjYTA3ZTljNzU5YzYzZDk0NWRjYmUwYWJhNTcifQ"
+        },
+        {
+          "resource": "repo://skill-guard/hooks/hooks.json#L39-L47",
+          "version": "repo-lines-v1:sha256:578a5885193a246974ca4219193111dd148f9424f0fcd198b460d4515a5b7f96:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWJhOTM4ZTA4OWFlNGE3ZjNjMDIyYTc3MWYwZjg4YTkwMzhmNTg1ZWJjZmFhZDhkZTM2NTViN2VhNTdlNzU3YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODgwMDVkNTcxMDZhMzYyZWIwMDBkYWYzZGE0Njc0YzgyYjUxOGZmNWEyZTJmNjdlZThlNzU3YTMzM2MyYWY2NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjQ3ZmVlNGFjY2EzMDkwMjE3MzAxMTVjOGFmZDBkOThkMGM0MTI5ZDA2NzkzOThmOTc4NWZhM2Q3YzJmYzg2NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMWNmYjhlMWUyM2NlMjI0MGQ0MzNkNWZlYjY2N2NlOTJjZmJlNjBlNjg1Yjk2ZjM4MWZmMDdhMTlmZDMyZmIwYyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_c5e33bc1a1a94153a1af5d4aabd6aa9c",
+      "statement": "Drive Backup needs a file list and an rclone Google Drive connection. Its startup checks cover configuration and a separate consent step for installing or updating its systemd timer. The timer reads the default config path since it does not inherit the shell's overrides. The ccc startup check offers to install the launcher in ~/.local/bin with consent.",
+      "evidence": [
+        {
+          "resource": "repo://ccc/hooks/hooks.json#L3-L10",
+          "version": "repo-lines-v1:sha256:4de0336bf6b5d0a212b1e2fd6cac161f3b32db67278e321ddb270e6ed3619904:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWJhOTM4ZTA4OWFlNGE3ZjNjMDIyYTc3MWYwZjg4YTkwMzhmNTg1ZWJjZmFhZDhkZTM2NTViN2VhNTdlNzU3YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTNlNjRjMmEyZDk3YTI2YTQzNzc1ODY2ZmFhYjFjYTZmYmU4Mjc4NmQwZTFlYzgzYzc3NmFlOThlNGQyMzc2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjIsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWFhNzY5MDk0OGVmNTQ0ZmE1YTdlZDAxYTRlMWUzZDQxMTQ4YmYzOTdkYjI4NzNjYTNkMzQzOTg4MDNlZDgxNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGYyZGI1ODA5YzRjOGUxMDM3MmZlYjU1YmNmMmQ1ZDIxNDFmYzNiODg0ZDc5OGU1MjhkOGU5MTM5MzhjMDY1NSJ9"
+        },
+        {
+          "resource": "repo://docs/configuration.md#L26-L30",
+          "version": "repo-lines-v1:sha256:2c7a35a35812b815739d7c83c0595d99a7a1274a0507dab87f0c33be910244e6:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDg3Yzg5NTY3N2M1Mzg0OThjOGExZDUxNzQxOGZiZmViYzYyMGM4ZTcxMWRiMTFjZjhkMTE2MDgxZWFhZDE3NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzA1YmM2ZmJlZTIwZWIyMWI2NmVhNjM3ZGE0ZTJlMzViMTk5ZmQzZjczMTgwOTAyZWY2N2UzYzhmMmQzYmM0YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODkyZjMyNzYwODg4NTJjOGVmYzI3NThmNDRkY2U4YmFmOTM3OTc5MGRmZTJmODA5MWU5YjkxYTUyYThlZmM2YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTcwYmUyNDBlNjFlMDkzYmQ5OWNjYTQ3ZGJhZmI5NmUxMTkwODZhNjFiODJiYTZmMGUwNDc0YjkyMGRkM2JkYSJ9"
+        },
+        {
+          "resource": "repo://docs/configuration.md#L44-L47",
+          "version": "repo-lines-v1:sha256:efe34e24d1df21349a623c5fdfe7029911b521bd46c346e6c731ccca9839da36:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjBiNjQ3NTcwMDgwZmI0OTAyYzNhMWQ1MmM5ODY3NmI1ZTVhMzhiZjZkNmM4NTg1NTIwZTM5MmMxMzRkYzQ5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2RiYjQxM2I4ZGE5YTBjN2M2YTNkZmYzOWNkMzJhMDE1YjRmZTc5MTExMDVhZjA2NjNjYTU1ZDhlODY0YWQ5YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTkwN2RkMjBhODI5NzkyYmQ1NTQ5MDRhZGZjZWU0MmU4N2IwOWJkODIwYThiYWJmOWQ4Mzc1NjNmN2FkYTI5YiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzE0OWQxNjE1YmQxNzRhOWE1NTNiMzViNGNlMDNmODFjNTRiNGZkYmM5NTE3ODJmZWNlMTJjMzZkOGVkMjIxMCJ9"
+        },
+        {
+          "resource": "repo://drive-backup/hooks/hooks.json#L3-L15",
+          "version": "repo-lines-v1:sha256:5fc9a0bdd327cd47def7edfebe9243f7506c1f5b8546e8efb361a05a2c2d090d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjliYTkzOGUwODlhZTRhN2YzYzAyMmE3NzFmMGY4OGE5MDM4ZjU4NWViY2ZhYWQ4ZGUzNjU1YjdlYTU3ZTc1N2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUzZTY0YzJhMmQ5N2EyNmE0Mzc3NTg2NmZhYWIxY2E2ZmJlODI3ODZkMGUxZWM4M2M3NzZhZTk4ZTRkMjM3NjciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjoyLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlhYTc2OTA5NDhlZjU0NGZhNWE3ZWQwMWE0ZTFlM2Q0MTE0OGJmMzk3ZGIyODczY2EzZDM0Mzk4ODAzZWQ4MTciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRmMmRiNTgwOWM0YzhlMTAzNzJmZWI1NWJjZjJkNWQyMTQxZmMzYjg4NGQ3OThlNTI4ZDhlOTEzOTM4YzA2NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_40f2071ff6ff4e5c9008833919bd48a1",
+      "statement": "Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client. Devtools Kit configures each target repo's devtools/, and Report accepts an optional palette.",
+      "evidence": [
+        {
+          "resource": "repo://docs/configuration.md#L47-L52",
+          "version": "repo-lines-v1:sha256:4a8a15d3aaad574cd8545aade554bd2c4ad0991acf021043c74ecec563bbfb9e:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2RiYjQxM2I4ZGE5YTBjN2M2YTNkZmYzOWNkMzJhMDE1YjRmZTc5MTExMDVhZjA2NjNjYTU1ZDhlODY0YWQ5YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDczZmI1MjIyNzdjNDExZDZkZGI2MjQ2OGZlYjJlMTc2ZWVjY2FjZDNlMTY3NjhmNGRhYmQxNDJiODg4ZDU2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNGRjOGYwMjI4OGFmYzg5ZjFjNTkyYjIxN2U4NGE4YmIyNjJmNzgwMmMyODUxM2IwZmUzYTI1ZDlhYWYyOWI0YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI0OGQ0YTRkOGNhMzQwN2UzNDc3ZDY0NDlmNTVlODQxZWU1OGRmMWNjYWM0OWUwYzUzZDc5ODY5ODcyNjljZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_8f56ecbbf0bd4852a72571f35cbf49e7",
+      "statement": "OpenWiki Onboarding uses the native client integration for generation and takes a source list and destination for its snapshot helper. Its fallback copies live outside the checkout.",
+      "evidence": [
+        {
+          "resource": "repo://openwiki-onboarding/README.md#L42-L48",
+          "version": "repo-lines-v1:sha256:2031ab6aa5b09d531053375e81186dc04866c849f300c527cd424c857fa877ff:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWYyNzY0YjgyNWI0Yjk0MTdkYmY2MzdhNzBiNGU5NWJlMDFlMGY0NTYyNjEzNDE4OWY0N2Q5YjBjMDQ2ZDBjNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODFiN2UxYzU3MTE1OGQ3YzQ0ZTMyY2E4ZDliZDQ0MDYxOGJiNWI5MmJhMjhhOTY4Y2Q5NDEyMzNhZTE3ZjVlOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGIyMTg4ZjkyNTAwZThkYTE0ZDYxZDZiY2ZkZDU4YWZkOGUwZjQxNTNlNWQ1YWI3ZmIzMGY2ZTg1ZmUxNzc5ZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGExOGQyMzQ1NTRlNDc2NDc2ZWQ5YTM0NGYwYzdhZThjNTQ0ZDc2ZGZiZjQzZWY1ODExMDYwNzYzMjA0YjMwZCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2026-12-30T10:28:49.339Z"
+  }
+}
