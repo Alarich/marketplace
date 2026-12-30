@@ -1,0 +1,59 @@
+# Maintain a repository wiki
+
+## Install the check in the target project
+
+Copy the [checker](../scripts/knowledge.mjs) beside the project's existing validation helpers. Keep it outside the generated wiki. Use Node 24 and OpenWiki 0.11.0. The checker uses internal modules of that exact package for evidence resolution, search and read. Verify compatibility before updating it. Use a single repository in an isolated checkout without linked workspaces. Keep the project's current permission boundaries.
+
+Create `knowledge.json` next to the copy. Replace every example value with the project's actual wiki directory, approved Git pathspecs, guide references, source paths and answer fragments. Omit `lessons` if there is no lesson log. The file is a project regression suite, separate from the private [answer evaluation](evaluation.md).
+
+```json
+{
+  "directory": "openwiki",
+  "coverage": ["docs/*.md", "jobs/*/manifest.toml"],
+  "lessons": "docs/lessons",
+  "cases": [
+    {
+      "query": "When does a failed import retry?",
+      "ref": "openwiki/operations/import.md#when-does-a-failed-import-retry",
+      "source": "jobs/import/manifest.toml",
+      "includes": ["one retry", "permanent errors stop immediately"]
+    }
+  ]
+}
+```
+
+Choose the files that must have a material Claim, including new guides and feature entrypoints such as workflow manifests. Exclude generated, sensitive and third-party material. Git's ordinary star pathspec can match nested paths. The checker applies the repository's OpenWiki ignore rules. For a large project start with the approved scope and record outstanding areas. Add representative cases, including exact field names, common phrasing, failure modes, permissions and costs where relevant. Check the actual setting, unit, exception and consequence. For example, a retry reserve might already be part of a price.
+
+## Run on each PR
+
+Add the following to the project's existing trusted PR job with read-only repository access. Use its checkout of the proposed merge, including the base commit in Git history. Set `BASE_SHA` to the PR base from the host event and adapt the script path. Keep dependency installation outside the checkout. Use a locked installation when the project provides one.
+
+```sh
+set -eu
+tools=$(mktemp -d)
+trap 'rm -rf -- "$tools"' EXIT
+npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts openwiki@0.11.0
+node tools/knowledge.mjs --cli "$tools/node_modules/openwiki" --base "$BASE_SHA"
+```
+
+For local use pass the installed package directory with `--cli`. Omit `--base` for current state only. Use `--policy PATH` for a suite at another location. Keep a failed exit status visible. The check runs without a model.
+
+- Preflight reports stale and unresolved source ranges, missing or orphaned Claim files, unfinished updates and changes to a page outside the native update process. Read the actual sources and use [targeted refresh](setup.md#generate-and-refresh). Never edit generated metadata to silence a finding.
+- Coverage fails on uncited required files. Inspect the reported owners of changed sources and uncited Markdown for behavior outside existing evidence. A file-level citation alone cannot prove coverage of a new feature inside it. Add a question and precise Claim when behavior changes.
+- Search requests three matches. The first must have the expected reference. The complete section must contain every required phrase after whitespace normalization. Its page must cite the specified source in Claims and provenance. Verify semantic support during review. If the guide misses, check the [full copy](snapshot.md) and original, then improve the guide.
+- Prove failure detection in a disposable copy. Add an uncited selected file, change a cited value, then separately alter an expected heading and a required phrase in a temporary policy. Require the corresponding diagnostics and a nonzero exit each time. Verify the unchanged checkout passes. Keep these probes out of the blind comparison.
+
+## Turn repeat discoveries into proposals
+
+Add the recording command to project agent instructions. After confirming a debugging discovery or agent mistake, supply one sanitized JSON object on standard input. Use a private, repository-specific path outside the checkout in a trusted directory. Never use raw logs, secrets, customer data or conversation text. Adapt the synthetic example to current source lines.
+
+```sh
+node tools/knowledge.mjs --cli "$cli" --observations "$private/discoveries.jsonl" --record <<'JSON'
+{"event":"case-a","page":"/openwiki/operations/import.md","question":"Which errors retry?",
+ "answer":"Only transient errors get one retry.","evidence":"repo://jobs/import/manifest.toml#L12-L15"}
+JSON
+```
+
+Use a stable event ID for each independent occurrence. Reuse it for retries. Omit `--record` to review accumulated reports locally. The checker validates each page and evidence range, groups matching questions per page, and proposes one correction after two distinct events. Conflicting answers require investigation. If the project logs lessons as Markdown headings such as `## retry-errors`, the PR diff also suggests unlinked new lessons without accessing private reports.
+
+Check proposed text against current lines, tests and existing proposals. Resolve obsolete evidence and archive addressed records privately. Have a maintainer or designated agent review before turning the correction into a source change, question, Claim and regression case in a PR. The checker never edits the wiki, sends a message or publishes its suggestions.
