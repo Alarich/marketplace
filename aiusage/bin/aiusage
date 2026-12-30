@@ -36,7 +36,7 @@ PRICING_FRESHNESS_DAYS = 7
 SCRIPT_DIR = Path(__file__).resolve().parent
 TOOL_ROOT = SCRIPT_DIR.parent
 TOOL_NAME = "aiusage"
-if __name__ == "__main__" and "--read-only" in sys.argv[1:]:
+if __name__ == "__main__" and {"--read-only", "--preview"}.intersection(sys.argv[1:]):
     sys.dont_write_bytecode = True
 sys.path.insert(0, str(TOOL_ROOT / "lib"))
 import aidt_paths  # noqa: E402
@@ -2108,6 +2108,7 @@ def sync_run(
     refresh_pricing: bool = False,
     reingest: bool = False,
     quiet: bool = False,
+    cached_prices: dict | None = None,
 ) -> int:
     tool_names = {canonical_tool_name(t) for t in tool_filter} if tool_filter else None
 
@@ -2126,7 +2127,7 @@ def sync_run(
     ]
     tool_col = max((len(t.name) for t in active_tools), default=1) + 2
 
-    pricing_cache: dict | None = None
+    pricing_cache = cached_prices
 
     def get_pricing() -> dict:
         nonlocal pricing_cache
@@ -2235,6 +2236,7 @@ def sync_run(
             and pricing
             and LAST_PRICING_FETCH_ERROR is None
             and not refresh_pricing
+            and cached_prices is None
             and pricing_cache_age_seconds() > UNPRICED_REFETCH_MIN_AGE_SEC
         ):
             # A model newer than the cached price list: refetch now instead of
@@ -5159,6 +5161,132 @@ def _maybe_auto_sync(args, cfg, conn, *, lastsync_path: Path | None) -> None:
 # --- CLI ----------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _PreviewRow:
+    tokens: int
+    cost: float
+    unpriced: int
+    detail: tuple
+
+
+def _preview_rows(conn: sqlite3.Connection, pricing: dict) -> dict[tuple, _PreviewRow]:
+    # Repricing can affect days outside the reader window. Exclude timestamps
+    # and raw reader payloads, which would turn every scan into a change.
+    keys = ", ".join(DAILY_KEY)
+    counters = ", ".join(f"s.{c}" for c in SHAPE_COUNTERS)
+    query = f"""WITH models AS (
+                    SELECT {keys} FROM daily_usage
+                    UNION SELECT {keys} FROM daily_usage_shape
+                )
+                SELECT {keys}, {" + ".join(ROLLUP_COUNTERS)}, cost_usd, {_unpriced_expr()},
+                {", ".join(ROLLUP_COUNTERS)}, cache_create_1h_tokens, cost_from_log, u.partial,
+                {counters}, s.supported_counters, s.partial
+                FROM models LEFT JOIN daily_usage u USING ({keys})
+                LEFT JOIN daily_usage_shape s USING ({keys})"""
+    rows = {}
+    counts = (*ROLLUP_COUNTERS, "cache_create_1h_tokens")
+    for (
+        day,
+        host,
+        tool,
+        provider,
+        model,
+        tokens,
+        cost,
+        unpriced,
+        *detail,
+    ) in conn.execute(query):
+        missing = False
+        if unpriced:
+            # An available rate need not have been applied. Only a genuinely
+            # free combination of rates and counters explains a stored zero.
+            entry = resolve_model_pricing(pricing, provider, model, tool=tool)
+            usage = dict(zip(counts, detail[: len(counts)], strict=True))
+            missing = entry is None or compute_cost_from_pricing(usage, entry) != 0
+        rows[day, host, tool, provider, model] = _PreviewRow(
+            tokens or 0, cost or 0.0, int(missing), tuple(detail)
+        )
+    return rows
+
+
+def _usage_changes(
+    original: sqlite3.Connection, proposed: sqlite3.Connection, pricing: dict
+) -> list[dict]:
+    before, after = _preview_rows(original, pricing), _preview_rows(proposed, pricing)
+    groups = {}
+    for key in sorted(before.keys() | after.keys()):
+        old, new = before.get(key), after.get(key)
+        if old == new and not (new and new.unpriced):
+            continue
+        day, host, tool, _, _ = key
+        row = groups.setdefault(
+            (day, host, tool),
+            dict(
+                date=day,
+                host=host,
+                tool=tool,
+                added=0,
+                changed=0,
+                removed=0,
+                unpriced=0,
+                token_delta=0,
+                cost_delta_usd=0.0,
+            ),
+        )
+        if old != new:
+            action = "added" if old is None else "removed" if new is None else "changed"
+            row[action] += 1
+        if new:
+            row["unpriced"] += new.unpriced
+            row["token_delta"] += new.tokens
+            row["cost_delta_usd"] += new.cost
+        if old:
+            row["token_delta"] -= old.tokens
+            row["cost_delta_usd"] -= old.cost
+    return list(groups.values())
+
+
+def _preview_reingest(
+    db: Path, cfg: Config, since: str, until: str, tools: list | None, quiet: bool
+) -> int:
+    with (
+        contextlib.closing(open_snapshot(db)) as original,
+        contextlib.closing(sqlite3.connect(":memory:")) as proposed,
+    ):
+        proposed.execute("PRAGMA trusted_schema=OFF")
+        proposed.execute("PRAGMA temp_store=MEMORY")
+        proposed.create_function("_json_union", 2, _json_union)
+        original.backup(proposed)
+        pricing = _read_pricing_cache()[0] or {}
+        if not pricing:
+            print(
+                "warning: cached prices unavailable. Cost changes may reflect missing rates.",
+                file=sys.stderr,
+            )
+        with _route_stdout_for_sync(quiet):
+            rc = sync_run(
+                cfg,
+                proposed,
+                since,
+                until,
+                tools,
+                reingest=True,
+                quiet=quiet,
+                cached_prices=pricing,
+            )
+        print(
+            json.dumps(
+                {
+                    "sync_status": rc,
+                    "pricing": "cached only" if pricing else "unavailable",
+                    "changes": _usage_changes(original, proposed, pricing),
+                },
+                allow_nan=False,
+            )
+        )
+        return rc
+
+
 def main(argv: list | None = None) -> int:
     aidt_paths.require_python()
     parser = argparse.ArgumentParser(
@@ -5215,6 +5343,11 @@ def main(argv: list | None = None) -> int:
             "unconditionally overwrite historical usage rows "
             "(bypass the monotonic self-heal guard; e.g. a deliberate re-pricing pass)"
         ),
+    )
+    p_sync.add_argument(
+        "--preview",
+        action="store_true",
+        help="run configured readers and preview --reingest in memory against a standalone --db backup, using cached prices",
     )
     p_sync.add_argument("--config", default=None, help="override config path")
     p_sync.add_argument("--db", default=None, help="override database path")
@@ -5304,6 +5437,13 @@ def main(argv: list | None = None) -> int:
         # Bare invocation runs report with default flags, per the universal contract.
         args = parser.parse_args(["report"])
     _resolve_verbosity(args)
+    preview = args.cmd == "sync" and args.preview
+    if preview and (not args.reingest or not args.db or args.refresh_pricing):
+        print(
+            "ERROR: --preview requires --reingest and --db and excludes --refresh-pricing",
+            file=sys.stderr,
+        )
+        return 2
     read_only = getattr(args, "read_only", False)
     if read_only:
         if not args.db or args.output is not _OUTPUT_NONE or args.no_cache:
@@ -5383,6 +5523,14 @@ def main(argv: list | None = None) -> int:
         except (OSError, ValueError) as exc:
             print(f"ERROR: cannot write output: {exc}", file=sys.stderr)
             return 1
+
+    if preview:
+        assert cfg is not None
+        try:
+            return _preview_reingest(db_path, cfg, since, until, args.tool, args.quiet)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"ERROR: cannot preview reingest: {exc}", file=sys.stderr)
+            return 2
 
     if cfg is None:
         try:

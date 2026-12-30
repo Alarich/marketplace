@@ -1,6 +1,6 @@
 {
   "name": "aiusage",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Daily token counts and API-rate cost of local AI coding tools (Claude Code, Codex, Copilot CLI, OpenCode, Pi) in a local SQLite database, with week-over-week reports and model trends. Optionally reads more hosts over SSH.",
   "author": {
     "name": "alarich",
