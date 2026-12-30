@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.13
+
+The daily worktree cleanup also deletes merged branches that have no worktree and have not moved for 48 hours.
+
 ## 0.2.12
 
 The new `agent-setup` command prepares every client on a machine with the rules, the plugin, OpenSpec 2.4.2 and a list of external skills, each checked against a locked hash.

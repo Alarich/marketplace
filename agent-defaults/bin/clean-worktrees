@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Remove git worktrees that are finished, and list the ones that still hold something.
+"""Remove finished git worktrees and branches, and list worktrees that still hold work.
 
 A worktree is finished when every commit is in the default branch, nothing is
 uncommitted, the only ignored files are caches, no process runs in it and it has
-been idle for a while. Without --delete, this only shows what would happen.
+been idle for a while. A branch without a worktree is finished when it is merged and
+idle. Without --delete, this only shows what would happen.
 """
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
@@ -189,8 +191,40 @@ def reason_to_keep(repo, tree, path, bases, folders, idle_seconds):
     return "", False
 
 
+def finished_branches(repo, bases, idle_seconds):
+    """(ref, commit) of merged branches that are idle and not checked out anywhere."""
+    fields = "%(refname) %(objectname) %(committerdate:unix) %(worktreepath)"
+    found = {}
+    for base in bases:
+        listed = git(
+            repo, "for-each-ref", f"--merged={base}", f"--format={fields}", "refs/heads"
+        )
+        for line in listed.splitlines():
+            ref, commit, committed, worktree = line.split(" ", 3)
+            if worktree or ref in bases or ref in found:
+                continue
+            # The reflog tells when the branch last moved. Git empties it with age.
+            moved = git(
+                repo, "log", "-g", "-1", "--date=unix", "--format=%gd", ref, "--",
+                check=False,
+            )  # fmt: skip
+            used = moved.strip().rpartition("@{")[2].rstrip("}") or committed
+            if time.time() - int(used) >= idle_seconds:
+                found[ref] = commit
+    return sorted(found.items())
+
+
+def delete_branch(repo, ref, commit):
+    """Delete a merged branch, unless it has moved since or is in use."""
+    if git(repo, "rev-parse", "--verify", ref).strip() != commit:
+        raise RuntimeError("it has moved")
+    # Unlike update-ref, this refuses a branch that is checked out or that a bisect or
+    # rebase returns to, and it drops the branch's settings too.
+    git(repo, "branch", "-D", "--", ref[len("refs/heads/") :])
+
+
 def clean(repo, delete, idle_hours):
-    """Remove finished worktrees. Returns (removed, kept) as lists of dicts."""
+    """Remove what is finished. Returns (removed, kept) as lists of dicts."""
     # `repo` may be a worktree that goes away here, but the shared folder stays.
     repo = common_dir(repo)
     if delete:
@@ -227,8 +261,18 @@ def clean(repo, delete, idle_hours):
         removed.append(row)
         branch = tree.get("branch", "")
         if delete and branch and branch not in bases:
-            # Deletes the branch only if it still points at the merged commit.
-            git(repo, "update-ref", "-d", branch, tree["HEAD"], check=False)
+            with contextlib.suppress(RuntimeError):
+                delete_branch(repo, branch, tree["HEAD"])
+    for ref, commit in finished_branches(repo, bases, idle_hours * 3600):
+        name = "branch " + ref[len("refs/heads/") :]
+        try:
+            if delete:
+                delete_branch(repo, ref, commit)
+        except RuntimeError as error:
+            reason = f"could not be removed: {error}"
+            kept.append({"path": name, "reason": reason, "in_use": True, "days": 0})
+        else:
+            removed.append({"path": name})
     return removed, kept
 
 
@@ -286,7 +330,7 @@ def main():
         type=float,
         default=IDLE_HOURS,
         metavar="N",
-        help=f"how long a worktree must be unused (default: {IDLE_HOURS})",
+        help=f"how long one must be unused (default: {IDLE_HOURS})",
     )
     parser.add_argument("--hook", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
