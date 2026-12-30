@@ -655,7 +655,7 @@ def test_preview_counts_replaced_models_without_net_token_change(machine):
     try:
         original.backup(proposed)
         proposed.execute("UPDATE daily_usage SET model='different'")
-        (change,) = aiusage._usage_changes(original, proposed)
+        (change,) = aiusage._usage_changes(original, proposed, {})
         assert change["removed"] == change["added"] == 1
         assert (
             change["token_delta"] == change["cost_delta_usd"] == change["changed"] == 0
@@ -663,3 +663,43 @@ def test_preview_counts_replaced_models_without_net_token_change(machine):
     finally:
         original.close()
         proposed.close()
+
+
+def test_preview_preserves_shape_only_changes_and_known_free_inputs(machine):
+    machine.stored("host", "claude", 100, 4)
+    aiusage = load_aiusage()
+    original = aiusage.open_snapshot(machine.db)
+    proposed = sqlite3.connect(":memory:")
+    try:
+        original.backup(proposed)
+        proposed.execute("UPDATE daily_usage SET cost_usd=0, output_tokens=0")
+        proposed.execute(
+            """INSERT INTO daily_usage_shape
+            (host,tool,model,date,assistant_turns,last_ingested_at)
+            VALUES ('host','claude','shape-only',?,5,'today')""",
+            (day(4),),
+        )
+        rates = {
+            "claude-test": {"input_cost_per_token": 0, "output_cost_per_token": 0.001}
+        }
+        (change,) = aiusage._usage_changes(original, proposed, rates)
+        assert change["added"] == change["changed"] == 1
+        assert change["unpriced"] == 0
+        (reverse,) = aiusage._usage_changes(proposed, original, rates)
+        assert reverse["removed"] == 1
+        (missing,) = aiusage._usage_changes(original, proposed, {})
+        assert missing["unpriced"] == 1
+    finally:
+        original.close()
+        proposed.close()
+
+
+def test_preview_warns_about_missing_price_cache(machine, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    aiusage.open_db(machine.db).close()
+    monkeypatch.setattr(aiusage, "_read_pricing_cache", lambda: (None, None))
+    config = aiusage.Config([], [], aiusage.PricingCfg())
+    aiusage._preview_reingest(machine.db, config, "20260101", "20260101", None, True)
+    result = capsys.readouterr()
+    assert json.loads(result.out)["pricing"] == "unavailable"
+    assert "cached prices unavailable" in result.err

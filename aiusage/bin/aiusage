@@ -2108,7 +2108,7 @@ def sync_run(
     refresh_pricing: bool = False,
     reingest: bool = False,
     quiet: bool = False,
-    cached_prices_only: bool = False,
+    cached_prices: dict | None = None,
 ) -> int:
     tool_names = {canonical_tool_name(t) for t in tool_filter} if tool_filter else None
 
@@ -2127,9 +2127,7 @@ def sync_run(
     ]
     tool_col = max((len(t.name) for t in active_tools), default=1) + 2
 
-    pricing_cache: dict | None = None
-    if cached_prices_only:
-        pricing_cache = _read_pricing_cache()[0] or {}
+    pricing_cache = cached_prices
 
     def get_pricing() -> dict:
         nonlocal pricing_cache
@@ -2238,7 +2236,7 @@ def sync_run(
             and pricing
             and LAST_PRICING_FETCH_ERROR is None
             and not refresh_pricing
-            and not cached_prices_only
+            and cached_prices is None
             and pricing_cache_age_seconds() > UNPRICED_REFETCH_MIN_AGE_SEC
         ):
             # A model newer than the cached price list: refetch now instead of
@@ -5171,18 +5169,29 @@ class _PreviewRow:
     detail: tuple
 
 
-def _preview_rows(conn: sqlite3.Connection) -> dict[tuple, _PreviewRow]:
+def _preview_rows(conn: sqlite3.Connection, pricing: dict) -> dict[tuple, _PreviewRow]:
     # Repricing can affect days outside the reader window. Exclude timestamps
     # and raw reader payloads, which would turn every scan into a change.
     keys = ", ".join(DAILY_KEY)
     counters = ", ".join(f"s.{c}" for c in SHAPE_COUNTERS)
-    query = f"""SELECT {keys}, {" + ".join(ROLLUP_COUNTERS)}, cost_usd, {_unpriced_expr()},
+    query = f"""WITH models AS (
+                    SELECT {keys} FROM daily_usage
+                    UNION SELECT {keys} FROM daily_usage_shape
+                )
+                SELECT {keys}, {" + ".join(ROLLUP_COUNTERS)}, cost_usd, {_unpriced_expr()},
                 {", ".join(ROLLUP_COUNTERS)}, cache_create_1h_tokens, cost_from_log, u.partial,
                 {counters}, s.supported_counters, s.partial
-                FROM daily_usage u LEFT JOIN daily_usage_shape s USING ({keys})"""
+                FROM models LEFT JOIN daily_usage u USING ({keys})
+                LEFT JOIN daily_usage_shape s USING ({keys})"""
     return {
         (day, host, tool, provider, model): _PreviewRow(
-            tokens, cost, unpriced, tuple(detail)
+            tokens or 0,
+            cost or 0.0,
+            int(
+                bool(unpriced)
+                and resolve_model_pricing(pricing, provider, model, tool=tool) is None
+            ),
+            tuple(detail),
         )
         for day, host, tool, provider, model, tokens, cost, unpriced, *detail in conn.execute(
             query
@@ -5191,9 +5200,9 @@ def _preview_rows(conn: sqlite3.Connection) -> dict[tuple, _PreviewRow]:
 
 
 def _usage_changes(
-    original: sqlite3.Connection, proposed: sqlite3.Connection
+    original: sqlite3.Connection, proposed: sqlite3.Connection, pricing: dict
 ) -> list[dict]:
-    before, after = _preview_rows(original), _preview_rows(proposed)
+    before, after = _preview_rows(original, pricing), _preview_rows(proposed, pricing)
     groups = {}
     for key in sorted(before.keys() | after.keys()):
         old, new = before.get(key), after.get(key)
@@ -5238,6 +5247,12 @@ def _preview_reingest(
         proposed.execute("PRAGMA temp_store=MEMORY")
         proposed.create_function("_json_union", 2, _json_union)
         original.backup(proposed)
+        pricing = _read_pricing_cache()[0] or {}
+        if not pricing:
+            print(
+                "warning: cached prices unavailable. Cost changes may reflect missing rates.",
+                file=sys.stderr,
+            )
         with _route_stdout_for_sync(quiet):
             rc = sync_run(
                 cfg,
@@ -5247,14 +5262,14 @@ def _preview_reingest(
                 tools,
                 reingest=True,
                 quiet=quiet,
-                cached_prices_only=True,
+                cached_prices=pricing,
             )
         print(
             json.dumps(
                 {
                     "sync_status": rc,
-                    "pricing": "cached only",
-                    "changes": _usage_changes(original, proposed),
+                    "pricing": "cached only" if pricing else "unavailable",
+                    "changes": _usage_changes(original, proposed, pricing),
                 },
                 allow_nan=False,
             )
