@@ -689,6 +689,11 @@ def test_preview_preserves_shape_only_changes_and_known_free_inputs(machine):
         assert reverse["removed"] == 1
         (missing,) = aiusage._usage_changes(original, proposed, {})
         assert missing["unpriced"] == 1
+        # An offline reingest skipped repricing. A cache entry by itself
+        # cannot explain the zero cost of these 100 input tokens.
+        rates["claude-test"]["input_cost_per_token"] = 0.001
+        (unchanged,) = aiusage._usage_changes(proposed, proposed, rates)
+        assert unchanged["unpriced"] == 1 and unchanged["changed"] == 0
     finally:
         original.close()
         proposed.close()

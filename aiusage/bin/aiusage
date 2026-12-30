@@ -5183,20 +5183,30 @@ def _preview_rows(conn: sqlite3.Connection, pricing: dict) -> dict[tuple, _Previ
                 {counters}, s.supported_counters, s.partial
                 FROM models LEFT JOIN daily_usage u USING ({keys})
                 LEFT JOIN daily_usage_shape s USING ({keys})"""
-    return {
-        (day, host, tool, provider, model): _PreviewRow(
-            tokens or 0,
-            cost or 0.0,
-            int(
-                bool(unpriced)
-                and resolve_model_pricing(pricing, provider, model, tool=tool) is None
-            ),
-            tuple(detail),
+    rows = {}
+    counts = (*ROLLUP_COUNTERS, "cache_create_1h_tokens")
+    for (
+        day,
+        host,
+        tool,
+        provider,
+        model,
+        tokens,
+        cost,
+        unpriced,
+        *detail,
+    ) in conn.execute(query):
+        missing = False
+        if unpriced:
+            # An available rate need not have been applied. Only a genuinely
+            # free combination of rates and counters explains a stored zero.
+            entry = resolve_model_pricing(pricing, provider, model, tool=tool)
+            usage = dict(zip(counts, detail[: len(counts)], strict=True))
+            missing = entry is None or compute_cost_from_pricing(usage, entry) != 0
+        rows[day, host, tool, provider, model] = _PreviewRow(
+            tokens or 0, cost or 0.0, int(missing), tuple(detail)
         )
-        for day, host, tool, provider, model, tokens, cost, unpriced, *detail in conn.execute(
-            query
-        )
-    }
+    return rows
 
 
 def _usage_changes(
