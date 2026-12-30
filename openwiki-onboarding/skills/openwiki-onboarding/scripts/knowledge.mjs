@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, constants, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { posix, resolve } from "node:path";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -146,10 +146,24 @@ if (values.base) {
     const requireCli = createRequire(new URL("package.json", cli));
     const { marked } = await import(pathToFileURL(requireCli.resolve("marked")).href);
     const linked = new Set();
+    const origin = git("remote").split("\n").includes("origin") ? git("remote", "get-url", "origin").trim() : "";
+    const github = origin.match(/^(?:https?:\/\/|ssh:\/\/)?(?:[^/]+@)?github\.com[:/]([^/]+\/[^/]+?)\/?$/i);
+    const repository = github?.[1].replace(/\.git$/i, "").toLowerCase();
     for (const page of pages) {
       marked.walkTokens(marked.lexer(await store.readMarkdown(page)), (token) => {
-        if (token.type === "link" && token.href.includes("#")) {
-          linked.add(posix.resolve(posix.dirname(page), token.href).slice(1));
+        if (token.type !== "link" || !token.href.includes("#")) return;
+        const url = URL.parse(token.href, "https://local.invalid" + page);
+        if (!url) return;
+        let path = url.pathname.slice(1);
+        if (url.hostname === "github.com") {
+          const blob = path.match(/^([^/]+\/[^/]+)\/blob\/[^/]+\/(.+)$/);
+          if (!blob || blob[1].toLowerCase() !== repository) return;
+          path = blob[2];
+        } else if (url.origin !== "https://local.invalid") return;
+        try {
+          linked.add(decodeURIComponent(path + url.hash));
+        } catch {
+          // A malformed escape in one link must not prevent checking other lessons.
         }
       });
     }
@@ -175,7 +189,9 @@ if (values.observations) {
   async function accept(line) {
     const { event, page, question, answer, evidence } = JSON.parse(line);
     if (
-      !pages.includes(page) ||
+      typeof page !== "string" ||
+      !page.startsWith("/") ||
+      !page.endsWith(".md") ||
       ![event, question, answer].every(
         (s) => typeof s === "string" && s.trim() && s.length <= 500 && !/[\r\n]/u.test(s),
       ) ||
@@ -188,12 +204,11 @@ if (values.observations) {
     const events = groups.get(key);
     const entry = { event, page, question, answer, evidence };
     // Reserve the identity even when the evidence is temporarily unavailable on this branch.
-    const identity = JSON.stringify([key, event]);
-    const prior = recorded.get(identity);
+    const prior = recorded.get(event);
     if (prior && prior !== JSON.stringify(entry))
       throw Error("Conflicting observation ID. Correct or archive the previous row first.");
-    recorded.set(identity, JSON.stringify(entry));
-    if (!(await resolver.resolve(evidence))) throw Error("Invalid observation or evidence");
+    recorded.set(event, JSON.stringify(entry));
+    if (!pages.includes(page) || !(await resolver.resolve(evidence))) throw Error("Invalid observation or evidence");
     if (events.has(event)) return null;
     events.set(event, entry);
     return entry;
