@@ -181,7 +181,9 @@ def test_unrelated_tracking_ref_runs_everything(repo):
     other = repo.git("commit-tree", tree, "-m", "unrelated").strip()
     repo.git("update-ref", "refs/remotes/origin/main", other)
     repo.write("src/feature.py")
-    assert chosen(repo.validate("--changed")) == ["05-devtools", "10-src", "20-docs"]
+    result = repo.validate("--changed")
+    assert "cannot find a merge base with origin/main" in result.stdout
+    assert chosen(result) == ["05-devtools", "10-src", "20-docs"]
 
 
 def test_multiple_merge_bases_run_everything(repo):

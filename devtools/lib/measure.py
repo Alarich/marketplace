@@ -200,6 +200,8 @@ def base() -> str:
 
     try:
         return run_parts.comparison()[0]
+    except run_parts.MergeBaseError as error:
+        sys.exit(f"Changed-line coverage needs a base: {error}")
     except LookupError:
         return "HEAD"
 

@@ -120,6 +120,9 @@ jobs:
 
       - name: devtools/validate
         if: steps.tree.outputs.passed != 'true'
+        env:
+          # A shallow PR checkout has both parents but may have no tracking refs.
+          DEVTOOLS_BASE: ${{ github.event.pull_request.base.sha }}
         run: devtools/validate
 
       - name: Record successful PR validation for one day
