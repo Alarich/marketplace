@@ -14,7 +14,7 @@ It allows loops that end on a condition, `tail --pid`, background commands, and 
 
 **Warm subagents.** Claude Code only. A subagent loses its prompt cache after 5 minutes, so one that waits for a build pays for its whole context again. A hook moves its long commands to the background after 4 minutes and then asks it every 4 minutes, up to 10 times, whether it still waits. For longer waits the agent turns the questions off. See [docs/keep-warm.md](docs/keep-warm.md).
 
-**Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's git worktrees that are merged, clean and unused, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
+**Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's merged branches and its merged, clean and unused git worktrees, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
 
 **Rules.** [rules.md](rules.md) holds 16 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
 

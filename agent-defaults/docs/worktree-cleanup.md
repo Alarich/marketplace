@@ -22,7 +22,9 @@ A worktree is removed, with its branch, only when all of this holds:
 - it is not locked and no visible process runs in it. If the running processes can't be listed, nothing is removed
 - git's HEAD and the top folder have not changed for 48 hours
 
-Nothing is forced, so git still refuses what it finds unsafe. The main checkout is never touched. Git's record of a worktree whose folder is already gone is dropped after a week, and its branch stays.
+A branch without a worktree goes when its commits are in the default branch and it has not moved for 48 hours. That includes a local copy of a long-lived branch, which `git switch NAME` brings back from `origin`.
+
+Nothing is forced, so git still refuses what it finds unsafe. The main checkout is never touched. Git's record of a worktree whose folder is already gone is dropped after a week.
 
 ## What stays
 

@@ -686,3 +686,106 @@ def test_nothing_goes_if_processes_cannot_be_seen(tmp_path, monkeypatch, script)
         (tmp_path / "lsof").chmod(0o755)
     with pytest.raises(RuntimeError, match="which folders are in use"):
         tool.working_folders()
+
+
+# Branches without a worktree
+
+
+def _move(box, name, days, start="main"):
+    """Create a branch that last moved some days ago."""
+    then = f"@{int(time.time() - days * DAY)} +0000"
+    subprocess.run(
+        ["git", "-C", str(box.repo), "branch", name, start],
+        env={**os.environ, "GIT_COMMITTER_DATE": then},
+        check=True,
+    )
+
+
+def test_only_merged_and_idle_branches_go(box):
+    path = box.add("work")
+    _commit(box, path)
+    _move(box, "team/old", 2.1)
+    _move(box, "recent", 1.9)
+    _move(box, "unmerged", 9, "work")
+    hint = "Nothing was removed. Add --delete to remove the finished ones."
+    kept = f"kept      {path}: used recently"
+    shown = box.run().stdout.splitlines()
+    assert shown == ["finished  branch team/old", kept, hint]
+    assert "team/old" in box.branches()
+    output = box.run("--delete").stdout.splitlines()
+    assert output == ["removed  branch team/old", kept]
+    assert box.branches() == ["main", "recent", "unmerged", "work"]
+
+
+def test_a_checked_out_branch_stays(box):
+    _move(box, "here", 9)
+    _move(box, "linked", 9)
+    box.git(box.repo, "symbolic-ref", "HEAD", "refs/heads/here")
+    path = box.folder / "linked"
+    box.git(box.repo, "worktree", "add", "-q", str(path), "linked")
+    assert _reasons(box.run("--delete")) == {"linked": "used recently"}
+    assert box.branches() == ["here", "linked", "main"]
+
+
+@pytest.mark.parametrize(("days", "stays"), [(1.9, True), (2.1, False)])
+def test_without_a_reflog_the_commit_date_counts(box, days, stays):
+    then = f"@{int(time.time() - days * DAY)} +0000"
+    subprocess.run(
+        ["git", "-C", str(box.repo), "commit", "-q", "--amend", "--no-edit"],
+        env={**os.environ, "GIT_COMMITTER_DATE": then},
+        check=True,
+    )
+    box.git(box.repo, "branch", "old")
+    (box.repo / ".git" / "logs" / "refs" / "heads" / "old").unlink()
+    box.run("--delete")
+    assert ("old" in box.branches()) is stays
+
+
+def test_a_locked_branch_is_named_and_the_rest_goes(box):
+    _move(box, "a", 9)
+    _move(box, "b", 9)
+    (box.repo / ".git" / "refs" / "heads" / "a.lock").write_text("")
+    note = box.folder / "note"
+    result = box.run("--delete", "--report", str(note))
+    assert result.returncode == 0
+    assert "kept      branch a: could not be removed: " in result.stdout
+    assert "removed  branch b" in result.stdout
+    assert box.branches() == ["a", "main"] and not note.exists()
+
+
+def test_a_branch_that_a_bisect_returns_to_stays(box):
+    _move(box, "side", 9)
+    box.git(box.repo, "checkout", "-q", "side")
+    box.git(box.repo, "bisect", "start")
+    box.git(box.repo, "checkout", "-q", "--detach")
+    # Only the switch above is recent, not the branch.
+    assert "kept      branch side: could not be removed: " in box.run("--delete").stdout
+    box.git(box.repo, "bisect", "reset")
+    assert box.git(box.repo, "branch", "--show-current").strip() == "side"
+
+
+@pytest.mark.parametrize("change", ["checked out", "moved"])
+def test_a_branch_taken_into_use_meanwhile_stays(box, monkeypatch, change):
+    _move(box, "side", 9)
+    commit = box.git(box.repo, "rev-parse", "side").strip()
+    box.git(box.repo, "checkout", "-q", "side")
+    if change == "moved":
+        box.git(box.repo, "commit", "-q", "--allow-empty", "-m", "more")
+        box.git(box.repo, "checkout", "-q", "main")
+    tool = load_tool()
+    found = [("refs/heads/side", commit)]
+    monkeypatch.setattr(tool, "finished_branches", lambda *_: found)
+    removed, kept = tool.clean(box.repo, True, 48)
+    assert removed == [] and [row["path"] for row in kept] == ["branch side"]
+    assert "side" in box.branches()
+
+
+def test_a_branch_goes_with_its_settings(box):
+    path = box.add("linked")
+    box.age(path)
+    _move(box, "loose", 9)
+    for name in ("linked", "loose"):
+        box.git(box.repo, "config", f"branch.{name}.remote", "origin")
+    box.run("--delete")
+    assert box.branches() == ["main"]
+    assert "[branch " not in (box.repo / ".git" / "config").read_text()
