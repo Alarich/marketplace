@@ -54,6 +54,7 @@ from topic_time.adapters.model import (
 )
 import aidt_paths
 from session_archive_layout import (
+    host_syncs,
     iter_host_dirs,
     iter_legacy_claude_jsonl_files,
     open_jsonl_binary,
@@ -2773,6 +2774,7 @@ def run_report(
             row["cost_usd"] = _display_cost(row["cost_usd"], row["cost_unpriced"])
     for row in per_session:
         row["cost_usd"] = _display_cost(row["cost_usd"], row["cost_unpriced"])
+    out["archive_hosts"] = host_syncs(ARCHIVE_ROOT)
     return out
 
 

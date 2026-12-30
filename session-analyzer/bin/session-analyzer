@@ -43,6 +43,7 @@ import rule_stats  # noqa: E402
 CHECKOUT_ROOT = aidt_paths.source_checkout(TOOL_ROOT)
 from session_archive_layout import (  # noqa: E402
     ArchiveSafetyError,
+    host_syncs,
     iter_harness_jsonl_files,
     iter_host_dirs as _shared_iter_host_dirs,
     iter_legacy_claude_jsonl_files as iter_archive_files,
@@ -4411,23 +4412,17 @@ def _costs(start: str, end: str) -> dict[str, tuple[float, bool]]:
 
 
 def _archive_sync_caveats(archive_root: Path) -> list[str]:
-    incomplete = 0
-    unreadable = 0
-    for host_dir in _iter_host_dirs(archive_root):
-        meta_path = host_dir / ".meta" / "last-sync.json"
-        if not _require_safe_file(meta_path, archive_root, "sync metadata"):
-            continue
-        try:
-            data = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
-            unreadable += 1
-            continue
-        if not isinstance(data, dict):
-            unreadable += 1
-            continue
-        if data.get("errors") or not isinstance(data.get("completed"), str):
-            incomplete += 1
+    hosts = host_syncs(archive_root)
+    incomplete = sum(row["status"] == "incomplete" for row in hosts)
+    unreadable = sum(row["status"] == "unreadable" for row in hosts)
     caveats = []
+    for row in hosts:
+        status = row["status"]
+        if "completed" in row:
+            status = f"synced {row['completed']}"
+        elif "attempted" in row:
+            status += f" (attempted {row['attempted']})"
+        caveats.append(f"host {row['host']} {status}")
     if incomplete:
         caveats.append(f"incomplete sync metadata for {incomplete} host(s)")
     if unreadable:
