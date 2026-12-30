@@ -1,7 +1,8 @@
 // Model-free checks for an OpenWiki repository. Run at its Git root.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, constants, existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -122,29 +123,44 @@ if (values.base) {
   const lesson = (file) =>
     policy.lessons && file.startsWith(policy.lessons + "/") && file.endsWith(".md") && !file.endsWith("/README.md");
   const ids = (text) => Array.from(text.matchAll(/^## ([a-z0-9-]+)\s*$/gm), (match) => match[1]);
-  // Lesson IDs survive a move, even an unstaged one that Git cannot yet recognize.
-  const previous = new Set();
-  if ([...changed].some(lesson)) {
-    for (const file of files("ls-tree", "-r", "-z", "--name-only", base, "--", ":(literal)" + policy.lessons).filter(
-      lesson,
-    )) {
-      for (const id of ids(git("cat-file", "blob", base + ":" + file))) previous.add(id);
-    }
-  }
   for (const file of changed) {
     if (owners.has(file)) console.log("Check", file, "against", ...[...owners.get(file)].sort());
-    else if (!file.startsWith(paths.directory + "/") && file.endsWith(".md"))
+    else if (!file.startsWith(paths.directory + "/") && file.endsWith(".md") && existsSync(file))
       console.log("Review uncited document", file, "for new questions or changes to the full-text selection.");
-    if (!lesson(file) || !existsSync(file)) continue;
-    const current = await resolver.resolve("repo://" + file);
-    if (!current) continue;
-    const guides = await Promise.all([...(owners.get(file) ?? [])].map((page) => store.readMarkdown(page)));
-    for (const id of ids(current.content)) {
-      if (previous.has(id)) continue;
-      const link = file + "#" + id;
-      if (!guides.some((text) => text.includes(link + ")") || text.includes(link + ">"))) {
-        console.log("Propose: turn", link, "into a troubleshooting question with a source link and regression case.");
+  }
+  const lessons = [...changed].filter(lesson);
+  if (lessons.length) {
+    // A move consumes one removed heading. An identical heading that stayed in another file does not.
+    const priorFiles = new Set(files("ls-tree", "-r", "-z", "--name-only", base, "--", ":(literal)" + policy.lessons));
+    const removed = new Map();
+    const added = [];
+    for (const file of lessons) {
+      const before = new Set(priorFiles.has(file) ? ids(git("cat-file", "blob", base + ":" + file)) : []);
+      const current = await resolver.resolve("repo://" + file);
+      for (const id of new Set(ids(current?.content ?? ""))) {
+        if (!before.delete(id)) added.push({ file, id });
       }
+      for (const id of before) removed.set(id, (removed.get(id) ?? 0) + 1);
+    }
+    // Use OpenWiki's Markdown parser so titles and angle brackets stay outside the destination.
+    const requireCli = createRequire(new URL("package.json", cli));
+    const { marked } = await import(pathToFileURL(requireCli.resolve("marked")).href);
+    const linked = new Set();
+    for (const page of pages) {
+      marked.walkTokens(marked.lexer(await store.readMarkdown(page)), (token) => {
+        if (token.type === "link" && token.href.includes("#")) {
+          linked.add(posix.resolve(posix.dirname(page), token.href).slice(1));
+        }
+      });
+    }
+    for (const { file, id } of added) {
+      if (removed.get(id)) {
+        removed.set(id, removed.get(id) - 1);
+        continue;
+      }
+      const link = file + "#" + id;
+      if (!linked.has(link))
+        console.log("Propose: turn", link, "into a troubleshooting question with a source link and regression case.");
     }
   }
 }
@@ -153,6 +169,7 @@ if (values.base) {
 if (values.record && !values.observations) throw Error("Supply a private --observations file to record a discovery");
 if (values.observations) {
   const groups = new Map();
+  const recorded = new Map();
   const history = values.observations;
   const text = values.record && !existsSync(history) ? "" : read(history);
   async function accept(line) {
@@ -163,22 +180,28 @@ if (values.observations) {
         (s) => typeof s === "string" && s.trim() && s.length <= 500 && !/[\r\n]/u.test(s),
       ) ||
       typeof evidence !== "string" ||
-      !/^repo:\/\/.+#L\d+-L\d+$/u.test(evidence) ||
-      !(await resolver.resolve(evidence))
+      !/^repo:\/\/.+#L\d+-L\d+$/u.test(evidence)
     )
       throw Error("Invalid observation or evidence");
     const key = JSON.stringify([page, question.trim().toLowerCase().replace(/\s+/gu, " ")]);
     if (!groups.has(key)) groups.set(key, new Map());
     const events = groups.get(key);
     const entry = { event, page, question, answer, evidence };
-    if (events.has(event)) {
-      if (JSON.stringify(events.get(event)) !== JSON.stringify(entry)) throw Error("Conflicting observation ID");
-      return null;
-    }
+    // Reserve the identity even when the evidence is temporarily unavailable on this branch.
+    const identity = JSON.stringify([key, event]);
+    const prior = recorded.get(identity);
+    if (prior && prior !== JSON.stringify(entry))
+      throw Error("Conflicting observation ID. Correct or archive the previous row first.");
+    recorded.set(identity, JSON.stringify(entry));
+    if (!(await resolver.resolve(evidence))) throw Error("Invalid observation or evidence");
+    if (events.has(event)) return null;
     events.set(event, entry);
     return entry;
   }
-  for (const [index, line] of text.split(/\r?\n/u).entries()) {
+  // In older logs the same event could be corrected while its original source was missing.
+  const lines = text.split(/\r?\n/u);
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index];
     if (!line.trim()) continue;
     try {
       await accept(line);
