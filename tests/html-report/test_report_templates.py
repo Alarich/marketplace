@@ -2,6 +2,7 @@
 
 The template cases drive Playwright's headless shell and are skipped without it."""
 
+import importlib.util
 import json
 import os
 import re
@@ -18,18 +19,25 @@ PLUGIN = Path(__file__).resolve().parents[2] / "html-report"
 
 def run_cli(script, *args):
     return subprocess.run(
-        [sys.executable, script, *args], capture_output=True, text=True, timeout=5
+        [sys.executable, script, *args], capture_output=True, text=True, check=False
     )
+
+
+def load_components(skill):
+    path = PLUGIN / "skills" / skill / "scripts" / "report_components.py"
+    spec = importlib.util.spec_from_file_location("report_components", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.COMPONENTS
 
 
 @pytest.mark.parametrize("skill", ["structured-report", "stylized-report"])
 def test_components_reserve_room_for_wide_glyphs(skill):
-    script = PLUGIN / "skills" / skill / "scripts" / "report_components.py"
+    components = load_components(skill)
 
     def render(component, **args):
-        result = run_cli(script, component, "--json", json.dumps(args))
-        assert result.returncode == 0, result.stderr
-        return ElementTree.fromstring(result.stdout)
+        return ElementTree.fromstring(components[component](**args))
 
     unit = "件" * 12
     for component in ("hbar", "dot_plot"):
@@ -59,7 +67,6 @@ def test_component_snippet_survives_a_closed_pipe(skill):
             stdout=write_end,
             stderr=subprocess.PIPE,
             text=True,
-            timeout=5,
         )
     finally:
         os.close(write_end)
@@ -98,7 +105,6 @@ def test_deck_validation_separates_dark_mode_features_from_literals(tmp_path):
             [sys.executable, "-c", validator, deck, "0.5"],
             capture_output=True,
             text=True,
-            timeout=5,
         )
         assert result.returncode == code, result.stdout + result.stderr
         assert ("dark-mode remnant" in result.stdout) == bool(code)

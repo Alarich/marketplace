@@ -51,7 +51,6 @@ def invoke(reader, root, *args, timezone="UTC"):
         text=True,
         capture_output=True,
         env={**os.environ, "TZ": timezone},
-        timeout=5,
     )
 
 

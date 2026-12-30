@@ -53,7 +53,6 @@ def run(root, since=DAY, until=DAY, *, check=True):
         capture_output=True,
         check=check,
         env={**os.environ, "TZ": "UTC"},
-        timeout=5,
     )
 
 

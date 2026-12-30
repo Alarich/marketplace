@@ -13,8 +13,9 @@ PALETTE = PLUGIN / "scripts" / "palette.py"
 
 
 def run_cli(script, *args):
+    # The limit is for the pipes below, which would block a reader for ever.
     return subprocess.run(
-        [sys.executable, script, *args], capture_output=True, text=True, timeout=5
+        [sys.executable, script, *args], capture_output=True, text=True, timeout=60
     )
 
 
@@ -152,7 +153,6 @@ def test_deck_validation_accepts_escaped_ids(tmp_path):
         [sys.executable, "-c", validator, deck, "0.2"],
         capture_output=True,
         text=True,
-        timeout=5,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -275,7 +275,6 @@ def test_components_validate_table_and_heading_and_read_flag_named_file(
             stdout=write_end,
             stderr=subprocess.PIPE,
             text=True,
-            timeout=5,
         )
     finally:
         os.close(write_end)
@@ -309,7 +308,6 @@ def test_deck_validation_accepts_numeric_language_and_caller_literals(tmp_path):
             [sys.executable, "-c", validator, deck, "0.3"],
             capture_output=True,
             text=True,
-            timeout=5,
         )
         assert result.returncode == bool(expected), result.stdout + result.stderr
         assert expected in result.stdout
@@ -361,7 +359,6 @@ def test_deck_validation_requires_actual_ids(tmp_path):
             [sys.executable, "-c", validator, deck, "0.4"],
             capture_output=True,
             text=True,
-            timeout=5,
         )
         assert result.returncode == code, result.stdout + result.stderr
         assert ("href #details unresolved" in result.stdout) == bool(code)

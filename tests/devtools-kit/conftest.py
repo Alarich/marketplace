@@ -75,6 +75,12 @@ class Repo:
             time.sleep(0.02)
         return path.read_text().strip()
 
+    def wait_until_gone(self, pid):
+        end = time.monotonic() + 30
+        while self.running(pid):
+            assert time.monotonic() < end, f"process {pid} still runs"
+            time.sleep(0.02)
+
     def running(self, pid):
         """Whether the process runs. One that ended but was not collected yet does not."""
         state = subprocess.run(
