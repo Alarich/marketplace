@@ -1,6 +1,6 @@
 {
   "name": "openwiki-onboarding",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Onboard and maintain LangChain OpenWiki with question-based guides, a lossless source fallback, and model-free coverage and retrieval checks.",
   "author": {
     "name": "alarich",

@@ -10,6 +10,7 @@ Use these commands instead of working a procedure out by hand. `devtools/help` l
 | When | Command |
 |---|---|
 | You want to see what exists | `devtools/help` |
+| Before a push, or a change alters what `openwiki/` describes | `devtools/wiki check`, and [refresh the pages](../../../docs/openwiki.md#refresh-after-a-change) that it names |
 | A new machine, or a tool "is not installed" | `devtools/install` |
 | While you work | `devtools/validate --changed` |
 | You work on one plugin and want only its tests | `devtools/validate --plugin NAME` |

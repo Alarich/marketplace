@@ -135,6 +135,14 @@ jobs:
           retention-days: 1
           overwrite: true
 
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.os == 'linux' }}
+        with:
+          node-version: "24"
+      - name: Check that the wiki still matches its sources
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.os == 'linux' }}
+        run: devtools/wiki check --base HEAD^1
+
       - name: Flag macOS failures during rollout
         if: failure() && matrix.os != 'linux'
         run: echo "::warning::macOS validation failed. Inspect validate-macos before making it required."

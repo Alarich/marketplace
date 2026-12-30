@@ -16,25 +16,25 @@
       "completedRunId": "efd16e14-b58f-4403-82ae-597f4094bc5d"
     },
     "/openwiki/plugins/configure.md": {
-      "pageVersion": "sha256:cc24b222a4a0766a21b47db8580e46ee35c680c763553a464a65f0f906dfe946",
-      "completedBy": "codex",
-      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
-      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
-      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
+      "pageVersion": "sha256:cbb6df92d1d5043f8609d15137724ed300ff6511d7687eddeaf48d7ddd1b047b",
+      "completedBy": "claude-code",
+      "completedRunId": "99e1b61b-c8a7-4943-b3c0-62acd4597579",
+      "gitHead": "c8b91f5748bffbcbdb239caf40c62d8301fdeea4",
+      "sourceFingerprint": "sha256:bfc589d8d74facd6cf957950a6aa503af188c21ed96016c19e0c72208e4e5437"
     },
     "/openwiki/plugins/install.md": {
-      "pageVersion": "sha256:8fee8050f2e9e700e5fb48a2054ab6b12623b93a17fb95d8cdafe8020fc18b9e",
-      "completedBy": "codex",
-      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
-      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
-      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
+      "pageVersion": "sha256:e30460d8d00acab0f56374edb6a7f67abd86a6f2aebe5b97276e1b3ce090a9a6",
+      "completedBy": "claude-code",
+      "completedRunId": "99e1b61b-c8a7-4943-b3c0-62acd4597579",
+      "gitHead": "c8b91f5748bffbcbdb239caf40c62d8301fdeea4",
+      "sourceFingerprint": "sha256:bfc589d8d74facd6cf957950a6aa503af188c21ed96016c19e0c72208e4e5437"
     },
     "/openwiki/quickstart.md": {
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092",
       "pageVersion": "sha256:f28bcfc2cd3beda994d33eb769089483d7d3bdf597d27490fa1d9031f3079769",
       "completedBy": "codex",
-      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
-      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
-      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69"
     }
   }
 }
