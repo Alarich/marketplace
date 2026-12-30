@@ -212,11 +212,18 @@ def comparison():
         branch = default_branch()
         current = git("rev-parse", "--abbrev-ref", "HEAD").strip()
         if current != branch:
-            names = git("branch", "--all", "--format=%(refname:short)").split()
-            target = branch if branch in names else f"origin/{branch}"
-            return git(
-                "merge-base", target, "HEAD"
-            ).strip(), f"the merge base with {target}"
+            # A local default branch can lag behind the checkout by many merges.
+            remote = f"refs/remotes/origin/{branch}"
+            tracked = (
+                remote
+                in git("for-each-ref", "--format=%(refname)", remote).splitlines()
+            )
+            target = remote if tracked else f"refs/heads/{branch}"
+            bases = git("merge-base", "--all", target, "HEAD").splitlines()
+            if len(bases) != 1:
+                raise LookupError("the default branch has no unique merge base")
+            name = f"origin/{branch}" if tracked else branch
+            return bases[0], f"the merge base with {name}"
         try:
             return git(
                 "merge-base", f"origin/{branch}", "HEAD"

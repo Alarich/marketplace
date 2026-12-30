@@ -146,3 +146,58 @@ def test_a_star_works_in_a_folder_pattern(repo):
     repo.git("branch", "-f", "main")
     repo.write("a/skills/x/one.md", "y\n")
     assert chosen(repo.validate("--changed")) == ["30-skills"]
+
+
+def test_stale_and_diverged_local_main_do_not_expand_the_change(repo):
+    ready(repo)
+    repo.write("docs/upstream.md")
+    repo.commit()
+    repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    repo.write("src/feature.py")
+    repo.commit()
+    for diverged in (False, True):
+        if diverged:
+            repo.git("switch", "-q", "main")
+            repo.write("docs/local.md")
+            repo.commit()
+            repo.git("switch", "-q", "work")
+        result = repo.validate("--changed")
+        assert "merge base with origin/main" in result.stdout
+        assert chosen(result) == ["10-src"]
+
+
+def test_offline_without_tracking_ref_uses_local_main(repo):
+    ready(repo)
+    repo.git("remote", "add", "origin", "file:///missing")
+    repo.write("src/feature.py")
+    result = repo.validate("--changed")
+    assert "merge base with main" in result.stdout
+    assert chosen(result) == ["10-src"]
+
+
+def test_unrelated_tracking_ref_runs_everything(repo):
+    ready(repo)
+    tree = repo.git("rev-parse", "HEAD^{tree}").strip()
+    other = repo.git("commit-tree", tree, "-m", "unrelated").strip()
+    repo.git("update-ref", "refs/remotes/origin/main", other)
+    repo.write("src/feature.py")
+    assert chosen(repo.validate("--changed")) == ["05-devtools", "10-src", "20-docs"]
+
+
+def test_multiple_merge_bases_run_everything(repo):
+    ready(repo)
+    tree = repo.git("rev-parse", "HEAD^{tree}").strip()
+
+    def commit(name, first, second):
+        return repo.git(
+            "commit-tree", tree, "-p", first, "-p", second, "-m", name
+        ).strip()
+
+    left = repo.git("commit-tree", tree, "-p", "HEAD", "-m", "left").strip()
+    right = repo.git("commit-tree", tree, "-p", "HEAD", "-m", "right").strip()
+    repo.git("update-ref", "refs/remotes/origin/main", commit("upstream", left, right))
+    repo.git("update-ref", "HEAD", commit("feature", right, left))
+    repo.write("src/feature.py")
+    result = repo.validate("--changed")
+    assert "no unique merge base" in result.stdout
+    assert chosen(result) == ["05-devtools", "10-src", "20-docs"]

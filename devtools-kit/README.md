@@ -13,7 +13,7 @@ Tell an agent to set up devtools. The `devtools-kit` skill has it look at what t
 The repository gets:
 
 - `devtools/validate`, one gate with a file for each check in `devtools/validate.d/`. It lists all failures, keeps the full output and never skips in silence.
-- `devtools/validate --changed`, which runs only the checks and tests that your changes can affect. It finds tests by name, by use and by group, and runs everything when it isn't sure.
+- `devtools/validate --changed`, which runs only the checks and tests that your changes can affect. It uses the last fetched default branch on `origin` when available, without fetching. It finds tests by name, by use and by group, and runs everything when it isn't sure.
 - `devtools/help` and a `devtools` skill in the repository that tells agents when to use which command. A check fails when it is out of date.
 - the same runner for your other commands, as soon as they have several parts.
 

@@ -1,6 +1,6 @@
 {
   "name": "devtools-kit",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Sets up devtools/ with one validate command, --changed and a manual for agents. Diagnoses and speeds up local checks and GitHub Actions workflows.",
   "author": {
     "name": "alarich",
