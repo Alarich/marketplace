@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.11
+
+The "full send" rule is gone, replaced by the `full-send` skill from [tstack](https://github.com/t3dotgg/tstack).
+
 ## 0.2.10
 
 A new rule says what "full send" allows, and the `pull-request-review` skill uses the new review check and tells busy agents to look at it between tasks.

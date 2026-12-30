@@ -16,7 +16,7 @@ It allows loops that end on a condition, `tail --pid`, background commands, and 
 
 **Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's git worktrees that are merged, clean and unused, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
 
-**Rules.** [rules.md](rules.md) holds 17 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
+**Rules.** [rules.md](rules.md) holds 16 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
 
 **Delegation.** The `delegate-work` skill tells an agent when to hand work over, to which model and machine, how to start the worker inside and outside T3 Code, and how to check the result. It names the author's subscriptions and models, so adapt a copy if yours differ.
 
