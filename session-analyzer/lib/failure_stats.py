@@ -55,6 +55,18 @@ class ReactionRow(NamedTuple):
     seconds: str
 
 
+class RetryRow(NamedTuple):
+    date: str
+    host: str
+    harness: str
+    folder: str
+    name: str
+    reason: str
+    next_command: str
+    started: float
+    ended: float
+
+
 class CaseRow(NamedTuple):
     date: str
     host: str
@@ -144,8 +156,46 @@ EDITED = "edited a file"
 LOOKED = "looked at files or output"
 OTHER = "ran another command"
 OTHER_TOOL = "used another tool"
-HELP_CALL = re.compile(r"(^|\s)(--help|-h|help|man)(\s|$)")
 EDITING = re.compile(r"edit|write|patch|replace|create", re.I)
+
+
+def _asks_help(command: str, names: tuple[str, ...]) -> bool:
+    # Bare "help" and "man" are ordinary operands in searches and file names.
+    if any(name in {"man", "help"} or name.endswith(" help") for name in names):
+        return True
+    if "-h" not in command:
+        return False
+    for words in cs._segments(command[: cs.MAX_TEXT]):
+        programs = cs._describe(words, 0)
+        if not programs:
+            continue
+        program = programs[0].split()[0]
+        if programs[0] == "git grep" and [cs._word(w) for w in words[-3:]] == [
+            "git",
+            "grep",
+            "-h",
+        ]:
+            return True
+        search = (
+            program in {"rg", "grep", "egrep", "fgrep", "ripgrep"}
+            or programs[0] == "git grep"
+        )
+        tokens = iter(words)
+        for token in tokens:
+            word = cs._word(token)
+            if word == "--":
+                break
+            if search and word in ("-e", "--regexp", "-f", "--file"):
+                next(tokens, None)
+                continue
+            if word == "--help" or (
+                word == "-h"
+                and program
+                not in {"du", "df", "ls", "free", "sort", "grep", "egrep", "fgrep"}
+                and programs[0] != "git grep"
+            ):
+                return True
+    return False
 
 
 class Call(NamedTuple):
@@ -163,6 +213,7 @@ class Call(NamedTuple):
     reason: str
     seconds: float
     clock: float | None  # when it ended
+    retry: bool = False
 
 
 def reaction(call: Call, following: Call | None) -> str:
@@ -184,7 +235,56 @@ def reaction(call: Call, following: Call | None) -> str:
     return LOOKED if cs.READING.issuperset(following.names) else OTHER
 
 
-def follow(calls: Iterable[Call]) -> tuple[list[ReactionRow], list[CaseRow]]:
+# Only concrete invocation errors. Network failures, tests, timeouts and
+# permission decisions can legitimately require another attempt.
+REPEAT_REASONS = {
+    "command not found",
+    "syntax error",
+    "wrong option",
+    "file not found",
+    "missing module",
+    "path is a folder",
+    "wrong tool arguments",
+}
+
+
+def _failed_retry(
+    call: Call, previous: Call | None, following: Call | None
+) -> RetryRow | None:
+    if (
+        not call.retry
+        or call.reason not in REPEAT_REASONS
+        or call.outcome != cs.FAILED
+        or len(call.names) != 1
+        or previous is None
+        or previous.ended >= call.begun
+        or previous.reason != call.reason
+        or previous.outcome != cs.FAILED
+        or following is None
+        or following.outcome != cs.OK
+        or following.text == call.text
+        or len(following.names) != 1
+        or following.asks_help
+        or following.session != call.session
+        or following.where[1:] != call.where[1:]
+        or following.name.split()[0] != call.name.split()[0]
+        or call.seconds <= 0
+        or call.clock is None
+    ):
+        return None
+    return RetryRow(
+        *call.where,
+        call.name,
+        call.reason,
+        following.name,
+        call.clock - call.seconds,
+        call.clock,
+    )
+
+
+def follow(
+    calls: Iterable[Call], retries: list[RetryRow] | None = None
+) -> tuple[list[ReactionRow], list[CaseRow]]:
     streams: dict[object, list[Call]] = defaultdict(list)
     for call in calls:
         streams[call.stream].append(call)
@@ -193,12 +293,39 @@ def follow(calls: Iterable[Call]) -> tuple[list[ReactionRow], list[CaseRow]]:
     for stream in streams.values():
         stream.sort(key=lambda c: c.begun)
         begun = [call.begun for call in stream]
+        commands = [c for c in stream if c.is_command]
+        starts = [c.begun for c in commands]
+        last: dict[tuple, Call] = {}
         for call in stream:
+            key = (call.session, call.where[1:], call.text)
+            previous = last.get(key)
+            last[key] = call
             if call.outcome not in BAD:
                 continue
             # A parallel call that had already started is no reaction.
             at = bisect_right(begun, call.ended)
             following = stream[at] if at < len(stream) else None
+            if retries is not None and call.retry:
+                # A series of identical failed retries can share one correction.
+                # A file read or edit is still the immediate reaction, not the next command.
+                next_at = bisect_right(starts, call.ended)
+                correction = commands[next_at] if next_at < len(commands) else None
+                for _ in range(FIX_WINDOW - 1):
+                    if (
+                        correction is None
+                        or not correction.retry
+                        or correction.text != call.text
+                        or correction.reason != call.reason
+                        or correction.where[1:] != call.where[1:]
+                        or correction.session != call.session
+                    ):
+                        break
+                    later_at = bisect_right(starts, correction.ended)
+                    correction = (
+                        commands[later_at] if later_at < len(commands) else None
+                    )
+                if retry := _failed_retry(call, previous, correction):
+                    retries.append(retry)
             group = groups[
                 (*call.where, call.name, call.reason, reaction(call, following))
             ]
@@ -285,12 +412,14 @@ class FailureRows:
     reactions: list[ReactionRow] = field(default_factory=list)
     cases: list[CaseRow] = field(default_factory=list)
     requests: list[RequestRow] = field(default_factory=list)
+    retries: list[RetryRow] = field(default_factory=list)
 
     def extend(self, other: FailureRows) -> None:
         self.arguments.extend(other.arguments)
         self.reactions.extend(other.reactions)
         self.cases.extend(other.cases)
         self.requests.extend(other.requests)
+        self.retries.extend(other.retries)
 
 
 @dataclass
@@ -308,8 +437,8 @@ class CallLog(cs.CommandLog):
             Call(
                 call.where, call.session, call.stream, call.begun, self._clock - 1,
                 call.tool, call.names, bool(call.names), call.text,
-                bool(HELP_CALL.search(call.command)), outcome, reason, seconds or 0.0,
-                ended.timestamp() if ended else None,
+                _asks_help(call.command, call.names), outcome, reason, seconds or 0.0,
+                ended.timestamp() if ended else None, bool(self._runs[-1][-1]),
             )
         )  # fmt: skip
         # A failed test says nothing about the arguments.
@@ -360,11 +489,15 @@ class CallLog(cs.CommandLog):
 
     def failures(self) -> FailureRows:
         usual = self._usual()
+        retries: list[RetryRow] = []
         reactions, cases = follow(
-            call._replace(name=max(call.names, key=lambda n: usual.get(n, 0.0)))
-            if call.names
-            else call
-            for call in self._calls
+            (
+                call._replace(name=max(call.names, key=lambda n: usual.get(n, 0.0)))
+                if call.names
+                else call
+                for call in self._calls
+            ),
+            retries,
         )
         totals: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
         for (*_, name, argument, reason), (runs, _) in self._arguments.items():
@@ -386,6 +519,7 @@ class CallLog(cs.CommandLog):
             reactions,
             cases,
             [RequestRow(*key, count) for key, count in sorted(self._requests.items())],
+            retries,
         )
 
 
@@ -393,6 +527,7 @@ ROW_TYPES = {
     "arguments": ArgumentRow,
     "reactions": ReactionRow,
     "cases": CaseRow,
+    "retries": RetryRow,
     "requests": RequestRow,
 }
 
@@ -477,6 +612,26 @@ def argument_table(
     )  # fmt: skip
 
 
+def retry_table(rows: list[RetryRow], limit: int) -> list[str]:
+    """Assign overlapping time to the earliest starting retry, once per report."""
+    totals: dict[tuple[str, str, str], float] = defaultdict(float)
+    covered = float("-inf")
+    for row in sorted(rows, key=lambda r: (r.started, r.ended, r)):
+        seconds = row.ended - max(covered, row.started)
+        if seconds > 0:
+            totals[row.name, row.reason, row.next_command] += seconds
+            covered = row.ended
+    ranked = sorted(totals.items(), key=lambda x: (-x[1], x[0]))
+    return cs._table(
+        ("Command", "Repeat min", "Reason", "Next successful command"),
+        [
+            (name, f"{seconds / 60:.2f}", reason, changed)
+            for (name, reason, changed), seconds in ranked[:limit]
+        ],
+        ("Reason",),
+    )
+
+
 def case_table(rows: list[CaseRow], limit: int) -> list[str]:
     groups: dict[tuple[str, str, str], list[CaseRow]] = defaultdict(list)
     for row in rows:
@@ -544,6 +699,7 @@ def render(
     if requests:
         lines.append(f"{sum(r.count for r in requests):,} model requests failed.")
     sections = [
+        ("Potential time saved by avoiding failed repeats", retry_table(found.retries, limit)),
         ("Worst cases", case_table(cases, limit)),
         ("Arguments that keep going wrong", argument_table(argument_rows, commands, limit)),
         *reaction_tables(reactions, limit),

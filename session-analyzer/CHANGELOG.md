@@ -1,5 +1,9 @@
 # session-analyzer changelog
 
+## 0.3.0
+
+- After `sync`, rank repeated command failures by non-overlapping minutes before a changed command succeeded.
+
 ## 0.2.0
 
 - Reports show each mirrored host’s sync time or incomplete coverage without exposing host names.

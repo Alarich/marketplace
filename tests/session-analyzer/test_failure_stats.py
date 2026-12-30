@@ -221,3 +221,160 @@ def test_a_call_without_a_usable_tool_name_is_still_counted(tool):
     log = stats.CallLog()
     Session(log).run(tool=tool)
     assert len(log.finished) == 1
+
+
+@pytest.mark.parametrize("search", ["rg -n help README.md", "rg man", "rg -- --help"])
+@pytest.mark.parametrize("tool", ["Read", "Edit"])
+def test_corrected_search_after_a_tool_call(tool, search):
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run("rg --broken", "Exit code 2\nunknown option --broken", seconds=60)
+    session.run(tool=tool)
+    session.run(search)
+    found = log.failures()
+    assert len(found.retries) == 1
+    assert stats.retry_table(found.retries, 1)[1].split()[1] == "1.00"
+
+
+@pytest.mark.parametrize(
+    "program,corrected",
+    [
+        ("du", "du -h>sizes.txt"),
+        ("df", "df -h"),
+        ("ls", "ls -h ."),
+        ("rg", "rg -n -e '--help' README.md"),
+        ("grep", "grep --regexp -h README.md"),
+        ("grep", "grep -h pattern README.md"),
+    ],
+)
+def test_non_help_options_still_count_as_corrections(program, corrected):
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run(program + " --broken", "Exit code 2\nunknown option --broken")
+    session.run(corrected)
+    assert len(log.failures().retries) == 1
+    assert not log.finished[-1].asks_help
+
+
+@pytest.mark.parametrize(
+    "args,expected", [("-h", True), ("-h needle", False), ("-e -h", False)]
+)
+def test_git_grep_help(args, expected):
+    log = stats.CallLog()
+    Session(log).run(f"git grep {args}")
+    assert log.finished[-1].asks_help is expected
+
+
+def test_help_subcommand_is_not_a_correction():
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run("git --broken", "Exit code 2\nunknown option --broken")
+    session.run(tool="Read")
+    session.run("git help status")
+    assert not log.failures().retries
+
+
+def test_rank_ten_repeated_failures_by_measured_time():
+    log = stats.CallLog()
+    for i in range(1, 11):
+        session = Session(log, f"s{i}")
+        session.clock += timedelta(hours=i)
+        for seconds in (900, 60 * i):
+            session.run(
+                f"tool{i} --bad PRIVATE",
+                "Exit code 2\nunknown option --bad",
+                seconds=seconds,
+            )
+        session.run(f"tool{i} --ok PRIVATE", seconds=800)
+    found = log.failures()
+    table = stats.retry_table(found.retries, 10)
+    assert len(table) == 11
+    for i, line in zip(range(10, 0, -1), table[1:], strict=True):
+        assert line.split() == [f"tool{i}", f"{i}.00", "wrong", "option", f"tool{i}"]
+    report = stats.render("Failures", log.rows(), found, 3)
+    assert "Potential time saved" in report
+    assert "PRIVATE" not in report
+
+
+def test_overlapping_failures_count_once_even_across_sessions():
+    log = stats.CallLog()
+    for name, offset in (("one", 0), ("two", 30), ("three", 30)):
+        session = Session(log, name)
+        session.clock += timedelta(seconds=offset)
+        for _ in range(2):
+            session.run(
+                "tool --broken", "Exit code 2\nunknown option --broken", seconds=60
+            )
+        session.run("tool --fixed")
+    retries = log.failures().retries
+    assert len(retries) == 3
+    assert stats.retry_table(retries, 1)[1].split()[1] == "1.50"
+
+
+@pytest.mark.parametrize(
+    "error,following",
+    [
+        ("HTTP 503", "tool --fixed"),
+        ("rate limit", "tool --fixed"),
+        ("3 failed, 1 passed", "tool --fixed"),
+        ("unknown option", "tool --broken"),
+        ("unknown option", "tool --help"),
+        ("unknown option", "tool --help>out"),
+        ("unknown option", "tool -h|head"),
+        ("unknown option", 'tool "--help"&&echo done'),
+        ("unknown option", "tool -h;"),
+        ("unknown option", "unrelated"),
+    ],
+)
+def test_exclude_transient_or_unconfirmed_repeats(error, following):
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run("tool --broken", "Exit code 2\n" + error, seconds=60)
+    session.run(following)
+    assert not log.failures().retries
+
+
+def test_repeat_cost_survives_indexing_and_filters(tmp_path):
+    archive, data = tmp_path / "archive", tmp_path / "data"
+    name = "11111111-1111-4111-8111-111111111111"
+    rows = []
+
+    def add(kind, seconds, payload):
+        rows.append(
+            {
+                "timestamp": (BEGIN + timedelta(seconds=seconds)).isoformat(),
+                "id": f"{name}-{len(rows)}",
+                "type": kind,
+                "data": payload,
+            }
+        )
+
+    add("session.start", 0, {"context": {"cwd": "/home/user/code/app"}})
+    for n in range(4):
+        call = {"toolCallId": f"t{n}", "toolName": "bash", "model": "m", "turnId": "1"}
+        cmd = "tool --fast /private/PRIVATE_PATH" if n < 3 else "tool --slow"
+        add(
+            "tool.execution_start", n * 100 + 1, {**call, "arguments": {"command": cmd}}
+        )
+        end = {**call, "success": n == 3}
+        if n < 3:
+            end["error"] = {"message": "Exit code 2\nunknown option --fast PRIVATE_OUT"}
+        add("tool.execution_complete", n * 100 + 61, end)
+    folder = archive / "hosts/h/harnesses/copilot/sessions"
+    write_jsonl(folder / name / "events.jsonl", rows)
+    config = config_for(tmp_path, archive, data)
+    run_analyzer(config, "sync")
+    window = ("--days", "1", "--end-date", "2026-02-03")
+    text = run_analyzer(config, "failures", *window).stdout
+    assert "Potential time saved" in text
+    assert "2.00" in text and "PRIVATE" not in text
+    filtered = run_analyzer(config, "failures", *window, "--folder", "other").stdout
+    assert "Potential time saved" not in filtered
+    with sqlite3.connect(data / "sessions.db") as conn:
+        saved = conn.execute("SELECT * FROM failed_retries").fetchall()
+    conn.close()
+    assert len(saved) == 2 and "PRIVATE" not in repr(saved)

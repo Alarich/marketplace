@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS failure_reactions (
   reaction TEXT NOT NULL, times INTEGER NOT NULL, fixed INTEGER NOT NULL,
   steps TEXT NOT NULL, seconds TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS failed_retries (
+  date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
+  folder TEXT NOT NULL, name TEXT NOT NULL, reason TEXT NOT NULL,
+  next_command TEXT NOT NULL, started REAL NOT NULL, ended REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS failure_cases (
   date TEXT NOT NULL, host TEXT NOT NULL, harness TEXT NOT NULL,
   folder TEXT NOT NULL, name TEXT NOT NULL, session TEXT NOT NULL,
@@ -268,6 +273,7 @@ FAILURE_TABLES = (
     ("failed_arguments", "arguments"),
     ("failure_reactions", "reactions"),
     ("failure_cases", "cases"),
+    ("failed_retries", "retries"),
     ("failed_requests", "requests"),
 )
 CONTEXT_TABLES = (
@@ -284,7 +290,7 @@ CACHE_TABLES = (
 
 # Stored as SQLite's user_version once open_db has migrated and sanitized an
 # index. Raise it with any schema or sanitization change.
-INDEX_VERSION = 7
+INDEX_VERSION = 8
 
 HOOK_REJECT_PREFIXES = (
     "PreToolUse:",

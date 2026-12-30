@@ -11,7 +11,7 @@ You can fix the script, permission rule or instruction that slows your agents do
 - It reads the archive mirror that the `session-archive` plugin writes, by default `~/.local/share/ai-dev-tools/session-archive`. It never reads live harness home directories.
 - `sync` indexes that copy into a SQLite database, `sessions.db`, of counts, times and names, never the text.
 - `commands` ranks shell commands and tools by time, time lost, failures with their reason, refusals and who refused them, blind repeats and use, and shows the folders they came from.
-- `failures` lists the sessions that lost the most to one command, arguments that keep going wrong, what the agent did after a failure and whether that worked, and failed model requests.
+- `failures` ranks [failed repeats by time](docs/repeated-failures.md), costly sessions, bad arguments, follow-up actions and failed model requests.
 - `rules` counts broken working rules that a log can prove, such as a check piped into `tail`, and compares them with the days before.
 - `context` shows the largest tool results, compactions and files read again and again.
 - `cache` shows what Claude Code sent again because its prompt cache was gone, why, and what that cost.
