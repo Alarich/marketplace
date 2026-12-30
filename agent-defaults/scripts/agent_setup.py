@@ -186,34 +186,42 @@ def put(path, files, aside=False):
         shutil.rmtree(staged, ignore_errors=True)
 
 
+def matches(path, expected):
+    """Compare an installed skill or agent with {name: (hash, executable)}."""
+    if tree(path) != {name: digest for name, (digest, _) in expected.items()}:
+        return False
+    return WINDOWS or all(
+        bool((path / name).stat().st_mode & 0o100) == executable
+        for name, (_, executable) in expected.items()
+    )
+
+
 class Record:
-    """What this command installed, so that it never overwrites anyone else's files."""
+    """What this command installed, so that it never overwrites anyone else's files.
+
+    Each path has the hashes that may be there: of the installed files and, during
+    an update, also of the new ones. An interrupted update stays its own that way.
+    """
 
     def __init__(self):
         self.path = data_dir() / "installed.json"
         self.items = json.loads(self.path.read_text()) if self.path.exists() else {}
 
-    def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        put(self.path, {"": (json.dumps(self.items, indent=1).encode(), False)})
+    def save(self, items):
+        if items != self.items:
+            self.items = items
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            put(self.path, {"": (json.dumps(items, indent=1).encode(), False)})
 
     def state(self, path, files):
         if not path.exists() and not path.is_symlink():
             return "absent"
-        found = tree(path)
-        if found == {
-            name: sha256(content) for name, (content, _) in files.items()
-        } and (
-            WINDOWS
-            or all(
-                bool((path / name).stat().st_mode & 0o100) == executable
-                for name, (_, executable) in files.items()
-            )
-        ):
+        if matches(path, {n: (sha256(c), x) for n, (c, x) in files.items()}):
             return "current"
-        if found is not None and found == self.items.get(str(path)):
-            return "outdated"
-        return "foreign"
+        return "outdated" if self.owns(path) else "foreign"
+
+    def owns(self, path):
+        return tree(path) in self.items.get(str(path), [])
 
 
 def set_aside(path):
@@ -230,34 +238,35 @@ def set_aside(path):
 
 def install_files(wanted, record, replace):
     """Install what is missing or old. Return the paths left alone."""
-    left, count = [], 0
-    for path, files in wanted.items():
-        state = record.state(path, files)
-        if state == "foreign" and not replace:
-            left.append(path)
-            continue
-        if state != "current":
-            put(path, files, aside=state == "foreign")
-            count += 1
-        elif not replace:
-            # Perhaps another tool installed the same files. Then they stay that tool's.
-            continue
-        if record.items.get(str(path)) != (found := tree(path)):
-            record.items[str(path)] = found
-            record.save()
+    states = {path: record.state(path, files) for path, files in wanted.items()}
+    left = [p for p, state in states.items() if state == "foreign" and not replace]
+    change = [p for p, s in states.items() if s != "current" and p not in left]
+    # Another tool may have installed the same files. Without --replace they stay that tool's.
+    own = {str(p) for p in wanted if p in change or replace or record.owns(p)}
+    new = {
+        str(path): [{name: sha256(content) for name, (content, _) in files.items()}]
+        for path, files in wanted.items()
+        if str(path) in own
+    }
+    record.save(record.items | {n: record.items.get(n, []) + new[n] for n in new})
+    for path in change:
+        put(path, wanted[path], aside=states[path] == "foreign")
     # Remove what an earlier version installed and this one doesn't, if it is unchanged.
     # Leave the folders of other profiles alone.
     folders = {*skill_homes(), *(folder for folder, *_ in agent_homes())}
-    for path in [Path(name) for name in record.items]:
-        if path in wanted or path.parent not in folders:
-            continue
-        if tree(path) == record.items.pop(str(path)):
+    dropped = [
+        path
+        for path in map(Path, record.items)
+        if path not in wanted and path.parent in folders
+    ]
+    for path in dropped:
+        if record.owns(path):
             shutil.rmtree(path) if path.is_dir() else path.unlink()
             print(f"{path}: removed, it is no longer in the list")
-        record.save()
-    print(
-        f"skills: {count} installed or updated, {len(wanted) - count - len(left)} current"
-    )
+    gone = {str(path) for path in dropped}
+    record.save({n: t for n, t in (record.items | new).items() if n not in gone})
+    current = len(wanted) - len(change) - len(left)
+    print(f"skills: {len(change)} installed or updated, {current} current")
     return left
 
 
@@ -433,27 +442,30 @@ def install(replace):
 
 def status():
     """Compare what is installed with the lock, without the network."""
-    expected, record = {}, Record()
+    expected = {}
     for source in json.loads(LOCK.read_text())["sources"]:
         for folder in source["skills"]:
             files = {
-                path.removeprefix(folder + "/"): entry["sha256"]
+                path.removeprefix(folder + "/"): (
+                    entry["sha256"],
+                    entry.get("executable", False),
+                )
                 for path, entry in source["files"].items()
                 if path.startswith(folder + "/")
             }
             for base in skill_homes():
                 expected[base / PurePosixPath(folder).name] = files
         for agent in source.get("agents", []):
+            entry = source["files"][agent]
             for folder, suffix, convert in agent_homes():
+                digest = entry["sha256" if convert is bytes else "codex_sha256"]
                 path = folder / (PurePosixPath(agent).stem + suffix)
-                files = {"": source["files"][agent]["sha256"]}
-                # The lock has no hash of a converted agent, so compare it with what was written.
-                expected[path] = (
-                    files if convert is bytes else record.items.get(str(path), {})
-                )
+                expected[path] = {"": (digest, False)}
     program, commands = launchers()
     problems = [
-        f"differs or missing: {p}" for p, files in expected.items() if tree(p) != files
+        f"differs or missing: {p}"
+        for p, files in expected.items()
+        if not matches(p, files)
     ]
     if not program.exists():
         problems.append(f"differs or missing: {program}")
@@ -500,6 +512,8 @@ def relock():
             entry = {"sha256": sha256(content)}
             if files[path] == "100755":
                 entry["executable"] = True
+            if path in source.get("agents", []):
+                entry["codex_sha256"] = sha256(codex_agent(content))
             source["files"][path] = entry
     LOCK.write_text(json.dumps(lock, indent=2) + "\n")
     return 0

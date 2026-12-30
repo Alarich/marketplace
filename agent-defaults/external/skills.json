@@ -135,7 +135,8 @@
       ],
       "files": {
         "pstack/agents/comment-sicko.md": {
-          "sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"
+          "sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de",
+          "codex_sha256": "aa1ff36f7d3ccc3837f737c4a8ca56a1018c6fb9656fa6b785d972978b11ed6b"
         },
         "pstack/skills/bro/SKILL.md": {
           "sha256": "aa329d0ceeeecb6822a7174ad76bb07a7826a3c52ceb6a588dec4138815084bb"

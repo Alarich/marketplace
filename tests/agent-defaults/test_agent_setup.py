@@ -30,6 +30,9 @@ def lock_for(files, skills=("skills/demo",)):
     entries = {path: {"sha256": setup.sha256(text)} for path, text in files.items()}
     if "skills/demo/scripts/go" in entries:
         entries["skills/demo/scripts/go"]["executable"] = True
+    if "agents/critic.md" in entries:
+        converted = setup.codex_agent(files["agents/critic.md"])
+        entries["agents/critic.md"]["codex_sha256"] = setup.sha256(converted)
     return {
         "sources": [
             {
@@ -217,6 +220,42 @@ def test_the_same_files_of_another_tool_stay_its_own(machine, monkeypatch):
     assert not (machine.home / ".claude/skills/demo").exists()
 
 
+def test_an_interrupted_update_stays_its_own(machine, monkeypatch):
+    assert call(monkeypatch, "install") == 0
+    put = setup.put
+
+    def update(text):
+        machine.remote["skills/demo/SKILL.md"] = text
+        machine.lock.write_text(json.dumps(lock_for(machine.remote)))
+
+    def stop_after_the_first(path, files, aside=False):
+        put(path, files, aside)
+        if path == machine.demo:
+            raise KeyboardInterrupt
+
+    update(b"v2\n")
+    monkeypatch.setattr(setup, "put", stop_after_the_first)
+    with pytest.raises(KeyboardInterrupt):
+        call(monkeypatch, "install")
+    monkeypatch.setattr(setup, "put", put)
+    update(b"v3\n")
+    assert call(monkeypatch, "install") == 0
+    assert (machine.demo / "SKILL.md").read_text() == "v3\n"
+    assert (machine.home / ".claude/skills/demo/SKILL.md").read_text() == "v3\n"
+
+
+def test_status_needs_no_record(machine, monkeypatch):
+    assert call(monkeypatch, "install") == 0
+    (machine.home / "data/agent-defaults/installed.json").unlink()
+    assert call(monkeypatch, "status") == 0
+    machine.remote["agents/critic.md"] += b"More.\n"
+    machine.lock.write_text(json.dumps(lock_for(machine.remote)))
+    for folder in (".claude", ".copilot", ".config/opencode"):
+        (machine.home / folder / "agents").rename(machine.home / folder / "old")
+        (machine.home / folder).rename(machine.home / f"{folder}-off")
+    assert call(monkeypatch, "status") == 1
+
+
 def test_another_profile_keeps_its_skills(machine, monkeypatch):
     assert call(monkeypatch, "install") == 0
     second = machine.home / "second"
@@ -232,6 +271,7 @@ def test_a_lost_executable_bit_comes_back(machine, monkeypatch):
     assert call(monkeypatch, "install") == 0
     script = machine.demo / "scripts/go"
     script.chmod(0o644)
+    assert call(monkeypatch, "status") == 1
     assert call(monkeypatch, "install") == 0
     assert script.stat().st_mode & 0o111
 
