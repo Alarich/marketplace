@@ -23,7 +23,7 @@ from typing import Any, Iterable, Iterator, Tuple
 
 from topic_time import human
 from topic_time.parallel import Workers
-from topic_time.raw_search import RawSearch
+from topic_time.raw_search import MAX_MISSES, RawSearch, save_misses
 from topic_time.adapters import (
     SUPPORTED_HARNESSES,
     discover_session_descriptors,
@@ -1345,19 +1345,20 @@ _SERIAL_BYTES = 4 << 20
 
 def _search_job(
     raw_search: RawSearch, logs: list[tuple[int, Path | SessionDescriptor]]
-) -> set[int]:
-    """The numbers of the sessions with a log that may hold a keyword."""
+) -> tuple[set[int], set[bytes]]:
+    """Return possible matches and the compressed logs ruled out."""
     found: set[int] = set()
+    misses: set[bytes] = set()
     for number, log in logs:
         if number in found:
             continue
         if isinstance(log, SessionDescriptor):
             matched = _snapshot_may_match(raw_search, log)
         else:
-            matched = raw_search.in_file(log)
+            matched = raw_search.in_file(log, misses)
         if matched:
             found.add(number)
-    return found
+    return found, misses
 
 
 def _snapshot_may_match(raw_search: RawSearch, descriptor: SessionDescriptor) -> bool:
@@ -1386,9 +1387,10 @@ def _sessions_to_parse(
     keywords_lower: list[str],
     sizes: dict[Path, int],
     workers: Workers,
+    search_cache: Path | None = None,
 ) -> list[int]:
     """Indexes in `found` of the sessions whose raw text may hold a keyword."""
-    raw_search = RawSearch(keywords_lower)
+    raw_search = RawSearch(keywords_lower, search_cache)
     if not raw_search.usable:
         return list(range(len(found)))
     keep: set[int] = set()
@@ -1417,8 +1419,13 @@ def _sessions_to_parse(
         for batch in _batches(item for item in files if item[0] not in keep):
             yield raw_search, batch
 
-    for _, matched in workers.run(_search_job, jobs()):
+    misses: set[bytes] = set()
+    for _, (matched, rejected) in workers.run(_search_job, jobs()):
         keep |= matched
+        if search_cache is not None and len(misses) < MAX_MISSES:
+            misses.update(rejected)
+    if search_cache is not None:
+        save_misses(search_cache, misses, raw_search.query)
     return sorted(keep)
 
 
@@ -1594,6 +1601,7 @@ def run_candidates(
     human_cache: dict[tuple[str, str, str], tuple[list[bool], list[int]]] | None = None,
     before_raw: str | None = None,
     workers: int = 1,
+    search_cache: Path | None = None,
 ) -> list[dict]:
     """Return JSON-serializable list of matching session objects."""
     before_dt = _parse_since(before_raw) if before_raw else None
@@ -1615,7 +1623,7 @@ def run_candidates(
     results: list[dict] = []
     messages: dict[int, str] = {}
     with Workers(workers) as pool:
-        numbers = _sessions_to_parse(found, keywords_lower, sizes, pool)
+        numbers = _sessions_to_parse(found, keywords_lower, sizes, pool, search_cache)
         _PARSE_COUNTERS.sessions_skipped_search += len(found) - len(numbers)
         for number, session, text in _parsed_sessions(
             found, numbers, keywords_lower, sizes, pool
@@ -2095,6 +2103,7 @@ def run_report(
     human_cutoff_min: float | None = None,
     before_raw: str | None = None,
     workers: int = 1,
+    search_cache: Path | None = None,
 ) -> dict:
     """Run candidates → bracket per session → density-gate → rich joined output.
 
@@ -2134,6 +2143,7 @@ def run_report(
         human_cache=human_cache,
         before_raw=before_raw,
         workers=workers,
+        search_cache=search_cache,
     )
     kept_segments: list[human.Segment] = []
 

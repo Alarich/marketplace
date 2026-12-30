@@ -432,6 +432,7 @@ def cmd_candidates(args: argparse.Namespace) -> int:
         args.cwd_match,
         before_raw=args.before,
         workers=args.workers,
+        search_cache=DATA_ROOT / "search-misses.bin" if args.cache_search else None,
     )
     if args.debug:
         print(
@@ -605,6 +606,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         if human_cutoff is not None and human_cutoff % 1 == 0
         else human_cutoff,
         workers=args.workers,
+        search_cache=DATA_ROOT / "search-misses.bin" if args.cache_search else None,
     )
     if args.debug:
         print(
@@ -662,6 +664,11 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def _add_workers_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--cache-search",
+        action="store_true",
+        help="remember nonmatching compressed logs for a repeat of this search",
+    )
     parser.add_argument(
         "--workers",
         type=int,

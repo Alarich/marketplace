@@ -82,7 +82,7 @@ Local-only files:
 ~/.local/share/ai-dev-tools/topic-time/logs/
 ```
 
-Topic-time only reads the archive. It keeps no index or copy of it. For OpenCode, topic-time decompresses the database snapshot to a private temporary file and deletes it once opened. See [archive details](docs/archives.md).
+Topic-time only reads the archive. By default it keeps no index or copy. With `--cache-search` it saves digests for repeated searches. For OpenCode, topic-time decompresses the database snapshot to a private temporary file and deletes it once opened. See [archive details](docs/archives.md).
 
 ## Limits
 
