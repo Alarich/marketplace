@@ -9,6 +9,7 @@ templates embed after the palette tokens from theme/palette.css. This file is du
 """
 
 import html
+import itertools
 import json
 import math
 import os
@@ -138,7 +139,7 @@ def _field(row, key, value=None):
     except (TypeError, ValueError, OverflowError):
         raise ValueError(
             "row %r: field %r must be a number, got %r" % (row.get("label"), key, v)
-        )
+        ) from None
     if not math.isfinite(f) or f < 0:
         raise ValueError(
             "row %r: field %r must be a finite number, 0 or more, got %r"
@@ -384,7 +385,7 @@ def _value_rows(name, rows, total, unit):
                 raise TypeError
             checked_total = float(total)
         except (TypeError, ValueError, OverflowError):
-            raise ValueError("total must be a number, got %r" % (total,))
+            raise ValueError("total must be a number, got %r" % (total,)) from None
         if not (math.isfinite(checked_total) and checked_total > 0):
             raise ValueError("total must be a finite positive number")
         if not isinstance(total, int):
@@ -392,7 +393,7 @@ def _value_rows(name, rows, total, unit):
     for r in rs:
         r["value"] = _field(r, "value")
     lab_w, lines = _label_column([r["label"] for r in rs])
-    for r, ls in zip(rs, lines):
+    for r, ls in zip(rs, lines, strict=True):
         r["lines"] = ls
         r["val"] = "%s%s" % (_num(r["value"]), unit)
         r["share"] = " · %d %%" % _pct(r["value"], total) if total is not None else ""
@@ -504,7 +505,7 @@ def stacked(rows, segments, aria, n_label="n"):
         body.append(_text(lab_w, yc, lines[i], "lab", "end"))
         x = x0
         row_tips = []
-        for s, v in zip(segs, r["values"]):
+        for s, v in zip(segs, r["values"], strict=True):
             if v <= 0:
                 continue
             w = avail * (v / tot)
@@ -835,7 +836,7 @@ def ordinal_scale(levels, variant="ladder", aria="Scale", groups=None, columns=N
             boundaries.update((g["from"], g["to"] + 1))
         cuts = sorted(boundaries)
         out = []
-        for first, last in zip(cuts, cuts[1:]):
+        for first, last in itertools.pairwise(cuts):
             labels = [_s(g["label"]) for g in gs if g["from"] <= first <= g["to"]]
             out.append(
                 _chip_group(lv[first:last], " · ".join(labels) if labels else None)
@@ -966,7 +967,7 @@ def chapter_bar(chapters, current=0):
     return '<nav class="chapters" aria-label="Chapters">%s</nav>' % "".join(links)
 
 
-def numbered_heading(number, title, id=None, level=2, prefix="Section"):  # noqa: A002 - matches the HTML attribute
+def numbered_heading(number, title, id=None, level=2, prefix="Section"):
     lv = int(level)
     if lv not in (2, 3) or (not isinstance(level, str) and level != lv):
         raise ValueError("level must be 2 or 3")
