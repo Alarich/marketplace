@@ -147,7 +147,9 @@ if (values.base) {
     const { marked } = await import(pathToFileURL(requireCli.resolve("marked")).href);
     const linked = new Set();
     const origin = git("remote").split("\n").includes("origin") ? git("remote", "get-url", "origin").trim() : "";
-    const github = origin.match(/^(?:https?:\/\/|ssh:\/\/)?(?:[^/]+@)?github\.com[:/]([^/]+\/[^/]+?)\/?$/i);
+    const github = origin.match(
+      /^(?:(?:https?|ssh|git):\/\/)?(?:[^/]+@)?(?:ssh\.)?github\.com(?::\d+\/|[:/])([^/]+\/[^/]+?)\/?$/i,
+    );
     const repository = github?.[1].replace(/\.git$/i, "").toLowerCase();
     for (const page of pages) {
       marked.walkTokens(marked.lexer(await store.readMarkdown(page)), (token) => {
