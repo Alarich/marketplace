@@ -27,7 +27,7 @@ This repository holds no external skill. `external/skills.json` names a commit a
 - The agent goes to the `agents` folder of Claude Code, Copilot CLI, Codex and OpenCode, in each client's format. Pi has no agents.
 - OpenSpec goes to `~/.local/share/ai-dev-tools/agent-defaults/`, with the command in `~/.local/bin`.
 
-A skill that something else installed, or that you edited, is left alone and named. `install --replace` moves it to `replaced/` in that data folder first. `agent-setup status` compares the skills and OpenSpec with the lock and needs no network.
+A skill that something else installed, or that you edited, is left alone, and named if it differs from the lock. `install --replace` moves it to `replaced/` in that data folder first. `agent-setup status` compares the skills and OpenSpec with the lock and needs no network.
 
 ## Change the list
 

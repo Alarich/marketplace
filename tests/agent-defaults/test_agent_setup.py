@@ -46,7 +46,7 @@ def lock_for(files, skills=("skills/demo",)):
 @pytest.fixture
 def machine(tmp_path, monkeypatch):
     """A throwaway home with every client, a fake GitHub and fake programs."""
-    for name in ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "XDG_DATA_HOME",
+    for name in ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
                  "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -177,10 +177,11 @@ def test_other_files_are_left_alone_unless_replaced(machine, monkeypatch, capsys
         assert kept.read_text() == "/nowhere"
 
 
-def test_a_failed_write_keeps_the_old_skill(machine, monkeypatch):
+@pytest.mark.parametrize("aside", [False, True])
+def test_a_failed_write_keeps_the_old_skill(machine, monkeypatch, aside):
     assert call(monkeypatch, "install") == 0
     with pytest.raises(TypeError):
-        setup.put(machine.demo, {"SKILL.md": ("not bytes", False)})
+        setup.put(machine.demo, {"SKILL.md": ("not bytes", False)}, aside)
     assert (machine.demo / "SKILL.md").read_bytes() == REMOTE["skills/demo/SKILL.md"]
     assert [p.name for p in machine.demo.parent.iterdir()] == ["demo"]
 
@@ -192,7 +193,7 @@ def test_openspec_command_of_npm_is_replaced_and_others_are_not(
     command.parent.mkdir(parents=True)
     command.symlink_to("../lib/node_modules/@fission-ai/openspec/bin/openspec.js")
     assert call(monkeypatch, "install") == 0
-    assert "/openspec-2.4.2/" in str(command.readlink())
+    assert "/openspec-2.4.2-" in str(command.readlink())
 
     command.unlink()
     command.write_text("#!/bin/sh\n")
@@ -200,6 +201,82 @@ def test_openspec_command_of_npm_is_replaced_and_others_are_not(
     assert "is another program" in capsys.readouterr().err
     assert call(monkeypatch, "install", "--replace") == 0
     assert command.is_symlink()
+
+
+def test_the_same_files_of_another_tool_stay_its_own(machine, monkeypatch):
+    for path, content in REMOTE.items():
+        if path.startswith("skills/demo/"):
+            file = machine.demo / path.removeprefix("skills/demo/")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(content)
+            file.chmod(0o755 if path.endswith("go") else 0o644)
+    assert call(monkeypatch, "install") == 0
+    machine.lock.write_text(json.dumps(lock_for(machine.remote, skills=())))
+    assert call(monkeypatch, "install") == 0
+    assert machine.demo.exists()
+    assert not (machine.home / ".claude/skills/demo").exists()
+
+
+def test_another_profile_keeps_its_skills(machine, monkeypatch):
+    assert call(monkeypatch, "install") == 0
+    second = machine.home / "second"
+    second.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(second))
+    assert call(monkeypatch, "install") == 0
+    assert (second / "skills/demo/SKILL.md").exists()
+    assert (machine.home / ".claude/skills/demo/SKILL.md").exists()
+    assert (machine.home / ".claude/agents/critic.md").exists()
+
+
+def test_a_lost_executable_bit_comes_back(machine, monkeypatch):
+    assert call(monkeypatch, "install") == 0
+    script = machine.demo / "scripts/go"
+    script.chmod(0o644)
+    assert call(monkeypatch, "install") == 0
+    assert script.stat().st_mode & 0o111
+
+
+def test_one_failing_step_does_not_stop_the_others(machine, monkeypatch, capsys):
+    (machine.tools / "claude").write_text("#!/bin/sh\necho offline >&2\nexit 1\n")
+
+    def cut_off(*args, **kwargs):
+        raise setup.http.client.IncompleteRead(b"")
+
+    monkeypatch.setattr(setup, "fetch", lambda *a: setup.get("https://example.com"))
+    monkeypatch.setattr(setup.urllib.request, "urlopen", cut_off)
+    assert call(monkeypatch, "install") == 1
+    errors = capsys.readouterr().err
+    assert "offline" in errors and "IncompleteRead" in errors
+    assert "pi install" in (machine.home / "calls").read_text()
+    assert (machine.home / ".local/bin/openspec").is_symlink()
+
+
+def test_status_checks_agents_and_the_path(machine, monkeypatch, capsys):
+    assert call(monkeypatch, "install") == 0
+    agent = machine.home / ".codex/agents/critic.toml"
+    text = agent.read_text()
+    agent.write_text("edited")
+    assert call(monkeypatch, "status") == 1
+    assert str(agent) in capsys.readouterr().out
+    agent.write_text(text)
+    assert call(monkeypatch, "status") == 0
+    monkeypatch.setenv("PATH", f"{machine.tools}:/usr/bin:/bin")
+    assert call(monkeypatch, "status") == 1
+    assert "`openspec` starts nothing" in capsys.readouterr().out
+
+
+def test_a_new_dependency_reinstalls_openspec(machine, monkeypatch, tmp_path):
+    folder = tmp_path / "openspec"
+    folder.mkdir()
+    for name in ("package.json", "package-lock.json"):
+        (folder / name).write_bytes((setup.OPENSPEC / name).read_bytes())
+    monkeypatch.setattr(setup, "OPENSPEC", folder)
+    assert call(monkeypatch, "install") == 0
+    [first] = (machine.home / "data/agent-defaults").glob("openspec-*")
+    (folder / "package-lock.json").write_text("{}")
+    assert call(monkeypatch, "install") == 0
+    [second] = (machine.home / "data/agent-defaults").glob("openspec-*")
+    assert first != second
 
 
 def test_openspec_problems_are_named(machine, monkeypatch, capsys):
@@ -234,7 +311,14 @@ def test_windows_gets_copies_and_command_files(machine, monkeypatch):
     ))  # fmt: skip
     assert call(monkeypatch, "install") == 0
     assert (machine.demo.parent / "pull-request-review/SKILL.md").exists()
-    assert "openspec.js" in (machine.home / ".local/bin/openspec.cmd").read_text()
+    command = machine.home / ".local/bin/openspec.cmd"
+    assert "openspec.js" in command.read_text()
+    # An older one of this command, as Windows writes it, is updated.
+    command.write_text(
+        '@node "C:\\data\\node_modules\\@fission-ai\\openspec\\bin\\openspec.js" %*'
+    )
+    assert call(monkeypatch, "install") == 0
+    assert str(machine.home) in command.read_text()
     assert not (machine.home / "calls").exists()
 
 
@@ -269,6 +353,9 @@ def test_lock_rewrites_the_hashes(machine, monkeypatch, capsys):
     assert call(monkeypatch, "lock") == 0
     assert json.loads(machine.lock.read_text()) == json.loads(want)
 
+    listing["tree"] = [item for item in listing["tree"] if "critic" not in item["path"]]
+    assert call(monkeypatch, "lock") == 1
+    assert "no agent at agents/critic.md" in capsys.readouterr().err
     listing["tree"] = []
     assert call(monkeypatch, "lock") == 1
     assert "no skill at skills/demo/" in capsys.readouterr().err
