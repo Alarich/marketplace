@@ -458,7 +458,9 @@ def test_repeated_search_caches_only_verified_negative_gzip_results(
     assert run("absent")
 
 
-def test_cached_cli_search_matches_full_report_after_edits(searched_archive, tmp_path):
+def test_cached_cli_search_matches_full_report_after_edits(
+    searched_archive, tmp_path, monkeypatch
+):
     archive, config = searched_archive
     folder = archive / "hosts" / HOST / "projects" / "-repo"
 
@@ -494,6 +496,30 @@ def test_cached_cli_search_matches_full_report_after_edits(searched_archive, tmp
     assert not cache.exists()
     assert run("--cache-search") == run("--cache-search") == {"first"}
     assert cache.stat().st_size == 64
+    stamp = cache.stat()
+    module = import_report_module()
+    module.set_archive_root(archive)
+    from topic_time import parallel
+
+    monkeypatch.setattr(parallel.os, "cpu_count", lambda: 2)
+    monkeypatch.setattr(module, "_SERIAL_BYTES", 0)
+    monkeypatch.setattr(module, "_JOB_FILES", 1)
+    observed = []
+
+    class ObservedWorkers(parallel.Workers):
+        def run(self, work, jobs):
+            for batch, result in super().run(work, jobs):
+                if work is module._search_job:
+                    assert self._pool is not None
+                    observed.append(result)
+                yield batch, result
+
+    monkeypatch.setattr(module, "Workers", ObservedWorkers)
+    expected = candidates(module, monkeypatch, ["café"], parse_all=True)
+    actual = module.run_candidates(["café"], None, None, workers=2, search_cache=cache)
+    assert actual == expected and len(observed) == 2
+    assert sum(len(misses) for _, misses in observed) == 1
+    assert os.path.samestat(stamp, cache.stat())
     put("second", "CAFÉ")
     old.unlink()
     assert run("--cache-search") == run() == {"second"}
@@ -518,3 +544,30 @@ def test_cache_safety_and_large_log_fallback(tmp_path, monkeypatch, capsys):
     misses = set()
     assert not module.RawSearch(["absent"], cache).in_file(path, misses)
     assert not misses
+
+
+def test_cold_cache_stops_reading_at_early_hit(tmp_path, monkeypatch):
+    import_report_module()
+    from topic_time import raw_search as module
+
+    path = tmp_path / "log.jsonl.gz"
+    cache = tmp_path / "empty.bin"
+    path.write_bytes(gzip.compress(b"keyword" + b"x" * 2048, compresslevel=0))
+    monkeypatch.setattr(module, "_READ_BYTES", 64)
+    opened = module.open_regular_file
+    reads = []
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def capture(path):
+        with opened(path) as raw:
+            yield raw
+            reads.append(raw.tell())
+
+    monkeypatch.setattr(module, "open_regular_file", capture)
+    misses = set()
+    assert module.RawSearch(["keyword"], cache).in_file(path, misses)
+    assert not misses and reads == [64]
+    module.save_misses(cache, misses)
+    assert not cache.exists()

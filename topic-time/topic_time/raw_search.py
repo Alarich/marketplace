@@ -17,7 +17,7 @@ import sys
 import zlib
 from functools import lru_cache
 from pathlib import Path
-from typing import BinaryIO, Iterable, Iterator
+from typing import BinaryIO, Callable, Iterable, Iterator
 
 from session_archive_layout import ArchiveSafetyError, open_regular_file
 
@@ -141,13 +141,25 @@ class RawSearch:
                     and misses is not None
                     and os.fstat(raw.fileno()).st_size <= _MAX_LOG
                 ):
+                    previous = _previous(self.cache)
+                    if not previous:
+                        # Keep early exit on a cold search. Only complete misses
+                        # need the digest of every compressed byte.
+                        digest = hashlib.sha256()
+                        if self._scan(_inflate(raw, digest.update)):
+                            return True
+                        if raw.tell() <= _MAX_LOG:
+                            misses.add(
+                                hashlib.sha256(self.query + digest.digest()).digest()
+                            )
+                        return False
                     # Hash and search the very same bytes, even during an append.
                     packed = raw.read(_MAX_LOG + 1)
                     if len(packed) <= _MAX_LOG:
                         key = hashlib.sha256(
                             self.query + hashlib.sha256(packed).digest()
                         ).digest()
-                        if key in _previous(self.cache) or not self._scan(
+                        if key in previous or not self._scan(
                             _inflate(io.BytesIO(packed))
                         ):
                             misses.add(key)
@@ -206,8 +218,10 @@ def _previous(path: Path) -> set[bytes]:
 
 
 def save_misses(path: Path, misses: set[bytes]) -> None:
-    body = b"".join(sorted(misses)[:MAX_MISSES])
     try:
+        if not misses or misses == _previous(path):
+            return
+        body = b"".join(sorted(misses)[:MAX_MISSES])
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if not _trusted_cache(path):
             raise OSError("unsafe search cache")
@@ -235,9 +249,13 @@ def _encodable(keyword: str) -> bool:
     return True
 
 
-def _inflate(raw: BinaryIO) -> Iterator[bytes]:
+def _inflate(
+    raw: BinaryIO, observe: Callable[[bytes], None] | None = None
+) -> Iterator[bytes]:
     stream = None
     for data in iter(lambda: raw.read(_READ_BYTES), b""):
+        if observe:
+            observe(data)
         while data:
             if stream is None:
                 # Zero padding may follow a gzip member.
