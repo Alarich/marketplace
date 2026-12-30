@@ -12,7 +12,7 @@ Use Node.js 22.22.0 or later and the OpenWiki 0.11.0 [native integration](https:
 
 ## Refresh the full-text fallback
 
-The Markdown paths in the source allowlist cover catalog and operating documentation. It omits implementation, contributor prompts, private-overlay docs and worker-specific docs that discuss evals. Check [the worker catalog row](../README.md#plugins) for availability. Follow source links in the real checkout when the selected docs lack detail. The snapshot keeps links verbatim and covers only selected targets. Its index records the original path and complete section line and byte ranges.
+The snapshot covers the Markdown paths in the source allowlist except this maintenance guide, which contains evaluation questions. It omits implementation, contributor prompts, private-overlay docs and worker-specific docs that discuss evals. Check [the worker catalog row](../README.md#plugins) for availability. Follow source links in the real checkout when the selected docs lack detail. The snapshot keeps links verbatim and covers only selected targets. Its index records the original path and complete section line and byte ranges.
 
 From a stable checkout using Python 3.12 or later, build into a new path in an owner-only directory outside the repo. For example:
 
@@ -24,10 +24,10 @@ selection="$snapshot_parent/selection.txt"
 helper="$root/openwiki-onboarding/skills/openwiki-onboarding/scripts/snapshot.py"
 git -C "$root" rev-parse HEAD > "$snapshot_parent/revision"
 git -C "$root" status --porcelain=v1 > "$snapshot_parent/checkout-status"
-sed -n 's|^!/\(.*\.md\)$|\1|p' "$root/.openwikiignore" > "$selection"
-python3 "$helper" build "$root" "$selection" "$snapshot_parent/snapshot"
-python3 "$helper" verify "$root" "$selection" "$snapshot_parent/snapshot"
-rg -n 'upgrade ai-dev-tools' "$snapshot_parent/snapshot/files"
+sed -n '\|^!/docs/openwiki\.md$|d; s|^!/\(.*\.md\)$|\1|p' "$root/.openwikiignore" > "$selection"
+python3 "$helper" build "$root" "$selection" "$snapshot_parent/snapshot" &&
+    python3 "$helper" verify "$root" "$selection" "$snapshot_parent/snapshot" &&
+    rg --no-ignore -n 'upgrade ai-dev-tools' "$snapshot_parent/snapshot/files"
 ```
 
 Record the path privately. After any selection or source change, build and verify at a fresh path before switching readers. Keep copies, indexes and records outside Git.

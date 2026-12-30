@@ -5,13 +5,13 @@ description: "Find the right marketplace guide for installation, first use, trou
 tags: [marketplace, quickstart]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T10:28:49.339Z
+    at: 2026-12-30T11:04:14.143Z
 sources:
   - id: openwiki-source-c57ed165012643493e1b1b05
     resource: repo://docs/tool-development.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "codex", at: "2026-12-30T10:28:49.339Z" }
+generated: { by: "codex", at: "2026-12-30T11:04:14.143Z" }
 ---
 
 The `ai-dev-tools` marketplace lists self-contained plugins by public install name and supported client. The catalog links to each plugin's original README. Evidence `repo://README.md#L1-L7` and `repo://README.md#L51-L69` and `repo://docs/tool-development.md#L29-L31`.
@@ -26,7 +26,6 @@ The `ai-dev-tools` marketplace lists self-contained plugins by public install na
 | Set config or data paths, initialize reports, or set up a timer or guard | [Configure plugins and prepare their data](plugins/configure.md) |
 | Diagnose a missing hook, stale install or incomplete analyzer index | [Diagnose plugin and report problems](operations/troubleshoot.md) |
 | Validate, rehearse and publish a plugin change | [Validate and release a plugin change](operations/release.md) |
-<!-- openwiki: broken internal link [../docs/openwiki.md] file "../docs/openwiki.md" does not exist. Fix the href or restore the target, then delete this comment. -->
 | Refresh the wiki or build its exact-text fallback | [Maintain the marketplace OpenWiki](../docs/openwiki.md) |
 
 ## Find exact details
