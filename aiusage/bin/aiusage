@@ -5356,7 +5356,11 @@ def main(argv: list | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    config_path = Path(args.config).expanduser() if args.config is not None else None
+    config_path = (
+        Path(args.config).expanduser()
+        if not read_only and args.config is not None
+        else None
+    )
     try:
         db_path = _resolve_db_path_arg(args.db)
     except ValueError as e:
@@ -5364,7 +5368,7 @@ def main(argv: list | None = None) -> int:
         return 2
 
     try:
-        cfg = load_config(config_path)
+        cfg = None if read_only else load_config(config_path)
     except ConfigError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 2
@@ -5380,7 +5384,7 @@ def main(argv: list | None = None) -> int:
             print(f"ERROR: cannot write output: {exc}", file=sys.stderr)
             return 1
 
-    if read_only:
+    if cfg is None:
         try:
             conn = open_snapshot(db_path)
         except (OSError, ValueError, sqlite3.Error) as exc:
@@ -5391,6 +5395,7 @@ def main(argv: list | None = None) -> int:
         conn = open_db(db_path)
     try:
         if args.cmd == "sync":
+            assert cfg is not None
             with _route_stdout_for_sync(quiet=args.quiet):
                 rc = sync_run(
                     cfg,
@@ -5412,7 +5417,7 @@ def main(argv: list | None = None) -> int:
                 )
             return rc
         elif args.cmd == "report":
-            if not args.no_sync:
+            if cfg is not None and not args.no_sync:
                 _maybe_auto_sync(
                     args, cfg, conn, lastsync_path=_lastsync_path_for_db(db_path)
                 )
@@ -5424,7 +5429,7 @@ def main(argv: list | None = None) -> int:
             emit_rc = _emit_report(buf.getvalue(), output, db_path, active_config)
             return emit_rc if emit_rc else rc
         elif args.cmd == "trend":
-            if not args.no_sync:
+            if cfg is not None and not args.no_sync:
                 _maybe_auto_sync(
                     args, cfg, conn, lastsync_path=_lastsync_path_for_db(db_path)
                 )

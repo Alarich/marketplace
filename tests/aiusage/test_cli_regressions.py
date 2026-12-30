@@ -369,6 +369,7 @@ def test_read_only_reports_match_stored_rows_without_writes(
     for name in (
         "open_db",
         "_write_internal_log",
+        "load_config",
         "_maybe_auto_sync",
         "load_litellm_pricing",
     ):
