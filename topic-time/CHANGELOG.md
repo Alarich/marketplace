@@ -1,5 +1,9 @@
 # topic-time changelog
 
+## 0.3.1
+
+- Raw searches limit gzip memory use and protect cached misses with a private local key.
+
 ## 0.3.0
 
 - Use `--cache-search` to skip inflating unchanged gzip files ruled out by the previous keyword search.

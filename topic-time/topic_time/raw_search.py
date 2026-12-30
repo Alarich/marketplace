@@ -8,6 +8,7 @@ that parsing then rejects. It never misses one that parsing would accept.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -74,11 +75,19 @@ class RawSearch:
     def __init__(self, keywords: Iterable[str], cache: Path | None = None) -> None:
         keywords = list(keywords)
         self.cache = cache
-        self.query = (
-            json.dumps([1, sys.version_info[:2], sorted(keywords)]).encode()
-            if cache
-            else b""
-        )
+        self.query = b""
+        if cache is not None:
+            try:
+                payload = json.dumps([1, sys.version_info[:2], sorted(keywords)])
+                self.query = hmac.digest(
+                    _cache_secret(cache), payload.encode(), "sha256"
+                )
+            except (OSError, ArchiveSafetyError):
+                self.cache = None
+                print(
+                    "topic-time: search cache unavailable, results unchanged",
+                    file=sys.stderr,
+                )
         # False: some keyword cannot be ruled out from the raw text.
         self.usable = not any(_REBUILT.search(k) or not _encodable(k) for k in keywords)
         self._words: list[bytes] = []
@@ -197,6 +206,37 @@ def _trusted_cache(path: Path) -> bool:
     return True
 
 
+def _cache_secret(cache: Path) -> bytes:
+    """A copy of the miss file alone must not verify guesses about keywords."""
+    path = cache.with_suffix(".key")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not _trusted_cache(path):
+        raise OSError("unsafe search key")
+    # A rollback can recreate the unkeyed file while the key still exists.
+    if cache.name == "search-misses.v2":
+        legacy = cache.with_suffix(".bin")
+        if not _trusted_cache(legacy):
+            raise OSError("unsafe legacy search cache")
+        legacy.unlink(missing_ok=True)
+    if not path.exists():
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            temporary = Path(out.name)
+            try:
+                secret = os.urandom(32)
+                out.write(secret)
+                out.close()
+                # Publish only a complete key, without replacing a concurrent one.
+                os.link(temporary, path)
+                return secret
+            finally:
+                temporary.unlink(missing_ok=True)
+    with open_regular_file(path) as source:
+        secret = source.read(33)
+    if len(secret) != 32:
+        raise OSError("invalid search key")
+    return secret
+
+
 @lru_cache(maxsize=1)
 def _previous(path: Path, query: bytes) -> set[bytes]:
     # Bind the checksum to the query so unrelated searches can stream hits.
@@ -219,7 +259,7 @@ def _previous(path: Path, query: bytes) -> set[bytes]:
 
 def save_misses(path: Path, misses: set[bytes], query: bytes) -> None:
     try:
-        if not misses or misses == _previous(path, query):
+        if not query or not misses or misses == _previous(path, query):
             return
         body = b"".join(sorted(misses)[:MAX_MISSES])
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -263,9 +303,12 @@ def _inflate(
                 if not data:
                     break
                 stream = zlib.decompressobj(31)
-            yield stream.decompress(data)
-            data = stream.unused_data
+            # A single compressed read can expand to hundreds of MiB.
+            yield stream.decompress(data, 1 << 20)
             if stream.eof:
+                data = stream.unused_data
                 stream = None
+            else:
+                data = stream.unconsumed_tail
     if stream is not None:
         raise EOFError("truncated gzip log")
