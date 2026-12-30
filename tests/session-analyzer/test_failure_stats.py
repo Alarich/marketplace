@@ -237,6 +237,27 @@ def test_corrected_search_after_a_tool_call(tool, search):
     assert stats.retry_table(found.retries, 1)[1].split()[1] == "1.00"
 
 
+@pytest.mark.parametrize(
+    "program,corrected",
+    [
+        ("du", "du -h>sizes.txt"),
+        ("df", "df -h"),
+        ("ls", "ls -h ."),
+        ("rg", "rg -n -e '--help' README.md"),
+        ("grep", "grep --regexp -h README.md"),
+        ("grep", "grep -h pattern README.md"),
+    ],
+)
+def test_non_help_options_still_count_as_corrections(program, corrected):
+    log = stats.CallLog()
+    session = Session(log)
+    for _ in range(2):
+        session.run(program + " --broken", "Exit code 2\nunknown option --broken")
+    session.run(corrected)
+    assert len(log.failures().retries) == 1
+    assert not log.finished[-1].asks_help
+
+
 def test_help_subcommand_is_not_a_correction():
     log = stats.CallLog()
     session = Session(log)

@@ -166,11 +166,28 @@ def _asks_help(command: str, names: tuple[str, ...]) -> bool:
     if "-h" not in command:
         return False
     for words in cs._segments(command[: cs.MAX_TEXT]):
-        for token in words:
+        programs = cs._describe(words, 0)
+        if not programs:
+            continue
+        program = programs[0].split()[0]
+        search = (
+            program in {"rg", "grep", "egrep", "fgrep", "ripgrep"}
+            or programs[0] == "git grep"
+        )
+        tokens = iter(words)
+        for token in tokens:
             word = cs._word(token)
             if word == "--":
                 break
-            if word in ("--help", "-h"):
+            if search and word in ("-e", "--regexp", "-f", "--file"):
+                next(tokens, None)
+                continue
+            if word == "--help" or (
+                word == "-h"
+                and program
+                not in {"du", "df", "ls", "free", "sort", "grep", "egrep", "fgrep"}
+                and programs[0] != "git grep"
+            ):
                 return True
     return False
 
