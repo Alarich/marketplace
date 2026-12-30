@@ -1,5 +1,9 @@
 # topic-time changelog
 
+## 0.3.0
+
+- Use `--cache-search` to skip inflating unchanged gzip files ruled out by the previous keyword search.
+
 ## 0.2.0
 
 - Reports show each mirrored host’s sync time or incomplete coverage without exposing host names.

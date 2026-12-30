@@ -417,3 +417,104 @@ def test_fast_discovery_keeps_archive_layout_and_rejects_symlinked_leaves(
     workflows.symlink_to(archive.parent / "workflows", target_is_directory=True)
     with pytest.raises(ArchiveSafetyError):
         list(discovery.iter_legacy_claude_jsonl_files(archive))
+
+
+def test_repeated_search_caches_only_verified_negative_gzip_results(
+    tmp_path, monkeypatch
+):
+    import_report_module()
+    from topic_time import raw_search as module
+
+    path = tmp_path / "private-session.jsonl.gz"
+    cache = tmp_path / "cache" / "search-misses.bin"
+    path.write_bytes(gzip.compress(b"neutral", mtime=0))
+
+    def run(word):
+        search = module.RawSearch([word], cache)
+        misses = set()
+        found = search.in_file(path, misses)
+        module.save_misses(cache, misses)
+        return found
+
+    assert not run("private-query")
+    assert cache.stat().st_mode & 0o077 == 0
+    assert len(cache.read_bytes()) == 64 and b"private" not in cache.read_bytes()
+    with monkeypatch.context() as guard:
+        guard.setattr(module, "_inflate", lambda *_: pytest.fail("inflated known miss"))
+        assert not run("private-query")
+    assert run("neutral")
+    assert not run("keyword")
+    stamp = path.stat()
+    path.write_bytes(gzip.compress(b"keyword", mtime=0))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert stamp.st_size == path.stat().st_size and run("keyword")
+    assert not run("other")
+    cache.write_bytes(b"damaged")
+    assert not run("other")
+    assert len(cache.read_bytes()) == 64
+    path.write_bytes(path.read_bytes()[:-3])
+    assert run("absent")
+    path.unlink()
+    assert run("absent")
+
+
+def test_cached_cli_search_matches_full_report_after_edits(searched_archive, tmp_path):
+    archive, config = searched_archive
+    folder = archive / "hosts" / HOST / "projects" / "-repo"
+
+    def put(sid, message):
+        write_claude_session(archive, HOST, "-repo", sid, message)
+        path = folder / f"{sid}.jsonl"
+        zipped = path.with_suffix(".jsonl.gz")
+        zipped.write_bytes(gzip.compress(path.read_bytes()))
+        path.unlink()
+        return zipped
+
+    old = put("first", "CAFÉ")
+    put("second", "other")
+    env = {"AI_DEV_TOOLS_DATA_HOME": str(tmp_path / "data")}
+
+    def run(*extra):
+        result = run_topic_time(
+            config,
+            "report",
+            "--keywords",
+            "café",
+            "--json",
+            "--no-jira",
+            "--workers",
+            "2",
+            *extra,
+            env=env,
+        )
+        return sids(result)
+
+    assert run() == {"first"}
+    cache = tmp_path / "data" / "topic-time" / "search-misses.bin"
+    assert not cache.exists()
+    assert run("--cache-search") == run("--cache-search") == {"first"}
+    assert cache.stat().st_size == 64
+    put("second", "CAFÉ")
+    old.unlink()
+    assert run("--cache-search") == run() == {"second"}
+
+
+def test_cache_safety_and_large_log_fallback(tmp_path, monkeypatch, capsys):
+    import_report_module()
+    from topic_time import raw_search as module
+
+    path = tmp_path / "log.jsonl.gz"
+    path.write_bytes(gzip.compress(b"keyword"))
+    cache = tmp_path / "search-misses.bin"
+    private = tmp_path / "other"
+    private.write_bytes(b"untouched")
+    cache.symlink_to(private)
+    search = module.RawSearch(["keyword"], cache)
+    assert search.in_file(path, set())
+    module.save_misses(cache, {b"x" * 32})
+    assert "cache unavailable" in capsys.readouterr().err
+    assert private.read_bytes() == b"untouched" and cache.is_symlink()
+    monkeypatch.setattr(module, "_MAX_LOG", 1)
+    misses = set()
+    assert not module.RawSearch(["absent"], cache).in_file(path, misses)
+    assert not misses

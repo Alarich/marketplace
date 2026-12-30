@@ -52,7 +52,7 @@ Discovery reads metadata first. The JSONL adapters classify entries with `scandi
 
 ## Search
 
-`topic-time report` and `candidates` read the archive in two steps and keep no index.
+`topic-time report` and `candidates` read the archive in two steps and keep no index by default.
 
 1. **Raw search.** Worker processes decompress each log and look for the keywords in the raw text, stopping at the first hit in a session. The search allows for JSON escapes, letter case and slash commands, so it can pass a session that parsing then rejects, but should not miss one. A log that cannot be read in full counts as a hit, so its error is still reported. OpenCode sessions are searched through the snapshot's records. Session-analyzer's cwd and the cwd guessed from a project folder are searched too.
 2. **Parsing.** Only sessions with a hit are parsed, largest first. Claude Code and Codex sessions are split by file, so one large session with many subagents uses every process. Workers return times, counts, usage and short snippets instead of the text itself.
@@ -66,3 +66,9 @@ Measured on a busy 16-core machine with a 9 GB compressed archive of 9,551 sessi
 ## Not read
 
 Topic-time does not read Antigravity conversations, prompt histories, or Copilot's session store and session files. `--debug` names an archived tool that it does not support.
+
+## Repeat a search
+
+Pass `--cache-search` to `report` or `candidates` on both runs. Topic Time stores up to 65,536 digests of negative results in `search-misses.bin` under its local data folder. Each entry depends on the keywords and complete compressed bytes. Changing either makes the entry unusable. The cache holds no plaintext paths, queries or session text. Keep the data folder private. Delete this file to discard the cache.
+
+Each run still lists sessions and reads compressed files. Only a previous miss can skip decompression. Matching sessions still go through parsing. Plain logs, gzip files over 8 MiB, database snapshots and searches that require parsing use their normal paths. A missing or damaged cache causes a fresh scan.

@@ -7,12 +7,17 @@ that parsing then rejects. It never misses one that parsing would accept.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
+import os
 import re
+import tempfile
 import sys
 import zlib
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import BinaryIO, Iterable, Iterator
 
 from session_archive_layout import ArchiveSafetyError, open_regular_file
 
@@ -66,8 +71,14 @@ def _originals(char: str) -> set[str]:
 class RawSearch:
     """Whether raw log text may hold one of the lowercased keywords."""
 
-    def __init__(self, keywords: Iterable[str]) -> None:
+    def __init__(self, keywords: Iterable[str], cache: Path | None = None) -> None:
         keywords = list(keywords)
+        self.cache = cache
+        self.query = (
+            json.dumps([1, sys.version_info[:2], sorted(keywords)]).encode()
+            if cache
+            else b""
+        )
         # False: some keyword cannot be ruled out from the raw text.
         self.usable = not any(_REBUILT.search(k) or not _encodable(k) for k in keywords)
         self._words: list[bytes] = []
@@ -119,17 +130,101 @@ class RawSearch:
             or (not text.isascii() and any(char in text for char in self._folded))
         )
 
-    def in_file(self, path: Path) -> bool:
+    def in_file(self, path: Path, misses: set[bytes] | None = None) -> bool:
         """An unreadable or damaged log counts as a match, so parsing reports it."""
-        tail = b""
         try:
-            for chunk in _chunks(path):
-                if self.in_text(tail + chunk):
-                    return True
-                tail = (tail + chunk)[-self._overlap :]
+            with open_regular_file(path) as raw:
+                if not path.name.endswith(".gz"):
+                    return self._scan(iter(lambda: raw.read(_READ_BYTES), b""))
+                if (
+                    self.cache is not None
+                    and misses is not None
+                    and os.fstat(raw.fileno()).st_size <= _MAX_LOG
+                ):
+                    # Hash and search the very same bytes, even during an append.
+                    packed = raw.read(_MAX_LOG + 1)
+                    if len(packed) <= _MAX_LOG:
+                        key = hashlib.sha256(
+                            self.query + hashlib.sha256(packed).digest()
+                        ).digest()
+                        if key in _previous(self.cache) or not self._scan(
+                            _inflate(io.BytesIO(packed))
+                        ):
+                            misses.add(key)
+                            return False
+                        return True
+                    raw.seek(0)
+                return self._scan(_inflate(raw))
         except (ArchiveSafetyError, OSError, EOFError, ValueError, zlib.error):
             return True
+
+    def _scan(self, chunks: Iterable[bytes]) -> bool:
+        tail = b""
+        for chunk in chunks:
+            if self.in_text(tail + chunk):
+                return True
+            tail = (tail + chunk)[-self._overlap :]
         return False
+
+
+_MAX_LOG = 8 << 20
+MAX_MISSES = 65536
+
+
+def _trusted_cache(path: Path) -> bool:
+    if path.is_symlink() or path.parent.is_symlink():
+        return False
+    if os.name == "posix":
+        folder = path.parent.stat()
+        if folder.st_uid != os.getuid() or folder.st_mode & 0o022:
+            return False
+        if path.exists():
+            info = path.stat()
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                return False
+    return True
+
+
+@lru_cache(maxsize=1)
+def _previous(path: Path) -> set[bytes]:
+    # Only the previous search is retained. A damaged or absent file costs a scan.
+    try:
+        if not _trusted_cache(path):
+            return set()
+        with open_regular_file(path) as source:
+            data = source.read(32 * (MAX_MISSES + 1) + 1)
+    except (OSError, ArchiveSafetyError):
+        return set()
+    body = data[32:]
+    if (
+        len(body) % 32
+        or len(body) > 32 * MAX_MISSES
+        or hashlib.sha256(body).digest() != data[:32]
+    ):
+        return set()
+    return {body[i : i + 32] for i in range(0, len(body), 32)}
+
+
+def save_misses(path: Path, misses: set[bytes]) -> None:
+    body = b"".join(sorted(misses)[:MAX_MISSES])
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _trusted_cache(path):
+            raise OSError("unsafe search cache")
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            temporary = Path(out.name)
+            try:
+                out.write(hashlib.sha256(body).digest() + body)
+                out.close()
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+    except OSError:
+        print(
+            "topic-time: search cache unavailable, results unchanged", file=sys.stderr
+        )
+    finally:
+        _previous.cache_clear()
 
 
 def _encodable(keyword: str) -> bool:
@@ -140,23 +235,19 @@ def _encodable(keyword: str) -> bool:
     return True
 
 
-def _chunks(path: Path) -> Iterator[bytes]:
-    with open_regular_file(path) as raw:
-        if not path.name.endswith(".gz"):
-            yield from iter(lambda: raw.read(_READ_BYTES), b"")
-            return
-        stream = None
-        for data in iter(lambda: raw.read(_READ_BYTES), b""):
-            while data:
-                if stream is None:
-                    # Zero padding may follow a gzip member.
-                    data = data.lstrip(b"\0")
-                    if not data:
-                        break
-                    stream = zlib.decompressobj(31)
-                yield stream.decompress(data)
-                data = stream.unused_data
-                if stream.eof:
-                    stream = None
-        if stream is not None:
-            raise EOFError("truncated gzip log")
+def _inflate(raw: BinaryIO) -> Iterator[bytes]:
+    stream = None
+    for data in iter(lambda: raw.read(_READ_BYTES), b""):
+        while data:
+            if stream is None:
+                # Zero padding may follow a gzip member.
+                data = data.lstrip(b"\0")
+                if not data:
+                    break
+                stream = zlib.decompressobj(31)
+            yield stream.decompress(data)
+            data = stream.unused_data
+            if stream.eof:
+                stream = None
+    if stream is not None:
+        raise EOFError("truncated gzip log")
