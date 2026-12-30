@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:86e1e2b79a02cfe63b3a4d6291423eeba53ae008d89c105560e27c9e418b3db0",
+  "pageVersion": "sha256:cc24b222a4a0766a21b47db8580e46ee35c680c763553a464a65f0f906dfe946",
   "claims": [
     {
       "id": "claim_4e332bcbd39e413ba5486d004ebc9a66",
@@ -126,17 +126,17 @@
     },
     {
       "id": "claim_8f56ecbbf0bd4852a72571f35cbf49e7",
-      "statement": "OpenWiki Onboarding uses the native client integration for generation and takes a source list and destination for its snapshot helper. Its fallback copies live outside the checkout.",
+      "statement": "OpenWiki Onboarding uses the native client integration for generation. Specify the questions to answer and paths to exclude. For an existing wiki, request an evidence check and targeted refresh. Give the snapshot helper a source list and destination outside the checkout. Keep private logs out of Git.",
       "evidence": [
         {
-          "resource": "repo://openwiki-onboarding/README.md#L42-L48",
-          "version": "repo-lines-v1:sha256:2031ab6aa5b09d531053375e81186dc04866c849f300c527cd424c857fa877ff:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWYyNzY0YjgyNWI0Yjk0MTdkYmY2MzdhNzBiNGU5NWJlMDFlMGY0NTYyNjEzNDE4OWY0N2Q5YjBjMDQ2ZDBjNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODFiN2UxYzU3MTE1OGQ3YzQ0ZTMyY2E4ZDliZDQ0MDYxOGJiNWI5MmJhMjhhOTY4Y2Q5NDEyMzNhZTE3ZjVlOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGIyMTg4ZjkyNTAwZThkYTE0ZDYxZDZiY2ZkZDU4YWZkOGUwZjQxNTNlNWQ1YWI3ZmIzMGY2ZTg1ZmUxNzc5ZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGExOGQyMzQ1NTRlNDc2NDc2ZWQ5YTM0NGYwYzdhZThjNTQ0ZDc2ZGZiZjQzZWY1ODExMDYwNzYzMjA0YjMwZCJ9"
+          "resource": "repo://openwiki-onboarding/README.md#L40-L48",
+          "version": "repo-lines-v1:sha256:acae015fa8e02ad3caa1e42b5ed92676c34ecffbf8c162106f2efff122da2f79:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjY1NTAzMmQ4OTA5ODU4MzgyZWJmZGM1NTM0OTAyZDQ1NGRlYzNhMzE1ODk5MjAzOTZiYjNjMDAxOGQ1Y2U5MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmNhZjMxM2NhN2FiMDFjNDE3MzkxZTk1ZjJkODczNDU0MzczYmIxMmEwZjgwNGJmZjNmZTg4MWRlYjYxMzE2YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjUxOTBiYjE0NjhhMzE1MzhhMTlhODkxZDg0NTJlMzdhY2JiZDNmMDUxMWU0Mzg1ZWExMDA2ODE4YjUxZjVmOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGExOGQyMzQ1NTRlNDc2NDc2ZWQ5YTM0NGYwYzdhZThjNTQ0ZDc2ZGZiZjQzZWY1ODExMDYwNzYzMjA0YjMwZCJ9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2026-12-30T10:28:49.339Z"
+    "at": "2026-12-30T11:55:47.491Z"
   }
 }

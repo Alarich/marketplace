@@ -8,7 +8,7 @@ Project knowledge may span implementation, runbooks, configuration and checks. A
 
 ## How it works
 
-The skill inventories approved sources, guides the host's native OpenWiki page and Claim workflow, and checks focused retrieval against source. Its bundled helper verifies byte-for-byte copies of selected docs with a range index for exact details. The skill includes a protocol for comparing retrieval and grounded answers across the two sources.
+The skill builds question-based guides with source-backed Claims and checks for stale or unresolved evidence before targeted refreshes. It sets up model-free PR checks for coverage and native search and section reads. A bundled helper verifies byte-for-byte copies of selected docs and indexes ranges for exact details.
 
 ## Install
 
@@ -37,15 +37,15 @@ On each machine, register the hosted marketplace once or refresh its existing en
 
 ## Usage
 
-Ask the agent to use the `openwiki-onboarding` skill to onboard the current repository. Specify the tasks agents should be able to answer and any sensitive paths to exclude. For an existing wiki, request a refresh and give the details that changed or need verification.
+Ask the agent to use the `openwiki-onboarding` skill to onboard the current repository. Specify the questions the guides should answer and the sensitive paths to exclude. For an existing wiki, request an evidence preflight and targeted refresh. Recurring discoveries and agent mistakes can become evidence-linked proposals for review before publication.
 
 ## Configuration
 
-The plugin has no settings file. Native generation requires Node.js 22.22.0 or later, the pinned LangChain OpenWiki release, and its integration for the active client. Follow [setup and maintenance](skills/openwiki-onboarding/references/setup.md) when onboarding a project. The snapshot helper requires Python 3.12 or later and accepts an explicit source list and output directory.
+The plugin has no settings file. Native generation requires Node.js 22.22.0 or later, the pinned LangChain OpenWiki release, and its integration for the active client. Onboarding requires both [setup](skills/openwiki-onboarding/references/setup.md) and [maintenance](skills/openwiki-onboarding/references/maintenance.md). The snapshot helper requires Python 3.12 or later and accepts an explicit source list and output directory.
 
 ## Data
 
-OpenWiki manages the repository wiki and its metadata. Review the project diff and approved generation scope before publishing. The [full-text fallback](skills/openwiki-onboarding/references/snapshot.md) goes in a private external directory and contains exact copies of selected docs. Keep selections, snapshots and [evaluation](skills/openwiki-onboarding/references/evaluation.md) material out of Git.
+OpenWiki manages the repository wiki and its metadata. Review public-safe evidence and the project diff before publishing. The [full-text fallback](skills/openwiki-onboarding/references/snapshot.md) goes in a private external directory and contains exact copies of selected docs. Commit only public-safe check cases and coverage rules. Keep selections, snapshots, private logs and [model evaluation material](skills/openwiki-onboarding/references/evaluation.md) out of Git.
 
 ## Limits
 

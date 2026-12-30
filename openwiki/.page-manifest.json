@@ -16,25 +16,25 @@
       "completedRunId": "efd16e14-b58f-4403-82ae-597f4094bc5d"
     },
     "/openwiki/plugins/configure.md": {
-      "gitHead": "b87594670e9298d3e249bf5299c54f3d9c657bc2",
-      "sourceFingerprint": "sha256:e005ff895ace128930a268ab52b33982bb8e9a12c3a77ec9b53f7888e032b5cd",
-      "pageVersion": "sha256:86e1e2b79a02cfe63b3a4d6291423eeba53ae008d89c105560e27c9e418b3db0",
+      "pageVersion": "sha256:cc24b222a4a0766a21b47db8580e46ee35c680c763553a464a65f0f906dfe946",
       "completedBy": "codex",
-      "completedRunId": "efd16e14-b58f-4403-82ae-597f4094bc5d"
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
     },
     "/openwiki/plugins/install.md": {
-      "gitHead": "b87594670e9298d3e249bf5299c54f3d9c657bc2",
-      "sourceFingerprint": "sha256:e005ff895ace128930a268ab52b33982bb8e9a12c3a77ec9b53f7888e032b5cd",
-      "pageVersion": "sha256:a20ea84e20cd4707ca0ac7fca241118c8d57202c6d70fec112191e36ab41d0fe",
+      "pageVersion": "sha256:8fee8050f2e9e700e5fb48a2054ab6b12623b93a17fb95d8cdafe8020fc18b9e",
       "completedBy": "codex",
-      "completedRunId": "efd16e14-b58f-4403-82ae-597f4094bc5d"
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
     },
     "/openwiki/quickstart.md": {
-      "gitHead": "d049ca44833a5dc0da9168c6c32f7e2592b274a1",
-      "sourceFingerprint": "sha256:b1b7c0f749034e34437497a84683121016f2ddc7adbb7763054aecd0da29025e",
-      "pageVersion": "sha256:781799f5bcf91f9982099f638a63f8174dfd50c127225862f7ffd3da8e53c561",
+      "pageVersion": "sha256:f28bcfc2cd3beda994d33eb769089483d7d3bdf597d27490fa1d9031f3079769",
       "completedBy": "codex",
-      "completedRunId": "93224f77-36c9-41e3-bf39-2448b929ff7c"
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
     }
   }
 }

@@ -5,7 +5,7 @@ description: "Resolve config and data homes, first-run prerequisites and consent
 tags: [configuration, storage, setup]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T10:28:49.339Z
+    at: 2026-12-30T11:55:47.491Z
 sources:
   - id: openwiki-source-2a01509cea3ed6e672ced8c9
     resource: repo://ccc/hooks/hooks.json
@@ -25,7 +25,7 @@ sources:
     resource: repo://skill-guard/hooks/hooks.json
   - id: openwiki-source-6532154e1b4c84540770ba3c
     resource: repo://skill-guard/README.md
-generated: { by: "codex", at: "2026-12-30T10:28:49.339Z" }
+generated: { by: "codex", at: "2026-12-30T11:55:47.491Z" }
 ---
 
 ## Resolve config and data homes
@@ -50,4 +50,4 @@ Drive Backup needs a file list and an rclone Google Drive connection. Its startu
 
 Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client. Devtools Kit configures each target repo's `devtools/`, and Report accepts an optional palette. Evidence `repo://docs/configuration.md#L47-L52`.
 
-OpenWiki Onboarding uses the native client integration for generation and takes a source list and destination for its snapshot helper. Its fallback copies live outside the checkout. Evidence `repo://openwiki-onboarding/README.md#L42-L48`.
+OpenWiki Onboarding uses the native client integration for generation. Specify the questions to answer and paths to exclude. For an existing wiki, request an evidence check and targeted refresh. Give the snapshot helper a source list and destination outside the checkout. Keep private logs out of Git. Evidence `repo://openwiki-onboarding/README.md#L40-L48`.

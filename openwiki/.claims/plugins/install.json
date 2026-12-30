@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:a20ea84e20cd4707ca0ac7fca241118c8d57202c6d70fec112191e36ab41d0fe",
+  "pageVersion": "sha256:8fee8050f2e9e700e5fb48a2054ab6b12623b93a17fb95d8cdafe8020fc18b9e",
   "claims": [
     {
       "id": "claim_73f34debb9674977878a5b68dc8364ed",
@@ -40,11 +40,11 @@
     },
     {
       "id": "claim_afd7b4b6df924db7bd304055b7ad6b93",
-      "statement": "Use openwiki-onboarding for project wikis and exact-text fallback, devtools-kit to set up repository checks, agent-defaults for general workflow rules and skill-guard for private workflow guards. These work in Claude Code, Copilot CLI and Codex. The catalog's worker agent is Claude Code only.",
+      "statement": "Use openwiki-onboarding for question-based project guides, exact-text fallback and model-free PR checks, devtools-kit to set up repository checks, agent-defaults for general workflow rules and skill-guard for private workflow guards. These work in Claude Code, Copilot CLI and Codex. The catalog's worker agent is Claude Code only.",
       "evidence": [
         {
           "resource": "repo://README.md#L53-L69",
-          "version": "repo-lines-v1:sha256:4aa550f6b330f77f91b23bb53c0ce5d343c670b2b80aaa5c69b43dfb42b1c47d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkNGYyMTY5MzI2ODk4MmY5NzYzMzM1YjM1MjA5MDAyYTdhNTBlZjc3Y2RhNDM2ZTc3NzFkZGFmN2M3MzIyYTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhNGVlNjE5ZTg5MWZiYWMwY2RkNjI2NGEyYzBlYWY4YTRiN2E4N2U2ZDU3NzJmNzY2ZTY0ZjU4YmI5OGQzZTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFiNzRlNjllYjdjZGExNWJmNjNiYjBhM2RjMDllMmY4OTEzMjIxYmIyYTI5ZTkwZmYzM2U1ZGNiNjkyMmNkYzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYwNzdhZTQzNWI4YWE4ZmVkNDVhNGQyMGE3NTFmODI2MmE4MjI2YjczMTYyMGE1ZGRhMWI3OWFlOGU1ODUwNGIifQ"
+          "version": "repo-lines-v1:sha256:564963b8b85bad190fbe67999ff442053f82158ccbb2c428139e3474d8e9269e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkNGYyMTY5MzI2ODk4MmY5NzYzMzM1YjM1MjA5MDAyYTdhNTBlZjc3Y2RhNDM2ZTc3NzFkZGFmN2M3MzIyYTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhNGVlNjE5ZTg5MWZiYWMwY2RkNjI2NGEyYzBlYWY4YTRiN2E4N2U2ZDU3NzJmNzY2ZTY0ZjU4YmI5OGQzZTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFiNzRlNjllYjdjZGExNWJmNjNiYjBhM2RjMDllMmY4OTEzMjIxYmIyYTI5ZTkwZmYzM2U1ZGNiNjkyMmNkYzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYwNzdhZTQzNWI4YWE4ZmVkNDVhNGQyMGE3NTFmODI2MmE4MjI2YjczMTYyMGE1ZGRhMWI3OWFlOGU1ODUwNGIifQ"
         }
       ]
     },
@@ -99,6 +99,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2026-12-30T10:28:49.339Z"
+    "at": "2026-12-30T11:55:47.491Z"
   }
 }

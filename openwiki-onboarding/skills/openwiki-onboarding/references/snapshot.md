@@ -2,6 +2,8 @@
 
 Confirm [source scope and model access](setup.md#scope-and-installation) before reading any document. Choose approved Markdown or plain-text files that benefit from exact retrieval, such as a runbook with examples, tables, literal values and exceptions. The helper processes every byte of each selected file. It does not scan for secrets or apply `.openwikiignore`. If access to the entire document is uncertain, leave it out and record the gap. Keep the selection and snapshot on access-controlled storage outside the checkout. A copied document has the same sensitivity as its source.
 
+When a question-based guide omits an exact value, command example or exception, use the full copy or the authoritative document and confirm the answer against current source. Record gaps in recurring questions through the [maintenance review process](maintenance.md).
+
 ## Build and verify
 
 Save one canonical Git-root-relative path per line in a UTF-8 selection file. Use forward slashes. Omit colons, backslashes, blank lines and comments. For example, a project might select these two documents.

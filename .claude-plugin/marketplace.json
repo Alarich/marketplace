@@ -82,7 +82,7 @@
     {
       "name": "openwiki-onboarding",
       "source": "./openwiki-onboarding",
-      "description": "Onboard a repository to LangChain OpenWiki with source-grounded guides, a lossless documentation fallback, and a retrieval evaluation plan."
+      "description": "Onboard and maintain LangChain OpenWiki with question-based guides, a lossless source fallback, and model-free coverage and retrieval checks."
     }
   ]
 }

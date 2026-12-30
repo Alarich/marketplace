@@ -5,7 +5,7 @@ description: "Find public plugin names, supported clients and live or copied ins
 tags: [plugins, install, codex, copilot, claude]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T10:28:49.339Z
+    at: 2026-12-30T11:55:47.491Z
 sources:
   - id: openwiki-source-09160a15c85836458c6d2077
     resource: repo://.claude-plugin/marketplace.json
@@ -13,7 +13,7 @@ sources:
     resource: repo://docs/release-checklist.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "codex", at: "2026-12-30T10:28:49.339Z" }
+generated: { by: "codex", at: "2026-12-30T11:55:47.491Z" }
 ---
 
 ## Choose by task and client
@@ -22,7 +22,7 @@ Use `aiusage` for token and cost reports, `session-archive` to mirror sessions, 
 
 Use `drive-backup` for versioned file backups, `ccc` to start or resume interactive sessions, `review` for review workflows, `autocleanup` for temporary Bash files and `report` for standalone HTML. The install name `report` maps to the `html-report/` folder. Evidence `repo://README.md#L59-L65` and `repo://.claude-plugin/marketplace.json#L12-L25` and `repo://.claude-plugin/marketplace.json#L32-L36` and `repo://.claude-plugin/marketplace.json#L62-L70`.
 
-Use `openwiki-onboarding` for project wikis and exact-text fallback, `devtools-kit` to set up repository checks, `agent-defaults` for general workflow rules and `skill-guard` for private workflow guards. These work in Claude Code, Copilot CLI and Codex. The catalog's `worker` agent is Claude Code only. Evidence `repo://README.md#L53-L69`.
+Use `openwiki-onboarding` for question-based project guides, exact-text fallback and model-free PR checks, `devtools-kit` to set up repository checks, `agent-defaults` for general workflow rules and `skill-guard` for private workflow guards. These work in Claude Code, Copilot CLI and Codex. The catalog's `worker` agent is Claude Code only. Evidence `repo://README.md#L53-L69`.
 
 ## Register and install in the active client
 

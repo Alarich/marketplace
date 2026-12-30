@@ -1,4 +1,14 @@
-# Evaluate retrieval and answers
+# Check retrieval and evaluate answers
+
+## Required PR checks
+
+Use the [maintenance procedure](maintenance.md) to run coverage and native retrieval checks in the project's required PR validation. Compare the PR against its base for new or changed workflows, features and docs. Require each affected area to map to a question and evidence, or to have a reviewed scope exception with a reason.
+
+Version public-safe representative queries with their expected page and section, evidence and required text. Include a common task, an exact condition and an exception. Run native search with a fixed result limit, then read the complete expected section using a returned match. Check what the read actually contains, including its source references. Fail on missing expected matches, incomplete reads and tool errors. In a disposable fixture, remove a coverage entry, change an expected search match and change a required read assertion separately. Confirm that each change fails its check. Run these checks without model calls.
+
+## Optional model comparison
+
+Run this comparison only with explicit authorization for metered model calls. Keep the private rubric and transcripts outside the project.
 
 1. Freeze a source revision, an OpenWiki export or checkout, and a verified full-text snapshot. Before inspecting candidate answers, write matched questions that cover ordinary tasks, exact parameters, exceptions, large examples, cross-section joins, and questions whose answers are absent. For each, save required facts, acceptable evidence ranges, expected handling of absence, and scoring criteria in a private rubric inaccessible to the tested agent. Keep cases and the rubric outside both corpora.
 2. Compare OpenWiki and the full-text snapshot in separate, fresh sessions for each question and run. Expose one corpus and its scoped retrieval tools per session. Use staged copies or sandboxed views so source, alternate corpus, conversation history, memory, other workspaces, tools that escape the corpus, and the rubric are inaccessible. Use equivalent instructions and matched model, effort, context budget, tool-call budget, and repeated trials. Randomize run order. Record corpus revisions, the model and tooling versions, and the pricing basis.

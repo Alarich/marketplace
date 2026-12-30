@@ -5,7 +5,7 @@ description: "Find the right marketplace guide for installation, first use, trou
 tags: [marketplace, quickstart]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T11:04:14.143Z
+    at: 2026-12-30T11:55:47.491Z
 sources:
   - id: openwiki-source-c57ed165012643493e1b1b05
     resource: repo://docs/tool-development.md
