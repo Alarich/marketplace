@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.5.1
+
+- `doctor` now quotes the password path in the `chmod` command it suggests, so the command also works for a path with spaces.
+
 ## 0.5.0
 
 - Adds an on-demand estimate of repository growth and time to a chosen storage budget.
