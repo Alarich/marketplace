@@ -497,3 +497,31 @@ def test_coverage_for_offline_and_returning_hosts_keeps_totals(archive):
     assert after["total_active_min"] == before["total_active_min"] == 5
     assert "host 2 synced 2026-03-04T00:00:00Z" in report.render_markdown(after)
     assert "incomplete" not in report.render_markdown(after)
+
+
+def test_unreadable_sync_metadata_preserves_totals(archive, monkeypatch):
+    import session_archive_layout as layout
+
+    write_claude(archive, "short", talk("gearbox", 5))
+    real = layout.require_safe_file
+
+    def denied(path, root, label, **kwargs):
+        if label == "sync metadata":
+            raise layout.ArchiveSafetyError("private-detail") from PermissionError()
+        return real(path, root, label, **kwargs)
+
+    monkeypatch.setattr(layout, "require_safe_file", denied)
+    result = report.run_report(["gearbox"], None, None)
+    assert result["total_active_min"] == 5
+    assert result["archive_hosts"] == [{"host": "1", "status": "unreadable"}]
+    assert "host 1 unreadable" in report.render_markdown(result)
+
+    def offline(root):
+        raise layout.ArchiveSafetyError("private-detail") from OSError()
+
+    monkeypatch.setattr(report, "host_syncs", offline)
+    result = report.run_report(["gearbox"], None, None)
+    assert result["total_active_min"] == 5
+    assert result["archive_coverage_unavailable"]
+    assert "Archive coverage unavailable" in report.render_markdown(result)
+    assert "private-detail" not in report.render_markdown(result)

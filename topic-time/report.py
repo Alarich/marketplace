@@ -2774,7 +2774,14 @@ def run_report(
             row["cost_usd"] = _display_cost(row["cost_usd"], row["cost_unpriced"])
     for row in per_session:
         row["cost_usd"] = _display_cost(row["cost_usd"], row["cost_unpriced"])
-    out["archive_hosts"] = host_syncs(ARCHIVE_ROOT)
+    # A mirror may go offline between the session scan and this final lookup.
+    try:
+        out["archive_hosts"] = host_syncs(ARCHIVE_ROOT)
+        if not out["archive_hosts"] and not ARCHIVE_ROOT.is_dir():
+            out["archive_coverage_unavailable"] = True
+    except (ArchiveSafetyError, OSError):
+        out["archive_hosts"] = []
+        out["archive_coverage_unavailable"] = True
     return out
 
 

@@ -512,12 +512,17 @@ def host_syncs(archive_root: Path) -> list[dict[str, str]]:
         path = folder / ".meta" / "last-sync.json"
         row = {"host": str(index), "status": "missing"}
         rows.append(row)
-        if not require_safe_file(path, archive_root, "sync metadata"):
-            continue
         row["status"] = "unreadable"
         try:
+            if not require_safe_file(path, archive_root, "sync metadata"):
+                row["status"] = "missing"
+                continue
             with open_jsonl_binary(path) as source:
                 data = json.load(source)
+        except ArchiveSafetyError as exc:
+            if not isinstance(exc.__cause__, OSError):
+                raise
+            continue
         except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(data, dict):

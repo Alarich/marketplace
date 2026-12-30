@@ -717,6 +717,8 @@ def render_markdown(report: dict) -> str:
     parts.append(_render_window_line(report))
     if fresh := _render_archive_freshness_line(report):
         parts.append(fresh)
+    if report.get("archive_coverage_unavailable"):
+        parts.append("Archive coverage unavailable")
     if hosts := report.get("archive_hosts"):
         dates = []
         for host in hosts:
