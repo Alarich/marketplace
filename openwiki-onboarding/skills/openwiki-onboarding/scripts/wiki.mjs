@@ -9,9 +9,9 @@
 // JSON holds the tool's arguments without root and runId, and - reads it from standard input. The steps are in
 // docs/openwiki.md. Needs Node 22.22 or later. The first run downloads the pinned openwiki into ~/.cache.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -34,7 +34,7 @@ const cli = join(cache, VERSION, "node_modules/openwiki");
 if (!existsSync(cli)) {
   mkdirSync(cache, { recursive: true });
   const fresh = mkdtempSync(join(cache, "new-"));
-  const args = ["install", "--prefix", fresh, "--no-audit", "--no-fund", "--ignore-scripts", "--silent"];
+  const args = ["install", "--prefix", fresh, "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error"];
   const { status } = spawnSync("npm", [...args, `openwiki@${VERSION}`], { stdio: ["ignore", 2, 2] });
   if (status !== 0) {
     rmSync(fresh, { recursive: true, force: true });
@@ -48,9 +48,9 @@ if (!existsSync(cli)) {
   }
 }
 if (command === "check") {
-  const checker = [join(here, "lib/knowledge.mjs"), join(here, "knowledge.mjs")].find((file) => existsSync(file));
+  // The checker and its policy sit beside this file. A project can also keep just the policy in devtools/lib.
   const policy = join(root, "devtools/lib/knowledge.json");
-  const args = [checker, "--cli", cli, ...(existsSync(policy) ? ["--policy", policy] : []), ...rest];
+  const args = [join(here, "knowledge.mjs"), "--cli", cli, ...(existsSync(policy) ? ["--policy", policy] : []), ...rest];
   process.exit(spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" }).status ?? 1);
 }
 
@@ -76,24 +76,39 @@ const ask = (method, params) =>
   });
 async function call(tool, toolArgs) {
   const { result, error } = await ask("tools/call", { name: `openwiki_${tool}`, arguments: toolArgs });
-  if (error || result.isError) {
-    console.error(error?.message ?? result.content.map((part) => part.text).join("\n"));
-    process.exit(1);
-  }
+  if (error || result.isError) throw Error(error?.message ?? result.content.map((part) => part.text).join("\n"));
   return result.structuredContent ?? result;
 }
-const client = { name: "devtools-wiki", version: "1" };
-await ask("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: client });
-send({ method: "notifications/initialized" });
-let answer;
-if (command === "search" || command === "read") answer = await call(command, { root, ...args });
-else {
-  // Each call resumes the saved run. OpenWiki also adds its own block to the agent instructions, which stay ours.
-  const guides = ["AGENTS.md", "CLAUDE.md"].map((name) => join(root, name)).filter((file) => existsSync(file));
-  const before = guides.map((file) => readFileSync(file, "utf8"));
-  answer = await call("begin", { root, mode: "update" });
-  if (command !== "begin" && answer.runId) answer = await call(command, { ...args, runId: answer.runId });
-  guides.forEach((file, i) => readFileSync(file, "utf8") !== before[i] && writeFileSync(file, before[i]));
+// OpenWiki adds its own block to the agent instructions. Drop it unless the project has committed one. Comparing with
+// the commit also cleans up after an interrupted run, and leaves other edits alone.
+function dropBlock(name) {
+  if (!existsSync(join(root, name))) return;
+  const file = realpathSync(join(root, name)); // one of the two is often a link to the other
+  const show = ["-C", dirname(file), "show", `HEAD:./${basename(file)}`];
+  const committed = spawnSync("git", show, { encoding: "utf8" }).stdout ?? "";
+  if (committed.includes("<!-- OPENWIKI:START -->")) return;
+  const text = readFileSync(file, "utf8");
+  const clean = text.replace(/\n*<!-- OPENWIKI:START -->[\s\S]*?<!-- OPENWIKI:END -->\n?/, "\n");
+  if (clean !== text) writeFileSync(file, clean);
 }
-console.log(JSON.stringify(answer, null, 1));
-server.stdin.end();
+const client = { name: "devtools-wiki", version: "1" };
+try {
+  await ask("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: client });
+  send({ method: "notifications/initialized" });
+  let answer;
+  if (command === "search" || command === "read") answer = await call(command, { root, ...args });
+  else {
+    answer = await call("begin", { root, mode: "update" }); // resumes a saved run
+    if (command !== "begin") {
+      if (!answer.runId) throw Error(`Nothing was sent: the wiki has no refresh to continue (${answer.status}).`);
+      answer = await call(command, { ...args, runId: answer.runId });
+    }
+  }
+  console.log(JSON.stringify(answer, null, 1));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+} finally {
+  if (command !== "search" && command !== "read") ["AGENTS.md", "CLAUDE.md"].forEach(dropBlock);
+  server.stdin.end();
+}

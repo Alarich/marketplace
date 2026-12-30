@@ -26,7 +26,7 @@ Choose the files that must have a material Claim, including new guides and featu
 
 ## Give the project one command
 
-Copy [wiki.mjs](../scripts/wiki.mjs) to `devtools/wiki`, or beside the checker. `wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. It installs the pinned OpenWiki in the user's cache, so a refresh works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
+Copy [wiki.mjs](../scripts/wiki.mjs) beside the checker, for example in `devtools/lib/`, and keep its extension. Start it from a small `devtools/wiki` shell script with `exec node devtools/lib/wiki.mjs "$@"`. `wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. It installs the pinned OpenWiki in the user's cache, so a refresh works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
 
 Commit `.last-update.json` and `.page-manifest.json` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore only `.run.json`.
 

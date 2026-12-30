@@ -83,7 +83,10 @@ const deleted = new Set(files("ls-files", "-z", "--deleted"));
 const required = files("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...policy.coverage).filter(
   (file) => !deleted.has(file),
 );
-if (!required.length) problem("Coverage selection is empty");
+for (const entry of policy.coverage) {
+  const found = files("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", entry);
+  if (!found.some((file) => !deleted.has(file))) problem("Update the coverage entry that matches no file: " + entry);
+}
 for (const file of required) if (!owners.has(file)) problem("Register a material claim from " + file);
 let passed = 0;
 for (const { query, ref, includes, source } of policy.cases) {
