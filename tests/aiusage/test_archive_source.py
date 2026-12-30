@@ -207,7 +207,7 @@ class Machine:
             capture_output=True,
         )
         assert result.returncode == expect, result.stderr
-        return result.stderr
+        return result.stdout if "--preview" in args and result.stdout else result.stderr
 
     def query(self, sql):
         conn = sqlite3.connect(self.db)
@@ -572,3 +572,139 @@ def test_reading_the_archive_leaves_the_database_unlocked(machine, monkeypatch):
         True,
     )
     assert locked == [False]
+
+
+def test_reingest_preview_preserves_database_and_matches_apply(machine):
+    slug = load_aiusage().archive_source.host_slug(LOCAL)
+    repeated = claude("r1", 40, 30)
+    machine.live("claude", "project/a.jsonl", [repeated])
+    machine.archived(slug, "claude", "project/a.jsonl", [repeated], 30)
+    machine.stored(LOCAL, "claude", 100, 30)
+    original = machine.db.read_bytes()
+    marker = load_aiusage()._lastsync_path_for_db(machine.db)
+
+    def files():
+        return {
+            p: (p.stat().st_mtime_ns, p.stat().st_size)
+            for p in machine.tmp.rglob("*")
+            if p.is_file()
+        }
+
+    before = files()
+    plan = json.loads(machine.sync("--reingest", "--preview"))
+    assert plan["sync_status"] == 0
+    assert machine.db.read_bytes() == original and files() == before
+    assert not marker.exists()
+    machine.sync("--reingest")
+    assert machine.rows() == [(LOCAL, "claude", day(30), 40)]
+    (row,) = plan["changes"]
+    assert row["host"] == LOCAL and row["tool"] == "claude" and row["date"] == day(30)
+    assert row["changed"] == 1
+    assert row["token_delta"] == machine.rows()[0][-1] - 100
+    assert (
+        row["cost_delta_usd"]
+        == machine.query("SELECT cost_usd FROM daily_usage")[0][0] - 1
+    )
+    assert row["unpriced"] == 1
+    (again,) = json.loads(machine.sync("--reingest", "--preview"))["changes"]
+    assert again["changed"] == again["added"] == again["removed"] == 0
+
+
+def test_preview_rejects_unsafe_combinations(machine):
+    assert "requires --reingest" in machine.sync("--preview", expect=2)
+    assert "excludes --refresh-pricing" in machine.sync(
+        "--preview", "--reingest", "--refresh-pricing", expect=2
+    )
+    assert "standalone" in machine.sync("--preview", "--reingest", expect=2)
+    assert not machine.db.exists()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_reingest_preview_skips_pi_parent_history(machine, missing):
+    path, records = session("pi", 10, 4)
+    header, live = records
+    header.update(parentSession={"id": "parent"}, timestamp=stamp(4, 1))
+    live.update(timestamp=stamp(4, 2))
+    _, older = session("pi", 1000, 4)
+    parent = dict(older[1], id="parent-message")
+    if not missing:
+        parent_path = machine.live(
+            "pi", "project/parent.jsonl", [dict(older[0], id="parent"), parent]
+        )
+        header["parentSession"] = str(parent_path)
+    machine.live("pi", path, [header, parent, live])
+    load_aiusage().open_db(machine.db).close()
+    expected = 1 if missing else 0  # Ambiguous parent time is a partial scan.
+    plan = json.loads(
+        machine.sync("--preview", "--reingest", "--tool", "pi", expect=expected)
+    )
+    assert plan["sync_status"] == expected
+    assert machine.rows() == []
+    (change,) = plan["changes"]
+    machine.sync("--reingest", "--tool", "pi", expect=expected)
+    assert machine.rows() == [(LOCAL, "pi", day(4), 10 if missing else 1010)]
+    assert change["token_delta"] == (11 if missing else 1012)
+    assert change["added"] == 1
+
+
+def test_preview_counts_replaced_models_without_net_token_change(machine):
+    machine.stored("host", "claude", 100, 4)
+    aiusage = load_aiusage()
+    original = aiusage.open_snapshot(machine.db)
+    proposed = sqlite3.connect(":memory:")
+    try:
+        original.backup(proposed)
+        proposed.execute("UPDATE daily_usage SET model='different'")
+        (change,) = aiusage._usage_changes(original, proposed, {})
+        assert change["removed"] == change["added"] == 1
+        assert (
+            change["token_delta"] == change["cost_delta_usd"] == change["changed"] == 0
+        )
+    finally:
+        original.close()
+        proposed.close()
+
+
+def test_preview_preserves_shape_only_changes_and_known_free_inputs(machine):
+    machine.stored("host", "claude", 100, 4)
+    aiusage = load_aiusage()
+    original = aiusage.open_snapshot(machine.db)
+    proposed = sqlite3.connect(":memory:")
+    try:
+        original.backup(proposed)
+        proposed.execute("UPDATE daily_usage SET cost_usd=0, output_tokens=0")
+        proposed.execute(
+            """INSERT INTO daily_usage_shape
+            (host,tool,model,date,assistant_turns,last_ingested_at)
+            VALUES ('host','claude','shape-only',?,5,'today')""",
+            (day(4),),
+        )
+        rates = {
+            "claude-test": {"input_cost_per_token": 0, "output_cost_per_token": 0.001}
+        }
+        (change,) = aiusage._usage_changes(original, proposed, rates)
+        assert change["added"] == change["changed"] == 1
+        assert change["unpriced"] == 0
+        (reverse,) = aiusage._usage_changes(proposed, original, rates)
+        assert reverse["removed"] == 1
+        (missing,) = aiusage._usage_changes(original, proposed, {})
+        assert missing["unpriced"] == 1
+        # An offline reingest skipped repricing. A cache entry by itself
+        # cannot explain the zero cost of these 100 input tokens.
+        rates["claude-test"]["input_cost_per_token"] = 0.001
+        (unchanged,) = aiusage._usage_changes(proposed, proposed, rates)
+        assert unchanged["unpriced"] == 1 and unchanged["changed"] == 0
+    finally:
+        original.close()
+        proposed.close()
+
+
+def test_preview_warns_about_missing_price_cache(machine, monkeypatch, capsys):
+    aiusage = load_aiusage()
+    aiusage.open_db(machine.db).close()
+    monkeypatch.setattr(aiusage, "_read_pricing_cache", lambda: (None, None))
+    config = aiusage.Config([], [], aiusage.PricingCfg())
+    aiusage._preview_reingest(machine.db, config, "20260101", "20260101", None, True)
+    result = capsys.readouterr()
+    assert json.loads(result.out)["pricing"] == "unavailable"
+    assert "cached prices unavailable" in result.err

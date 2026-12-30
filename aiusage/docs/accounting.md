@@ -125,3 +125,9 @@ The reader checks event dates even when the file has an older modification time,
 - Copilot's `inputTokens` include cache reads and cache writes. Both are taken out of input, so each token is priced once.
 - Copilot labels BYOK traffic by transport rather than vendor, so the provider is inferred from the model name: `claude-*` is `anthropic`, `gemini-*` is `gemini`, and everything else is recorded as `openai`.
 - A model with no LiteLLM price shows its cost as `?`, and `sync` warns once per tool: `no price for <provider>/<model>`.
+
+## Preview a reingest
+
+Run `aiusage sync --reingest --preview --db /path/to/closed-backup.db --days 30` on a standalone backup. Use the same configuration, tools and dates as the intended sync. This runs the configured probes and readers, including SSH and temporary archive extraction. Use only a trusted configuration. The database copy stays in memory. Preview skips logs, freshness updates and price downloads. An actual sync can differ if sources or prices change.
+
+The JSON output groups daily model rows by host and tool, including activity counters without usage totals. If cached prices are unavailable, check token counts before interpreting cost changes. Added, changed and removed count rows, including changes to activity counters. Unpriced counts all rows with unknown cost after the scan, including unchanged rows. Deltas compare stored tokens and known costs across the database, since repricing can affect older dates. A nonzero sync status means the plan is incomplete or failed. Check stderr before applying it.

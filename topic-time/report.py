@@ -2130,6 +2130,11 @@ def run_report(
         human_cutoff_min = human.HANDS_ON_CUTOFF_MIN
     event_cache: dict[tuple[str, str, str], list[Event]] = {}
     human_cache: dict[tuple[str, str, str], tuple[list[bool], list[int]]] = {}
+    # An unmounted mirror can leave its mount point in place.
+    try:
+        hosts_before = sum(1 for _ in iter_host_dirs(ARCHIVE_ROOT))
+    except (ArchiveSafetyError, OSError):
+        hosts_before = None
     cands = run_candidates(
         keywords,
         since_dt,
@@ -2787,7 +2792,11 @@ def run_report(
     # A mirror may go offline between the session scan and this final lookup.
     try:
         out["archive_hosts"] = host_syncs(ARCHIVE_ROOT)
-        if not out["archive_hosts"] and not ARCHIVE_ROOT.is_dir():
+        if (
+            hosts_before is None
+            or len(out["archive_hosts"]) < hosts_before
+            or not ARCHIVE_ROOT.is_dir()
+        ):
             out["archive_coverage_unavailable"] = True
     except (ArchiveSafetyError, OSError):
         out["archive_hosts"] = []
