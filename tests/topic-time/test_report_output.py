@@ -466,3 +466,81 @@ def test_a_parent_that_is_a_child_itself_is_listed_once():
     groups = render._group_rows_by_parent(["DEMO-1", "DEMO-2", "DEMO-3"], metadata)
 
     assert groups == [("DEMO-1", ["DEMO-1", "DEMO-2"]), ("DEMO-2", ["DEMO-3"])]
+
+
+def test_coverage_for_offline_and_returning_hosts_keeps_totals(archive):
+    write_claude(archive, "short", talk("gearbox", 5))
+    active = archive / "hosts" / HOST / ".meta/last-sync.json"
+    second = archive / "hosts/other/.meta/last-sync.json"
+    write_rows(active, [{"completed": "2026-03-03T03:00:00+03:00"}])
+    write_rows(
+        second,
+        [
+            {
+                "completed": None,
+                "errors": ["private-detail"],
+                "started": "2026-03-02T00:00:00Z",
+            }
+        ],
+    )
+    before = report.run_report(["gearbox"], None, None)
+    assert before["archive_hosts"] == [
+        {"host": "1", "status": "complete", "completed": "2026-03-03T00:00:00Z"},
+        {"host": "2", "status": "incomplete", "attempted": "2026-03-02T00:00:00Z"},
+    ]
+    text = report.render_markdown(before)
+    assert "host 2 incomplete (attempted 2026-03-02T00:00:00Z)" in text
+    assert "private-detail" not in text
+    assert "Newest host sync" in text
+    write_rows(second, [{"completed": "2026-03-04T00:00:00Z"}])
+    after = report.run_report(["gearbox"], None, None)
+    assert after["total_active_min"] == before["total_active_min"] == 5
+    assert "host 2 synced 2026-03-04T00:00:00Z" in report.render_markdown(after)
+    assert "incomplete" not in report.render_markdown(after)
+
+
+def test_unreadable_sync_metadata_preserves_totals(archive, monkeypatch):
+    import session_archive_layout as layout
+
+    write_claude(archive, "short", talk("gearbox", 5))
+    real = layout.require_safe_file
+
+    def denied(path, root, label, **kwargs):
+        if label == "sync metadata":
+            raise layout.ArchiveSafetyError("private-detail") from PermissionError()
+        return real(path, root, label, **kwargs)
+
+    monkeypatch.setattr(layout, "require_safe_file", denied)
+    result = report.run_report(["gearbox"], None, None)
+    assert result["total_active_min"] == 5
+    assert result["archive_hosts"] == [{"host": "1", "status": "unreadable"}]
+    assert "host 1 unreadable" in report.render_markdown(result)
+
+    def offline(root):
+        raise layout.ArchiveSafetyError("private-detail") from OSError()
+
+    monkeypatch.setattr(report, "host_syncs", offline)
+    result = report.run_report(["gearbox"], None, None)
+    assert result["total_active_min"] == 5
+    assert result["archive_coverage_unavailable"]
+    assert "Archive coverage unavailable" in report.render_markdown(result)
+    assert "private-detail" not in report.render_markdown(result)
+
+
+def test_unmount_leaving_mountpoint_preserves_totals(archive, monkeypatch):
+    write_claude(archive, "short", talk("gearbox", 5))
+    real = report.host_syncs
+
+    def unmount(root):
+        (root / "hosts").rename(root / "unmounted")
+        return real(root)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report, "host_syncs", unmount)
+        result = report.run_report(["gearbox"], None, None)
+    assert archive.is_dir() and not (archive / "hosts").exists()
+    assert result["total_active_min"] == 5
+    assert result["archive_coverage_unavailable"]
+    assert "Archive coverage unavailable" in report.render_markdown(result)
+    empty = report.run_report(["gearbox"], None, None)
+    assert not empty.get("archive_coverage_unavailable")

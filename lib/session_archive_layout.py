@@ -14,9 +14,11 @@ from __future__ import annotations
 import errno
 import gzip
 import io
+import json
 import os
 import stat
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, BinaryIO, Callable, Generator, Iterator
 
@@ -485,3 +487,51 @@ def open_jsonl(path: Path) -> Generator[IO[str], None, None]:
     with open_jsonl_binary(path) as raw:
         with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as stream:
             yield stream
+
+
+def _sync_date(value: object) -> str | None:
+    if isinstance(value, str):
+        try:
+            stamp = datetime.fromisoformat(value)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            return (
+                stamp.astimezone(timezone.utc)
+                .isoformat(timespec="seconds")
+                .replace("+00:00", "Z")
+            )
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def host_syncs(archive_root: Path) -> list[dict[str, str]]:
+    """Describe each mirrored host in directory order without exposing its name or errors."""
+    rows = []
+    for index, folder in enumerate(iter_host_dirs(archive_root), 1):
+        path = folder / ".meta" / "last-sync.json"
+        row = {"host": str(index), "status": "missing"}
+        rows.append(row)
+        row["status"] = "unreadable"
+        try:
+            if not require_safe_file(path, archive_root, "sync metadata"):
+                row["status"] = "missing"
+                continue
+            with open_jsonl_binary(path) as source:
+                data = json.load(source)
+        except ArchiveSafetyError as exc:
+            if not isinstance(exc.__cause__, OSError):
+                raise
+            continue
+        except (OSError, ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        completed = _sync_date(data.get("completed"))
+        if completed and not data.get("errors"):
+            row.update(status="complete", completed=completed)
+        elif data.get("errors") or data.get("completed") is None:
+            row["status"] = "incomplete"
+            if started := _sync_date(data.get("started")):
+                row["attempted"] = started
+    return rows
