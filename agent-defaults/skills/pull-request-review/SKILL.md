@@ -15,7 +15,11 @@ One central watcher looks at the user's repositories about once a minute and sta
 
 ## Wait for it
 
-**In T3 Code**, link and watch the pull request, then end your turn. The review comes from the user's own account, so it may not wake you, and neither may a later change to it. Read the reviews again each time something else wakes you, such as finished checks. If a review is still due when you hand back, say so.
+The review also shows as a check named `workabots review` with the number of the pull request: pending while it is due, failed for `not safe to merge`, passed for the other verdicts. A second review of the same commit adds `(2)` to the name. An error means that it was stopped or failed too often.
+
+**In T3 Code**, link and watch the pull request. T3 hides reviews by the user's own account, but the check wakes you. Read the review each time you wake. If a review is still due when you hand back, say so.
+
+**While you still have other work**, no message reaches you before your turn ends. So after each commit, and before you start the next piece of work, run `gh pr checks` on every pull request you have open, and handle finished reviews first. Never wait for a review inside a turn: when nothing else is left to do, end it.
 
 **Elsewhere**, unless your harness has its own way, wait with a background command:
 
@@ -43,9 +47,9 @@ The word in brackets is optional: `misread`, `handled`, `unreachable`, `intended
 
 ## The next review
 
-After anything short of `safe to merge`, a new commit starts another review, up to three in all. It edits the top and the footer of the same review, which may not wake you, and leaves the old findings as they were. So read that review again when the checks end, instead of waiting for a new one. After `safe to merge` or the third review, new commits are not reviewed.
+After anything short of `safe to merge`, a new commit starts another review, up to six in all. It edits the top and the footer of the same review and leaves the old findings as they were. So read that review again when its check ends, instead of waiting for a new one. After `safe to merge` or the sixth review, new commits are not reviewed.
 
-Only when the user explicitly asks for another review, post a comment with nothing but `@LOGIN review`, where LOGIN is the account that posted the review. It costs money each time, also beyond the three. It works for that account and for people who can write to the repository. A GitHub review request stays within the three.
+Only when the user explicitly asks for another review, post a comment with nothing but `@LOGIN review`, where LOGIN is the account that posted the review. It costs money each time, also beyond the six. It works for that account and for people who can write to the repository. A GitHub review request stays within the six.
 
 ## Before you merge
 
