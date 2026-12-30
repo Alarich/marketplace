@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.10
+
+A new rule says what "full send" allows, and the `pull-request-review` skill uses the new review check and tells busy agents to look at it between tasks.
+
 ## 0.2.9
 
 The timer guard and quota check now require Python 3.12 or newer.
