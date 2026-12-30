@@ -292,6 +292,10 @@ def test_overlapping_failures_count_once_even_across_sessions():
         ("3 failed, 1 passed", "tool --fixed"),
         ("unknown option", "tool --broken"),
         ("unknown option", "tool --help"),
+        ("unknown option", "tool --help>out"),
+        ("unknown option", "tool -h|head"),
+        ("unknown option", 'tool "--help"&&echo done'),
+        ("unknown option", "tool -h;"),
         ("unknown option", "unrelated"),
     ],
 )

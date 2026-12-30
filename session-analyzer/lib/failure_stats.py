@@ -156,7 +156,6 @@ EDITED = "edited a file"
 LOOKED = "looked at files or output"
 OTHER = "ran another command"
 OTHER_TOOL = "used another tool"
-HELP_OPTION = re.compile(r"(^|\s)(--help|-h)(\s|$)")
 EDITING = re.compile(r"edit|write|patch|replace|create", re.I)
 
 
@@ -164,10 +163,11 @@ def _asks_help(command: str, names: tuple[str, ...]) -> bool:
     # Bare "help" and "man" are ordinary operands in searches and file names.
     if any(name in {"man", "help"} or name.endswith(" help") for name in names):
         return True
-    if not HELP_OPTION.search(command):
+    if "-h" not in command:
         return False
     for words in cs._segments(command[: cs.MAX_TEXT]):
-        for word in words:
+        for token in words:
+            word = cs._word(token)
             if word == "--":
                 break
             if word in ("--help", "-h"):
