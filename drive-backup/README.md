@@ -55,9 +55,12 @@ drive-backup backup
 drive-backup check                            # download and verify 5%; "check 100%" does everything
 drive-backup check rotate                     # verify the next of 20 pack groups
 drive-backup snapshots
+drive-backup growth 10000000000               # measure against a 10 GB repository budget
 drive-backup versions PATH                    # every saved version, including deleted files
 drive-backup get SNAPSHOT PATH [NEW_FOLDER]   # copy one version out
 ```
+
+Run `growth` between backups. It scans one repository on demand and keeps 31 local samples at least a day apart. A lock at either end or a changed snapshot list invalidates the scan. Same-day rechecks update only displayed size and remaining budget. Saved rates give a range in days. Flat or falling intervals leave its upper end unknown. Omit the budget for growth alone.
 
 Use `drive-backup check rotate` repeatedly to cover old packs. Each success advances one of [restic’s numbered groups](https://restic.readthedocs.io/en/stable/045_working_with_repos.html#checking-integrity-and-consistency). A failed group stays due. The next group is saved per repository in the local data folder, so a new machine starts at group 1. Packs added to a group already checked wait for the next cycle. Use `check 100%` for an immediate full read. These checks do not prune data or change the timer.
 
@@ -85,7 +88,7 @@ Keep the password in a password manager as well. Nobody can open the encrypted b
 
 ## Limits
 
-- It needs Linux or WSL with systemd. The uploaded copies of restic and rclone run only on the same processor type as the computer that made the backup.
+- It needs Linux or WSL with systemd. The uploaded copies of restic and rclone run only on the same processor type as the computer that made the backup. On another processor, follow [the recovery guide](kit/RESTORE.md#restore-on-another-processor) and use `--system-tools` if `bash restore.sh --help` lists it. With an older kit, omit the flag. The older script tries installed tools when the bundled copies cannot run.
 - The timer runs the plugin folder that `schedule` was run from. A hosted install gets a new folder with each version, so accept the update when the agent offers it. Before you uninstall the plugin, run `systemctl --user disable --now drive-backup.timer`.
 - It never deletes old versions, so the Drive folder keeps growing.
 - A changing file may be saved half-written. For standalone SQLite databases, list absolute file paths in `private.sqlite` to capture committed writes, including those in the write-ahead log. Follow [the restore instructions](skills/drive-backup/references/configuration.md#live-sqlite-databases). Keep applications with coordinated checkpoints or decision journals on their own recovery procedure.

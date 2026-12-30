@@ -53,6 +53,8 @@ while IFS= read -r file; do files+=("$file"); done <<<"$tests"
 exec pytest -q "${files[@]}"
 ```
 
+To check for missed failures, save the selected paths in a temporary file before running tests. Run full validation at the same revision and keep its exit status. From the completed test report, save the failed test files, one repository-relative path per line. Run `devtools/lib/related_tests.py --audit SELECTED FAILED` with those two files. An empty failure list means no failures were reported. Never use an incomplete report or substitute the audit for full validation. For each miss, check the dependency and add an `inputs:` comment or group.
+
 Keep the assignment on its own line. Inside `<( )` or a pipe, a failure of the search would be lost. If the test system has its own way to find related tests, such as `vitest related` or `jest --findRelatedTests`, use the union of both.
 
 In a repository of many packages, a folder rule is simpler and safer: a change in a package runs all tests of that package and of those that use it. Keep a short list of who uses whom, and run everything for a file outside the packages. Use the search inside a package whose tests are slow.

@@ -1,5 +1,13 @@
 # drive-backup changelog
 
+## 0.5.0
+
+- Adds an on-demand estimate of repository growth and time to a chosen storage budget.
+
+## 0.4.0
+
+- Records bundled tool architectures and adds a restore option to use locally installed programs on a different processor.
+
 ## 0.3.0
 
 - Adds an optional rotating integrity check that retries a failed pack group next time.
