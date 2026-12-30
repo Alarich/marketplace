@@ -525,3 +525,22 @@ def test_unreadable_sync_metadata_preserves_totals(archive, monkeypatch):
     assert result["archive_coverage_unavailable"]
     assert "Archive coverage unavailable" in report.render_markdown(result)
     assert "private-detail" not in report.render_markdown(result)
+
+
+def test_unmount_leaving_mountpoint_preserves_totals(archive, monkeypatch):
+    write_claude(archive, "short", talk("gearbox", 5))
+    real = report.host_syncs
+
+    def unmount(root):
+        (root / "hosts").rename(root / "unmounted")
+        return real(root)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report, "host_syncs", unmount)
+        result = report.run_report(["gearbox"], None, None)
+    assert archive.is_dir() and not (archive / "hosts").exists()
+    assert result["total_active_min"] == 5
+    assert result["archive_coverage_unavailable"]
+    assert "Archive coverage unavailable" in report.render_markdown(result)
+    empty = report.run_report(["gearbox"], None, None)
+    assert not empty.get("archive_coverage_unavailable")

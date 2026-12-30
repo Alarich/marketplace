@@ -1,5 +1,9 @@
 # session-archive changelog
 
+## 0.2.0
+
+- Sync preserves divergent shorter logs privately beside the longer archive without counting a session twice.
+
 ## 0.1.3
 
 - Requires Python 3.12 or newer.
