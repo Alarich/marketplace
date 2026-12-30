@@ -2,13 +2,18 @@
 
 The [quickstart](../openwiki/quickstart.md) routes catalog, setup, client and release questions. The wiki lives at the Git root under `openwiki/`. Original docs and implementation stay authoritative. Some guides summarize conditions and leave exhaustive options to their cited sections. The installed [openwiki-onboarding plugin](../openwiki-onboarding/README.md) is a reusable tool with its own release lifecycle.
 
-## Refresh after source changes
+## Refresh after a change
 
-Use Node.js 22.22.0 or later and the OpenWiki 0.11.0 [native integration](https://github.com/langchain-ai/openwiki/blob/v0.11.0/README.md#quick-start) for your active client. Use an isolated checkout with only authorized material accessible. The exact source allowlist is [.openwikiignore](../.openwikiignore). It covers catalog docs and selected manifests, hooks, workflow and path implementation. It excludes agent instructions as evidence, prompts, tests and fixtures, worker evaluation material, graders, private overlays, personal configuration and runtime data. The worker's catalog entry is covered by the marketplace README and manifest. Review new sources before allowing them.
+Do this in the branch of the change. It needs Node.js 22.22 or later and calls no model. [The allowlist](../.openwikiignore) covers catalog docs and selected manifests, hooks, workflow and path implementation, and OpenWiki reads nothing else. Review a new source before allowing it.
 
-1. From the Git root, call `openwiki_begin` with mode `update`. Inspect changed paths and Claim issues. A no-op needs no page work. If a run returns to planning, submit a fresh plan from current evidence.
-2. Follow the [native page queue](https://github.com/langchain-ai/openwiki/blob/v0.11.0/integrations/openwiki/SKILL.md). Read affected sections and exact original lines. Confirm stale Claims that still hold, revise changed Claims with their existing IDs and retract unsupported Claims along with their prose. Cite narrow `repo://path#Lx-Ly` ranges. Update quickstart routes when the page structure changes.
-3. Call `openwiki_finish` and repeat update if it reports source drift during the run. Search concrete queries and read complete sections to check operating conditions and exceptions. Review the Git diff, keep OpenWiki-managed pages, Claims and durable metadata in the root wiki, and run `devtools/validate`. Refresh manually. OpenWiki 0.11.0 creates a scheduled workflow during init, so keep that workflow out of the published change.
+1. Run `devtools/wiki check`. It names each claim whose source changed or disappeared, sources without a claim and questions that no longer find their answer. Look at your own diff too: new behavior has no claim yet.
+2. Run `devtools/wiki begin`, then `devtools/wiki submit_plan` with the pages to change. Pages with a stale claim are added by themselves. For example `{"pages": [{"path": "/openwiki/PAGE.md", "title": "Its title", "purpose": "What changes"}]}`.
+3. `devtools/wiki next_page` names one page, its job ID and the claims to decide. Read the cited lines as they are now and edit only that page. Then send the decisions with `devtools/wiki submit_page -`. A claim that still holds goes in `confirmedClaimIds`. One that changed goes in `claims` with its old `id`, the new `statement` and `evidence` such as `[{"resource": "repo://path/file.rs#L10-L24"}]`. A new claim has no `id`. One that no longer holds goes in `retractedClaimIds`, and its sentence leaves the page. Repeat until the status is `complete`.
+4. Run `devtools/wiki finish` and `devtools/wiki check`, and commit `openwiki/` with your change. If `finish` says `sourceChanged`, start again at step 2.
+
+Never edit `.claims`, `.last-update.json` or `.page-manifest.json` by hand. If the OpenWiki tools are installed in your client, `openwiki_begin` and the others do the same steps. The [upstream skill](https://github.com/langchain-ai/openwiki/blob/v0.11.0/integrations/openwiki/SKILL.md) has the full contract.
+
+`devtools/lib/knowledge.json` lists the sources that must have a claim, and questions with their expected answers. Add a question when a page gets a new section.
 
 ## Refresh the full-text fallback
 

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:cc24b222a4a0766a21b47db8580e46ee35c680c763553a464a65f0f906dfe946",
+  "pageVersion": "sha256:cbb6df92d1d5043f8609d15137724ed300ff6511d7687eddeaf48d7ddd1b047b",
   "claims": [
     {
       "id": "claim_4e332bcbd39e413ba5486d004ebc9a66",
@@ -116,11 +116,11 @@
     },
     {
       "id": "claim_40f2071ff6ff4e5c9008833919bd48a1",
-      "statement": "Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client. Devtools Kit configures each target repo's devtools/, and Report accepts an optional palette.",
+      "statement": "Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client, and its agent-setup install also writes external skills to ~/.agents/skills and ~/.claude/skills. Devtools Kit configures each target repo's devtools/, and Report accepts an optional palette.",
       "evidence": [
         {
-          "resource": "repo://docs/configuration.md#L47-L52",
-          "version": "repo-lines-v1:sha256:4a8a15d3aaad574cd8545aade554bd2c4ad0991acf021043c74ecec563bbfb9e:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2RiYjQxM2I4ZGE5YTBjN2M2YTNkZmYzOWNkMzJhMDE1YjRmZTc5MTExMDVhZjA2NjNjYTU1ZDhlODY0YWQ5YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDczZmI1MjIyNzdjNDExZDZkZGI2MjQ2OGZlYjJlMTc2ZWVjY2FjZDNlMTY3NjhmNGRhYmQxNDJiODg4ZDU2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNGRjOGYwMjI4OGFmYzg5ZjFjNTkyYjIxN2U4NGE4YmIyNjJmNzgwMmMyODUxM2IwZmUzYTI1ZDlhYWYyOWI0YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI0OGQ0YTRkOGNhMzQwN2UzNDc3ZDY0NDlmNTVlODQxZWU1OGRmMWNjYWM0OWUwYzUzZDc5ODY5ODcyNjljZiJ9"
+          "resource": "repo://docs/configuration.md#L48-L52",
+          "version": "repo-lines-v1:sha256:48fec872b5ab08e449cac672b0fe0111be397452135d080d32f1787a475d3cf1:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWM0YWEwODkzZWU5MTA1N2M1OGI3ODc0ODMxNjBkMmFiN2EzM2E4ZDFjNTJiN2ZhYjE4MTdjMzVmNTE1NDBlNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDczZmI1MjIyNzdjNDExZDZkZGI2MjQ2OGZlYjJlMTc2ZWVjY2FjZDNlMTY3NjhmNGRhYmQxNDJiODg4ZDU2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmU1OTI4NWUyOGQ1ZWU3MGUwODBiYjI1ODFhNjljMWQ3ZTFiZTgyODZjNmZkZTZkMDgzZGQ0ZGUyYTU5N2QzZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI0OGQ0YTRkOGNhMzQwN2UzNDc3ZDY0NDlmNTVlODQxZWU1OGRmMWNjYWM0OWUwYzUzZDc5ODY5ODcyNjljZiJ9"
         }
       ]
     },
@@ -137,6 +137,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2026-12-30T11:55:47.491Z"
+    "at": "2026-12-30T21:04:29.540Z"
   }
 }

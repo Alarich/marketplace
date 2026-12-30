@@ -39,4 +39,10 @@ Adapt this paragraph to the repository's actual paths and working rules. Keep it
 
 > Search OpenWiki with the question, subsystem or symbol. Read the complete matching sections with `openwiki_read`, using the result's page, section anchors and wiki ID where applicable. Verify behavior, operational commands and defaults against the cited source. For exact details or gaps, read the approved full-text snapshot or authoritative docs and verify against current source. If guidance is stale or a recurring question is missing, record an evidence-linked proposal for review.
 
+Reading guidance alone lets the wiki go stale, because an agent that changes code never looks under a heading about searching. Add a second rule where the project tells agents how to finish a change, next to its validation command:
+
+> Keep the wiki true in the same pull request. Run `devtools/wiki check` before you push. If it names a claim, or your change alters behavior that a wiki page describes, refresh those pages with the steps in the wiki maintenance guide. CI fails on stale claims.
+
+Leave out the last sentence if no job runs the check. The maintenance guide must give steps that work in a normal checkout on every machine where agents change the project. Follow them once before you hand off.
+
 If retrieval tools are unavailable and an existing wiki is readable, look up its directory in `.openwiki.json` or use the default `openwiki/` and search its Markdown directly. Generation and maintenance use the native integration.

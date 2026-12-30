@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+Adds a `wiki` command that checks and refreshes a wiki without a client integration, and a rule for project instructions to refresh the wiki in the pull request that changes its sources.
+
 ## 0.2.0
 
 Adds targeted evidence refreshes, model-free PR checks, and reviewed documentation proposals to question-based OpenWiki onboarding.
