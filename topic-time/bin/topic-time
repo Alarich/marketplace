@@ -234,7 +234,12 @@ def _emit_json(obj) -> None:
 
 def _archive_gate() -> None:
     report.require_archive_or_exit()
-    warning = report.archive_freshness_warning()
+    try:
+        warning = report.archive_freshness_warning()
+    except report.ArchiveSafetyError as exc:
+        if not isinstance(exc.__cause__, OSError):
+            raise
+        warning = "archive sync metadata unavailable"
     if warning:
         print(f"topic-time: {warning}", file=sys.stderr)
 

@@ -99,7 +99,7 @@ To rebuild the index after a schema migration, or to roll back a bad one, stop t
 
 Indexes Claude Code, Pi, Codex, Copilot CLI and OpenCode. Ratios skip [unsupported counters](docs/harness-coverage.md). Run `sync` after upgrading to reclassify guard refusals and rescore Pi skill prompts.
 
-Archive mirrors are often partial, so treat warnings about incomplete sync metadata, absent harnesses and missing costs as a possible undercount.
+Hosts follow directory order. Failed syncs show UTC attempts when available. Older sessions count. Incomplete mirrors, absent harnesses and missing costs can undercount usage.
 
 Sync warns about damaged records, unreadable session files and ambiguous fork history. If a previously indexed file or OpenCode snapshot becomes unreadable or is replaced by a nonregular entry, sync keeps the prior index and exits with an error. Re-run sync after repairing the file. Sync also keeps the prior index when a scan yields no sessions, when a previously indexed file is missing from the archive (for example an unmounted host folder), or when a damaged or empty file has fewer readable records than before. After removing files or changing `archive_root` on purpose, use `sync --allow-empty` to accept the smaller or empty index. An intact file that got shorter is indexed with a warning.
 

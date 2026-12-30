@@ -1,5 +1,9 @@
 # session-analyzer changelog
 
+## 0.2.0
+
+- Reports show each mirrored host’s sync time or incomplete coverage without exposing host names.
+
 ## 0.1.4
 
 - Requires Python 3.12 or newer.

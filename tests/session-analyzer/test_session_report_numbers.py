@@ -456,3 +456,24 @@ def test_without_a_command_the_report_is_shown(tmp_path, capsys):
     tool = Archive(tmp_path, "pi").tool
     assert tool.main([]) == 1
     assert "session-analyzer report: missing index at " in capsys.readouterr().err
+
+
+def test_sync_times_are_private_and_recover_after_partial_sync(index):
+    path = index.root / "hosts/second/.meta/last-sync.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "started": "2026-03-02T04:00:00+04:00",
+                "completed": None,
+                "errors": ["private-detail"],
+            }
+        )
+    )
+    partial = index.run("report", *WINDOW).out
+    assert "incomplete (attempted 2026-03-02T00:00:00Z)" in partial
+    assert "private-detail" not in partial
+    path.write_text(json.dumps({"completed": "2026-03-03T00:00:00Z"}))
+    complete = index.run("report", *WINDOW).out
+    assert "synced 2026-03-03T00:00:00Z" in complete
+    assert "incomplete sync metadata" not in complete

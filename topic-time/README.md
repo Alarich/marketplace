@@ -8,6 +8,8 @@ Answer "how long did I spend on X?" for a feature, ticket or area of the code. A
 
 ## How it works
 
+Reports number mirrored hosts in local directory order. Times are UTC. A failed sync shows the attempt time when available, and older sessions still count.
+
 - It searches the archived sessions for your keywords, case-insensitive, and keeps sessions where the keywords are dense enough. A ticket key such as `DEMO-1` does not match `DEMO-10`.
 - For each kept session it adds up assistant-active time, Assistant(A), plus an estimate of your own hands-on and supervised time.
 - It reads only the archive mirror that the `session-archive` plugin writes. It never reads live harness folders. Session-analyzer's metadata is used when present.

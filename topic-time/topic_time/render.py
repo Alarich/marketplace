@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unicodedata
@@ -11,7 +10,7 @@ from decimal import Decimal, ROUND_DOWN
 
 from .adapters.model import parse_ts as _parse_ts
 from .human import cutoff_key
-from session_archive_layout import iter_host_dirs, open_jsonl_binary, require_safe_file
+from session_archive_layout import host_syncs
 
 INFLATED_WALL_MIN = 2880
 
@@ -670,34 +669,23 @@ def _render_inflated_warnings(report: dict) -> str:
 
 
 def _render_archive_freshness_line(report: dict) -> str:
-    # Surface the freshest sync timestamp from the live archive if accessible.
-    # This is best-effort cosmetic context; the existing >7d stderr warning
-    # path is unaffected. Uses `_parse_ts` so offsets like `+02:00` aren't
-    # silently overwritten to UTC.
+    # New reports carry their own sync data. Only older reports need a live lookup.
     try:
-        latest: datetime | None = None
-        root = _archive_root()
-        if root is None:
-            return ""
-        for host_dir in iter_host_dirs(root):
-            meta = host_dir / ".meta" / "last-sync.json"
-            if not require_safe_file(meta, root, "sync metadata"):
-                continue
-            try:
-                with open_jsonl_binary(meta) as fh:
-                    data = json.load(fh)
-                if not isinstance(data, dict):
-                    continue
-                ts = data.get("completed")
-                if not isinstance(ts, str):
-                    continue
-                dt = _parse_ts(ts)
-                if dt is None:
-                    continue
-                if latest is None or dt > latest:
-                    latest = dt
-            except (OSError, ValueError, RecursionError):
-                continue
+        hosts = report.get("archive_hosts")
+        if hosts is None:
+            root = _archive_root()
+            if root is None:
+                return ""
+            hosts = host_syncs(root)
+        latest = max(
+            (
+                stamp
+                for row in hosts
+                if "completed" in row
+                and (stamp := _parse_ts(row["completed"])) is not None
+            ),
+            default=None,
+        )
         if latest is None:
             return ""
         delta = datetime.now(timezone.utc) - latest
@@ -708,7 +696,10 @@ def _render_archive_freshness_line(report: dict) -> str:
             unit = f"{secs // 3600}h"
         else:
             unit = f"{secs // 86400}d"
-        return f"Archive last synced {unit} ago"
+        label = (
+            "Newest host sync" if "archive_hosts" in report else "Archive last synced"
+        )
+        return f"{label} {unit} ago"
     except Exception:  # noqa: BLE001 — best-effort cosmetic line, never block render
         return ""
 
@@ -724,9 +715,20 @@ def render_markdown(report: dict) -> str:
     if header:
         parts.append(header)
     parts.append(_render_window_line(report))
-    fresh = _render_archive_freshness_line(report)
-    if fresh:
+    if fresh := _render_archive_freshness_line(report):
         parts.append(fresh)
+    if report.get("archive_coverage_unavailable"):
+        parts.append("Archive coverage unavailable")
+    if hosts := report.get("archive_hosts"):
+        dates = []
+        for host in hosts:
+            status = host["status"]
+            if "completed" in host:
+                status = f"synced {host['completed']}"
+            elif "attempted" in host:
+                status += f" (attempted {host['attempted']})"
+            dates.append(f"host {host['host']} {status}")
+        parts.append("Archive coverage · " + " · ".join(dates))
     # Subtask table for Jira topics; falls back to per-session table for
     # free-text topics (no jira_metadata / no per_keyword_unique).
     table = _render_subtask_table(report) or _render_session_table(report)
