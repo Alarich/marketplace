@@ -331,7 +331,7 @@ class Doctor:
         self.commands = tmp_path / "commands"
         self.commands.mkdir()
         self.path, self.capsys = path, capsys
-        self.password = tmp_path / "password"
+        self.password = tmp_path / "pass word"
         self.password.write_text("x\n")
         self.password.chmod(0o600)
         self.program("restic")
@@ -375,6 +375,7 @@ def test_doctor_checks_paths_and_password(doctor):
         doctor.password.chmod(mode)
         (line,) = doctor.needed(**private)
         assert "others can read the password" in line
+        assert line.endswith(f"chmod 600 '{doctor.password}'")
     doctor.password.chmod(0o600)
     doctor.password.write_text("")
     assert "set-password" in doctor.needed(**private)[0]

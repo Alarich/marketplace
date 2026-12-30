@@ -8,6 +8,7 @@ import copy
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -293,13 +294,15 @@ def doctor(path: Path) -> int:
         problems.append("check the files listed in private.sqlite")
     if not config["sources"] and not config["private"]["sources"] and not exports:
         problems.append("add at least one path to sources or private.sources")
-    secret = password_file(config, path)
+    key_file = password_file(config, path)
     if (config["private"]["sources"] or exports) and not (
-        secret.is_file() and secret.stat().st_size
+        key_file.is_file() and key_file.stat().st_size
     ):
         problems.append("run: drive-backup set-password")
-    if secret.exists() and secret.stat().st_mode & 0o077:
-        problems.append(f"others can read the password; run: chmod 600 {secret}")
+    if key_file.exists() and key_file.stat().st_mode & 0o077:
+        problems.append(
+            f"others can read the password; run: chmod 600 {shlex.quote(str(key_file))}"
+        )
     if shutil.which("rclone") and ":" in config["remote"]:
         name = config["remote"].split(":")[0]
         try:
