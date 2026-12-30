@@ -1,5 +1,9 @@
 # aiusage changelog
 
+## 0.3.0
+
+- Report and trend can read a standalone usage snapshot without migrating it, collecting usage or writing logs.
+
 ## 0.2.2
 
 - Requires Python 3.12 or newer.
