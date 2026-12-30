@@ -212,11 +212,13 @@ def _cache_secret(cache: Path) -> bytes:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not _trusted_cache(path):
         raise OSError("unsafe search key")
+    # A rollback can recreate the unkeyed file while the key still exists.
+    if cache.name == "search-misses.v2":
+        legacy = cache.with_suffix(".bin")
+        if not _trusted_cache(legacy):
+            raise OSError("unsafe legacy search cache")
+        legacy.unlink(missing_ok=True)
     if not path.exists():
-        # Retire unkeyed entries even if this search never records a miss.
-        if not _trusted_cache(cache):
-            raise OSError("unsafe search cache")
-        cache.unlink(missing_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
             temporary = Path(out.name)
             try:

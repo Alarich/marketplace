@@ -432,7 +432,7 @@ def cmd_candidates(args: argparse.Namespace) -> int:
         args.cwd_match,
         before_raw=args.before,
         workers=args.workers,
-        search_cache=DATA_ROOT / "search-misses.bin" if args.cache_search else None,
+        search_cache=DATA_ROOT / "search-misses.v2" if args.cache_search else None,
     )
     if args.debug:
         print(
@@ -606,7 +606,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         if human_cutoff is not None and human_cutoff % 1 == 0
         else human_cutoff,
         workers=args.workers,
-        search_cache=DATA_ROOT / "search-misses.bin" if args.cache_search else None,
+        search_cache=DATA_ROOT / "search-misses.v2" if args.cache_search else None,
     )
     if args.debug:
         print(

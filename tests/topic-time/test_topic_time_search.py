@@ -492,11 +492,17 @@ def test_cached_cli_search_matches_full_report_after_edits(
         return sids(result)
 
     assert run() == {"first"}
-    cache = tmp_path / "data" / "topic-time" / "search-misses.bin"
+    cache = tmp_path / "data" / "topic-time" / "search-misses.v2"
     assert not cache.exists()
     assert run("--cache-search") == run("--cache-search") == {"first"}
     assert cache.stat().st_size == 64
     stamp = cache.stat()
+    legacy = cache.with_suffix(".bin")
+    legacy.write_bytes(b"written after rollback")
+    legacy.chmod(0o600)
+    assert run("--cache-search") == {"first"}
+    assert not legacy.exists()
+    assert os.path.samestat(stamp, cache.stat())
     module = import_report_module()
     module.set_archive_root(archive)
     from topic_time import parallel
@@ -636,26 +642,38 @@ def test_cache_upgrade_discards_legacy_misses_even_on_all_hits(tmp_path):
     import_report_module()
     from topic_time import raw_search as module
 
-    cache = tmp_path / "search-misses.bin"
-    cache.write_bytes(b"legacy")
-    cache.chmod(0o600)
+    legacy = tmp_path / "search-misses.bin"
+    cache = tmp_path / "search-misses.v2"
+    legacy.write_bytes(b"legacy")
+    legacy.chmod(0o600)
     path = tmp_path / "match.gz"
     path.write_bytes(gzip.compress(b"keyword"))
     search = module.RawSearch(["keyword"], cache)
     misses = set()
     assert search.in_file(path, misses)
     module.save_misses(cache, misses, search.query)
-    assert not cache.exists()
-    assert len(cache.with_suffix(".key").read_bytes()) == 32
+    assert not legacy.exists() and not cache.exists()
+    key = cache.with_suffix(".key").read_bytes()
+    assert len(key) == 32
+    legacy.write_bytes(b"rollback")
+    legacy.chmod(0o600)
+    assert module.RawSearch(["keyword"], cache).query == search.query
+    assert not legacy.exists() and not cache.exists()
+    assert cache.with_suffix(".key").read_bytes() == key
+    legacy.symlink_to(path)
+    fallback = module.RawSearch(["keyword"], cache)
+    assert fallback.cache is None and fallback.in_file(path, set())
+    assert legacy.is_symlink()
 
 
 def test_failed_key_creation_retries_without_cleanup(tmp_path, monkeypatch, capsys):
     import_report_module()
     from topic_time import raw_search as module
 
-    cache = tmp_path / "search-misses.bin"
-    cache.write_bytes(b"legacy")
-    cache.chmod(0o600)
+    legacy = tmp_path / "search-misses.bin"
+    cache = tmp_path / "search-misses.v2"
+    legacy.write_bytes(b"legacy")
+    legacy.chmod(0o600)
 
     def interrupted(size):
         raise OSError("interrupted")
@@ -665,6 +683,6 @@ def test_failed_key_creation_retries_without_cleanup(tmp_path, monkeypatch, caps
         assert module.RawSearch(["keyword"], cache).cache is None
     assert "cache unavailable" in capsys.readouterr().err
     assert not cache.with_suffix(".key").exists()
-    assert not cache.exists()
+    assert not legacy.exists() and not cache.exists()
     assert module.RawSearch(["keyword"], cache).cache == cache
     assert len(cache.with_suffix(".key").read_bytes()) == 32
