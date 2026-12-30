@@ -22,6 +22,7 @@ devtools-kit = 98
 drive-backup = 98
 github-report = 95
 html-report = 87
+openwiki-onboarding = 98
 session-analyzer = 95
 session-archive = 88
 shared = 92 # lib/

@@ -78,6 +78,11 @@
       "name": "devtools-kit",
       "source": "./devtools-kit",
       "description": "Sets up devtools/ with one validate command, --changed and a manual for agents. Diagnoses and speeds up local checks and GitHub Actions workflows."
+    },
+    {
+      "name": "openwiki-onboarding",
+      "source": "./openwiki-onboarding",
+      "description": "Onboard a repository to LangChain OpenWiki with source-grounded guides, a lossless documentation fallback, and a retrieval evaluation plan."
     }
   ]
 }
