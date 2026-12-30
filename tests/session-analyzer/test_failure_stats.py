@@ -258,6 +258,15 @@ def test_non_help_options_still_count_as_corrections(program, corrected):
     assert not log.finished[-1].asks_help
 
 
+@pytest.mark.parametrize(
+    "args,expected", [("-h", True), ("-h needle", False), ("-e -h", False)]
+)
+def test_git_grep_help(args, expected):
+    log = stats.CallLog()
+    Session(log).run(f"git grep {args}")
+    assert log.finished[-1].asks_help is expected
+
+
 def test_help_subcommand_is_not_a_correction():
     log = stats.CallLog()
     session = Session(log)

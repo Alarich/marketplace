@@ -170,6 +170,12 @@ def _asks_help(command: str, names: tuple[str, ...]) -> bool:
         if not programs:
             continue
         program = programs[0].split()[0]
+        if programs[0] == "git grep" and [cs._word(w) for w in words[-3:]] == [
+            "git",
+            "grep",
+            "-h",
+        ]:
+            return True
         search = (
             program in {"rg", "grep", "egrep", "fgrep", "ripgrep"}
             or programs[0] == "git grep"
