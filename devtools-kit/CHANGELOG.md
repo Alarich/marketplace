@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.9
+
+- Compares feature branches with the last fetched default branch so a stale local branch no longer expands `--changed`.
+
 ## 0.1.8
 
 - Compares a saved test selection with failures from the full run and flags missing dependencies.

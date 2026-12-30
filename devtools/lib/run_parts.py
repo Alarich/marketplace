@@ -203,6 +203,10 @@ def default_branch():
     raise LookupError("no default branch was found")
 
 
+class MergeBaseError(LookupError):
+    """The default branch is known but cannot safely anchor changed-line coverage."""
+
+
 def comparison():
     """The commit to compare with, and its description. LookupError if there is none."""
     try:
@@ -212,11 +216,23 @@ def comparison():
         branch = default_branch()
         current = git("rev-parse", "--abbrev-ref", "HEAD").strip()
         if current != branch:
-            names = git("branch", "--all", "--format=%(refname:short)").split()
-            target = branch if branch in names else f"origin/{branch}"
-            return git(
-                "merge-base", target, "HEAD"
-            ).strip(), f"the merge base with {target}"
+            # A local default branch can lag behind the checkout by many merges.
+            remote = f"refs/remotes/origin/{branch}"
+            tracked = (
+                remote
+                in git("for-each-ref", "--format=%(refname)", remote).splitlines()
+            )
+            target = remote if tracked else f"refs/heads/{branch}"
+            name = f"origin/{branch}" if tracked else branch
+            try:
+                bases = git("merge-base", "--all", target, "HEAD").splitlines()
+            except subprocess.CalledProcessError as error:
+                raise MergeBaseError(
+                    f"cannot find a merge base with {name}. Check the fetched history"
+                ) from error
+            if len(bases) != 1:
+                raise MergeBaseError(f"no unique merge base with {name}")
+            return bases[0], f"the merge base with {name}"
         try:
             return git(
                 "merge-base", f"origin/{branch}", "HEAD"

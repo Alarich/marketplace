@@ -25,7 +25,7 @@ Agents are the main users. They can't see what a tool did, only what it says, an
 - **All items run, then all failures are listed**, so an agent can fix them in one round.
 - **Nothing is skipped in silence.** An item that can't be executed, or whose program is missing, is a failure. Allowed skips are listed with a reason and counted. A passing item stays silent, except for lines with `note:`, `warning:` or `skipped:`.
 - **Every item has a time limit,** the full output is kept in a log, of which a failure shows the last 150 lines, and only one full run goes on in a checkout. Several agents would slow each other down and repeat work.
-- **`--changed` runs what the changes can affect.** It compares with the merge base of the default branch, and counts uncommitted, new and renamed files. Items name their `inputs`. When something is unknown, everything runs: a slow answer is better than a wrong one.
+- **`--changed` runs what the changes can affect.** On a feature branch it uses the merge base with the last fetched default branch on `origin`, falling back to the local branch if the tracking ref is absent. It counts uncommitted, new and renamed files. Items name their `inputs`. When something is unknown, everything runs: a slow answer is better than a wrong one.
 - **`--timings`** shows where the time goes. Judge by processor time, since other work changes the clock.
 - **An item that needs another one** says so with `after:`, so that one broken build is one failure and not ten. A coverage item judges nothing if the tests failed.
 - **Slow checks get their own command** if they would make people avoid the gate. Mutation testing is always `devtools/mutate`.

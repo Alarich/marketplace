@@ -120,6 +120,9 @@ jobs:
 
       - name: devtools/validate
         if: steps.tree.outputs.passed != 'true'
+        env:
+          # The event base can lag behind the checked-out PR merge.
+          DEVTOOLS_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: devtools/validate
 
       - name: Record successful PR validation for one day
