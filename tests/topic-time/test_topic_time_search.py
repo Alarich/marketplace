@@ -630,3 +630,41 @@ def test_cache_is_bound_to_a_private_local_key(tmp_path, capsys):
         assert not fallback.in_file(path, set())
         assert module.RawSearch(["neutral"], cache).in_file(path, set())
         assert "cache unavailable" in capsys.readouterr().err
+
+
+def test_cache_upgrade_discards_legacy_misses_even_on_all_hits(tmp_path):
+    import_report_module()
+    from topic_time import raw_search as module
+
+    cache = tmp_path / "search-misses.bin"
+    cache.write_bytes(b"legacy")
+    cache.chmod(0o600)
+    path = tmp_path / "match.gz"
+    path.write_bytes(gzip.compress(b"keyword"))
+    search = module.RawSearch(["keyword"], cache)
+    misses = set()
+    assert search.in_file(path, misses)
+    module.save_misses(cache, misses, search.query)
+    assert not cache.exists()
+    assert len(cache.with_suffix(".key").read_bytes()) == 32
+
+
+def test_failed_key_creation_retries_without_cleanup(tmp_path, monkeypatch, capsys):
+    import_report_module()
+    from topic_time import raw_search as module
+
+    cache = tmp_path / "search-misses.bin"
+    cache.write_bytes(b"legacy")
+    cache.chmod(0o600)
+
+    def interrupted(size):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.os, "urandom", interrupted)
+        assert module.RawSearch(["keyword"], cache).cache is None
+    assert "cache unavailable" in capsys.readouterr().err
+    assert not cache.with_suffix(".key").exists()
+    assert not cache.exists()
+    assert module.RawSearch(["keyword"], cache).cache == cache
+    assert len(cache.with_suffix(".key").read_bytes()) == 32

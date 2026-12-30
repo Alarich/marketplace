@@ -213,12 +213,21 @@ def _cache_secret(cache: Path) -> bytes:
     if not _trusted_cache(path):
         raise OSError("unsafe search key")
     if not path.exists():
-        with os.fdopen(
-            os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
-        ) as out:
-            secret = os.urandom(32)
-            out.write(secret)
-            return secret
+        # Retire unkeyed entries even if this search never records a miss.
+        if not _trusted_cache(cache):
+            raise OSError("unsafe search cache")
+        cache.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            temporary = Path(out.name)
+            try:
+                secret = os.urandom(32)
+                out.write(secret)
+                out.close()
+                # Publish only a complete key, without replacing a concurrent one.
+                os.link(temporary, path)
+                return secret
+            finally:
+                temporary.unlink(missing_ok=True)
     with open_regular_file(path) as source:
         secret = source.read(33)
     if len(secret) != 32:
