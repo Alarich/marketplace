@@ -1,0 +1,248 @@
+{
+  "sources": [
+    {
+      "repo": "Fission-AI/OpenSpec",
+      "commit": "4f28a56a994ddbcdd647c1639036ab8c8b6d62a6",
+      "skills": [
+        "skills/openspec",
+        "skills/openspec-apply-change",
+        "skills/openspec-archive-change",
+        "skills/openspec-explore",
+        "skills/openspec-propose",
+        "skills/openspec-sync-specs"
+      ],
+      "files": {
+        "skills/openspec-apply-change/SKILL.md": {
+          "sha256": "db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64"
+        },
+        "skills/openspec-archive-change/SKILL.md": {
+          "sha256": "f640747037f784e5efea61d85e6110339035480944513b50ff92301eb97e08c0"
+        },
+        "skills/openspec-explore/SKILL.md": {
+          "sha256": "2d80f94adb8c84721520170317a498e189109854d6ca473aed5fb680528dcd46"
+        },
+        "skills/openspec-explore/references/create-change.md": {
+          "sha256": "2b94bb3cc25cb5e348fa99f0a1d59a21048deae4d14023d9b1f5f9eb678b2644"
+        },
+        "skills/openspec-explore/references/project-recovery.md": {
+          "sha256": "72dbd6da8398e7bea1166e148b983c2ca851ab8acebb025bf0f998a92f9f8552"
+        },
+        "skills/openspec-propose/SKILL.md": {
+          "sha256": "b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992"
+        },
+        "skills/openspec-sync-specs/SKILL.md": {
+          "sha256": "282d66a928e6548bb70436e3dee129410a4b4a676a614934da84bda1a054a7e4"
+        },
+        "skills/openspec/SKILL.md": {
+          "sha256": "3efb997a866ba916c340a5e2f24ed7b9d0576460e13658849c8cb05d51ca6885"
+        },
+        "skills/openspec/references/answers.md": {
+          "sha256": "859b359660cfad7f8fe3a365ee382428f4ee11e64ad4f65aa3ea891f91962de2"
+        },
+        "skills/openspec/references/project-config.md": {
+          "sha256": "e34469441c3b325a5d62378502a15970ff702e09c013427032a152fa8a76e3e9"
+        },
+        "skills/openspec/references/where-things-stand.md": {
+          "sha256": "7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371"
+        }
+      }
+    },
+    {
+      "repo": "anthropics/claude-plugins-official",
+      "commit": "c9308d8f85c0dd11919e9c9620743e5246980241",
+      "skills": [
+        "plugins/skill-creator/skills/skill-creator"
+      ],
+      "files": {
+        "plugins/skill-creator/skills/skill-creator/LICENSE.txt": {
+          "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+        },
+        "plugins/skill-creator/skills/skill-creator/SKILL.md": {
+          "sha256": "dcd4803e61e913e6fc27294184cd3a71f09f5e924ff20c8a9a20173e7b3c2bcf"
+        },
+        "plugins/skill-creator/skills/skill-creator/agents/analyzer.md": {
+          "sha256": "bf68f4cac5a56c673a928c2e6d619586c5b93ea364026ab37547772cb45a663a"
+        },
+        "plugins/skill-creator/skills/skill-creator/agents/comparator.md": {
+          "sha256": "fe1fc9787c495d864c5d6eada47396478572325fde1b33a96d78bf4b849b7a3e"
+        },
+        "plugins/skill-creator/skills/skill-creator/agents/grader.md": {
+          "sha256": "57134da0c1a4eea33fbd74a1c9c44aa814f07d6bc64de303edb586f941e5d21a"
+        },
+        "plugins/skill-creator/skills/skill-creator/assets/eval_review.html": {
+          "sha256": "ce477dcc74dc1c0d1d3352646a79167b5a63634e936b1019160025065974e452"
+        },
+        "plugins/skill-creator/skills/skill-creator/eval-viewer/generate_review.py": {
+          "sha256": "fc9d1b9243fe5ab6012ebd579bd76d0035de1b79fd3b969de114defab26478fb"
+        },
+        "plugins/skill-creator/skills/skill-creator/eval-viewer/viewer.html": {
+          "sha256": "a53213426ee1100441d701a3a0d49cda7a842f992d2c36463f4d3cc0258575fa"
+        },
+        "plugins/skill-creator/skills/skill-creator/references/schemas.md": {
+          "sha256": "8e8876180a8989b406a4d3edddf875b04cdfd5805cc8616686d552b11ce4455f"
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/__init__.py": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/aggregate_benchmark.py": {
+          "sha256": "123ef128ea5ccc01a4b1ac212ef5567f21e9c13d3d240609780beeb3200c49aa",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/generate_report.py": {
+          "sha256": "13df7118a3c50c83c4c3250a606d5f2b20b25a3d44cbc392b3d669ec75281453",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/improve_description.py": {
+          "sha256": "87d864570220b699fac52da309d2d6efdb060647bfebc74f768128e646accf80",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/package_skill.py": {
+          "sha256": "1a33059b0db1ef73375d46d513e5ea81369d2e8838c970597b0d52ddef8d1c0f",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/quick_validate.py": {
+          "sha256": "67cf5703402013936c8fb75ad6a1afecd8841d45cc5e606b634eb05825fde365",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/run_eval.py": {
+          "sha256": "43e3b8f80dbf69c343967ba77e268fae991d9fa3ed68b32a0ff02532cd48657f",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/run_loop.py": {
+          "sha256": "7bd6f674203168520517eec94c55f493c0d154339b061b4d7c0f0dad187d0f21",
+          "executable": true
+        },
+        "plugins/skill-creator/skills/skill-creator/scripts/utils.py": {
+          "sha256": "3af8ae62c40c73ab712207436a0d9a981e845f25c5a7040229eb189cc8e45bb1"
+        }
+      }
+    },
+    {
+      "repo": "cursor/plugins",
+      "commit": "af458a9b16b38f5777f6961c27cd628910380dfa",
+      "skills": [
+        "pstack/skills/bro",
+        "pstack/skills/correct",
+        "pstack/skills/how",
+        "pstack/skills/no-comments",
+        "pstack/skills/reflect",
+        "pstack/skills/teach",
+        "pstack/skills/unslop",
+        "pstack/skills/why"
+      ],
+      "agents": [
+        "pstack/agents/comment-sicko.md"
+      ],
+      "files": {
+        "pstack/agents/comment-sicko.md": {
+          "sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de",
+          "codex_sha256": "aa1ff36f7d3ccc3837f737c4a8ca56a1018c6fb9656fa6b785d972978b11ed6b"
+        },
+        "pstack/skills/bro/SKILL.md": {
+          "sha256": "aa329d0ceeeecb6822a7174ad76bb07a7826a3c52ceb6a588dec4138815084bb"
+        },
+        "pstack/skills/correct/SKILL.md": {
+          "sha256": "e347045d00c967a0b831ef883cc6ac79d21329aa10b5968637df95de7febf0ba"
+        },
+        "pstack/skills/how/SKILL.md": {
+          "sha256": "23d5cc79a449b9838242e7af5563aa8a4f0417bab136bbcc054b4bebc7284680"
+        },
+        "pstack/skills/no-comments/SKILL.md": {
+          "sha256": "054a46f2662c725add02d9e0440d8dcb4351f3bd0afcf797acc22a501b527b54"
+        },
+        "pstack/skills/reflect/SKILL.md": {
+          "sha256": "6f6952f91514dc86257830da93a446c732a1af906f6acd5e5783dc587a29031e"
+        },
+        "pstack/skills/teach/SKILL.md": {
+          "sha256": "2c17f3c0a79536ca2fa3c20983def027ffd8abb4063d9bb3c97778b77557600d"
+        },
+        "pstack/skills/unslop/SKILL.md": {
+          "sha256": "2b823fd069e031c1420180be8e0d4f5e2fd25bf2c428049e5c835c59a489b5e0"
+        },
+        "pstack/skills/why/SKILL.md": {
+          "sha256": "6b65b3180f1f1bd3b696d7933daf900747410c82931d220a3f57a98addb1c0fd"
+        }
+      }
+    },
+    {
+      "repo": "mattpocock/skills",
+      "commit": "558baad362af1352fb24c7998d758ba15ed8d581",
+      "skills": [
+        "skills/engineering/codebase-design",
+        "skills/engineering/domain-modeling",
+        "skills/engineering/grill-with-docs",
+        "skills/engineering/improve-codebase-architecture",
+        "skills/productivity/grill-me",
+        "skills/productivity/grilling"
+      ],
+      "files": {
+        "skills/engineering/codebase-design/DEEPENING.md": {
+          "sha256": "f3dd099ce99289bd213914d8ee3e2429b78309c3957ca4583f7659551b1d53c1"
+        },
+        "skills/engineering/codebase-design/DESIGN-IT-TWICE.md": {
+          "sha256": "c222ab5a82e0405672eb9062d62496139a08828e45d07fc5f18e4952c10fac1a"
+        },
+        "skills/engineering/codebase-design/SKILL.md": {
+          "sha256": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2"
+        },
+        "skills/engineering/codebase-design/agents/openai.yaml": {
+          "sha256": "edebc9e4fcfe102114012575eaa9600b9b5fd08c311664f389c36e7bc717740f"
+        },
+        "skills/engineering/domain-modeling/ADR-FORMAT.md": {
+          "sha256": "76f8be226ec34c6dbc298f6cdecade75f012b30001ff13cf0ca3a620761656b4"
+        },
+        "skills/engineering/domain-modeling/GLOSSARY-FORMAT.md": {
+          "sha256": "479bb4d9cae0ef5cca8fa23ffb5ed5b1b93b41490878315551ceb0c727146cb6"
+        },
+        "skills/engineering/domain-modeling/SKILL.md": {
+          "sha256": "52fa37ac49e192742ebb8b58fae5cc32d06f6a634b02ea6ea546afbd704778a3"
+        },
+        "skills/engineering/domain-modeling/agents/openai.yaml": {
+          "sha256": "f6bf2aa996c6e6f53fdd0708e18a0d16a56aed8322cca59fedbe3c0d2c75f06b"
+        },
+        "skills/engineering/grill-with-docs/SKILL.md": {
+          "sha256": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe"
+        },
+        "skills/engineering/grill-with-docs/agents/openai.yaml": {
+          "sha256": "94cd0ab161fb468a836349f5ed482ba58ce8e709a05c57ce533d739dbd35cca9"
+        },
+        "skills/engineering/improve-codebase-architecture/HTML-REPORT.md": {
+          "sha256": "93f587c336652b10b7b9bcfebec5aa7b41f63230ef0f4ef38cc99e119a8e1a9c"
+        },
+        "skills/engineering/improve-codebase-architecture/SKILL.md": {
+          "sha256": "8617e4fe3fcbf5d5bcdd21999165cf72573c25b61e545779c84acdd76c8309f2"
+        },
+        "skills/engineering/improve-codebase-architecture/agents/openai.yaml": {
+          "sha256": "c8cb20f68ebf0edb4e497bc11ae5fcaa196004e661cd189015b04f4109ced7f1"
+        },
+        "skills/productivity/grill-me/SKILL.md": {
+          "sha256": "caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637"
+        },
+        "skills/productivity/grill-me/agents/openai.yaml": {
+          "sha256": "c061e39c3e0f9d865fb1b97556d485704af2a8a58f4b8221a8917a5c2074a32b"
+        },
+        "skills/productivity/grilling/SKILL.md": {
+          "sha256": "f0596f6b01bf15857a2f237f1243cb70e38663d6bf44f13955c83fb0263ca5bb"
+        },
+        "skills/productivity/grilling/agents/openai.yaml": {
+          "sha256": "1411d7df7d99b7e621a1ff8283c8133cc2464be63d064e52d8ce169c6800ee9b"
+        }
+      }
+    },
+    {
+      "repo": "t3dotgg/tstack",
+      "commit": "b4260d887cf22bd26617cdf86847138577d46414",
+      "skills": [
+        "skills/full-send"
+      ],
+      "files": {
+        "skills/full-send/SKILL.md": {
+          "sha256": "c5881d9f60e1611969da6bb245dfaf9d0efee1b414e1bddf531c28908636423b"
+        },
+        "skills/full-send/agents/openai.yaml": {
+          "sha256": "8a1e8ce04a774a8a2e469cecf5e45a9cec4d3438b4c587cf166c2f78206390d2"
+        }
+      }
+    }
+  ]
+}

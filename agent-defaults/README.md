@@ -18,7 +18,9 @@ It allows loops that end on a condition, `tail --pid`, background commands, and 
 
 **Rules.** [rules.md](rules.md) holds 16 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
 
-**Delegation.** The `delegate-work` skill tells an agent when to hand work over, to which model and machine, how to start the worker inside and outside T3 Code, and how to check the result. It names the author's subscriptions and models, so adapt a copy if yours differ.
+**Machine setup.** One command installs the rules, this plugin, OpenSpec and a list of external skills for every client. It checks each download against a locked hash. See [docs/agent-setup.md](docs/agent-setup.md).
+
+**Delegation.** The `delegate-work` skill tells an agent when to hand work over, to which model and machine, and how to check the result. It names the author's subscriptions, so adapt a copy.
 
 **Pull request reviews.** The `pull-request-review` skill tells an agent how to work with the author's automatic reviewer, which is not part of this plugin.
 
@@ -52,7 +54,7 @@ git clone https://github.com/alarich/marketplace
 pi install "$PWD/marketplace/agent-defaults"
 ```
 
-Do this once on each machine when you set it up, then install the rules as shown below. Agents that you start on another machine read that machine's rules, not yours here. Register the marketplace once per client. Start a new session after installation. The guard needs Python 3.12+ as `python3` and does nothing without it.
+To do all of this at once, with the rules and external skills, run `agent-defaults/bin/agent-setup install` from a clone on each machine. Register the marketplace once per client. Start a new session after installation. The guard needs Python 3.12+ as `python3` and does nothing without it.
 
 ## Usage
 
@@ -85,7 +87,7 @@ Claude Code has two options. `keep_warm` is on by default. `deny_permission_prom
 
 ## Data
 
-The guard reads the command, and the warm-up reads the subagent's transcript. Both store nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The command writes the instruction files in the table. The skill's `quota` script reads local usage records, may send one short test request to Copilot, and remembers a used-up quota in `~/.cache/delegate-work/`.
+The guard reads the command, and the warm-up reads the subagent's transcript. Both store nothing. Worktree cleanup keeps two small files in the repository's `.git` folder. The commands write the files named above and in the setup guide. The skill's `quota` script reads local usage records, may send one short test request to Copilot, and remembers a used-up quota in `~/.cache/delegate-work/`.
 
 ## Limits
 

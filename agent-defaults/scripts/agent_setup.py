@@ -1,0 +1,540 @@
+"""Set up the coding agents on this machine: rules, plugin, external skills and OpenSpec.
+
+External skills are not part of this repository. external/skills.json names a
+commit and the SHA-256 of every file. Nothing is written unless all of them match.
+"""
+
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+LOCK = ROOT / "external" / "skills.json"
+OPENSPEC = ROOT / "external" / "openspec"
+OPENSPEC_PACKAGE = "node_modules/@fission-ai/openspec"
+PLUGIN = "agent-defaults@ai-dev-tools"
+MARKETPLACE = "https://github.com/alarich/marketplace"
+WINDOWS = os.name == "nt"
+
+
+class SetupError(Exception):
+    """A step that can't go on. The other steps still run."""
+
+
+def home(variable, default):
+    return Path(os.environ.get(variable) or Path.home() / default).expanduser()
+
+
+def data_dir():
+    base = os.environ.get("AI_DEV_TOOLS_DATA_HOME")
+    if not base:
+        base = home("XDG_DATA_HOME", ".local/share") / "ai-dev-tools"
+    return Path(base) / "agent-defaults"
+
+
+def skill_homes():
+    # Codex, Copilot CLI, Pi and OpenCode all read ~/.agents/skills. Claude Code reads only its own folder.
+    homes = [Path.home() / ".agents" / "skills"]
+    claude = home("CLAUDE_CONFIG_DIR", ".claude")
+    return [*homes, claude / "skills"] if claude.is_dir() else homes
+
+
+def agent_homes():
+    """Each client's agent folder with its file suffix and format. Pi has no agents."""
+    config = home("XDG_CONFIG_HOME", ".config")
+    places = (
+        (home("CLAUDE_CONFIG_DIR", ".claude"), ".md", bytes),
+        (home("COPILOT_HOME", ".copilot"), ".agent.md", bytes),
+        (home("CODEX_HOME", ".codex"), ".toml", codex_agent),
+        (home("OPENCODE_CONFIG_DIR", config / "opencode"), ".md", bytes),
+    )
+    return [(base / "agents", *rest) for base, *rest in places if base.is_dir()]
+
+
+def sha256(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def get(url):
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            return response.read()
+    except http.client.HTTPException as error:
+        raise SetupError(f"{url}: {error!r}") from error
+
+
+def fetch(repo, commit, path):
+    return get(f"https://raw.githubusercontent.com/{repo}/{commit}/{path}")
+
+
+def codex_agent(content):
+    """Turn a Markdown agent into the TOML that Codex reads."""
+    _, front, body = content.decode().split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in front.splitlines())
+    # A JSON string is also a TOML string.
+    return "".join(
+        f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
+        for key, value in (
+            ("name", fields["name"]),
+            ("description", fields["description"].strip("\"'")),
+            ("developer_instructions", body.strip() + "\n"),
+        )
+    ).encode()
+
+
+def download(lock):
+    """Return the files of each skill and agent, after checking every hash."""
+    wanted = [
+        (source, path, entry)
+        for source in lock["sources"]
+        for path, entry in source["files"].items()
+    ]
+    with ThreadPoolExecutor(8) as pool:
+        contents = list(
+            pool.map(lambda w: fetch(w[0]["repo"], w[0]["commit"], w[1]), wanted)
+        )
+    wrong = [
+        f"{source['repo']}/{path}"
+        for (source, path, entry), content in zip(wanted, contents, strict=True)
+        if sha256(content) != entry["sha256"]
+    ]
+    if wrong:
+        raise SetupError(f"downloaded files differ from the lock: {', '.join(wrong)}")
+    by_path = {
+        (source["repo"], path): (content, entry.get("executable", False))
+        for (source, path, entry), content in zip(wanted, contents, strict=True)
+    }
+    skills, agents = {}, {}
+    for source in lock["sources"]:
+        for folder in source["skills"]:
+            skills[PurePosixPath(folder).name] = {
+                path.removeprefix(folder + "/"): by_path[source["repo"], path]
+                for path in source["files"]
+                if path.startswith(folder + "/")
+            }
+        for path in source.get("agents", []):
+            agents[PurePosixPath(path).stem] = by_path[source["repo"], path][0]
+    return skills, agents
+
+
+def own_skills():
+    """This plugin's skills, for Windows, where its hooks and so the plugin don't run."""
+    return {
+        folder.name: {
+            file.relative_to(folder).as_posix(): (file.read_bytes(), False)
+            for file in folder.rglob("*")
+            if file.is_file() and "__pycache__" not in file.parts
+        }
+        for folder in (ROOT / "skills").iterdir()
+    }
+
+
+def tree(path):
+    """The files of an installed skill or agent as {name: hash}, or None if it is a link or missing."""
+    if path.is_symlink() or not path.exists():
+        return None
+    if path.is_file():
+        return {"": sha256(path.read_bytes())}
+    return {
+        file.relative_to(path).as_posix(): sha256(file.read_bytes())
+        for file in path.rglob("*")
+        if file.is_file() and "__pycache__" not in file.parts
+    }
+
+
+def targets(skills, agents):
+    """Every path to install with its files."""
+    result = {}
+    for folder in skill_homes():
+        for name, files in skills.items():
+            result[folder / name] = files
+    for folder, suffix, convert in agent_homes():
+        for name, content in agents.items():
+            result[folder / (name + suffix)] = {"": (convert(content), False)}
+    return result
+
+
+def put(path, files, aside=False):
+    """Write a file or folder beside its target, then move it into place. Keep the old one if aside."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(dir=path.parent, prefix=".agent-setup-"))
+    try:
+        new = staged / "new"
+        for name, (content, executable) in files.items():
+            file = new / name if name else new
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(content)
+            file.chmod(0o755 if executable else 0o644)
+        if aside:
+            print(f"{path}: the old copy is in {set_aside(path)}")
+        elif path.is_dir():
+            path.rename(staged / "old")
+        new.replace(path)
+    finally:
+        if not path.exists() and (staged / "old").exists():
+            (staged / "old").rename(path)
+        shutil.rmtree(staged, ignore_errors=True)
+
+
+def matches(path, expected):
+    """Compare an installed skill or agent with {name: (hash, executable)}."""
+    if tree(path) != {name: digest for name, (digest, _) in expected.items()}:
+        return False
+    return WINDOWS or all(
+        bool((path / name).stat().st_mode & 0o100) == executable
+        for name, (_, executable) in expected.items()
+    )
+
+
+class Record:
+    """What this command installed, so that it never overwrites anyone else's files.
+
+    Each path has the hashes that may be there: of the installed files and, during
+    an update, also of the new ones. An interrupted update stays its own that way.
+    """
+
+    def __init__(self):
+        self.path = data_dir() / "installed.json"
+        self.items = json.loads(self.path.read_text()) if self.path.exists() else {}
+
+    def save(self, items):
+        if items != self.items:
+            self.items = items
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            put(self.path, {"": (json.dumps(items, indent=1).encode(), False)})
+
+    def state(self, path, files):
+        if not path.exists() and not path.is_symlink():
+            return "absent"
+        if matches(path, {n: (sha256(c), x) for n, (c, x) in files.items()}):
+            return "current"
+        return "outdated" if self.owns(path) else "foreign"
+
+    def owns(self, path):
+        return tree(path) in self.items.get(str(path), [])
+
+
+def set_aside(path):
+    folder = data_dir() / "replaced" / time.strftime("%Y%m%d-%H%M%S")
+    kept = folder / str(path.relative_to(path.anchor)).replace(os.sep, "__")
+    folder.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        kept.with_name(kept.name + ".link").write_text(os.readlink(path))
+        path.unlink()
+    else:
+        shutil.move(path, kept)
+    return folder
+
+
+def install_files(wanted, record, replace):
+    """Install what is missing or old. Return the paths left alone."""
+    states = {path: record.state(path, files) for path, files in wanted.items()}
+    left = [p for p, state in states.items() if state == "foreign" and not replace]
+    change = [p for p, s in states.items() if s != "current" and p not in left]
+    # Another tool may have installed the same files. Without --replace they stay that tool's.
+    own = {str(p) for p in wanted if p in change or replace or record.owns(p)}
+    new = {
+        str(path): [{name: sha256(content) for name, (content, _) in files.items()}]
+        for path, files in wanted.items()
+        if str(path) in own
+    }
+    record.save(record.items | {n: record.items.get(n, []) + new[n] for n in new})
+    for path in change:
+        put(path, wanted[path], aside=states[path] == "foreign")
+    # Remove what an earlier version installed and this one doesn't, if it is unchanged.
+    # Leave the folders of other profiles alone.
+    folders = {*skill_homes(), *(folder for folder, *_ in agent_homes())}
+    dropped = [
+        path
+        for path in map(Path, record.items)
+        if path not in wanted and path.parent in folders
+    ]
+    for path in dropped:
+        if record.owns(path):
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+            print(f"{path}: removed, it is no longer in the list")
+    gone = {str(path) for path in dropped}
+    record.save({n: t for n, t in (record.items | new).items() if n not in gone})
+    current = len(wanted) - len(change) - len(left)
+    print(f"skills: {len(change)} installed or updated, {current} current")
+    return left
+
+
+def run(*command, **options):
+    # On Windows npm and the clients are .cmd files, which only a full path starts.
+    program = shutil.which(command[0])
+    if not program:
+        raise SetupError(f"{command[0]} is not on PATH")
+    result = subprocess.run(
+        [program, *command[1:]],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
+        check=False,
+        **options,
+    )
+    if result.returncode:
+        text = (result.stderr or result.stdout).strip()
+        raise SetupError(f"{' '.join(map(str, command))}: {text}")
+    return result.stdout
+
+
+def install_rules():
+    script = ROOT / "bin" / "agent-defaults"
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    print(run(sys.executable, script, "install", env=env).strip())
+
+
+def install_plugin():
+    """Add this plugin to the clients that lack it. Updates stay with each client."""
+    problems = []
+    for client, add in (
+        ("claude", "install"),
+        ("copilot", "install"),
+        ("codex", "add"),
+        ("pi", "install"),
+    ):
+        if not shutil.which(client):
+            continue
+        try:
+            if client == "pi":
+                if "agent-defaults" in run("pi", "list"):
+                    continue
+                run("pi", add, str(ROOT))
+            else:
+                if PLUGIN in run(client, "plugin", "list"):
+                    continue
+                if "ai-dev-tools" not in run(client, "plugin", "marketplace", "list"):
+                    run(client, "plugin", "marketplace", "add", MARKETPLACE)
+                run(client, "plugin", add, PLUGIN)
+            print(f"{client}: plugin installed")
+        except (SetupError, OSError) as error:
+            problems.append(str(error))
+    if problems:
+        raise SetupError("\n".join(problems))
+
+
+def openspec_version():
+    package = json.loads((OPENSPEC / "package.json").read_text())
+    return package["dependencies"]["@fission-ai/openspec"]
+
+
+def openspec_folder():
+    """Its name changes with the lock, so that a new dependency also means a new install."""
+    lock = sha256((OPENSPEC / "package-lock.json").read_bytes())
+    return data_dir() / f"openspec-{openspec_version()}-{lock[:12]}"
+
+
+def launchers():
+    """The commands to put on PATH, as {path: content}. None means a link to the program."""
+    program = openspec_folder() / OPENSPEC_PACKAGE / "bin" / "openspec.js"
+    folder = Path.home() / ".local" / "bin"
+    if not WINDOWS:
+        return program, {folder / "openspec": None}
+    return program, {
+        folder / "openspec.cmd": f'@node "{program}" %*\r\n',
+        folder / "openspec": f'#!/bin/sh\nexec node "{program.as_posix()}" "$@"\n',
+    }
+
+
+def launcher_is_ours(path):
+    """Whether it is absent or starts an OpenSpec that npm or this command installed."""
+    if path.is_symlink():
+        return OPENSPEC_PACKAGE in Path(os.readlink(path)).as_posix()
+    if not path.exists():
+        return True
+    return OPENSPEC_PACKAGE in path.read_text(errors="replace").replace("\\", "/")
+
+
+def launcher_state(path, program, content):
+    if content is None:
+        return path.is_symlink() and Path(os.readlink(path)) == program
+    return path.is_file() and path.read_bytes() == content.encode()
+
+
+def other_openspec(commands):
+    """Say so if `openspec` starts something else than the installed command."""
+    first = shutil.which("openspec")
+    if first and Path(first) in commands:
+        return None
+    folder = next(iter(commands)).parent
+    return f"`openspec` starts {first or 'nothing'}. Put {folder} first on PATH"
+
+
+def install_openspec(replace):
+    version = openspec_version()
+    program, commands = launchers()
+    folder = openspec_folder()
+    if not program.exists():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        staged = Path(tempfile.mkdtemp(dir=folder.parent, prefix=".openspec-"))
+        try:
+            for name in ("package.json", "package-lock.json"):
+                shutil.copy(OPENSPEC / name, staged)
+            # npm ci checks each package against the hash in package-lock.json.
+            run("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=staged)
+            found = run("node", staged / program.relative_to(folder), "--version")
+            if found.strip() != version:
+                raise SetupError(f"OpenSpec says it is {found.strip()}, not {version}")
+            shutil.rmtree(folder, ignore_errors=True)
+            staged.rename(folder)
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+    for path, content in commands.items():
+        if launcher_state(path, program, content):
+            continue
+        if not launcher_is_ours(path):
+            if not replace:
+                raise SetupError(f"left alone, {path} is another program")
+            set_aside(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        if content is None:
+            path.symlink_to(program)
+        else:
+            path.write_bytes(content.encode())
+    for old in data_dir().glob("openspec-*"):
+        if old != folder:
+            shutil.rmtree(old, ignore_errors=True)
+    if problem := other_openspec(commands):
+        raise SetupError(f"OpenSpec {version} is installed, but {problem}")
+    print(f"openspec: {version}")
+
+
+def install(replace):
+    problems = []
+
+    def skills():
+        found, agents = download(json.loads(LOCK.read_text()))
+        if WINDOWS:
+            found |= own_skills()
+        left = install_files(targets(found, agents), Record(), replace)
+        if left:
+            raise SetupError(
+                "left alone, not installed by this command or edited since: "
+                + ", ".join(map(str, left))
+                + ". Use --replace to move them aside"
+            )
+
+    steps = [install_rules, skills, lambda: install_openspec(replace)]
+    if not WINDOWS:
+        steps.insert(1, install_plugin)
+    for step in steps:
+        try:
+            step()
+        except (SetupError, OSError) as error:
+            problems.append(str(error))
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
+
+
+def status():
+    """Compare what is installed with the lock, without the network."""
+    expected = {}
+    for source in json.loads(LOCK.read_text())["sources"]:
+        for folder in source["skills"]:
+            files = {
+                path.removeprefix(folder + "/"): (
+                    entry["sha256"],
+                    entry.get("executable", False),
+                )
+                for path, entry in source["files"].items()
+                if path.startswith(folder + "/")
+            }
+            for base in skill_homes():
+                expected[base / PurePosixPath(folder).name] = files
+        for agent in source.get("agents", []):
+            entry = source["files"][agent]
+            for folder, suffix, convert in agent_homes():
+                digest = entry["sha256" if convert is bytes else "codex_sha256"]
+                path = folder / (PurePosixPath(agent).stem + suffix)
+                expected[path] = {"": (digest, False)}
+    program, commands = launchers()
+    problems = [
+        f"differs or missing: {p}"
+        for p, files in expected.items()
+        if not matches(p, files)
+    ]
+    if not program.exists():
+        problems.append(f"differs or missing: {program}")
+    for path, content in commands.items():
+        if not launcher_state(path, program, content):
+            problems.append(f"differs or missing: {path}")
+    if not problems and (found := other_openspec(commands)):
+        problems.append(found)
+    print("\n".join(problems) or "skills, agents and OpenSpec are current")
+    return 1 if problems else 0
+
+
+def relock():
+    """Rewrite the hashes for the commits and paths that the lock names."""
+    lock = json.loads(LOCK.read_text())
+    for source in lock["sources"]:
+        url = f"https://api.github.com/repos/{source['repo']}/git/trees/{source['commit']}?recursive=1"
+        listing = json.loads(get(url))
+        if listing["truncated"]:
+            raise SetupError(f"{source['repo']}: GitHub cut the file list")
+        roots = [f + "/" for f in source["skills"]]
+        files = {
+            item["path"]: item["mode"]
+            for item in listing["tree"]
+            if item["type"] == "blob"
+            and (
+                item["path"].startswith(tuple(roots))
+                or item["path"] in source.get("agents", [])
+            )
+        }
+        for root in roots:
+            if root + "SKILL.md" not in files:
+                raise SetupError(f"{source['repo']}: no skill at {root}")
+        for path in source.get("agents", []):
+            if path not in files:
+                raise SetupError(f"{source['repo']}: no agent at {path}")
+        source["files"] = {}
+        paths = sorted(files)
+        with ThreadPoolExecutor(8) as pool:
+            contents = pool.map(
+                lambda path, s=source: fetch(s["repo"], s["commit"], path), paths
+            )
+        for path, content in zip(paths, contents, strict=True):
+            entry = {"sha256": sha256(content)}
+            if files[path] == "100755":
+                entry["executable"] = True
+            if path in source.get("agents", []):
+                entry["codex_sha256"] = sha256(codex_agent(content))
+            source["files"][path] = entry
+    LOCK.write_text(json.dumps(lock, indent=2) + "\n")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    installer = commands.add_parser("install", help="install or update everything")
+    installer.add_argument(
+        "--replace",
+        action="store_true",
+        help="move skills and commands that are in the way to a backup folder",
+    )
+    commands.add_parser("status", help="compare the skills and OpenSpec with the lock")
+    commands.add_parser("lock", help="for maintainers: refresh the hashes in the lock")
+    args = parser.parse_args()
+    try:
+        if args.command == "install":
+            return install(args.replace)
+        return status() if args.command == "status" else relock()
+    except (SetupError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
