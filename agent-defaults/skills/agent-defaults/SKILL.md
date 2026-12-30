@@ -1,6 +1,6 @@
 ---
 name: agent-defaults
-description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex or Pi. Use when the user asks to add, update or remove these rules, or asks why a sleep command was blocked.
+description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex or Pi. Also sets up a whole machine with OpenSpec and the external skills. Use when the user asks to set up agents on a machine, to add, update or remove these rules or external skills, or asks why a sleep command was blocked.
 ---
 
 # agent-defaults
@@ -16,6 +16,10 @@ Name the client the user means. Without a name, the command covers every client 
 The command reports "left alone" for a symlink or for rules that someone edited. Tell the user which file it is and what is in the way. Do not work around it.
 
 The rules are in `rules.md` in the plugin root. If the user's instructions already hold the same rules, say so before you install a second copy.
+
+## Machine setup
+
+`bin/agent-setup install` in the plugin root installs the rules, this plugin, OpenSpec and the external skills for every client on this machine. Run it only when the user asked for the whole setup. It names what it left alone. Ask before you add `--replace`, which moves those files to a backup folder. `docs/agent-setup.md` in the plugin root has the list and how to change it.
 
 ## Blocked commands
 

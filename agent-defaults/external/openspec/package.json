@@ -1,0 +1,7 @@
+{
+  "name": "agent-defaults-openspec",
+  "private": true,
+  "dependencies": {
+    "@fission-ai/openspec": "2.4.2"
+  }
+}

@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.12
+
+The new `agent-setup` command prepares every client on a machine with the rules, the plugin, OpenSpec 2.4.2 and a list of external skills, each checked against a locked hash.
+
 ## 0.2.11
 
 The "full send" rule is gone, replaced by the `full-send` skill from [tstack](https://github.com/t3dotgg/tstack).
