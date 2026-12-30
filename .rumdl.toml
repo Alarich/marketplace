@@ -10,3 +10,4 @@ exclude = ["worker/agents/worker.md"]
 [per-file-ignores]
 "worker/evals/**/*.md" = ["MD041"]            # prompts, not documents
 "{AGENTS,CLAUDE}.md" = ["MD025"]              # its parts are independent, each with its own title
+"openwiki/index.md" = ["MD025"]                # OpenWiki generates separate Files and Directories headings

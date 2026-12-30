@@ -77,3 +77,6 @@ aiusage/litellm_pricing.json
 .mirror/
 .cache/
 state/
+
+# OpenWiki's resumable local generation state
+/openwiki/.run.json
