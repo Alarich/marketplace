@@ -31,6 +31,10 @@ def test_components_reject_fifo_and_invalid_chart_inputs(skill, tmp_path):
             "field 'value' must be a number",
         ),
         (
+            ("hbar", "--json", '{"aria":"x","rows":[["A",1]],"total":"many"}'),
+            "total must be a number, got 'many'",
+        ),
+        (
             (
                 "stacked",
                 "--json",

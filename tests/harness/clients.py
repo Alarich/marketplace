@@ -65,11 +65,13 @@ class Client:
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
                 DISABLE_AUTOUPDATER="1",
             )
-            trusted = {
+            client_state = {
                 "hasCompletedOnboarding": True,
                 "projects": {str(self.project): {"hasTrustDialogAccepted": True}},
             }
-            (self.profile / ".claude.json").write_text(json.dumps(trusted), "utf-8")
+            (self.profile / ".claude.json").write_text(
+                json.dumps(client_state), "utf-8"
+            )
         elif name == "copilot":
             self.env.update(
                 COPILOT_HOME=str(self.profile),

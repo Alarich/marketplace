@@ -255,10 +255,14 @@ def headline(found: CacheRows, prices: dict[str, Price]) -> list[str]:
     tokens = sum(row.tokens for row in lost)
     share = cs._percent(tokens, sum(row.written for row in found.use))
     return [
-        f"The cache was lost {sum(row.times for row in lost):,} times. {_tokens(tokens)} "
-        f"tokens were sent again, {share} of all that was written to it.",
-        f"That cost {wasted} more than reading them from the cache. All cache writes "
-        f"cost {written}.",
+        (
+            f"The cache was lost {sum(row.times for row in lost):,} times. {_tokens(tokens)} "
+            f"tokens were sent again, {share} of all that was written to it."
+        ),
+        (
+            f"That cost {wasted} more than reading them from the cache. All cache writes "
+            f"cost {written}."
+        ),
     ]
 
 

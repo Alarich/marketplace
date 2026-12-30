@@ -49,10 +49,10 @@ class DriveBackupTests(unittest.TestCase):
         self.secret = self.root / "home/.config/app/token"
         self.secret.parent.mkdir(parents=True)
         self.secret.write_text("s3cr3t-value\n")
-        self.password = self.root / "state/password"
-        self.password.parent.mkdir()
-        self.password.write_text("test-password\n")
-        self.password.chmod(0o600)
+        self.password_file = self.root / "state/password"
+        self.password_file.parent.mkdir()
+        self.password_file.write_text("test-password\n")
+        self.password_file.chmod(0o600)
         self.env = {
             **os.environ,
             "HOME": str(self.root / "home"),
@@ -65,7 +65,7 @@ class DriveBackupTests(unittest.TestCase):
         self.config.parent.mkdir(parents=True)
         self.settings: dict = {
             "remote": str(self.drive),
-            "password_file": str(self.password),
+            "password_file": str(self.password_file),
             "sources": [str(self.src)],
             "private": {"sources": ["~/.conf*"]},
         }
@@ -465,14 +465,14 @@ esac
 
     def test_private_backup_needs_only_the_password(self):
         self.start_without_stores()
-        self.password.unlink()
+        self.password_file.unlink()
         # Without a password the ordinary backup is still saved, and the run fails.
         self.assertIn("set-password", self.run_cmd(TOOL, "backup", ok=False).stderr)
         self.restore("--list")
         result = self.run_cmd(TOOL, "set-password")
-        password = self.password.read_text().strip()
+        password = self.password_file.read_text().strip()
         self.assertNotIn(password, result.stdout + result.stderr)
-        self.assertEqual(self.password.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.password_file.stat().st_mode & 0o777, 0o600)
         self.run_cmd(TOOL, "set-password", ok=False)
         self.run_cmd(TOOL, "backup")
         self.run_cmd(TOOL, "--private", "check", "100%")
@@ -481,7 +481,7 @@ esac
         )
         self.run_cmd(TOOL, "versions", "token", ok=False)
         # A new computer: no password file and no rclone setup, only the downloaded folder.
-        self.password.unlink()
+        self.password_file.unlink()
         dest = self.root / "new-pc"
         self.env["RESTIC_PASSWORD"] = "wrong"
         self.restore("--private", dest, ok=False)
@@ -504,7 +504,7 @@ esac
                 timeout=120,
             )
             self.assertEqual(result.returncode == 0, ok, result.stderr)
-            self.assertEqual(self.password.exists(), ok)
+            self.assertEqual(self.password_file.exists(), ok)
 
     def test_rotating_checks_are_separate_and_resume_after_a_failure(self):
         self.run_cmd(TOOL, "backup")
@@ -836,11 +836,11 @@ esac
         self.start_without_stores()
         self.fake_rclone("*")
         self.run_cmd(TOOL, "backup", ok=False)
-        self.password.unlink()
+        self.password_file.unlink()
         # A new password could never open an encrypted backup that is there already.
         result = self.run_cmd(TOOL, "set-password", ok=False)
         self.assertIn("Cannot reach", result.stderr)
-        self.assertEqual(list(self.password.parent.iterdir()), [])
+        self.assertEqual(list(self.password_file.parent.iterdir()), [])
         self.assertFalse(self.drive.exists())
 
     def test_a_failed_upload_of_the_restore_kit_fails_the_run_after_the_data(self):
@@ -959,7 +959,7 @@ esac
         self.assertEqual(
             sorted(p for p in self.drive.rglob("*") if p.is_file()), before
         )
-        self.password.unlink()
+        self.password_file.unlink()
         self.run_cmd(TOOL, "--private", "dry-run", ok=False)
         self.run_cmd(TOOL, "--private", "check", ok=False)
 

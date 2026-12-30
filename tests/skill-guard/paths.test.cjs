@@ -6,8 +6,8 @@ const path = require('path');
 const { userRules, dataDir, isCopilot, isCodex } = require('../../skill-guard/scripts/paths.cjs');
 
 const HOME = '/h';
-const shell = (env) => execFileSync('bash', ['-c', '. "$0"; printf "%s\\n%s" "$SG_RULES" "$SG_DATA"', path.join(__dirname, '..', '..', 'skill-guard', 'scripts', 'paths.sh')], {
-  env: { PATH: process.env.PATH, ...env }, encoding: 'utf8',
+const shell = (env) => execFileSync('bash', ['-c', '. ./paths.sh; printf "%s\\n%s" "$SG_RULES" "$SG_DATA"'], {
+  cwd: path.join(__dirname, '..', '..', 'skill-guard', 'scripts'), env: { PATH: process.env.PATH, ...env }, encoding: 'utf8',
 }).split('\n');
 
 // Defaults, XDG, overrides, ~ expansion, relative values ignored, owned CLAUDE_PLUGIN_DATA only; shell and node agree.

@@ -1,0 +1,27 @@
+# Version updates, as one pull request a month for each group. Security updates are a repository setting and come at once.
+# Dependabot does not see Gitleaks, restic and rclone in validate.yml: update those by hand.
+# OpenSpec in agent-defaults/external/openspec is left out: its version and the skills locked in
+# agent-defaults/external/skills.json change together, by hand (agent-defaults/docs/agent-setup.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directories:
+      - /.github
+      - /devtools/lib
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      python-tools:
+        patterns: ["*"]

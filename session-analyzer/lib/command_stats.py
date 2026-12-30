@@ -752,11 +752,15 @@ def headline(rows: list[RunRow]) -> list[str]:
         else ""
     )
     return [
-        f"{total.runs:,} shell calls took {_duration(total.time)}. {waited}"
-        f"{_duration(total.lost)} went to calls that failed or timed out.",
-        f"{total.outcomes[FAILED]:,} failed, {total.outcomes[TIMEOUT]:,} timed out, "
-        f"{total.refused:,} were refused, and {total.retries:,} repeated a call that "
-        "had just gone wrong, with nothing changed in between, and it went wrong again.",
+        (
+            f"{total.runs:,} shell calls took {_duration(total.time)}. {waited}"
+            f"{_duration(total.lost)} went to calls that failed or timed out."
+        ),
+        (
+            f"{total.outcomes[FAILED]:,} failed, {total.outcomes[TIMEOUT]:,} timed out, "
+            f"{total.refused:,} were refused, and {total.retries:,} repeated a call that "
+            "had just gone wrong, with nothing changed in between, and it went wrong again."
+        ),
     ]
 
 
