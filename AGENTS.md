@@ -56,7 +56,9 @@ When creating or changing tools, follow `docs/tool-development.md`. When moving 
 
 ## Marketplace OpenWiki
 
-Use OpenWiki for a concrete marketplace question when requested or when source inspection leaves an important uncertainty. For example, search for `Codex local clone plugin refresh` with `openwiki_search` and the absolute Git root. Split a relevant result at `#` and pass its page and exact heading anchor to `openwiki_read`, with the returned wiki ID if present. Verify consequential details at the cited source lines. Without the tools, use [the quickstart](openwiki/quickstart.md) and search the wiki Markdown. If the guide is silent, search the approved full-text snapshot when available or read the original docs. Search and read do not update the wiki. Follow [wiki maintenance](docs/openwiki.md) for source scope, drift and refresh.
+Use OpenWiki for a concrete marketplace question when requested or when source inspection leaves an important uncertainty. For example, search for `Codex local clone plugin refresh` with `openwiki_search` and the absolute Git root. Split a relevant result at `#` and pass its page and exact heading anchor to `openwiki_read`, with the returned wiki ID if present. Verify consequential details at the cited source lines. Without the tools, use [the quickstart](openwiki/quickstart.md) and search the wiki Markdown. If the guide is silent, search the approved full-text snapshot when available or read the original docs. Search and read do not update the wiki.
+
+Keep the wiki true in the same pull request. Run `devtools/wiki check` before you push. If it names a claim, or your change alters behavior that a wiki page describes, refresh those pages with the steps in [wiki maintenance](docs/openwiki.md#refresh-after-a-change). CI fails on stale claims.
 
 <!-- OPENWIKI:START -->
 

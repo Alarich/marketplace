@@ -5,15 +5,17 @@ description: "Find public plugin names, supported clients and live or copied ins
 tags: [plugins, install, codex, copilot, claude]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T11:55:47.491Z
+    at: 2026-12-30T21:04:29.540Z
 sources:
   - id: openwiki-source-09160a15c85836458c6d2077
     resource: repo://.claude-plugin/marketplace.json
+  - id: openwiki-source-8ee61ab3d636be99196d3c6c
+    resource: repo://agent-defaults/README.md
   - id: openwiki-source-2e424ce6c8d48f82b581a051
     resource: repo://docs/release-checklist.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "codex", at: "2026-12-30T11:55:47.491Z" }
+generated: { by: "claude-code", at: "2026-12-30T21:04:29.540Z" }
 ---
 
 ## Choose by task and client
@@ -27,6 +29,8 @@ Use `openwiki-onboarding` for question-based project guides, exact-text fallback
 ## Register and install in the active client
 
 Register `https://github.com/alarich/marketplace` once per client under marketplace name `ai-dev-tools`. For an AI Usage install, use `/plugin marketplace add https://github.com/alarich/marketplace` and `/plugin install aiusage@ai-dev-tools` in Claude Code. In Copilot CLI use `copilot plugin marketplace add https://github.com/alarich/marketplace` and `copilot plugin install aiusage@ai-dev-tools`. In Codex use `codex plugin marketplace add https://github.com/alarich/marketplace` and `codex plugin add aiusage@ai-dev-tools`. Substitute the catalog name of the plugin you want. Evidence `repo://README.md#L5-L28` and `repo://.claude-plugin/marketplace.json#L1-L5`.
+
+To set up a whole machine, run `agent-defaults/bin/agent-setup install` from a clone. It installs the rules, the Agent Defaults plugin, OpenSpec and external skills for every client, and checks each download against a locked hash. Evidence `repo://agent-defaults/README.md#L21-L21` and `repo://agent-defaults/README.md#L57-L57`.
 
 Start a new session and check the active client's `plugin list`. Codex hooks require trust in `/hooks` after install and when an update changes them. Ask the agent to invoke the installed skill, or call the tool from its checkout when using a shell. Plugin installation leaves the shell's `PATH` as it was. Evidence `repo://README.md#L29-L36`.
 

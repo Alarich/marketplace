@@ -1,0 +1,38 @@
+{
+  "directory": "openwiki",
+  "coverage": [
+    "README.md",
+    "docs/configuration.md",
+    "agent-defaults/README.md",
+    "session-analyzer/README.md",
+    "skill-guard/README.md",
+    "openwiki-onboarding/README.md"
+  ],
+  "cases": [
+    {
+      "query": "Set up a whole machine with agent-setup install",
+      "ref": "openwiki/plugins/install.md#register-and-install-in-the-active-client",
+      "source": "agent-defaults/README.md",
+      "includes": [
+        "agent-setup install",
+        "locked hash"
+      ]
+    },
+    {
+      "query": "Which config and data home wins when an override is relative?",
+      "ref": "openwiki/plugins/configure.md#resolve-config-and-data-homes",
+      "source": "lib/aidt_paths.py",
+      "includes": [
+        "Relative values for these overrides are ignored"
+      ]
+    },
+    {
+      "query": "Codex local clone plugin refresh",
+      "ref": "openwiki/plugins/install.md#refresh-a-local-clone-in-codex-claude-code-or-copilot-cli",
+      "source": "README.md",
+      "includes": [
+        "Codex"
+      ]
+    }
+  ]
+}

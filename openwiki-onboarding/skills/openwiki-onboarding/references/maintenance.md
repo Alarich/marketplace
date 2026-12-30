@@ -24,6 +24,21 @@ Create `knowledge.json` next to the copy. Replace every example value with the p
 
 Choose the files that must have a material Claim, including new guides and feature entrypoints such as workflow manifests. Exclude generated, sensitive and third-party material. Git's ordinary star pathspec can match nested paths. The checker applies the repository's OpenWiki ignore rules. For a large project start with the approved scope and record outstanding areas. Add representative cases, including exact field names, common phrasing, failure modes, permissions and costs where relevant. Check the actual setting, unit, exception and consequence. For example, a retry reserve might already be part of a price.
 
+## Give the project one command
+
+Copy [wiki.mjs](../scripts/wiki.mjs) beside the checker, for example in `devtools/lib/`, and keep its extension. Start it from a small `devtools/wiki` shell script that first changes to the repository root, so that it works from any folder:
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null
+exec node devtools/lib/wiki.mjs "$@"
+```
+
+`wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. It installs the pinned OpenWiki in the user's cache, so a refresh works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
+
+Commit `.last-update.json` and `.page-manifest.json` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore only `.run.json`.
+
 ## Run on each PR
 
 Add the following to the project's existing trusted PR job with read-only repository access. Use its checkout of the proposed merge, including the base commit in Git history. Set `BASE_SHA` to the PR base from the host event and adapt the script path. Keep dependency installation outside the checkout. Use a locked installation when the project provides one.
