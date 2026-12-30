@@ -104,7 +104,7 @@ Compressed Codex logs need a zstd decoder: Python 3.14, the zstd library or the 
 
 Missing roots are recorded as absent/skipped and do not fail other harnesses. Unreadable folders are reported while other sessions are archived. `report` places sessions by their last change at the source, or by archive time when that is unknown. An optional host that is offline, unresolvable, or temporarily unreachable is informational too. The mirror keeps usable data from prior successful syncs and other hosts. Only new work on the unreachable host may be missing.
 
-Sync compares source size and modification time to detect same-size edits, checks existing gzip files before skipping them, and keeps the previous archive through incomplete transfers. If a session becomes shorter at its source, sync keeps the longer archive, since a rewrite looks the same as lost data. It prints how many it kept and records `files_kept_longer` in `last-sync.json`. It preserves nested Pi paths.
+Sync compares source size and modification time to detect same-size edits, checks existing gzip files before skipping them, and keeps the previous archive through incomplete transfers. If an append-only session becomes shorter, sync keeps the longer archive. A prefix adds nothing. Other complete shorter transfers are preserved as private gzip files with a .rewrite- suffix and a content hash. These belong to the same private archive and require the same retention and access controls. Readers and prune use only the original .gz file. No alternate is restored automatically or collected for a pruned log. It prints how many it kept and records `files_kept_longer` in `last-sync.json`. It preserves nested Pi paths.
 
 ## Development
 

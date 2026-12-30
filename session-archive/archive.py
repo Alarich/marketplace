@@ -1989,6 +1989,81 @@ def _open_local(rel_path: str, root: Path) -> Generator[IO[bytes], None, None]:
             yield source
 
 
+def _preserve_rewrite(archive: Path, candidate: Path) -> str:
+    """A proper prefix adds no history. Keep other shorter logs out of the reader glob."""
+    if os.path.lexists(pruned_marker(archive)):
+        return ""
+    same = True
+    digest = hashlib.sha256()
+    size = 0
+    with (
+        os.fdopen(_regular_file(archive), "rb") as old,
+        os.fdopen(_regular_file(candidate), "rb") as new,
+        gzip.GzipFile(fileobj=old) as original,
+        gzip.GzipFile(fileobj=new) as shorter,
+    ):
+        for chunk in iter(lambda: shorter.read(1024 * 1024), b""):
+            size += len(chunk)
+            digest.update(chunk)
+            if same and original.read(len(chunk)) != chunk:
+                same = False
+    if same:
+        return ""
+    checksum = digest.hexdigest()
+    revision = archive.with_name(f"{archive.name}.rewrite-{checksum[:16]}")
+    try:
+        # The completed transfer is private and on the same filesystem.
+        os.link(candidate, revision)
+    except FileExistsError:
+        if _gzip_metadata(revision, with_hash=True) != (size, checksum):
+            raise HostError("conflicting or damaged shorter revision") from None
+    else:
+        print(
+            f"{archive.name}: kept divergent shorter log as {revision.name}", flush=True
+        )
+    return checksum
+
+
+def _check_shorter_log(host: Host, item: PlannedFile) -> None:
+    source, final, root = item.source, item.final_path, item.root
+    if not source.size or os.path.lexists(pruned_marker(final)):
+        return
+    # Unlike the canonical mtime, this stamp never authorizes pruning the source.
+    stamp = final.with_name(final.name + ".shorter")
+    info = final.stat()
+    key = f"{source.size}:{source.mtime_ns}:{info.st_ino}:{info.st_ctime_ns}"
+    if source.mtime_ns is not None:
+        try:
+            with os.fdopen(_regular_file(stamp), encoding="ascii") as handle:
+                previous, _, checksum = handle.read(256).strip().partition(" ")
+            if previous == key and (
+                not checksum
+                or (
+                    re.fullmatch("[0-9a-f]{64}", checksum)
+                    and _gzip_metadata(
+                        final.with_name(f"{final.name}.rewrite-{checksum[:16]}"),
+                        with_hash=True,
+                    )
+                    == (source.size, checksum)
+                )
+            ):
+                return
+        except (FileNotFoundError, UnicodeError):
+            pass
+    if isinstance(root, Path):
+        fetched = _fetched_local(source.rel_path, final, root)
+    else:
+        fetched = _fetched_remote(
+            host.ssh or "", source.rel_path, final, source.size, root
+        )
+    with fetched as (candidate, _, count):
+        if count != source.size:
+            raise HostError("shorter source changed during transfer. Retry sync")
+        checksum = _preserve_rewrite(final, candidate)
+    if source.mtime_ns is not None:
+        _atomic_text_write(stamp, f"{key} {checksum}\n", "ascii")
+
+
 def _keeps_longer(final_path: Path, rel_path: str, count: int) -> bool:
     """Whether the archive is longer than a log whose length was unknown until now."""
     if not rel_path.endswith(COMPRESSED_LOG):
@@ -2010,6 +2085,7 @@ def download_local(
                 f"local download truncated: expected at least {expected_size}, got {count}"
             )
         if _keeps_longer(final_path, rel_path, count):
+            _preserve_rewrite(final_path, tmp_path)
             return False
         promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
         return True
@@ -2125,6 +2201,7 @@ def download_remote(
         count,
     ):
         if _keeps_longer(final_path, rel_path, count):
+            _preserve_rewrite(final_path, tmp_path)
             return False
         promote_gzip_temps(final_path, tmp_path, tmp_sidecar)
         return True
@@ -3316,6 +3393,11 @@ def _mirror_jsonl_harness(
             if not needs_download(source.size, final_path, source):
                 kept_longer = _archive_is_longer(final_path, source.size)
                 hstats.files_kept_longer += kept_longer
+                if kept_longer:
+                    if source.compressed and zstd_stream.decoder() is None:
+                        undecodable += 1
+                        continue
+                    _check_shorter_log(host, item)
                 if verbose:
                     reason = "keep longer archive" if kept_longer else "skip"
                     print(
