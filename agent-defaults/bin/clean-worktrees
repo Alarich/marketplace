@@ -8,6 +8,7 @@ idle. Without --delete, this only shows what would happen.
 """
 
 import argparse
+import contextlib
 import os
 import subprocess
 import sys
@@ -213,6 +214,15 @@ def finished_branches(repo, bases, idle_seconds):
     return sorted(found.items())
 
 
+def delete_branch(repo, ref, commit):
+    """Delete a merged branch, unless it has moved since or is in use."""
+    if git(repo, "rev-parse", "--verify", ref).strip() != commit:
+        raise RuntimeError("it has moved")
+    # Unlike update-ref, this refuses a branch that is checked out or that a bisect or
+    # rebase returns to, and it drops the branch's settings too.
+    git(repo, "branch", "-D", "--", ref[len("refs/heads/") :])
+
+
 def clean(repo, delete, idle_hours):
     """Remove what is finished. Returns (removed, kept) as lists of dicts."""
     # `repo` may be a worktree that goes away here, but the shared folder stays.
@@ -251,13 +261,13 @@ def clean(repo, delete, idle_hours):
         removed.append(row)
         branch = tree.get("branch", "")
         if delete and branch and branch not in bases:
-            # Deletes the branch only if it still points at the merged commit.
-            git(repo, "update-ref", "-d", branch, tree["HEAD"], check=False)
+            with contextlib.suppress(RuntimeError):
+                delete_branch(repo, branch, tree["HEAD"])
     for ref, commit in finished_branches(repo, bases, idle_hours * 3600):
         name = "branch " + ref[len("refs/heads/") :]
         try:
             if delete:
-                git(repo, "update-ref", "-d", ref, commit)
+                delete_branch(repo, ref, commit)
         except RuntimeError as error:
             reason = f"could not be removed: {error}"
             kept.append({"path": name, "reason": reason, "in_use": True, "days": 0})

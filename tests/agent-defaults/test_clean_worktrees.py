@@ -751,3 +751,41 @@ def test_a_locked_branch_is_named_and_the_rest_goes(box):
     assert "kept      branch a: could not be removed: " in result.stdout
     assert "removed  branch b" in result.stdout
     assert box.branches() == ["a", "main"] and not note.exists()
+
+
+def test_a_branch_that_a_bisect_returns_to_stays(box):
+    _move(box, "side", 9)
+    box.git(box.repo, "checkout", "-q", "side")
+    box.git(box.repo, "bisect", "start")
+    box.git(box.repo, "checkout", "-q", "--detach")
+    # Only the switch above is recent, not the branch.
+    assert "kept      branch side: could not be removed: " in box.run("--delete").stdout
+    box.git(box.repo, "bisect", "reset")
+    assert box.git(box.repo, "branch", "--show-current").strip() == "side"
+
+
+@pytest.mark.parametrize("change", ["checked out", "moved"])
+def test_a_branch_taken_into_use_meanwhile_stays(box, monkeypatch, change):
+    _move(box, "side", 9)
+    commit = box.git(box.repo, "rev-parse", "side").strip()
+    box.git(box.repo, "checkout", "-q", "side")
+    if change == "moved":
+        box.git(box.repo, "commit", "-q", "--allow-empty", "-m", "more")
+        box.git(box.repo, "checkout", "-q", "main")
+    tool = load_tool()
+    found = [("refs/heads/side", commit)]
+    monkeypatch.setattr(tool, "finished_branches", lambda *_: found)
+    removed, kept = tool.clean(box.repo, True, 48)
+    assert removed == [] and [row["path"] for row in kept] == ["branch side"]
+    assert "side" in box.branches()
+
+
+def test_a_branch_goes_with_its_settings(box):
+    path = box.add("linked")
+    box.age(path)
+    _move(box, "loose", 9)
+    for name in ("linked", "loose"):
+        box.git(box.repo, "config", f"branch.{name}.remote", "origin")
+    box.run("--delete")
+    assert box.branches() == ["main"]
+    assert "[branch " not in (box.repo / ".git" / "config").read_text()
