@@ -669,7 +669,7 @@ def test_sync_keeps_longer_archive_when_source_shrinks(tmp_path, capsys):
     archive._mirror_jsonl_harness(host, harness, stats, None, False)
     assert "shorter at the source" not in capsys.readouterr().out
 
-    # A valid shorter rewrite looks the same as a truncated source.
+    # This shorter rewrite contains a new record.
     write_jsonl(source, {})
     later = source.stat().st_mtime_ns + 1_000_000_000
     os.utime(source, ns=(later, later))
@@ -681,6 +681,68 @@ def test_sync_keeps_longer_archive_when_source_shrinks(tmp_path, capsys):
     assert gzip.decompress(target.read_bytes()) == original
     assert "1 shorter at the source, kept the longer archive" in capsys.readouterr().out
     assert stats.to_json()["harnesses"]["claude-code"]["files_kept_longer"] == 1
+
+    revisions = list(target.parent.glob("*.rewrite-*"))
+    assert len(revisions) == 1
+    assert gzip.decompress(revisions[0].read_bytes()) == source.read_bytes()
+    assert revisions[0].stat().st_mode & 0o077 == 0
+    assert list(target.parent.glob("*.jsonl.gz")) == [target]
+    stamp = revisions[0].stat().st_mtime_ns
+    archive._mirror_jsonl_harness(host, harness, stats, None, False)
+    assert revisions[0].stat().st_mtime_ns == stamp
+    source.unlink()
+    archive._mirror_jsonl_harness(host, harness, stats, None, False)
+    assert not source.exists()
+    assert gzip.decompress(target.read_bytes()) == original
+    assert list(target.parent.glob("*.rewrite-*")) == revisions
+
+
+def test_shorter_log_checks_prefix_prune_and_incomplete_transfer(tmp_path, monkeypatch):
+    archive = load_archive()
+    archive.set_archive_root(str(tmp_path / "mirror"))
+    root = tmp_path / "source"
+    root.mkdir()
+    source = root / "session.jsonl"
+    source.write_bytes(b'{"a":1}\n')
+    host = archive.Host(
+        "example-host", "example-host", None, True, fixture=True, source_root=root
+    )
+    target = archive.mirror_path(host.slug, source.name)
+    original = source.read_bytes() + b'{"b":2}\n'
+    archive.atomic_gzip_from_stream(io.BytesIO(original), target)
+
+    def item(size, mtime):
+        return archive.PlannedFile(
+            archive.SourceFile(source.name, size, mtime),
+            root,
+            source.name,
+            archive.LOG,
+            target,
+        )
+
+    archive._check_shorter_log(host, item(8, 1))
+    assert not list(target.parent.glob("*.rewrite-*"))
+    source.write_bytes(b'{"c":3}\n')
+    with pytest.raises(archive.HostError, match="changed during transfer"):
+        archive._check_shorter_log(host, item(10, 2))
+    assert not list(target.parent.glob("*.rewrite-*"))
+    archive.pruned_marker(target).touch()
+    archive._check_shorter_log(host, item(8, 2))
+    assert not list(target.parent.glob("*.rewrite-*"))
+    archive.pruned_marker(target).unlink()
+    monkeypatch.setattr(archive.os, "link", lambda *a: pytest.fail("no hard links"))
+    # More bytes arrived after the directory listing.
+    archive._check_shorter_log(host, item(4, 2))
+    archive._check_shorter_log(host, item(8, 2))
+    (revision,) = target.parent.glob("*.rewrite-*")
+    assert gzip.decompress(revision.read_bytes()) == source.read_bytes()
+    archive._check_shorter_log(host, item(8, 3))
+    assert list(target.parent.glob("*.rewrite-*")) == [revision]
+    revision.write_bytes(b"damaged")
+    with pytest.raises(archive.HostError, match="damaged shorter revision"):
+        archive._check_shorter_log(host, item(8, 3))
+    assert gzip.decompress(target.read_bytes()) == original
+    assert not list(target.parent.glob("*.tmp.*"))
 
 
 def test_archive_rejects_fifo_sidecar_and_lock(tmp_path):

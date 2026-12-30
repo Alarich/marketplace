@@ -115,6 +115,7 @@ aiusage trend --family gpt-5 --metric cost
 |---|---|
 | `--days N` | Window in days for `sync` and `report`; `trend` uses `--weeks`. |
 | `--no-cache` | Bypass the sync TTL gate. Does not delete cached data. |
+| `--read-only --db PATH` | Report or trend on a closed standalone SQLite backup only. Keep it unchanged. No sync, migrations, log writes or `--output`. |
 | `--no-sync` | `report`/`trend` only: skip the auto-sync and render from the stored DB. Opening the DB still runs migrations. Cannot combine with `--no-cache`. |
 | `--reingest` | Sync-only: unconditionally overwrite historical rows from the live logs, then add back what only the session archive has. Use only for deliberate re-pricing or repair. |
 | `--debug` | Verbose stderr. |

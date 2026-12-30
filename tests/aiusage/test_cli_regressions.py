@@ -4,6 +4,7 @@ import json
 import os
 import resource
 import signal
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -343,3 +344,95 @@ def test_auto_sync_names_the_failed_host_and_tool(tmp_path, monkeypatch, capsys)
     assert "host-a unreachable — no route" in output.err
     (failure,) = [line for line in output.err.splitlines() if "timeout" in line]
     assert "fixture" in failure and "host-b" in failure
+
+
+def test_read_only_reports_match_stored_rows_without_writes(
+    tmp_path, monkeypatch, capsys
+):
+    aiusage = load_aiusage()
+    db = tmp_path / "snapshot #1?.db"
+    today = aiusage._today_utc().date().isoformat()
+    conn = aiusage.open_db(db)
+    with conn:
+        put_usage(aiusage, conn, today, "gpt-5.5", 1200, cost=1.5)
+    conn.close()
+    common = ["--config", str(SMOKE_CONFIG), "--db", str(db)]
+    expected = {}
+    for command in ("report", "trend"):
+        assert aiusage.main([command, "--no-sync", *common]) == 0
+        expected[command] = capsys.readouterr().out
+        assert expected[command]
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("snapshot report attempted a write or collection")
+
+    for name in (
+        "open_db",
+        "_write_internal_log",
+        "load_config",
+        "_maybe_auto_sync",
+        "load_litellm_pricing",
+    ):
+        monkeypatch.setattr(aiusage, name, forbidden)
+    db.chmod(0o400)
+
+    def snapshot():
+        return {
+            p: (p.stat().st_mtime_ns, p.read_bytes())
+            for p in tmp_path.rglob("*")
+            if p.is_file()
+        }
+
+    before = snapshot()
+    for command in ("report", "trend"):
+        assert aiusage.main([command, "--read-only", *common]) == 0
+        assert capsys.readouterr().out == expected[command]
+    conn = aiusage.open_snapshot(db)
+    assert conn.execute("PRAGMA query_only").fetchone() == (1,)
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        conn.execute("DELETE FROM daily_usage")
+    conn.close()
+    assert snapshot() == before
+
+
+def test_read_only_refuses_live_or_outdated_files(tmp_path, capsys):
+    aiusage = load_aiusage()
+    db = tmp_path / "snapshot.db"
+    args = ["report", "--read-only", "--db", str(db)]
+    assert aiusage.main(args) == 2
+    assert not db.exists()
+    assert aiusage.main(["trend", "--read-only"]) == 2
+    assert aiusage.main([*args, "--no-cache"]) == 2
+    assert aiusage.main([*args, "--output", str(tmp_path / "report")]) == 2
+    assert not list(tmp_path.iterdir())
+    conn = aiusage.open_db(db)
+    conn.close()
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = tmp_path / ("snapshot.db" + suffix)
+        sidecar.touch()
+        assert aiusage.main(args) == 2
+        assert "standalone" in capsys.readouterr().err
+        sidecar.unlink()
+    conn = sqlite3.connect(db)
+    conn.execute("ALTER TABLE daily_usage DROP COLUMN partial")
+    conn.close()
+    before = db.read_bytes()
+    assert aiusage.main(args) == 2
+    assert "Migrate a working copy" in capsys.readouterr().err
+    assert db.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [db]
+    db.write_bytes(b"not sqlite")
+    assert aiusage.main(args) == 2
+    assert "cannot open read-only snapshot" in capsys.readouterr().err
+
+
+def test_read_only_refuses_pending_alias_migration(tmp_path, capsys):
+    aiusage = load_aiusage()
+    db = tmp_path / "snapshot.db"
+    conn = aiusage.open_db(db)
+    with conn:
+        put_usage(aiusage, conn, "2026-01-01", "gpt-5.5", 1)
+        conn.execute("UPDATE daily_usage SET tool='claude-code'")
+    conn.close()
+    assert aiusage.main(["trend", "--read-only", "--db", str(db)]) == 2
+    assert "legacy tool names" in capsys.readouterr().err
