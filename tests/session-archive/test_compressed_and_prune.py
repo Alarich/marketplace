@@ -238,6 +238,18 @@ def test_remote_compressed_sessions_and_claude_folders(
     assert box.run("sync") == 0
     assert box.archived() == expected
 
+    # A previous installation stamped the shorter remote without comparing it.
+    entry = box.root / "hosts" / codex_entry(1, "far")
+    changed = log({"edited": 2})
+    box.write(packed, zstd_frame(changed, sized=False), 1)
+    box.archive.source_mtime_sidecar(entry).write_text(f"{packed.stat().st_mtime_ns}\n")
+    assert box.run("sync") == 0
+    (revision,) = entry.parent.glob("*.rewrite-*")
+    assert gzip.decompress(revision.read_bytes()) == changed
+    assert box.archived() == expected
+    assert box.run("sync") == 0
+    assert list(entry.parent.glob("*.rewrite-*")) == [revision]
+
 
 def test_decoder_command_matches_the_library(box, tmp_path, monkeypatch):
     zstd = box.archive.zstd_stream

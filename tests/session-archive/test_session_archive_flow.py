@@ -697,7 +697,7 @@ def test_sync_keeps_longer_archive_when_source_shrinks(tmp_path, capsys):
     assert list(target.parent.glob("*.rewrite-*")) == revisions
 
 
-def test_shorter_log_checks_prefix_prune_and_incomplete_transfer(tmp_path):
+def test_shorter_log_checks_prefix_prune_and_incomplete_transfer(tmp_path, monkeypatch):
     archive = load_archive()
     archive.set_archive_root(str(tmp_path / "mirror"))
     root = tmp_path / "source"
@@ -730,6 +730,9 @@ def test_shorter_log_checks_prefix_prune_and_incomplete_transfer(tmp_path):
     archive._check_shorter_log(host, item(8, 2))
     assert not list(target.parent.glob("*.rewrite-*"))
     archive.pruned_marker(target).unlink()
+    monkeypatch.setattr(archive.os, "link", lambda *a: pytest.fail("no hard links"))
+    # More bytes arrived after the directory listing.
+    archive._check_shorter_log(host, item(4, 2))
     archive._check_shorter_log(host, item(8, 2))
     (revision,) = target.parent.glob("*.rewrite-*")
     assert gzip.decompress(revision.read_bytes()) == source.read_bytes()
