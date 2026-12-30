@@ -78,7 +78,10 @@ const files = (...args) =>
     .split("\0")
     .filter((file) => file && !openWikiIgnore.ignores(file));
 if (!policy.coverage?.length || !policy.cases?.length) throw Error("Require source coverage and retrieval cases");
-const required = files("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...policy.coverage);
+const deleted = new Set(files("ls-files", "-z", "--deleted"));
+const required = files("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...policy.coverage).filter(
+  (file) => !deleted.has(file),
+);
 if (!required.length) problem("Coverage selection is empty");
 for (const file of required) if (!owners.has(file)) problem("Register a material claim from " + file);
 let passed = 0;
@@ -101,7 +104,7 @@ for (const { query, ref, includes, source } of policy.cases) {
     continue;
   }
   const body = answer.sections[0].content.replace(/\s+/gu, " ");
-  const missing = includes.filter((term) => !body.includes(term));
+  const missing = includes.filter((term) => !body.includes(term.trim().replace(/\s+/gu, " ")));
   if (missing.length) problem(`Restore or recheck ${ref} for "${query}": ${missing.join(", ")}`);
   else passed++;
 }
@@ -112,23 +115,34 @@ console.log(
 // Suggestions are review material. A changed file alone cannot prove a claim false.
 if (values.base) {
   const base = git("rev-parse", "--verify", "--end-of-options", values.base + "^{commit}").trim();
-  const changed = files("diff", "--name-only", "-z", base, "--");
+  const changed = new Set([
+    ...files("diff", "--name-only", "--no-renames", "-z", base, "--"),
+    ...files("ls-files", "-z", "--others", "--exclude-standard", "--", "*.md"),
+  ]);
+  const lesson = (file) =>
+    policy.lessons && file.startsWith(policy.lessons + "/") && file.endsWith(".md") && !file.endsWith("/README.md");
+  const ids = (text) => Array.from(text.matchAll(/^## ([a-z0-9-]+)\s*$/gm), (match) => match[1]);
+  // Lesson IDs survive a move, even an unstaged one that Git cannot yet recognize.
+  const previous = new Set();
+  if ([...changed].some(lesson)) {
+    for (const file of files("ls-tree", "-r", "-z", "--name-only", base, "--", ":(literal)" + policy.lessons).filter(
+      lesson,
+    )) {
+      for (const id of ids(git("cat-file", "blob", base + ":" + file))) previous.add(id);
+    }
+  }
   for (const file of changed) {
     if (owners.has(file)) console.log("Check", file, "against", ...[...owners.get(file)].sort());
     else if (!file.startsWith(paths.directory + "/") && file.endsWith(".md"))
       console.log("Review uncited document", file, "for new questions or changes to the full-text selection.");
-    if (
-      !policy.lessons ||
-      !file.startsWith(policy.lessons + "/") ||
-      !file.endsWith(".md") ||
-      file.endsWith("/README.md")
-    )
-      continue;
-    const diff = git("diff", "--no-ext-diff", "--no-textconv", "-U0", base, "--", ":(literal)" + file);
-    for (const [, id] of diff.matchAll(/^\+## ([a-z0-9-]+)$/gm)) {
+    if (!lesson(file) || !existsSync(file)) continue;
+    const current = await resolver.resolve("repo://" + file);
+    if (!current) continue;
+    const guides = await Promise.all([...(owners.get(file) ?? [])].map((page) => store.readMarkdown(page)));
+    for (const id of ids(current.content)) {
+      if (previous.has(id)) continue;
       const link = file + "#" + id;
-      const guides = await Promise.all([...(owners.get(file) ?? [])].map((page) => store.readMarkdown(page)));
-      if (!guides.some((text) => text.includes(link))) {
+      if (!guides.some((text) => text.includes(link + ")") || text.includes(link + ">"))) {
         console.log("Propose: turn", link, "into a troubleshooting question with a source link and regression case.");
       }
     }
@@ -140,22 +154,15 @@ if (values.record && !values.observations) throw Error("Supply a private --obser
 if (values.observations) {
   const groups = new Map();
   const history = values.observations;
-  const rows =
-    values.record && !existsSync(history)
-      ? []
-      : read(history)
-          .split(/\r?\n/u)
-          .filter(Boolean)
-          .map((line) => JSON.parse(line));
-  const incoming = values.record ? JSON.parse(read(0)) : null;
-  if (values.record) rows.push(incoming);
-  for (const item of rows) {
-    const { event, page, question, answer, evidence } = item;
+  const text = values.record && !existsSync(history) ? "" : read(history);
+  async function accept(line) {
+    const { event, page, question, answer, evidence } = JSON.parse(line);
     if (
       !pages.includes(page) ||
       ![event, question, answer].every(
         (s) => typeof s === "string" && s.trim() && s.length <= 500 && !/[\r\n]/u.test(s),
       ) ||
+      typeof evidence !== "string" ||
       !/^repo:\/\/.+#L\d+-L\d+$/u.test(evidence) ||
       !(await resolver.resolve(evidence))
     )
@@ -166,14 +173,36 @@ if (values.observations) {
     const entry = { event, page, question, answer, evidence };
     if (events.has(event)) {
       if (JSON.stringify(events.get(event)) !== JSON.stringify(entry)) throw Error("Conflicting observation ID");
-      continue;
+      return null;
     }
-    if (item === incoming)
-      appendFileSync(history, JSON.stringify(entry) + "\n", {
+    events.set(event, entry);
+    return entry;
+  }
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
+    if (!line.trim()) continue;
+    try {
+      await accept(line);
+    } catch {
+      console.warn(
+        "Skipping observation on line",
+        index + 1,
+        "of",
+        history + ".",
+        "Check JSON, event ID, page and evidence.",
+      );
+    }
+  }
+  if (values.record) {
+    const entry = await accept(read(0));
+    if (entry) {
+      // Separate a new record from an interrupted append without rewriting the old data.
+      const separator = text && !text.endsWith("\n") ? "\n" : "";
+      appendFileSync(history, separator + JSON.stringify(entry) + "\n", {
         mode: 0o600,
         flag: constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
       });
-    events.set(event, entry);
+      console.log("Saved observation.");
+    } else console.log("Observation already recorded.");
   }
   for (const events of groups.values()) {
     if (events.size < 2) continue;

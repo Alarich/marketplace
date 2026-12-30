@@ -36,7 +36,7 @@ npm install --prefix "$tools" --no-audit --no-fund --ignore-scripts openwiki@0.1
 node tools/knowledge.mjs --cli "$tools/node_modules/openwiki" --base "$BASE_SHA"
 ```
 
-For local use pass the installed package directory with `--cli`. Omit `--base` for current state only. Use `--policy PATH` for a suite at another location. Keep a failed exit status visible. The check runs without a model.
+For local use pass the installed package directory with `--cli`. Omit `--base` for current state only. Use `--policy PATH` for a suite at another location. Run after the main test suite or in a separate job so an installation failure cannot suppress other checks. Keep a failed exit status visible. The check runs without a model.
 
 - Preflight reports stale and unresolved source ranges, missing or orphaned Claim files, unfinished updates and changes to a page outside the native update process. Read the actual sources and use [targeted refresh](setup.md#generate-and-refresh). Never edit generated metadata to silence a finding.
 - Coverage fails on uncited required files. Inspect the reported owners of changed sources and uncited Markdown for behavior outside existing evidence. A file-level citation alone cannot prove coverage of a new feature inside it. Add a question and precise Claim when behavior changes.
@@ -53,6 +53,8 @@ node tools/knowledge.mjs --cli "$cli" --observations "$private/discoveries.jsonl
  "answer":"Only transient errors get one retry.","evidence":"repo://jobs/import/manifest.toml#L12-L15"}
 JSON
 ```
+
+A saved observation has its own confirmation even if the wiki check fails. The checker identifies and skips broken or obsolete history lines while rejecting invalid new input. Archive or correct the reported lines privately.
 
 Use a stable event ID for each independent occurrence. Reuse it for retries. Omit `--record` to review accumulated reports locally. The checker validates each page and evidence range, groups matching questions per page, and proposes one correction after two distinct events. Conflicting answers require investigation. If the project logs lessons as Markdown headings such as `## retry-errors`, the PR diff also suggests unlinked new lessons without accessing private reports.
 
