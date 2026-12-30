@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:8fee8050f2e9e700e5fb48a2054ab6b12623b93a17fb95d8cdafe8020fc18b9e",
+  "claims": [
+    {
+      "id": "claim_73f34debb9674977878a5b68dc8364ed",
+      "statement": "Use aiusage for token and cost reports, session-archive to mirror sessions, session-analyzer for command and quality analysis, and topic-time for time by topic. The analyzer and topic tool read the archive. Use github-report for activity tied to a GitHub login.",
+      "evidence": [
+        {
+          "resource": "repo://.claude-plugin/marketplace.json#L37-L61",
+          "version": "repo-lines-v1:sha256:e1342e9de6e315982f11be3c85b472f1d3ec60d2f43489966e67daa0ce89a0dc:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5Y2E4OTFiZmY3YWMxZjdjZWFhZTQwZWYwNTEwNjZiZTllZmU0N2I0ZTQyODFlODZjMzE5YmUyYzU1ZWJjZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFmMGNkYjk3MmE3YmZiN2VkMjQ2ZjlmZjY3MjM4NWU1NWY0OTY4ZmMxMTA0M2RjNWI2ODRkNTFkZmEzMWRiY2IiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRjZjA1Njk3OTQ3YzFhMWM1M2ViYWRhZDk4NDRlYmI1ODg3Y2IxNDMzNDg3NzVmYTJmZmE1ODM5MjQwMDA5MWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjMwMDE1NzVkZGMzMTQ4MDQyOTdhY2M3Yzc4ZTY4NzY5NzFkYThmNGY1MmFmOWZlYzdmZThlNDA3MzgzN2EwM2YifQ"
+        },
+        {
+          "resource": "repo://README.md#L51-L60",
+          "version": "repo-lines-v1:sha256:d54e8ca764c381513e56e9452b4499ae8e9e1856b1064d571e74971bd9bc5e95:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUxNDhjZmQ3MzgzYmY4NDY1ODYwNGQxODcyOGNjMzNhOTYwYzdlNzI4NjdlYWU3YTBhZWExN2RjNTI1OTEzOTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2NTA3N2FkNWIzYTViZTQ5MTVlMWNlZWEyMGNmZGIxN2IyN2ZlMGY2YTI2Y2RlYzViZGU2ZTcyOGQzYmNlZWMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRiMTBkZWYxOTM2M2RiZWU4N2I0MWRhNTJhMzg4NTI2MTIxZjEzYjIwOTNkZGM4ZTczZGU4OWFlOWE2NWEzN2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjlhMmJmN2M3ZDY4ZTc5NDZkZWZmOGFhMGQ2NDRjMzA4NGE5ZGUxNWU4ODFiZjQ0YmMyYTQ2ZjQ5ZjVlNmZmZmYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ca1940577cd14bd9b6d598ccf56daaf7",
+      "statement": "Use drive-backup for versioned file backups, ccc to start or resume interactive sessions, review for review workflows, autocleanup for temporary Bash files and report for standalone HTML. The install name report maps to the html-report/ folder.",
+      "evidence": [
+        {
+          "resource": "repo://.claude-plugin/marketplace.json#L12-L25",
+          "version": "repo-lines-v1:sha256:c06748832db19012c4347f10176bfe63ed1e8cce9acc6c3abc13b9478bc04226:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY5Y2E4OTFiZmY3YWMxZjdjZWFhZTQwZWYwNTEwNjZiZTllZmU0N2I0ZTQyODFlODZjMzE5YmUyYzU1ZWJjZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJmZmEyOWIwZmU4ZjNhNjNiM2U2OTBmZTU1M2E4NjIyZDcyZTZkZjBhMWFjMzA4MDkxNTk2OWE4YmY5ZmJmZGEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQzNWY2MTQ4MzEyZTZkOGYzNzhlZmUxZTMzNTViODk1MmE1OTNjYWUzMDI3ZjNhNDA0NzMwMDljMjhjOGJiZTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE4YzRiNzFkZGJhNzgwZmMyNTkyMmE3MDQ0MWYwMTY1ZTJjZWVkMjZkOGNmNTVmYjgxNWVhZTJhZjljMGU2MDYifQ"
+        },
+        {
+          "resource": "repo://.claude-plugin/marketplace.json#L32-L36",
+          "version": "repo-lines-v1:sha256:8309019adb94cbbf476c0701bb9e5adb4f4da1bccd028ddf8152bf19b48f2d1c:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZjljYTg5MWJmZjdhYzFmN2NlYWFlNDBlZjA1MTA2NmJlOWVmZTQ3YjRlNDI4MWU4NmMzMTliZTJjNTVlYmNlNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWYwY2RiOTcyYTdiZmI3ZWQyNDZmOWZmNjcyMzg1ZTU1ZjQ5NjhmYzExMDQzZGM1YjY4NGQ1MWRmYTMxZGJjYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzBlMjBkMDQ0YWUxMzdjOGUzZTVhZTIxNTY4YWQyOWE4MDJhNmFjMjVlNjFhYjNkODQ2ZjgxOTY4OGY1MmY5ZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDk1MjFlNDU2NTc3MGE1NTI0NTBjNTA3YTY4ZTczZjdhZjRmMDk4MDA5YmQwNjIwZTNhZTFiZGEzZmMzM2Y4NCJ9"
+        },
+        {
+          "resource": "repo://.claude-plugin/marketplace.json#L62-L70",
+          "version": "repo-lines-v1:sha256:4ad2adaf0cfd351f18ad19930263c5232a1258debcea45b244e431e8f6ac905f:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZjljYTg5MWJmZjdhYzFmN2NlYWFlNDBlZjA1MTA2NmJlOWVmZTQ3YjRlNDI4MWU4NmMzMTliZTJjNTVlYmNlNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2NkMjY2ZDY1OTlkZWJjODM5NDIyNjhmNTgwNWRiNzJlMDVjNzc0YWY3YmQxM2YyZTc5NjljMTE0Yjc2NzVjMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzE4ZTcyMDY3YTcxMDE0ZmZlMTkxZmQwZTg3YjBhYjFlMDJlNGZhYTA3ZGVmZjJkNDM1ZTAzYjM4NDE2OGZmOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWU3MjEyZmNlODIxYjE5ZmIyMjU5MTBjOWIyNDQ4OGZlNjgyMTI4YzQ3N2Q3ODJkNjA0YmEwNzY3YmI1YTY4YyJ9"
+        },
+        {
+          "resource": "repo://README.md#L59-L65",
+          "version": "repo-lines-v1:sha256:0809e6414871381f90183fad480e968933846ef5c7cf047dfc377639544fd56d:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzQxM2Y5NGZjNzI2ZjI1ZmFkYWIxMWMyNjcyYjg3Y2ZkNmE3YjZmN2Q0MTYyYzFlNGJmMGI5MThiNzhlOTEzYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDE2NmYyYTMwOWMwYjM0YzhhZGU3MzA2NjJmMTFhMWIzYTFiNWRhNzdmNTQ2M2QzYWYzZTY5N2Y4OTcyYmUwZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGI2ODQ1MWE5YjUyZjlhMjJmMjEzNmFhMWU2OTA2YTM5ZmNkZGRhZDFhYTE2MzJhY2JjZTZhZDY1NGZiZTg4MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjM5NjZkMzQ2N2JhZWUzMGZjOTQ5M2IzOWI3ZGE4YTY1OGY5MTkyODJiMWY3MDQ3ZjI4YzI3ZTVhMDI0Nzk1OCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_afd7b4b6df924db7bd304055b7ad6b93",
+      "statement": "Use openwiki-onboarding for question-based project guides, exact-text fallback and model-free PR checks, devtools-kit to set up repository checks, agent-defaults for general workflow rules and skill-guard for private workflow guards. These work in Claude Code, Copilot CLI and Codex. The catalog's worker agent is Claude Code only.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L53-L69",
+          "version": "repo-lines-v1:sha256:564963b8b85bad190fbe67999ff442053f82158ccbb2c428139e3474d8e9269e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkNGYyMTY5MzI2ODk4MmY5NzYzMzM1YjM1MjA5MDAyYTdhNTBlZjc3Y2RhNDM2ZTc3NzFkZGFmN2M3MzIyYTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhNGVlNjE5ZTg5MWZiYWMwY2RkNjI2NGEyYzBlYWY4YTRiN2E4N2U2ZDU3NzJmNzY2ZTY0ZjU4YmI5OGQzZTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFiNzRlNjllYjdjZGExNWJmNjNiYjBhM2RjMDllMmY4OTEzMjIxYmIyYTI5ZTkwZmYzM2U1ZGNiNjkyMmNkYzIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYwNzdhZTQzNWI4YWE4ZmVkNDVhNGQyMGE3NTFmODI2MmE4MjI2YjczMTYyMGE1ZGRhMWI3OWFlOGU1ODUwNGIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d808baad5f874b7183d76fbfbcc3f134",
+      "statement": "Register https://github.com/alarich/marketplace once per client under marketplace name ai-dev-tools. For an AI Usage install, use /plugin marketplace add https://github.com/alarich/marketplace and /plugin install aiusage@ai-dev-tools in Claude Code. In Copilot CLI use copilot plugin marketplace add https://github.com/alarich/marketplace and copilot plugin install aiusage@ai-dev-tools. In Codex use codex plugin marketplace add https://github.com/alarich/marketplace and codex plugin add aiusage@ai-dev-tools. Substitute the catalog name of the plugin you want.",
+      "evidence": [
+        {
+          "resource": "repo://.claude-plugin/marketplace.json#L1-L5",
+          "version": "repo-lines-v1:sha256:c80f66ecd54796879c736deaeba1329c0f075fd86205fb6c190fa4b76881700a:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTZmYjA4ZmRhMWFjYjk1N2I2MTE2YmQzNzgxMWExZmU0MWEwMTYxMWMwNjMxZWRiZjc4NmQ2ODg5YTI3YTU1YyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZGI4OTBiNTY4ZWJiZTA2NTcxNDZkZTAwZjEwYTA5YmM2YjRkM2UyNTI1ODdiMGQ3MTFhMjQ3NDFlY2Y2ZGM1MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWY3NWU3YzAyNTEyYzRiNDEzNDAyM2YzODdhODBjNjQ3OTU0Njc1NmM1OTZlZWRhMTZhMGJlYWYxM2Q1ZWRiMSJ9"
+        },
+        {
+          "resource": "repo://README.md#L5-L28",
+          "version": "repo-lines-v1:sha256:f1403913858008ded1554d89c4f5e643b7dce8c8193d828478d46083a3769468:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVjNmRlOTA4MmI3ODI4NDAyOGVmNTBkZjZmNTk0Yzk1YTkxNjc2ODdmMDc4MmZiNjhhOWYyNTAyNWIyMDdiZTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3YzA2YzU2MWQ1YzMyNzM0MzY4NTI2OGE0NmIzMzkxZjM5OThlZWU4OTBkMmJlNTFmMGQyMWNjNGE1M2FlNmQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM5ZGZmY2JhM2MwMTI0Yjc4NmE0YmM1YWUzNzU1YTIxOWM4OGI4OTczZTdhNTg0OTFiOWY3N2Y3Y2M5OTM5M2YiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImExM2MwZjQ0MzQ0MTU0YjAxNDVhMWY0OTIyYTRlMzY5MzFmYjQ3ZjBhZjVjOWZhNGVkMDkzMjc4MzZhNjUxZGYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_18d56686ca7b47e8aacc52af7564354b",
+      "statement": "Start a new session and check the active client's plugin list. Codex hooks require trust in /hooks after install and when an update changes them. Ask the agent to invoke the installed skill, or call the tool from its checkout when using a shell. Plugin installation leaves the shell's PATH as it was.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L29-L36",
+          "version": "repo-lines-v1:sha256:1ac8071b4003e80d043ca349be03b7f94800e7fd40ea39806b1b8e5d630e2018:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjYwZGVhMWRkZjE3MGVmNmZjZWI4ZGM4NjA2ZmMzYWM3MzdkNWY4OWY4NGZkMjg1NjIyZTIzZDViNWEzZTkxMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZmQ5ODA1YzI1MDU2Y2NjZTkzYmZjYzQ0YzUxMzgyMDAwMzVlMjU5OGZjYjRiNmE1YTg5OTM4NmFjYjgyYWZlNSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_429067d4e41346a185598ed675dc092a",
+      "statement": "Register the absolute path of your checkout in place of the hosted URL. Claude Code and Copilot CLI read the clone live. Codex copies the plugin on install, so repeat codex plugin add NAME@ai-dev-tools to pick up source edits.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L79-L81",
+          "version": "repo-lines-v1:sha256:bea318d22fdba7165852d572f6bf6e6bad6f62d212b56d54ecf858134aa1cc1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNhMTY1NTViNmRlYWRkMjYwY2E3MmM5MmJkNzQ2ZjZiMGM4ZjY4YmIxNjlkYWRjNDUxYjc2NTE0YjIzYmQ2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2IwY2Y3ZTc0MTcwYTc3MzBkMmYwNWE1ZDg0N2Y2NTgyZTMyZTg3NGZkZDJkYzBmOGQyODAyYjA1YWFjNDYzOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjM0MWI3YmQyYzJjZjExMzMwZjc3ZDJjOGYzNDA2YWViOGU1ZjczYzdlOWRiOGFjMjZhYjQ4YmI1MWViYWFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_6f409dad1b2144b2b74fc979d62e0749",
+      "statement": "In Claude Code run /plugin marketplace update ai-dev-tools then /plugin update NAME@ai-dev-tools. For Copilot CLI use copilot plugin marketplace update ai-dev-tools then copilot plugin update NAME@ai-dev-tools. In Codex run codex plugin marketplace upgrade ai-dev-tools, which also upgrades installed plugins from this marketplace. Check the version after upgrading and trust changed Codex hooks again when applicable.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L29-L30",
+          "version": "repo-lines-v1:sha256:f730413bf27a2c61be583e063a98f3b0240c9b3a524eb203438ab7598681cf3c:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiZmIyMGFmNjZlNzU2MTI0NmEzZDEwZDlmMzRkOGU2YmYxYjJkM2JmZGUyNjJmNmQ5YmRhZWMzNTA3MjkyYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWYxZWNmMGJhMGVmMDIwODEwMGZmNjA0NzY1YzA4YjhjNzc2N2MxYWU0MDU2NTliMDdhZDFmYjFhNDA4ZmU3NCJ9"
+        },
+        {
+          "resource": "repo://docs/release-checklist.md#L22-L26",
+          "version": "repo-lines-v1:sha256:e0cda2a51482dad6f168386e97877720eb96154f868d65f1009d7adb6cd03912:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2NmZWViNWExY2NiNzI4Yjk5MTRmZTFkOGQ5ZDRmN2QxYTAzMmFmZTg3ZDFmNTdhMGYyYTJhOGMyNTc1MWM0NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWEyNzUyOTYzMWU4NmZhZjczMmIwNzY4OTI1Njc0ZTA5NWJkYTBhNTM0YTYyMGFjN2Y1ODA5NDVmNjg2YWUyNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDY2YTQ2OGQ2MmEyOTMwZWQ4ODRkYTI4ZThhNDlkOGMzNTg4NTA0NWNlZmY4ODRjNzRmZjU3OTc4YmJhNzM1MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzllNTg1ZWJiYzBmNDViNzQ0NmEzNTk3NzViZmFmZTU3MDk0MzM1NWU0MTU3NDc5NTE5NzFjYmJiMTMwNzllMCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2026-12-30T11:55:47.491Z"
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:c0e76ee56a5353ee916dbfaa5b39125f6ed1a74dbf17919ac16e192083cdfb05",
+  "claims": [
+    {
+      "id": "claim_dd4f3a4df3b244479ebc4578819246dd",
+      "statement": "Each plugin installs from its own folder. Change shared helpers at the root and run devtools/build to refresh plugin copies. devtools/build --check catches missing, changed or unlisted copies.",
+      "evidence": [
+        {
+          "resource": "repo://docs/tool-development.md#L29-L31",
+          "version": "repo-lines-v1:sha256:5d27e742d8f74ea070bfd4864aab6cfe262146757010380b3d957c7420f1a613:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTllMDBiYTNmMjg4MDY4MjJkY2EwOTlkNDU4ZTdlMDAzMzQ4YTliN2UxZWY2MGU2ZmJjMTIwMTNkZjY1ZWU5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTExOGRmZTA3YmIyYzg0M2NiNGVlY2M1NWJjNjlkOGNlOGZlNzI4YWMwMjE3ZWMxZGNiNzYxOTA3ZDM4NDU4MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOGZmNzlhY2UyOTE3NzU0ZDgyYzVhMTg5NmRhNDI4ZDdkYjZhZmMwOGE4Nzk4MTdiMTc3OTFlOTQ2NDM0NDYyMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzU2ZmExOGM3NjkyOGUzOTkxNzViODNhODAxYjI0NmZkODU0NmY0NGUwOTFlZDVlYjBjNDU0YTExNWI0NDg2NyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_61f1f10fce2046df9d8af8785e01c7a2",
+      "statement": "Start a new plugin at 0.1.0. Keep the newest changelog sentence aligned with the manifest, and bump published versions before distributing changed plugin files. Check the client catalog entries and documented commands against what ships.",
+      "evidence": [
+        {
+          "resource": "repo://docs/release-checklist.md#L5-L9",
+          "version": "repo-lines-v1:sha256:560d380da4fd08bd7023464e685cbc5ab9db36d35fbd30ae95392866dbf682bd:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNWY3YjYwMTYyYmU4NWIzNDAzZTJhNmE1MWE5YzBhZTk2ZmY2ZjAzNjVjMjZhZGJkYjFkODk3YmY5NDU1NDJlZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYjRlZjk3YTQ2YTE2OTI1YmMwZGRjNThlYjJhZjU2NWE3NjczZGEyZjQ4MjAxZTBlZmViYWMyYmE0NjY1MGIwZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNmNmNjVhN2ViMWY3NzFlYTdmMDU3NjhmNGY3Nzg1MWY5MmZkOWNmOTUxZTczNWM5NzMzN2RiYmQ0NzYxZmQwMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODg2OGQ3NjlmNTVkZTkwM2M5NzY3ODUzZjI3M2FhMGQ0Yjc3MjhkNWFiZGU5YzU2MWUwODczYTEyOWMzMzA0ZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_f55f2718dc8a4186a7c9ac1ba11d0e9e",
+      "statement": "Use Python 3.12 or later and install pinned tools with devtools/install. Run devtools/validate --changed while working and run the full devtools/validate unpiped on the release candidate. Inspect failures and skips.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L79-L81",
+          "version": "repo-lines-v1:sha256:bea318d22fdba7165852d572f6bf6e6bad6f62d212b56d54ecf858134aa1cc1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNhMTY1NTViNmRlYWRkMjYwY2E3MmM5MmJkNzQ2ZjZiMGM4ZjY4YmIxNjlkYWRjNDUxYjc2NTE0YjIzYmQ2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2IwY2Y3ZTc0MTcwYTc3MzBkMmYwNWE1ZDg0N2Y2NTgyZTMyZTg3NGZkZDJkYzBmOGQyODAyYjA1YWFjNDYzOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjM0MWI3YmQyYzJjZjExMzMwZjc3ZDJjOGYzNDA2YWViOGU1ZjczYzdlOWRiOGFjMjZhYjQ4YmI1MWViYWFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
+        },
+        {
+          "resource": "repo://docs/release-checklist.md#L11-L13",
+          "version": "repo-lines-v1:sha256:e9f1b87a5969361e9617cab445ffa7bc423c355d94ce686de42ab2cb31ecd27f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTQyOWQyNzVhODRmYWM3ZjA5OWFhNGU0YzcwNmFhZjk2NTg2MjdiNDVhY2RmN2I3OTA4ZTJiNzhjM2ZhNGQwYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzE4MTg2ZmNlYjdiMTA0NDdhNDU2OTlhZmIxMDEwMDE3MTI2OWRhNDNlMWNhZGQ4MDViZjczZDEwY2JlMWY2YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDgwNzM0ODJkMWMyYzJiMjY2NjNlNWZlMzJmMzQwZjhiMjQyNmJlN2YwNjU4ZDE1ZmU4Y2M4ZDI0ZGEzNTNlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTJlZmU1NjI0MmZkZTZhNGViYjhkZTE5OTRiYTQxYTc1ZWRlZjVjYzViMWI3NmZjYThiYjNkZjY0ZjM3MDA3YyJ9"
+        },
+        {
+          "resource": "repo://docs/tool-development.md#L110-L114",
+          "version": "repo-lines-v1:sha256:4786f647142002cf21d13b78c15537e922fade47f3586ed5a189470f64daaffd:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmQwODUxMjg3YWJlOWViYjUyMzZjYWMwMmI1ZWM4ZDAzZGM5NmY3ZjNiMDRjN2FiOTUyOTlhNDdmM2Y0ZjYxYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDFiY2E1M2MxNTQ3YmQ3YTNhYzExOWQ5ZDgzNDllZDg0NzgyN2Y4OTQ5MjNmMWM2YmMxMjkwM2JkYjE0N2ZhMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWM1Y2Q2ZjQ3ZTdhMmIwMzgyYmFjZjkxNmMwNmQxN2YzNGRhNDc1ZTQzOWQ1MTA4NTIxZmNhZDdkZTAzNTBkZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_c7f915acac8b4a5daa3bf1b98d482b4d",
+      "statement": "GitHub runs Linux validation on pull requests, pushes to main and manual runs. The optional Apple Silicon job is advisory. Main reuses a recent successful PR check only when the merge, head, previous main commit, tree and Linux environment match.",
+      "evidence": [
+        {
+          "resource": "repo://.github/workflows/validate.yml#L121-L135",
+          "version": "repo-lines-v1:sha256:1b00b6f4a22d7e1b356ac275b6b1c6d7f77eea06ef0b55a6819e20c675773358:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhMjg3MGFkOWZiMDE0MWUyMmI3OTllY2VkMjYyYzc2MmM0Yzg3N2Y3YzI4M2RhNmZlOWU1ZDM3ZTRiZWFkNTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhZTZlNzI5MTZkNjM0MTM2YjkxNWI3YTVmY2Y5NTUxZDM4ZjE3YjY5ODk0ZGUwZTMxMmQ1NmRjMzMzNDkyOTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjMWJiNDc3NThjNDhlYjdjOGNmYjliOThlODMwNzI1NDlhNjY2YzI3Y2FkMzBiN2M1ZGFmYzc1YzQ0MThjZDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM3MmM0OGFjMWI0ZWYzNDIzMWQ2ZDQ2NDhmZjgyODA2MGEwYjBhNTAxZmU3MTBmOWY2MDgyNjQyNjdkNTdkM2YifQ"
+        },
+        {
+          "resource": "repo://.github/workflows/validate.yml#L23-L32",
+          "version": "repo-lines-v1:sha256:9c4aa80b19d9936d854a727048fbec10a7db62b8dc6c9d9ed09a9172e69f23f8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5ZDgwMTU0ZWQ0MmZjNWM3NzliMTMzMTU3OGI1OGI4OWM4MDFlYWNlNzRmMjRjZDQ4ZWI0YTIzNTc5NDBhOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxZjRmZjVmZGZmODAwODI1NGE4OWU3YzM5NWYxYTQ1NjkwMGIwN2U0N2QwMTY5MzIxNDU1YTM1YmQ5NjMwNTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNDZhYTZlMmFkZDU2ZjJjMmFjNzk1NzgzNDNlY2QxYzA0YzE3NDNjNDAxOWQ1Y2JiZDRjZDNiOTU5NmU5NDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4MzlmNWFmNzQxY2RlYzQ4NzNmZTY4ZmZjMTRkOTU3YWNhZGNhMDA5MzQ3NTQ5ZjZmYjRmYWI3MTU4YWNlYTYifQ"
+        },
+        {
+          "resource": "repo://.github/workflows/validate.yml#L3-L12",
+          "version": "repo-lines-v1:sha256:a6ec9a91f3d3edc811e590a2424be8c622ed3ea3751b95659f147d87a3d0a87f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5NmRjNDgxNDlmNWE4M2QxZWQ2ZGJiMzliYmM3ZTJiOTAyYWEzZDM0ZDZiZDVhZTRiMjkxYjY4ZGYwY2E3OWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ1ODg1MDMyMjZiZGQ4MzY1MDE2YjViMzU5ZDdjZGE2MmI5MWYxZTc2NTcwZDRjOTNiMGI2NDU1OTE0NjYwM2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjoyLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI5ZjgxOTRmMDFhZDI5NTZiNDdjNzU1MmM5NTU1MDg1ZWQ1OGQxYzQ3YjI3MzYzOTA5ZTQyZDgyNjk4M2I0NzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFlNGVhMTgzN2E0NjY1NmY2YzZkNmEyNjJmMTQyMjY3OWJkOGVlYTVjM2YwZTZiOTdkZTMxOTQyZjRkMmIzZjEifQ"
+        },
+        {
+          "resource": "repo://docs/tool-development.md#L109-L110",
+          "version": "repo-lines-v1:sha256:5f9f6c595562ef0a07e7d90131432c4107a7920fc44843451e3fd57ca2ae01bb:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWQ0MGZlMTY0NTMzNWFhNGY0YzIzZWY3ZDE5NjNiNGQ5ODIwODQ5MTgxYzdmOWViYzE3ZDNiMDViNTIwMjc3MSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzQyZDY5ODEyMmFkNTg0YmFmNWUwZjE5NmIxYmM3NDBkM2Q4YzJhZDliZTUwNWFjNGMyNmNhMmE0N2EwMTExMiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_3da445b1824b44c9b9df61aa5d6cb6f7",
+      "statement": "Use a disposable copy of the exact candidate and independent client, config and data profiles. Test absolute-path registration and cached installation through a temporary Git URL rewrite. After moving the origin and clone aside, verify the listed version, installed files, help, diagnostics and hooks with synthetic inputs.",
+      "evidence": [
+        {
+          "resource": "repo://docs/release-checklist.md#L11-L19",
+          "version": "repo-lines-v1:sha256:5acfcfbba9940eb9d65b60028115a4dc6275f86f1c707a50283b8732b841158b:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTQyOWQyNzVhODRmYWM3ZjA5OWFhNGU0YzcwNmFhZjk2NTg2MjdiNDVhY2RmN2I3OTA4ZTJiNzhjM2ZhNGQwYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODliNTQ5NmI1MDJiNGZmNGRkZGU1YzJhZDc1MDM3MDk2NWRhMDNiN2JkY2I2NTE2Nzg0ZGE5N2RkNjc3NjhiYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDgwNzM0ODJkMWMyYzJiMjY2NjNlNWZlMzJmMzQwZjhiMjQyNmJlN2YwNjU4ZDE1ZmU4Y2M4ZDI0ZGEzNTNlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjRmYmRlNDI2YmQxYzUyMWQ1NDBhYzIzNjc0YmE2NTZjOTkwYTkyZTc1NTZiNzFmYmE1NTBkMWFmNWI2ZGVhOCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_6b0000b136be47dca18152a311ed8605",
+      "statement": "For cached upgrades, seed synthetic state, record its hashes, publish bumped plugin versions in the disposable origin and upgrade in each client. Verify the new version and a new file in a fresh invocation, compare the state hashes before invoking the upgraded tool, then reopen its data and reports.",
+      "evidence": [
+        {
+          "resource": "repo://docs/release-checklist.md#L22-L26",
+          "version": "repo-lines-v1:sha256:e0cda2a51482dad6f168386e97877720eb96154f868d65f1009d7adb6cd03912:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2NmZWViNWExY2NiNzI4Yjk5MTRmZTFkOGQ5ZDRmN2QxYTAzMmFmZTg3ZDFmNTdhMGYyYTJhOGMyNTc1MWM0NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWEyNzUyOTYzMWU4NmZhZjczMmIwNzY4OTI1Njc0ZTA5NWJkYTBhNTM0YTYyMGFjN2Y1ODA5NDVmNjg2YWUyNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDY2YTQ2OGQ2MmEyOTMwZWQ4ODRkYTI4ZThhNDlkOGMzNTg4NTA0NWNlZmY4ODRjNzRmZjU3OTc4YmJhNzM1MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzllNTg1ZWJiYzBmNDViNzQ0NmEzNTk3NzViZmFmZTU3MDk0MzM1NWU0MTU3NDc5NTE5NzFjYmJiMTMwNzllMCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_cd27884fbc034ab1a7212d56b3f846e9",
+      "statement": "Inspect candidate paths, links, contents and commit identity for private material. Run devtools/validate --only 10-public-audit,12-gitleaks in the disposable checkout. Check hosted validation and verify a fresh hosted install plus a previously installed upgrade for later releases.",
+      "evidence": [
+        {
+          "resource": "repo://docs/release-checklist.md#L36-L40",
+          "version": "repo-lines-v1:sha256:c4858c795e575e35b7dc9946ef67f3f1fbe3808cbc0b06b3b6292b05d1eed1df:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDVmOTc3MDUwMDFkNWM5Y2YyMDg1OTY3ZmY0NDUzMWIzMDViZjRmZGFhNzkxZjYyMDgyYWJmOTc2MWIxYTc3OCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzNiMDM2MmRjNmExOGE1NTUyZTNhMzM2NGU3ZDUxZTY2MmJkMTUzZGEwZGEyNzViOTBmODNiMjRmNjcxMDc1ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDc0MTljNjJjMTNkYjI0MjRhYjFlZTUwZTg5MmUxZmIyZmUwNGZhODM4ZWEzNGVhZWJkZGIwMTdhMjM5N2NhMCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2026-12-30T10:28:49.339Z"
+  }
+}

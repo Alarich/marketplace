@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "/openwiki/operations/release.md": {
+      "gitHead": "b87594670e9298d3e249bf5299c54f3d9c657bc2",
+      "sourceFingerprint": "sha256:e005ff895ace128930a268ab52b33982bb8e9a12c3a77ec9b53f7888e032b5cd",
+      "pageVersion": "sha256:c0e76ee56a5353ee916dbfaa5b39125f6ed1a74dbf17919ac16e192083cdfb05",
+      "completedBy": "codex",
+      "completedRunId": "efd16e14-b58f-4403-82ae-597f4094bc5d"
+    },
+    "/openwiki/operations/troubleshoot.md": {
+      "gitHead": "b87594670e9298d3e249bf5299c54f3d9c657bc2",
+      "sourceFingerprint": "sha256:e005ff895ace128930a268ab52b33982bb8e9a12c3a77ec9b53f7888e032b5cd",
+      "pageVersion": "sha256:b66f762e13e29c25f3c4af9705deeb412ca7becf09090096340bfbfbb1c8a59e",
+      "completedBy": "codex",
+      "completedRunId": "efd16e14-b58f-4403-82ae-597f4094bc5d"
+    },
+    "/openwiki/plugins/configure.md": {
+      "pageVersion": "sha256:cc24b222a4a0766a21b47db8580e46ee35c680c763553a464a65f0f906dfe946",
+      "completedBy": "codex",
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
+    },
+    "/openwiki/plugins/install.md": {
+      "pageVersion": "sha256:8fee8050f2e9e700e5fb48a2054ab6b12623b93a17fb95d8cdafe8020fc18b9e",
+      "completedBy": "codex",
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
+    },
+    "/openwiki/quickstart.md": {
+      "pageVersion": "sha256:f28bcfc2cd3beda994d33eb769089483d7d3bdf597d27490fa1d9031f3079769",
+      "completedBy": "codex",
+      "completedRunId": "03232f16-9e0a-44c0-a737-704129acff69",
+      "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",
+      "sourceFingerprint": "sha256:d6ea9a098bd53f52aed316beac9011c12472078f6a3b1cdbd24e857b8f0d6092"
+    }
+  }
+}

@@ -53,3 +53,24 @@
 - `review/README.md`, `skill-guard/README.md`, `html-report/README.md`: Marketplace plugins for Claude Code, Copilot CLI and Codex. Keep user guard rules private and use synthetic examples. Skill Guard serializes state updates with flock or Perl. The report plugin lives in `html-report/` because `report/` paths are reserved for generated output.
 
 When creating or changing tools, follow `docs/tool-development.md`. When moving files, renaming commands, or changing behavior, update this index plus the nearest tool README/docs in the same change.
+
+## Marketplace OpenWiki
+
+Use OpenWiki for a concrete marketplace question when requested or when source inspection leaves an important uncertainty. For example, search for `Codex local clone plugin refresh` with `openwiki_search` and the absolute Git root. Split a relevant result at `#` and pass its page and exact heading anchor to `openwiki_read`, with the returned wiki ID if present. Verify consequential details at the cited source lines. Without the tools, use [the quickstart](openwiki/quickstart.md) and search the wiki Markdown. If the guide is silent, search the approved full-text snapshot when available or read the original docs. Search and read do not update the wiki. Follow [wiki maintenance](docs/openwiki.md) for source scope, drift and refresh.
+
+<!-- OPENWIKI:START -->
+
+## OpenWiki
+
+This repository has a generated `openwiki/` evidence index. It is optional just-in-time context, not required startup reading.
+
+- Do not enumerate, preload, or search wikis at task start. Use retrieval when the user asks for it, when unfamiliar architecture or dependency behavior materially affects the task, or when source inspection leaves an important uncertainty. Stop once the question is grounded.
+- When those conditions apply and OpenWiki retrieval tools are available, use `openwiki_search` for just-in-time context and `openwiki_read` for the relevant complete sections. If search returns `workspace_required`, ask which listed workspace to use and retry with its ID.
+- Use `openwiki_list_workspaces` or `openwiki_list_wikis` when workspace membership itself needs to be discovered.
+- If the retrieval tools are unavailable, read `openwiki/quickstart.md` and follow its links to the relevant pages.
+- Treat source code and tests as authoritative. A brief's unknowns and review items are verification gaps, not automatic requirements.
+- Prefer the narrowest quiet validation that proves the changed behavior. Preserve complete failure output.
+
+Use the repository's documented maintenance process to refresh generated pages after source changes. Check its configuration and completed runs before relying on automatic updates. Do not hand-edit generated OpenWiki pages unless explicitly asked; prefer updating source code/docs and letting OpenWiki regenerate.
+
+<!-- OPENWIKI:END -->

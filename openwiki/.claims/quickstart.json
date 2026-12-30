@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:f28bcfc2cd3beda994d33eb769089483d7d3bdf597d27490fa1d9031f3079769",
+  "claims": [
+    {
+      "id": "claim_cec2688c656b458c8700063fce29d935",
+      "statement": "The ai-dev-tools marketplace lists self-contained plugins by public install name and supported client. The catalog links to each plugin's original README.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L1-L7",
+          "version": "repo-lines-v1:sha256:d9826a01a1ebf79874862404be2a60de0ceb70fa5d3add6dff70a6c856975fb0:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWIzY2QyZTNiOTM1YjM4OGZmZGM2ZDIyNjY5NDUyZDM2Mjc5NzQyZjIyMTJkN2I4MGEyZWFjZTVjOTUwY2I1NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWNjYjFhMWMwMzY4ZDcwZWIwMmViZjg1MTRlMmZhYjUyOTdlZTgxMzUzZjc3NTRjMWE0YzIyNmQyMTI1ZmFiOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzRkNzI2YmRmMjVhMGYyMmEyOWVkYWEyNTEwNjI5ZGY4NDE1ZWIwOGExMWVhNTZhMDVjNWYxNmQ4ZjYwZGVmMSJ9"
+        },
+        {
+          "resource": "repo://README.md#L51-L69",
+          "version": "repo-lines-v1:sha256:cc64e94fd9e6635c58b2f830fd13acd3499d064b4d4a4234aa3fc41b36670dc5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUxNDhjZmQ3MzgzYmY4NDY1ODYwNGQxODcyOGNjMzNhOTYwYzdlNzI4NjdlYWU3YTBhZWExN2RjNTI1OTEzOTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhNGVlNjE5ZTg5MWZiYWMwY2RkNjI2NGEyYzBlYWY4YTRiN2E4N2U2ZDU3NzJmNzY2ZTY0ZjU4YmI5OGQzZTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImRiMTBkZWYxOTM2M2RiZWU4N2I0MWRhNTJhMzg4NTI2MTIxZjEzYjIwOTNkZGM4ZTczZGU4OWFlOWE2NWEzN2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYwNzdhZTQzNWI4YWE4ZmVkNDVhNGQyMGE3NTFmODI2MmE4MjI2YjczMTYyMGE1ZGRhMWI3OWFlOGU1ODUwNGIifQ"
+        },
+        {
+          "resource": "repo://docs/tool-development.md#L29-L31",
+          "version": "repo-lines-v1:sha256:5d27e742d8f74ea070bfd4864aab6cfe262146757010380b3d957c7420f1a613:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTllMDBiYTNmMjg4MDY4MjJkY2EwOTlkNDU4ZTdlMDAzMzQ4YTliN2UxZWY2MGU2ZmJjMTIwMTNkZjY1ZWU5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTExOGRmZTA3YmIyYzg0M2NiNGVlY2M1NWJjNjlkOGNlOGZlNzI4YWMwMjE3ZWMxZGNiNzYxOTA3ZDM4NDU4MyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOGZmNzlhY2UyOTE3NzU0ZDgyYzVhMTg5NmRhNDI4ZDdkYjZhZmMwOGE4Nzk4MTdiMTc3OTFlOTQ2NDM0NDYyMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzU2ZmExOGM3NjkyOGUzOTkxNzViODNhODAxYjI0NmZkODU0NmY0NGUwOTFlZDVlYjBjNDU0YTExNWI0NDg2NyJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2026-12-30T11:55:47.491Z"
+  }
+}
