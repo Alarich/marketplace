@@ -129,9 +129,9 @@ def record(plugin: Path, folder: Path, agent: str, limit: int = 60) -> list[dict
         json.dumps({"permissions": {"defaultMode": "default", "allow": ["Agent"]}}),
         encoding="utf-8",
     )
-    trusted = {"hasCompletedOnboarding": True}
-    trusted["projects"] = {str(repo): {"hasTrustDialogAccepted": True}}
-    (config / ".claude.json").write_text(json.dumps(trusted), encoding="utf-8")
+    client_state = {"hasCompletedOnboarding": True}
+    client_state["projects"] = {str(repo): {"hasTrustDialogAccepted": True}}
+    (config / ".claude.json").write_text(json.dumps(client_state), encoding="utf-8")
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
