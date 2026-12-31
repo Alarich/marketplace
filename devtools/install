@@ -3,8 +3,8 @@
 #
 # Usage: devtools/install
 # Puts the Python packages of devtools/lib/requirements.txt into a folder of their own below ~/.cache/ai-dev-tools-dev
-# (or $XDG_CACHE_HOME), which all checkouts share. It changes nothing in the repository and nothing else on the machine.
-# Needs Python 3.12+, uv and, for a version that is not there yet, a network. Run it again after requirements.txt changed.
+# (or $XDG_CACHE_HOME), which all checkouts share, and openwiki into ~/.cache/openwiki-cli. It changes nothing in the repository and nothing else on the machine.
+# Needs Python 3.12+, uv, Node.js 22.22+ and, for a version that is not there yet, a network. Run it again after requirements.txt changed.
 #
 # Exit: 0 ok, 1 something could not be installed, 2 wrong use.
 set -euo pipefail
@@ -45,4 +45,5 @@ if [[ ! -f "$env/ready" ]]; then
   touch "$part/ready"
   mv "$part" "$env" 2>/dev/null || [[ -f "$env/ready" ]]
 fi
+"$lib/../wiki" install
 echo "devtools/install: ok, the tools are in $env"

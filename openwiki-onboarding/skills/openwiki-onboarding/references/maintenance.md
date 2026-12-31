@@ -35,13 +35,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null
 exec node devtools/lib/wiki.mjs "$@"
 ```
 
-`wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. It installs the pinned OpenWiki in the user's cache, so a refresh works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
+`wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. `wiki install` downloads the pinned OpenWiki into the user's cache, and the other commands exit with 77 without it. A refresh then works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
 
 Commit `.last-update.json` and `.page-manifest.json` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore only `.run.json`.
 
-## Run on each PR
+## Run with the project's validation
 
-Add the following to the project's existing trusted PR job with read-only repository access. Use its checkout of the proposed merge, including the base commit in Git history. Set `BASE_SHA` to the PR base from the host event and adapt the script path. Keep dependency installation outside the checkout. Use a locked installation when the project provides one.
+Call `wiki install` from the project's install command and `wiki check` from its validation command, as one more check beside the linters. In a project with `devtools/validate.d/` that is an item such as `23-wiki`. A page can cite any file, so run it for every change. CI then needs no step of its own, and a stale claim shows up before the push.
+
+If the project has no validation command, add the following to its existing trusted PR job with read-only repository access. Use its checkout of the proposed merge, including the base commit in Git history. Set `BASE_SHA` to the PR base from the host event and adapt the script path. Keep dependency installation outside the checkout. Use a locked installation when the project provides one.
 
 ```sh
 set -eu

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Check the OpenWiki guides against the current source, or refresh them. Calls no model.
 #
-# Usage: devtools/wiki check [--base COMMIT]
+# Usage: devtools/wiki install | check [--base COMMIT]
 #        devtools/wiki begin|submit_plan|next_page|inspect_page_claims|submit_page|finish|search|read [JSON | -]
-# The steps are in docs/openwiki.md. Needs Node 22.22 or later. The first run downloads openwiki into ~/.cache.
+# The steps are in docs/openwiki.md. Needs Node 22.22 or later. The install step downloads openwiki into ~/.cache.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null
 if [[ $# -eq 0 || "$1" == -h || "$1" == --help ]]; then
