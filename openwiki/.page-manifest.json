@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "pages": {
     "/openwiki/operations/release.md": {
+      "gitHead": "0e2c1b9ff39846b4c8ed2200770203131f0554aa",
+      "sourceFingerprint": "sha256:68d14e2c29bb059dcf53dc820e5d99849a221275ebc24e0f1736f6cdfb7f6a6a",
       "pageVersion": "sha256:1b7654482cc69424d2d20d8335d00d098104088bb6b80c31a448c8d1241b3e4c",
       "completedBy": "claude-code",
-      "completedRunId": "ce94f5e0-7304-436a-ba8a-f3b46da696fd",
-      "gitHead": "0e2c1b9ff39846b4c8ed2200770203131f0554aa",
-      "sourceFingerprint": "sha256:68d14e2c29bb059dcf53dc820e5d99849a221275ebc24e0f1736f6cdfb7f6a6a"
+      "completedRunId": "ce94f5e0-7304-436a-ba8a-f3b46da696fd"
     },
     "/openwiki/operations/troubleshoot.md": {
       "gitHead": "b87594670e9298d3e249bf5299c54f3d9c657bc2",
@@ -23,11 +23,11 @@
       "completedRunId": "99e1b61b-c8a7-4943-b3c0-62acd4597579"
     },
     "/openwiki/plugins/install.md": {
-      "gitHead": "c8b91f5748bffbcbdb239caf40c62d8301fdeea4",
-      "sourceFingerprint": "sha256:bfc589d8d74facd6cf957950a6aa503af188c21ed96016c19e0c72208e4e5437",
-      "pageVersion": "sha256:e30460d8d00acab0f56374edb6a7f67abd86a6f2aebe5b97276e1b3ce090a9a6",
+      "pageVersion": "sha256:d20ad40e1140b7bdebe99fd2f3395e200fb928605d5f3468a453905a8edda4d1",
       "completedBy": "claude-code",
-      "completedRunId": "99e1b61b-c8a7-4943-b3c0-62acd4597579"
+      "completedRunId": "83981252-8044-4536-b745-75ceb92f0313",
+      "gitHead": "d615735f9bc0cc068e92a7e78c766b02859981b4",
+      "sourceFingerprint": "sha256:2870e8fde168647c2390efb904398a94450d9ea0f0766d4a36f02473bb45ee77"
     },
     "/openwiki/quickstart.md": {
       "gitHead": "e791f866f19651f4fec5301d37f25e32e33740a0",

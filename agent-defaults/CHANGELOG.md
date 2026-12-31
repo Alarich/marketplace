@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.14
+
+The timer guard blocks long foreground lock waits, process watches and polling loops in all four clients.
+
 ## 0.2.13
 
 The daily worktree cleanup also deletes merged branches that have no worktree and have not moved for 48 hours.

@@ -8,15 +8,17 @@ command is split into its simple commands and loops, and each is one of:
   WORK   anything else, including whatever this file does not understand
 
 A wait counts when it comes first or after a LOOK, from MIN_SECONDS. After WORK
-it may be a settling time, so it counts from SETTLE_SECONDS. A loop counts when
-nothing can end it early and it does no WORK. Anything that does not parse is
+it may be a settling time, so it counts from SETTLE_SECONDS. Polling, following a PID
+and blocking locks need a short bound or a background call. Anything that does not parse is
 allowed: a false block costs more than a missed one.
 """
 
+import getopt
 import re
 
 MIN_SECONDS = 10
 SETTLE_SECONDS = 60
+POLL_SECONDS = 240  # a counted poll, such as the one keep_warm.py asks for
 INERT, LOOK, WORK = 0, 1, 2
 FOREVER = float("inf")
 
@@ -358,18 +360,49 @@ def script_of(words):
     return None
 
 
+def blocking_lock(args):
+    """Only options before the lock belong to flock, not to the child command."""
+    try:
+        options, operands = getopt.getopt(
+            args,
+            "sxunw:E:oc:FhV",
+            (
+                "shared exclusive unlock nonblock timeout= conflict-exit-code= close "
+                "command= no-fork verbose help version fcntl start= length="
+            ).split(),
+        )
+    except getopt.GetoptError:
+        return False
+    wait = FOREVER
+    for option, value in options:
+        if option in "-n --nonblock -u --unlock -h --help -V --version".split():
+            return False
+        if option in ("-w", "--timeout"):
+            try:
+                wait = float(value)
+            except ValueError:
+                wait = FOREVER
+    return bool(operands) and wait >= SETTLE_SECONDS
+
+
 def follows(args):
-    """True when these tail arguments follow a file with nothing to end it."""
-    follow = any(re.fullmatch(r"-[0-9a-zA-Z]*[fF]\d*|--follow(=.*)?", a) for a in args)
-    return follow and not any(a.startswith("--pid") for a in args)
+    return any(re.fullmatch(r"-[0-9a-zA-Z]*[fF]\d*|--follow(=.*)?", a) for a in args)
 
 
 def measure_simple(words, reads, piped):
     if not words:
         return 0, INERT
+    name, args = base(words[0]), words[1:]
+    if name == "flock":
+        return (FOREVER, INERT) if blocking_lock(args) else (0, WORK)
+    if (
+        name == "tail"
+        and follows(args)
+        and any(a == "--pid" or a.startswith("--pid=") for a in args)
+    ):
+        return FOREVER, INERT
     if any(word.runs for word in words):
         return 0, WORK
-    name, args = base(words[0]), words[1:]
     if name == "sleep":
         found = [FOREVER if a == "infinity" else duration(a) for a in args]
         return (sum(found), INERT) if found and None not in found else (0, LOOK)
@@ -385,7 +418,7 @@ def measure_simple(words, reads, piped):
     if name == "tail":
         if follows(args):
             return (0, WORK) if piped else (FOREVER, INERT)
-        return 0, WORK if any(a.startswith("--pid") for a in args) else LOOK
+        return 0, LOOK
     inline = INLINE.get(name.rstrip("0123456789."))
     if inline and args[-2:-1] == [inline[0]]:
         _, scale, pattern = inline
@@ -415,7 +448,8 @@ def names(parts):
         for node in pipeline:
             if node[0] == "simple":
                 words = unwrap(node[1])[0] or node[1]
-                yield base(words[0]) if words else ""
+                name = base(words[0]) if words else ""
+                yield "kill -0" if name == "kill" and words[1:2] == ["-0"] else name
             elif node[0] == "group":
                 inner = list(names(node[1]))
                 yield from inner
@@ -426,33 +460,32 @@ def names(parts):
                 yield from names(node[3] + node[4])
 
 
+PROBES = (
+    LOOK_COMMANDS
+    | INERT_COMMANDS
+    | {"[[", "kill -0", "tasklist", "sleep", "break", "exit", "return"}
+)
+
+
 def measure_loop(keyword, items, condition, body):
-    waited, kind = measure(condition + body)
-    if kind == WORK or EXITS & set(names(condition + body)):
+    parts = condition + body
+    waited, kind = measure(parts)
+    commands = set(names(parts))
+    if keyword != "for":
+        if commands <= PROBES and "sleep" in commands:
+            return FOREVER, INERT
+        if waited == FOREVER:
+            return FOREVER, kind
+        return 0, kind
+    # An early exit does not make a long poll safe.
+    if commands <= PROBES and waited * repeats(items) > POLL_SECONDS:
+        return waited * repeats(items), INERT
+    if kind == WORK or EXITS & commands:
         return 0, WORK
-    if keyword == "for":
-        count = repeats(items)
-    else:
-        # Only a condition that never changes makes this a plain timer.
-        constant = {":", "true", "sleep"} if keyword == "while" else {"false"}
-        if not set(names(condition)) <= constant:
-            return 0, WORK
-        count = FOREVER
-    # Short steps between looks are sampling, such as `free` once a second.
+    # Short steps between looks are sampling, such as free once a second.
     if not waited or (kind == LOOK and waited < MIN_SECONDS):
         return 0, kind
-    return waited * count, kind
-
-
-def endless(node):
-    """Whether this is a loop that waits and that nothing but a kill can end."""
-    if node[0] != "loop" or node[1] == "for":
-        return False
-    _, keyword, items, condition, body = node
-    waited, _ = measure(condition + body)
-    # Longer steps show whether the loop would count at all.
-    longer = [([("simple", [Word("sleep"), Word(str(MIN_SECONDS))], False)], False)]
-    return waited > 0 and measure_loop(keyword, items, condition, longer + body)[0] > 0
+    return waited * repeats(items), kind
 
 
 def measure(parts):
@@ -478,7 +511,14 @@ def measure_node(node, piped=False):
         waited, kind = measure_simple(words, node[2], piped)
     else:
         waited, kind = measure(Parser(script).parse())
-    return min(waited, limit), kind
+    return bounded(waited, limit), kind
+
+
+def bounded(waited, limit):
+    """A short timeout makes even an indefinite wait safe."""
+    if waited == FOREVER:
+        return 0 if limit <= SETTLE_SECONDS else FOREVER
+    return min(waited, limit)
 
 
 class Judge:
@@ -494,6 +534,8 @@ class Judge:
 
     def after(self, waited, kind):
         """Record one command; True when its wait is long enough to block."""
+        if waited == FOREVER:
+            return True
         self.waited += waited
         if self.worked:
             blocked = self.waited >= SETTLE_SECONDS and not self.kills
@@ -516,8 +558,11 @@ class Judge:
             elif background:
                 self.jobs = True
                 self.after(0, WORK)
-            elif self.after(0 if kind == WORK else min(waited, limit), kind):
-                return True
+            else:
+                if kind == WORK and waited != FOREVER:
+                    waited = 0
+                if self.after(bounded(waited, limit), kind):
+                    return True
         return False
 
     def blocks_node(self, node, limit):
@@ -530,11 +575,9 @@ class Judge:
             if script is not None:
                 return self.blocks(Parser(script).parse(), limit)
             if words and words[0] == "wait" and not self.jobs:
-                return self.after(min(self.asleep, limit), INERT)
+                return self.after(bounded(self.asleep, limit), INERT)
         waited, kind = measure_node(node)
-        if limit == FOREVER and endless(node):
-            waited = FOREVER
-        return self.after(min(waited, limit), kind)
+        return self.after(bounded(waited, limit), kind)
 
 
 def waits_on_clock(command):

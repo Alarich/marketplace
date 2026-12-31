@@ -1,4 +1,4 @@
-// Pi extension: block a bash call that only waits out a clock.
+// Pi extension: check foreground bash waits.
 // It runs the same hook as the other harnesses, so there is one set of rules.
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ export default function (pi) {
     if (event.toolName !== "bash") return;
     const input = JSON.stringify({ tool_name: "Bash", tool_input: event.input });
     const result = spawnSync(HOOK, { input, encoding: "utf8", timeout: 5000 });
+    if (result.error || result.stderr) console.error(result.error || result.stderr);
     if (!result.stdout) return;
     try {
       const { permissionDecisionReason } = JSON.parse(result.stdout).hookSpecificOutput;
