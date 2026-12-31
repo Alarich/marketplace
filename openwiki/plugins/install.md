@@ -5,7 +5,7 @@ description: "Find public plugin names, supported clients and live or copied ins
 tags: [plugins, install, codex, copilot, claude]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T21:04:29.540Z
+    at: 2026-12-31T15:51:12.310Z
 sources:
   - id: openwiki-source-09160a15c85836458c6d2077
     resource: repo://.claude-plugin/marketplace.json

@@ -14,6 +14,44 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 from timers import waits_on_clock  # noqa: E402
 
 BLOCKED = [
+    "timeout 30 tail -f build.log",
+    "timeout 30 bash -c 'while true; do sleep 5; done'",
+    "while true; do bash -c 'sleep 5; tail -1 build.log'; done",
+    "while true; do python3 -c 'import time; time.sleep(2)'; done",
+    "while true; do read -t 5; done",
+    'until [ "`date +%H`" = 17 ]; do sleep 2; done',
+    'while [ -z "$(<out)" ]; do sleep 2; done',
+    "for i in $(seq 25); do [ -f done ] || sleep 10; done",
+    "for i in $(seq 25); do grep -q ok log || { echo no; sleep 10; }; done",
+    "for i in $(seq 100); do test -f x && break; sleep 30; done",
+    "until grep -q '^exit ' log; do sleep 2; done",
+    'timeout 240 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log"; tail log',
+    "until [ -s out ]; do sleep 15; done",
+    "while true; do grep -q done log && break; sleep 10; done",
+    "while kill -0 $pid 2>/dev/null; do sleep 10; done",
+    "while pgrep -x cargo >/dev/null; do sleep 10; done",
+    "tail --pid=12 -f log",
+    "while ps -p 12 > /dev/null; do sleep 5; done",
+    "while tasklist.exe | grep -q App.exe; do sleep 5; done",
+    "tail --pid 12 -f log",
+    "flock .lock true",
+    "flock -w 43200 .lock true",
+    "flock -xw60 9",
+    "flock --timeout=60 .lock echo -n",
+    "flock --timeout 120 .lock true",
+    "flock -w $WAIT 9",
+    "make; flock 9",
+    "tail --pid=$pid -f /dev/null",
+    "tail -f --pid=$(cat pid) /dev/null | cat",
+    "while test ! -f done; do sleep 15; done",
+    'while [[ ! -s result ]]; do sleep "$delay"; done',
+    "until grep -q done log; do sleep .5; done",
+    "while ! grep -q ready log; do sleep 15; done",
+    'until [ "$(date +%H)" = 17 ]; do sleep 2; done',
+    "make; while kill -0 $pid; do sleep 1; done",
+    "timeout 61 sh -c 'while ps -p 12; do sleep 5; done'",
+    "while ps -p 12; do sleep 5; done | cat",
+    "while test -f lock; do sleep 2; done & wait",
     "sleep 118",
     "sleep 2m",
     "sleep infinity",
@@ -64,6 +102,29 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    "timeout 30 bash -c 'for lock in a b; do flock \"$lock\" true; done'",
+    "timeout 60 bash -c 'until [ -f a ]; do sleep 1; done; until [ -f b ]; do sleep 1; done' | tee log",
+    'while [ "$(./process-next)" = more ]; do sleep 1; done',
+    'while [ "`./process-next`" = more ]; do sleep 1; done',
+    "timeout 60 bash -c 'for i in $(seq 100); do [ -f x ] && break; sleep 3; done'",
+    "make; timeout 60 bash -c 'for i in $(seq 100); do [ -f x ] && break; sleep 3; done'",
+    'while read -r -t 5 line; do echo "$line"; done < log',
+    "flock -n .lock true",
+    "flock -xn 9",
+    "flock --nonblock .lock true",
+    "flock -u 9",
+    "flock --help",
+    "flock -w 59.9 .lock true",
+    "flock -w0 9",
+    "flock --timeout=5 .lock true",
+    "flock -w",
+    "flock .lock true &",
+    "tail --pid=12 -f /dev/null &",
+    "tail --pid=12 log",
+    "while kill -0 12; do sleep 30; done &",
+    "timeout 1m bash -c 'until grep -q ready log; do sleep 15; done'",
+    "timeout 60 flock .lock true",
+    "timeout 60 tail --pid=12 -f /dev/null",
     "ls -la",
     "sleep 5; cat log",
     "timeout 5 sleep 60",
@@ -73,23 +134,13 @@ ALLOWED = [
     "bash -c 'sleep 60' &",
     "./job & wait",
     "sleep 60 & ./job & wait",
-    "until grep -q '^exit ' log; do sleep 2; done",
-    'timeout 240 bash -c \'until grep -q "^exit " "$1"; do sleep 2; done\' _ "$log"; tail log',
     "timeout 300 bash -c 'until ! (exec 3<>/dev/tcp/127.0.0.1/80); do sleep 20; done'",
-    "until [ -s out ]; do sleep 15; done",
     "for i in $(seq 30); do curl -sf url && break; sleep 10; done",
-    "while true; do grep -q done log && break; sleep 10; done",
     "while true; do if grep -q done log; then exit; fi; sleep 10; done",
-    "for i in $(seq 20); do [ -f done ] || sleep 10; done",
-    "for i in $(seq 20); do grep -q ok log || { echo no; sleep 10; }; done",
-    "while kill -0 $pid 2>/dev/null; do sleep 10; done",
-    "while pgrep -x cargo >/dev/null; do sleep 10; done",
+    "for i in $(seq 24); do [ -f done ] || sleep 10; done",
+    "for i in $(seq 24); do grep -q ok log || { echo no; sleep 10; }; done",
     "for f in a b; do ./send $f; sleep 20; done",
     "for i in $(seq 30); do free -m; sleep 1; done",
-    "tail --pid=12 -f log",
-    "while ps -p 12 > /dev/null; do sleep 5; done",
-    "while tasklist.exe | grep -q App.exe; do sleep 5; done",
-    "tail --pid 12 -f log",
     "tail -f log | grep -m1 done",
     "tail -n 50 log",
     "./server & sleep 15; curl localhost",
@@ -228,12 +279,10 @@ ALLOWED += [
         "pwsh -c Start-Sleep",
         "read line",
         "tail -f log | grep -m1 done",
-        "tail --pid=12 -f log",
         "python3 -c 'print(1)'",
         "./server & ls",
         "./a | ./b",
         "for i in 1 2; do date; done",
-        "until [ -s out ]; do sleep 2; done",
         "while true; do curl -sf url && break; sleep 2; done",
         "if grep -q x log; then echo ok; fi",
     )
@@ -254,7 +303,6 @@ BLOCKED += [
 ALLOWED += [
     # Something else ends these endless loops, or they do work.
     "timeout 60 bash -c 'while true; do free -m; sleep 1; done'",
-    "while true; do grep -q done log && break; sleep 5; done",
     "while true; do ./step; sleep 5; done",
     "while true; do free -m; done",
     "bash -euo pipefail script.sh -c 'sleep 60'",
@@ -302,7 +350,10 @@ def test_hook_denies(tool_input):
     assert set(answer) == {"hookSpecificOutput"}
     decision = answer["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
-    assert len(decision["permissionDecisionReason"]) < 600
+    reason = decision["permissionDecisionReason"]
+    assert len(reason) < 600
+    assert "background" in reason and "End the turn" in reason
+    assert "timeout 240" not in reason and "while ps" not in reason
 
 
 @pytest.mark.parametrize(
@@ -329,6 +380,24 @@ def test_hook_allows_silently(payload):
     assert (result.returncode, result.stdout) == (0, "")
 
 
+@pytest.mark.parametrize(
+    "command, starts",
+    [
+        ("tail -f log", True),
+        ("tail.exe -f log", True),
+        ("'tail' -f log", True),
+        ("tail\t-f log", True),
+        ("cat details.json tailwind.config.js", False),
+    ],
+)
+def test_hook_starts_python_only_for_a_tail_command(command, starts, tmp_path):
+    (tmp_path / "cat").symlink_to(shutil.which("cat"))
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+    assert bool(run_hook(payload).stdout) is starts
+    # Without Python the hook complains exactly when it wanted to start it.
+    assert bool(run_hook(payload, PATH=str(tmp_path)).stderr) is starts
+
+
 def test_hook_reads_the_whole_command():
     """Quotes and line breaks arrive as JSON escapes and must still count."""
     for command, denied in (('echo "a"\nsleep 60', True), ('echo "\nsleep 60"', False)):
@@ -342,6 +411,7 @@ def test_hook_allows_without_python(tmp_path):
         {"tool_name": "Bash", "tool_input": {"command": "sleep 60"}}, PATH=str(tmp_path)
     )
     assert (result.returncode, result.stdout) == (0, "")
+    assert "timer-guard:" in result.stderr
 
 
 def test_pi_extension(tmp_path):
@@ -351,9 +421,13 @@ def test_pi_extension(tmp_path):
 const { default: extension } = await import(process.argv[1]);
 let handler;
 extension({ on: (name, fn) => { if (name === "tool_call") handler = fn; } });
-const call = (toolName, command) => handler({ toolName, input: { command } }) ?? null;
+const call = (toolName, command, options) => handler({ toolName, input: { command, ...options } }) ?? null;
 console.log(JSON.stringify([
-  call("bash", "sleep 60"), call("bash", "ls"), call("write", "sleep 60")]));
+  call("bash", "sleep 60"), call("bash", "flock .lock true"),
+  call("bash", "tail --pid=12 -f /dev/null"), call("bash", "while ps -p 12; do sleep 5; done"),
+  call("bash", "ls"), call("write", "sleep 60"), call("bash", "flock .lock true &"),
+  call("bash", "flock .lock true", {mode: "async"}),
+  call("bash", "flock .lock true", {run_in_background: true})]));
 """
     result = subprocess.run(
         [
@@ -368,9 +442,10 @@ console.log(JSON.stringify([
         check=True,
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
     )
-    blocked, plain, other_tool = json.loads(result.stdout)
-    assert blocked["block"] is True and "waits out a clock" in blocked["reason"]
-    assert plain is None and other_tool is None
+    results = json.loads(result.stdout)
+    for blocked in results[:4]:
+        assert blocked["block"] is True and "waits out a clock" in blocked["reason"]
+    assert results[4:] == [None] * 5
 
 
 @pytest.mark.parametrize(

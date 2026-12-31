@@ -1,11 +1,12 @@
 #!/bin/sh
-# PreToolUse hook: block a shell command that only waits out a clock.
+# PreToolUse hook: block a shell command that holds the turn waiting.
 # Python starts only when the call mentions something that can wait. Every
 # failure allows the call, because Copilot CLI denies it when a hook fails.
 input="$(cat)"
 case "$input" in
-  *[Ss]leep* | *setTimeout* | *tail\ * | *read\ -*) ;;
+  *[Ss]leep* | *setTimeout* | *flock* | *tail\ * | *tail.exe* | *tail\\* | *tail\'* | *read\ -*) ;;
   *) exit 0 ;;
 esac
-printf '%s' "$input" | python3 -E -S "${0%/*}/../scripts/timer_guard.py" 2>/dev/null
+printf '%s' "$input" | python3 -B -E -S "${0%/*}/../scripts/timer_guard.py" ||
+  echo "timer-guard: could not check the command with python3" >&2
 exit 0

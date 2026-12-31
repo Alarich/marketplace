@@ -1,16 +1,16 @@
 # agent-defaults
 
-General working rules for coding agents, skills for splitting work and handling reviews, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting subagents cached, for Claude Code, Copilot CLI, Codex and Pi.
+General working rules for coding agents, skills for splitting work and handling reviews, a guard against foreground waits, and a hook that keeps waiting subagents cached, for Claude Code, Copilot CLI, Codex and Pi.
 
 ## Why
 
-Agents like to run `sleep 120; tail build.log`. That holds the turn when the job has already ended, and looks too early when it has not. A written rule helps a little. A hook that refuses the command works every time.
+Agents like to run `sleep 120; tail build.log`. That holds the turn when the job has already ended, and looks too early when it has not. The guard checks for these waits before the shell starts.
 
 ## How it works
 
-**Timer guard.** A hook reads each shell command before it runs. It blocks a command that waits 10 seconds or more before doing anything, such as `sleep 118`, `ls; sleep 118`, `timeout 200 tail -f build.log` or a loop that nothing can end. After real work, such as starting a server, a pause may be there to let things settle, so only 60 seconds or more is blocked. The agent is told to use a background job or to wait for the result itself.
+**Timer guard.** The hook blocks foreground sleeps of 10 seconds or more, or 60 seconds after work such as starting a server. It also blocks polling loops, blocking `flock` calls and `tail --pid` in follow mode. Use a background job and let a notification wake the agent, or check once and move on.
 
-It allows loops that end on a condition, `tail --pid`, background commands, and text that only mentions sleep. A command it cannot read counts as work. The full table is in [docs/timer-guard.md](docs/timer-guard.md).
+Nonblocking locks, lock waits under 60 seconds and polling with a `timeout` of at most 60 seconds are allowed. See [docs/timer-guard.md](docs/timer-guard.md) for examples and client details.
 
 **Warm subagents.** Claude Code only. A subagent loses its prompt cache after 5 minutes, so one that waits for a build pays for its whole context again. A hook moves its long commands to the background after 4 minutes and then asks it every 4 minutes, up to 10 times, whether it still waits. For longer waits the agent turns the questions off. See [docs/keep-warm.md](docs/keep-warm.md).
 
@@ -54,7 +54,7 @@ git clone https://github.com/alarich/marketplace
 pi install "$PWD/marketplace/agent-defaults"
 ```
 
-To do all of this at once, with the rules and external skills, run `agent-defaults/bin/agent-setup install` from a clone on each machine. Register the marketplace once per client. Start a new session after installation. The guard needs Python 3.12+ as `python3` and does nothing without it.
+To do all of this at once, with the rules and external skills, run `agent-defaults/bin/agent-setup install` from a clone on each machine. Register the marketplace once per client. Start a new session after installation. The guard alone works with Python 3.9+ as `python3`. Other commands require 3.12+.
 
 ## Usage
 

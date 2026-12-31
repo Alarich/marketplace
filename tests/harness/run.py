@@ -137,7 +137,13 @@ def hook_errors(run: Run) -> list[str]:
 
 
 def check_first_session(client: Client, checks: Checks, config: Path) -> None:
-    script = [("shell", "echo fine"), ("shell", "sleep 60"), "bye"]
+    waits = [
+        "flock .lock true",
+        "tail --pid=99999999 -f /dev/null",
+        "while kill -0 99999999; do sleep 5; done",
+        "sleep 60",
+    ]
+    script = [("shell", "echo fine"), *(("shell", cmd) for cmd in waits), "bye"]
     run = client.run("hello", script, config)
     first = run.sent(0)
     notes = {
@@ -163,7 +169,10 @@ def check_first_session(client: Client, checks: Checks, config: Path) -> None:
     ]
     checks.expect(f"{len(skills)} skills listed, missing: {missing}", not missing, run)
     checks.expect("timer guard lets a command run", "fine" in run.sent(1), run)
-    checks.expect("timer guard blocks sleep 60", TIMER in run.sent(2), run)
+    for index, wait in enumerate(waits, 2):
+        checks.expect(
+            f"timer guard blocks {wait}", run.sent(index).count(TIMER) == index - 1, run
+        )
     checks.expect("no hook failed", not hook_errors(run), run)
 
 
