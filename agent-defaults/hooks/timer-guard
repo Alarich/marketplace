@@ -4,7 +4,7 @@
 # failure allows the call, because Copilot CLI denies it when a hook fails.
 input="$(cat)"
 case "$input" in
-  *[Ss]leep* | *setTimeout* | *flock* | *tail* | *read\ -*) ;;
+  *[Ss]leep* | *setTimeout* | *flock* | *tail\ * | *tail\\* | *tail\'* | *read\ -*) ;;
   *) exit 0 ;;
 esac
 printf '%s' "$input" | python3 -B -E -S "${0%/*}/../scripts/timer_guard.py" ||

@@ -14,6 +14,13 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 from timers import waits_on_clock  # noqa: E402
 
 BLOCKED = [
+    "timeout 30 tail -f build.log",
+    "timeout 30 bash -c 'while true; do sleep 5; done'",
+    "while true; do bash -c 'sleep 5; tail -1 build.log'; done",
+    "while true; do python3 -c 'import time; time.sleep(2)'; done",
+    "while true; do read -t 5; done",
+    'until [ "`date +%H`" = 17 ]; do sleep 2; done',
+    'while [ -z "$(<out)" ]; do sleep 2; done',
     "for i in $(seq 25); do [ -f done ] || sleep 10; done",
     "for i in $(seq 25); do grep -q ok log || { echo no; sleep 10; }; done",
     "for i in $(seq 100); do test -f x && break; sleep 30; done",
@@ -95,6 +102,11 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    'while [ "$(./process-next)" = more ]; do sleep 1; done',
+    'while [ "`./process-next`" = more ]; do sleep 1; done',
+    "timeout 60 bash -c 'for i in $(seq 100); do [ -f x ] && break; sleep 3; done'",
+    "make; timeout 60 bash -c 'for i in $(seq 100); do [ -f x ] && break; sleep 3; done'",
+    'while read -r -t 5 line; do echo "$line"; done < log',
     "flock -n .lock true",
     "flock -xn 9",
     "flock --nonblock .lock true",

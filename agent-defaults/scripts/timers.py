@@ -21,6 +21,7 @@ SETTLE_SECONDS = 60
 POLL_SECONDS = 240  # a counted poll, such as the one keep_warm.py asks for
 INERT, LOOK, WORK = 0, 1, 2
 FOREVER = float("inf")
+POLL = 1e300  # a check without a short bound, which a short timeout makes safe
 
 UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 INERT_COMMANDS = set(": cd clear date echo export false printf pwd set true".split())
@@ -394,13 +395,13 @@ def measure_simple(words, reads, piped):
         return 0, INERT
     name, args = base(words[0]), words[1:]
     if name == "flock":
-        return (FOREVER, INERT) if blocking_lock(args) else (0, WORK)
+        return (POLL, INERT) if blocking_lock(args) else (0, WORK)
     if (
         name == "tail"
         and follows(args)
         and any(a == "--pid" or a.startswith("--pid=") for a in args)
     ):
-        return FOREVER, INERT
+        return POLL, INERT
     if any(word.runs for word in words):
         return 0, WORK
     if name == "sleep":
@@ -442,14 +443,33 @@ def repeats(items):
     return len(words) if known else 1
 
 
+def substituted(word):
+    """Every command name in the command substitutions of a word."""
+    if not word.runs:
+        return
+    scripts = re.findall(r"`([^`]*)`", word)
+    end = 0
+    try:
+        for match in re.finditer(r"[$<>]\((?!\()", word):
+            if match.start() >= end:
+                end = closing(word, match.end())
+                scripts.append(word[match.end() : end - 1])
+        for script in scripts:
+            yield from names(Parser(script).parse())
+    except Unparsed:
+        yield "?"
+
+
 def names(parts):
     """Every command name in a parsed list, also inside loops and groups."""
     for pipeline, _ in parts:
         for node in pipeline:
             if node[0] == "simple":
                 words = unwrap(node[1])[0] or node[1]
-                name = base(words[0]) if words else ""
+                name = base(words[0]) if words else "true"
                 yield "kill -0" if name == "kill" and words[1:2] == ["-0"] else name
+                for word in node[1]:
+                    yield from substituted(word)
             elif node[0] == "group":
                 inner = list(names(node[1]))
                 yield from inner
@@ -473,13 +493,17 @@ def measure_loop(keyword, items, condition, body):
     commands = set(names(parts))
     if keyword != "for":
         if commands <= PROBES and "sleep" in commands:
-            return FOREVER, INERT
-        if waited == FOREVER:
-            return FOREVER, kind
+            return (FOREVER if kind == INERT else POLL), INERT
+        if waited >= POLL:
+            return waited, kind
+        # `read -t 5 line` takes input and `exec 3<>/dev/tcp/...` tries a port.
+        # Any other wait here repeats without end.
+        if waited and kind != WORK and not {"read", "exec"} & set(names(condition)):
+            return (FOREVER if kind == INERT else POLL), INERT
         return 0, kind
     # An early exit does not make a long poll safe.
     if commands <= PROBES and waited * repeats(items) > POLL_SECONDS:
-        return waited * repeats(items), INERT
+        return (waited * repeats(items) if kind == INERT else POLL), INERT
     if kind == WORK or EXITS & commands:
         return 0, WORK
     # Short steps between looks are sampling, such as free once a second.
@@ -515,9 +539,9 @@ def measure_node(node, piped=False):
 
 
 def bounded(waited, limit):
-    """A short timeout makes even an indefinite wait safe."""
-    if waited == FOREVER:
-        return 0 if limit <= SETTLE_SECONDS else FOREVER
+    """A short timeout makes a poll, a PID watch or a lock wait safe."""
+    if waited == POLL:
+        return 0 if limit <= SETTLE_SECONDS else POLL
     return min(waited, limit)
 
 
@@ -534,7 +558,7 @@ class Judge:
 
     def after(self, waited, kind):
         """Record one command; True when its wait is long enough to block."""
-        if waited == FOREVER:
+        if waited >= POLL:
             return True
         self.waited += waited
         if self.worked:
@@ -559,7 +583,7 @@ class Judge:
                 self.jobs = True
                 self.after(0, WORK)
             else:
-                if kind == WORK and waited != FOREVER:
+                if kind == WORK and waited < POLL:
                     waited = 0
                 if self.after(bounded(waited, limit), kind):
                     return True
