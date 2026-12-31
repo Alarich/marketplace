@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:c0e76ee56a5353ee916dbfaa5b39125f6ed1a74dbf17919ac16e192083cdfb05",
+  "pageVersion": "sha256:1b7654482cc69424d2d20d8335d00d098104088bb6b80c31a448c8d1241b3e4c",
   "claims": [
     {
       "id": "claim_dd4f3a4df3b244479ebc4578819246dd",
@@ -24,7 +24,7 @@
     },
     {
       "id": "claim_f55f2718dc8a4186a7c9ac1ba11d0e9e",
-      "statement": "Use Python 3.12 or later and install pinned tools with devtools/install. Run devtools/validate --changed while working and run the full devtools/validate unpiped on the release candidate. Inspect failures and skips.",
+      "statement": "Use Python 3.12 or later and Node.js 22.22 or later, and install pinned tools and OpenWiki with devtools/install. Run devtools/validate --changed while working and run the full devtools/validate unpiped on the release candidate. Inspect failures and skips. The 23-wiki item fails when a wiki claim no longer matches its source.",
       "evidence": [
         {
           "resource": "repo://README.md#L79-L81",
@@ -36,7 +36,7 @@
         },
         {
           "resource": "repo://docs/tool-development.md#L110-L114",
-          "version": "repo-lines-v1:sha256:4786f647142002cf21d13b78c15537e922fade47f3586ed5a189470f64daaffd:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmQwODUxMjg3YWJlOWViYjUyMzZjYWMwMmI1ZWM4ZDAzZGM5NmY3ZjNiMDRjN2FiOTUyOTlhNDdmM2Y0ZjYxYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDFiY2E1M2MxNTQ3YmQ3YTNhYzExOWQ5ZDgzNDllZDg0NzgyN2Y4OTQ5MjNmMWM2YmMxMjkwM2JkYjE0N2ZhMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWM1Y2Q2ZjQ3ZTdhMmIwMzgyYmFjZjkxNmMwNmQxN2YzNGRhNDc1ZTQzOWQ1MTA4NTIxZmNhZDdkZTAzNTBkZSJ9"
+          "version": "repo-lines-v1:sha256:6b3b362a78bbaf9c9109498466396286e5eda3c69fd4ee895e8a5e25aee3426e:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZGYzMWUyYzEyMjU1YmM5MDI2OWE4MTZlOTdiN2ZhOWViNzRmMTZhODU1MTIzMzA5MTQyOWFkOWRkYjZkN2JlZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDFiY2E1M2MxNTQ3YmQ3YTNhYzExOWQ5ZDgzNDllZDg0NzgyN2Y4OTQ5MjNmMWM2YmMxMjkwM2JkYjE0N2ZhMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWM1Y2Q2ZjQ3ZTdhMmIwMzgyYmFjZjkxNmMwNmQxN2YzNGRhNDc1ZTQzOWQ1MTA4NTIxZmNhZDdkZTAzNTBkZSJ9"
         }
       ]
     },
@@ -95,6 +95,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2026-12-30T10:28:49.339Z"
+    "at": "2026-12-31T08:20:25.978Z"
   }
 }

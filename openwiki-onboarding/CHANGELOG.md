@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+Moves the wiki check into the project's validation command and the OpenWiki download into a separate `wiki install` step.
+
 ## 0.2.1
 
 Adds a `wiki` command that checks and refreshes a wiki without a client integration, and a rule for project instructions to refresh the wiki in the pull request that changes its sources.

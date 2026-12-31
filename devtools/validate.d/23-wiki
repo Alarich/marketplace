@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The wiki in openwiki/ still matches its sources
+# needs: node (https://nodejs.org, version 22.22 or newer)
+# side by side: yes
+set -euo pipefail
+# It names no inputs, because a page can cite any file. Pages that cite a changed file are notes, not failures.
+devtools/wiki check ${DEVTOOLS_BASE:+--base "$DEVTOOLS_BASE"} | sed -E 's/^(Check|Review|Propose)/note: \1/'

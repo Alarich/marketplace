@@ -27,7 +27,7 @@ Use the question a reader would ask as the section heading. For example, “When
 
 Use `openwiki_submit_plan`, `openwiki_next_page`, `openwiki_submit_page` and `openwiki_finish` as directed by the upstream skill. Read the current assigned page and its actual evidence. Cite the narrow original source ranges, for example `repo://docs/runtime.md#L18-L26`, and cite several ranges when a fact depends on several sources. After reading current evidence, confirm a stale Claim that still holds, revise it with the same ID when the proposition needs a correction, or retract it and remove the unsupported prose. Submit a new Claim for a new material proposition. Keep unaffected accurate content and let OpenWiki own its generated metadata, Claims and indexes. A rejected submission needs correction and successful resubmission.
 
-Inspect the completed wiki and project diff before handing off. Check quickstart routes, operational details and exceptions against current source, and verify that excluded data is absent. Run the project's relevant existing checks for commands or workflows. Wire up the [maintenance checks](maintenance.md) in the target project's PR validation and verify that they fail for a representative gap. Review OpenWiki's changes to agent instructions and preserve the project's existing directives.
+Inspect the completed wiki and project diff before handing off. Check quickstart routes, operational details and exceptions against current source, and verify that excluded data is absent. Run the project's relevant existing checks for commands or workflows. Wire up the [maintenance checks](maintenance.md) in the target project's validation command and verify that they fail for a representative gap. Review OpenWiki's changes to agent instructions and preserve the project's existing directives.
 
 After a source or scope change, check the affected coverage and evidence. Run native `update` for pages with drift or new material, then rerun the preflight and affected retrieval cases. If a changed plan is requested on resume, rebuild it from current evidence. If finish reports `sourceChanged: true`, run a follow-up update when source stabilizes and recheck the affected sections.
 
@@ -41,8 +41,8 @@ Adapt this paragraph to the repository's actual paths and working rules. Keep it
 
 Reading guidance alone lets the wiki go stale, because an agent that changes code never looks under a heading about searching. Add a second rule where the project tells agents how to finish a change, next to its validation command:
 
-> Keep the wiki true in the same pull request. Run `devtools/wiki check` before you push. If it names a claim, or your change alters behavior that a wiki page describes, refresh those pages with the steps in the wiki maintenance guide. CI fails on stale claims.
+> Keep the wiki true in the same pull request. If the wiki check in `devtools/validate` names a claim, or your change alters behavior that a wiki page describes, refresh those pages with the steps in the wiki maintenance guide.
 
-Leave out the last sentence if no job runs the check. The maintenance guide must give steps that work in a normal checkout on every machine where agents change the project. Follow them once before you hand off.
+Name the project's own validation command there. The maintenance guide must give steps that work in a normal checkout on every machine where agents change the project. Follow them once before you hand off.
 
 If retrieval tools are unavailable and an existing wiki is readable, look up its directory in `.openwiki.json` or use the default `openwiki/` and search its Markdown directly. Generation and maintenance use the native integration.
