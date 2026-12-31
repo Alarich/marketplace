@@ -1,5 +1,9 @@
 # autocleanup changelog
 
+## 0.1.2
+
+- Session files are no longer left behind when the exiting hook itself looked like a running job.
+
 ## 0.1.1
 
 - Requires Python 3.12 or newer.
