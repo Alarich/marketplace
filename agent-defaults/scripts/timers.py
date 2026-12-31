@@ -24,7 +24,9 @@ FOREVER = float("inf")
 POLL = 1e300  # a check without a short bound, which a short timeout makes safe
 
 UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
-INERT_COMMANDS = set(": cd clear date echo export false printf pwd set true".split())
+INERT_COMMANDS = set(
+    ": cd clear date echo export false printf pwd seq set true".split()
+)
 LOOK_COMMANDS = set(
     "[ awk cat cut df du file free grep head jq ls pgrep ps rg sort stat tail test tr"
     " uniq uptime wc".split()
@@ -46,8 +48,8 @@ WRAPPERS = {
     "timeout": ("-k", "-s", "--kill-after", "--signal"),
     "wsl": ("-d", "-u", "--cd", "--distribution", "--user"),
 }
-UNSUPPORTED = {"if", "case", "select", "function", "coproc"}
-CLOSERS = {"do", "done", "then", "fi", "esac", "}"}
+UNSUPPORTED = {"case", "select", "function", "coproc"}
+CLOSERS = {"do", "done", "then", "elif", "else", "fi", "esac", "}"}
 ASSIGNMENT = re.compile(r"\w+\+?=")
 NUMBER = r"(\d+(?:\.\d+)?)"
 REDIRECT = re.compile(r"\d*(&>>?|>[>&|]?(?!\()|<<<|<<-?|<&|<>|<(?!\())")
@@ -82,9 +84,13 @@ class Unparsed(Exception):
 
 
 class Word(str):
-    """A shell word without its quotes; `runs` when it holds a command substitution."""
+    """A shell word without its quotes; `runs` when it holds a substitution.
+
+    `scripts` are the commands in its substitutions.
+    """
 
     runs = False
+    scripts: tuple[str, ...] = ()
 
 
 class Op(str):
@@ -157,7 +163,7 @@ def tokenize(text):
 
 def read_word(text, start):
     """Return the word at start and the index after it."""
-    out, runs, quoted = [], False, False
+    out, scripts, runs, quoted = [], [], False, False
     i, size = start, len(text)
     while i < size:
         char = text[i]
@@ -175,23 +181,29 @@ def read_word(text, start):
         ):
             end = closing(text, i + 2)
             out.append(text[i:end])
+            if not text.startswith("$((", i):
+                scripts.append(text[i + 2 : end - 1])
             runs, i = True, end
-        elif char == "'" and not quoted:
-            end = text.find("'", i + 1)
+        elif char == "'" and not quoted or char == "`":
+            end = text.find(char, i + 1)
             if end < 0:
                 raise Unparsed
-            out.append(text[i + 1 : end])
+            if char == "`":
+                out.append(text[i : end + 1])
+                scripts.append(text[i + 1 : end])
+                runs = True
+            else:
+                out.append(text[i + 1 : end])
             i = end + 1
         elif char in " \t\r\n;&|()<>" and not quoted:
             break
         else:
-            runs = runs or char == "`"
             out.append(char)
             i += 1
     if i == start or quoted:
         raise Unparsed
     word = Word("".join(out))
-    word.runs = runs
+    word.runs, word.scripts = runs, tuple(scripts)
     return word, i
 
 
@@ -199,7 +211,8 @@ class Parser:
     """Turn a command into a list of (pipeline, in_background).
 
     A pipeline is a list of commands, each one of ("simple", words, reads_a_file),
-    ("group", list), the same with "fallback" for what follows ||, ("loop", keyword, items, condition list, body list) or
+    ("group", list), the same with "fallback" for what follows ||, ("loop", keyword, items, condition list, body list),
+    ("if", lists), where every second list and the last one are branches, or
     ("other",).
     """
 
@@ -218,13 +231,13 @@ class Parser:
         while self.at_op(";"):
             self.at += 1
 
-    def parse(self, end=None):
-        """Parse up to the word or operator that ends this list."""
+    def parse(self, *ends):
+        """Parse up to a word or operator that ends this list, or the command's end."""
         parts = []
         while True:
             self.skip_newlines()
             token = self.peek()
-            if token == end:
+            if token in (ends or (None,)):
                 self.at += 1
                 return parts
             if token is None:
@@ -232,7 +245,7 @@ class Parser:
             try:
                 parts += self.chain()
             except Unparsed:
-                if end is not None:
+                if ends:
                     raise
                 # What came before is still known; the rest counts as work.
                 return parts + [([("other",)], False)]
@@ -276,10 +289,19 @@ class Parser:
             node = ("group", self.parse("}"))
         elif token in ("while", "until"):
             node = ("loop", str(token), [], self.parse("do"), self.parse("done"))
+        elif token == "if":
+            lists = []
+            while self.tokens[self.at - 1] != "fi":
+                after = ("elif", "else", "fi") if len(lists) % 2 else ("then",)
+                if self.tokens[self.at - 1] == "else":
+                    lists.append([])  # no condition
+                    after = ("fi",)
+                lists.append(self.parse(*after))
+            node = ("if", lists)
         elif token == "for":
-            if "do" not in self.tokens[self.at :]:
+            if "do" not in self.tokens[self.at + 1 :]:
                 raise Unparsed
-            start, self.at = self.at, self.tokens.index("do", self.at) + 1
+            start, self.at = self.at, self.tokens.index("do", self.at + 1) + 1
             items = self.tokens[start : self.at - 1]
             node = ("loop", "for", items, [], self.parse("done"))
         else:
@@ -443,21 +465,32 @@ def repeats(items):
     return len(words) if known else 1
 
 
-def substituted(word):
-    """Every command name in the command substitutions of a word."""
-    if not word.runs:
-        return
-    scripts = re.findall(r"`([^`]*)`", word)
-    end = 0
+def substitutions(word):
+    """The command substitutions of a word, each as a parsed list."""
     try:
-        for match in re.finditer(r"[$<>]\((?!\()", word):
-            if match.start() >= end:
-                end = closing(word, match.end())
-                scripts.append(word[match.end() : end - 1])
-        for script in scripts:
-            yield from names(Parser(script).parse())
+        return [Parser(script).parse() for script in getattr(word, "scripts", ())]
     except Unparsed:
-        yield "?"
+        return [[([("other",)], False)]]
+
+
+def words_of(node):
+    """The words that the shell expands before it runs this node."""
+    return node[1] if node[0] == "simple" else node[2] if node[0] == "loop" else []
+
+
+def simple_commands(parts):
+    """The words of every simple command, also inside other commands."""
+    for pipeline, _ in parts:
+        for node in pipeline:
+            if node[0] == "simple":
+                yield unwrap(node[1])[0]
+            inner = {"group": node[1:2], "loop": node[3:5], "if": node[1:2]}
+            for part in inner.get(node[0], ()):
+                for each in part if node[0] == "if" else [part]:
+                    yield from simple_commands(each)
+            for word in words_of(node):
+                for each in substitutions(word):
+                    yield from simple_commands(each)
 
 
 def names(parts):
@@ -466,10 +499,13 @@ def names(parts):
         for node in pipeline:
             if node[0] == "simple":
                 words = unwrap(node[1])[0] or node[1]
+                while words and ASSIGNMENT.match(words[0]):
+                    words = words[1:]
                 name = base(words[0]) if words else "true"
                 yield "kill -0" if name == "kill" and words[1:2] == ["-0"] else name
                 for word in node[1]:
-                    yield from substituted(word)
+                    for inner in substitutions(word):
+                        yield from names(inner)
             elif node[0] == "group":
                 inner = list(names(node[1]))
                 yield from inner
@@ -478,13 +514,35 @@ def names(parts):
                     yield "break"
             elif node[0] == "loop":
                 yield from names(node[3] + node[4])
+            elif node[0] == "if":
+                inner = [name for part in node[1] for name in names(part)]
+                yield from inner
+                # `if test -f x; then ...; else sleep 10; fi` stops waiting too.
+                if "sleep" in inner:
+                    yield "break"
+            else:
+                yield "?"
 
 
 PROBES = (
     LOOK_COMMANDS
     | INERT_COMMANDS
-    | {"[[", "kill -0", "tasklist", "sleep", "break", "exit", "return"}
+    | {"[[", "kill -0", "tasklist", "sleep", "break", "continue", "exit", "return"}
 )
+
+
+# Commands that ask another machine. They can also do work there.
+REMOTE = set("curl gh glab nc ping wget".split())
+
+
+def asks_remote(variable, parts):
+    """Whether a `for` loop repeats one remote question, not a call for each item."""
+    used = re.compile(rf"\$\{{?{re.escape(variable)}\b")
+    return not any(
+        used.search(" ".join(words))
+        for words in simple_commands(parts)
+        if any(base(word) in REMOTE for word in words[:1])
+    )
 
 
 def measure_loop(keyword, items, condition, body):
@@ -492,7 +550,7 @@ def measure_loop(keyword, items, condition, body):
     waited, kind = measure(parts)
     commands = set(names(parts))
     if keyword != "for":
-        if commands <= PROBES and "sleep" in commands:
+        if commands <= PROBES | REMOTE and "sleep" in commands:
             return (FOREVER if kind == INERT else POLL), INERT
         if waited >= POLL:
             return waited, kind
@@ -502,7 +560,9 @@ def measure_loop(keyword, items, condition, body):
             return (FOREVER if kind == INERT else POLL), INERT
         return 0, kind
     # An early exit does not make a long poll safe.
-    if commands <= PROBES and waited * repeats(items) > POLL_SECONDS:
+    polls = EXITS & commands and asks_remote(items[0], parts)
+    asks = PROBES | REMOTE if polls else PROBES
+    if commands <= asks and waited * repeats(items) > POLL_SECONDS:
         return (waited * repeats(items) if kind == INERT else POLL), INERT
     if kind == WORK or EXITS & commands:
         return 0, WORK
@@ -523,10 +583,21 @@ def measure(parts):
 
 
 def measure_node(node, piped=False):
+    inner = [measure(part) for word in words_of(node) for part in substitutions(word)]
+    waited, kind = measure_command(node, piped)
+    return waited + sum(waited for waited, _ in inner), kind
+
+
+def measure_command(node, piped=False):
+    """Measure a command without the substitutions in its own words."""
     if node[0] == "group":
         return measure(node[1])
     if node[0] == "loop":
         return measure_loop(*node[1:])
+    if node[0] == "if":
+        found = [measure(part) for part in node[1]]
+        waited = sum(w for w, _ in found[:-1:2]) + max(w for w, _ in found[1::2])
+        return waited, max(kind for _, kind in found)
     if node[0] == "other":
         return 0, WORK
     words, limit = unwrap(node[1])
@@ -572,11 +643,19 @@ class Judge:
 
     def blocks(self, parts, limit=FOREVER):
         for pipeline, background in parts:
+            words = [word for node in pipeline for word in words_of(node)]
+            inner = [part for word in words for part in substitutions(word)]
+            if not background and any(self.blocks(part, limit) for part in inner):
+                return True
             if len(pipeline) == 1 and not background:
                 if self.blocks_node(pipeline[0], limit):
                     return True
                 continue
-            waited, kind = measure([(pipeline, False)])
+            # The substitutions of a foreground command were judged above.
+            look = measure_node if background else measure_command
+            found = [look(node, len(pipeline) > 1) for node in pipeline]
+            waited = max(waited for waited, _ in found)
+            kind = max(kind for _, kind in found)
             if background and kind == INERT:
                 self.asleep = max(self.asleep, waited)
             elif background:
@@ -592,6 +671,8 @@ class Judge:
     def blocks_node(self, node, limit):
         if node[0] == "group":
             return self.blocks(node[1], limit)
+        if node[0] == "if":
+            return self.blocks_if(node[1], limit)
         if node[0] == "simple":
             words, own_limit = unwrap(node[1])
             limit = min(limit, own_limit)
@@ -600,8 +681,23 @@ class Judge:
                 return self.blocks(Parser(script).parse(), limit)
             if words and words[0] == "wait" and not self.jobs:
                 return self.after(bounded(self.asleep, limit), INERT)
-        waited, kind = measure_node(node)
+        waited, kind = measure_command(node)
         return self.after(bounded(waited, limit), kind)
+
+    def blocks_if(self, lists, limit):
+        """Only one branch runs, so the branches do not affect each other."""
+        start, ends = (self.waited, self.worked), []
+        for i, part in enumerate(lists):
+            if self.blocks(part, limit):
+                return True
+            if i % 2:
+                ends.append((self.waited, self.worked))
+                self.waited, self.worked = start
+            else:
+                start = self.waited, self.worked
+        self.waited = max(waited for waited, _ in ends)
+        self.worked = any(worked for _, worked in ends)
+        return False
 
 
 def waits_on_clock(command):

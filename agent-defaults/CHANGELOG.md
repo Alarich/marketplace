@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.15
+
+The timer guard also blocks loops that poll another machine, such as with `gh` or `curl`, and waits inside `if` and `$(...)`.
+
 ## 0.2.14
 
 The timer guard blocks long foreground lock waits, process watches and polling loops in all four clients.
