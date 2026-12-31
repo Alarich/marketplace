@@ -92,6 +92,8 @@ EMAIL = re.compile(
 )
 # git@ is SSH remote syntax, not a mailbox; noreply addresses are not personal.
 SYNTHETIC_EMAIL_LOCALS = {"git", "noreply", "no-reply"}
+# Dependabot signs its commits off with this public address.
+PUBLIC_EMAILS = {"support@github.com"}
 SYNTHETIC_EMAIL_DOMAINS = re.compile(
     r"(?:^|\.)(?:example\.(?:com|org|net)|example|invalid|test|localhost"
     r"|users\.noreply\.github\.com)$",
@@ -117,6 +119,8 @@ def real_looking_email(text):
         if not re.search(r"\.[A-Za-z]{2,}$", domain):
             continue
         if local.lower() in SYNTHETIC_EMAIL_LOCALS:
+            continue
+        if f"{local}@{domain}".lower() in PUBLIC_EMAILS:
             continue
         if SYNTHETIC_EMAIL_DOMAINS.search(domain):
             continue
