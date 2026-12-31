@@ -540,7 +540,7 @@ def measure_node(node, piped=False):
 
 def bounded(waited, limit):
     """A short timeout makes a poll, a PID watch or a lock wait safe."""
-    if waited == POLL:
+    if POLL <= waited < FOREVER:  # several polls add up to more than POLL
         return 0 if limit <= SETTLE_SECONDS else POLL
     return min(waited, limit)
 

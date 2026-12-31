@@ -102,6 +102,8 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    "timeout 30 bash -c 'for lock in a b; do flock \"$lock\" true; done'",
+    "timeout 60 bash -c 'until [ -f a ]; do sleep 1; done; until [ -f b ]; do sleep 1; done' | tee log",
     'while [ "$(./process-next)" = more ]; do sleep 1; done',
     'while [ "`./process-next`" = more ]; do sleep 1; done',
     "timeout 60 bash -c 'for i in $(seq 100); do [ -f x ] && break; sleep 3; done'",
@@ -376,6 +378,24 @@ def test_hook_denies(tool_input):
 def test_hook_allows_silently(payload):
     result = run_hook(payload)
     assert (result.returncode, result.stdout) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "command, starts",
+    [
+        ("tail -f log", True),
+        ("tail.exe -f log", True),
+        ("'tail' -f log", True),
+        ("tail\t-f log", True),
+        ("cat details.json tailwind.config.js", False),
+    ],
+)
+def test_hook_starts_python_only_for_a_tail_command(command, starts, tmp_path):
+    (tmp_path / "cat").symlink_to(shutil.which("cat"))
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+    assert bool(run_hook(payload).stdout) is starts
+    # Without Python the hook complains exactly when it wanted to start it.
+    assert bool(run_hook(payload, PATH=str(tmp_path)).stderr) is starts
 
 
 def test_hook_reads_the_whole_command():
