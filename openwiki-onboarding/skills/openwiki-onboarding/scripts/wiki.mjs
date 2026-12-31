@@ -105,6 +105,15 @@ function dropBlock(name) {
   const clean = text.replace(/\n*<!-- OPENWIKI:START -->[\s\S]*?<!-- OPENWIKI:END -->\n?/, "\n");
   if (clean !== text) writeFileSync(file, clean);
 }
+// OpenWiki needs this file and its status. Its time and commit change on every refresh, so two branches that refresh
+// different pages would conflict. Git has both, and .page-manifest.json has the commit that each page was checked against.
+function fixRecord(directory) {
+  const file = join(root, directory, ".last-update.json");
+  const { status, language } = JSON.parse(readFileSync(file, "utf8"));
+  if (status !== "complete") return;
+  const record = { updatedAt: "1970-01-01T00:00:00.000Z", command: "update", model: "see-git-log", status, language };
+  writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
+}
 const client = { name: "devtools-wiki", version: "1" };
 try {
   await ask("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: client });
@@ -113,10 +122,12 @@ try {
   if (command === "search" || command === "read") answer = await call(command, { root, ...args });
   else {
     answer = await call("begin", { root, mode: "update" }); // resumes a saved run
+    const directory = answer.wikiDirectory;
     if (command !== "begin") {
       if (!answer.runId) throw Error(`Nothing was sent: the wiki has no refresh to continue (${answer.status}).`);
       answer = await call(command, { ...args, runId: answer.runId });
     }
+    fixRecord(directory);
   }
   console.log(JSON.stringify(answer, null, 1));
 } catch (error) {

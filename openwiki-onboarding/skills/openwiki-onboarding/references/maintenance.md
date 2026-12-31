@@ -39,6 +39,8 @@ exec node devtools/lib/wiki.mjs "$@"
 
 Commit `.last-update.json` and `.page-manifest.json` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore only `.run.json`.
 
+`wiki finish` gives `.last-update.json` the same content every time, without OpenWiki's time and commit. Otherwise two branches that refresh different pages always conflict in it. OpenWiki takes the commit of each page from `.page-manifest.json`, and Git has the time. The checker reports a file that still has a commit, as after an upgrade from before 0.2.3 or a refresh with the OpenWiki tools of a client. Then run `wiki begin`, `wiki submit_plan '{"pages":[]}'` and `wiki finish`. If the main branch already has the fixed file, restoring it from there is enough.
+
 ## Run with the project's validation
 
 Call `wiki install` from the project's install command and `wiki check` from its validation command, as one more check beside the linters. In a project with `devtools/validate.d/` that is an item such as `23-wiki`. A page can cite any file, so run it for every change. CI then needs no step of its own, and a stale claim shows up before the push.

@@ -51,11 +51,13 @@ function problem(message) {
   errors++;
   console.error("Repair:", message);
 }
-if (
-  !pages.includes(paths.quickstartPage) ||
-  JSON.parse(read(paths.directory + "/.last-update.json")).status !== "complete"
-) {
+const lastUpdate = JSON.parse(read(paths.directory + "/.last-update.json"));
+if (!pages.includes(paths.quickstartPage) || lastUpdate.status !== "complete") {
   problem("Complete the native wiki update including quickstart");
+} else if (lastUpdate.gitHead || lastUpdate.layoutFingerprint) {
+  problem(
+    `Run wiki begin, submit_plan '{"pages":[]}' and finish. The commit in .last-update.json makes parallel refreshes conflict`,
+  );
 }
 for (const page of orphanPages) problem("Reconcile orphaned Claims for " + page);
 const owners = new Map();

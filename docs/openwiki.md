@@ -11,7 +11,7 @@ Do this in the branch of the change. It needs Node.js 22.22 or later and calls n
 3. `devtools/wiki next_page` names one page, its job ID and the claims to decide. Read the cited lines as they are now and edit only that page. Then send the decisions with `devtools/wiki submit_page -`. A claim that still holds goes in `confirmedClaimIds`. One that changed goes in `claims` with its old `id`, the new `statement` and `evidence` such as `[{"resource": "repo://path/file.rs#L10-L24"}]`. A new claim has no `id`. One that no longer holds goes in `retractedClaimIds`, and its sentence leaves the page. Repeat until the status is `complete`.
 4. Run `devtools/wiki finish` and `devtools/wiki check`, and commit `openwiki/` with your change. If `finish` says `sourceChanged`, start again at step 2.
 
-Never edit `.claims`, `.last-update.json` or `.page-manifest.json` by hand. If the OpenWiki tools are installed in your client, `openwiki_begin` and the others do the same steps. The [upstream skill](https://github.com/langchain-ai/openwiki/blob/v0.11.0/integrations/openwiki/SKILL.md) has the full contract.
+Never edit `.claims`, `.last-update.json` or `.page-manifest.json` by hand. If the OpenWiki tools are installed in your client, `openwiki_begin` and the others do the same steps. Afterwards restore `openwiki/.last-update.json` from `main`: `devtools/wiki finish` keeps the content of `.last-update.json` fixed, so that parallel refreshes do not conflict in it. The [upstream skill](https://github.com/langchain-ai/openwiki/blob/v0.11.0/integrations/openwiki/SKILL.md) has the full contract.
 
 `devtools/lib/knowledge.json` lists the sources that must have a claim, and questions with their expected answers. Add a question when a page gets a new section.
 
