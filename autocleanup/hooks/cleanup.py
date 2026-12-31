@@ -20,7 +20,7 @@ PROC = Path("/proc")
 SESSION = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 
-def busy(session: str, pad: Path) -> bool:
+def busy(session: str, pad: Path, hook: int) -> bool:
     """Leave inherited background jobs and mounted data alone."""
     for line in (PROC / "self/mountinfo").read_bytes().splitlines():
         target = line.split()[4]
@@ -29,7 +29,8 @@ def busy(session: str, pad: Path) -> bool:
 
     markers = {b"TMPDIR=" + bytes(pad), b"CLAUDE_CODE_SESSION_ID=" + session.encode()}
     for process in PROC.iterdir():
-        if not process.name.isdecimal() or int(process.name) == os.getpid():
+        # The hook that started this process carries the markers until it has exited.
+        if not process.name.isdecimal() or int(process.name) in (os.getpid(), hook):
             continue
         try:
             if process.stat().st_uid != os.getuid():
@@ -167,11 +168,12 @@ def cleanup(event: dict) -> None:
             except FileNotFoundError:
                 pass
         snapshots = [(target, target.lstat()) for target in targets]
+    hook = os.getpid()
     if not snapshots or not detach():
         return
     for target, before in snapshots:
         try:
-            if busy(session, target):
+            if busy(session, target, hook):
                 continue
             with locked(root):
                 if next(root.glob(pattern), None):

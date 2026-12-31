@@ -1,6 +1,7 @@
 """Exercise the hook against private fixtures, including parallel sessions."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -98,6 +99,21 @@ def test_active(pad):
     assert pad.exists()
 
 
+def test_own_hook_is_not_active(pad, monkeypatch):
+    """The hook can still be exiting while the process it started scans."""
+    process = cleanup.PROC / str(os.getpid())
+    process.mkdir()
+    (process / "environ").write_bytes(b"CLAUDE_CODE_SESSION_ID=" + SID.encode())
+
+    def detach():
+        monkeypatch.setattr(cleanup.os, "getpid", lambda: 77)
+        return True
+
+    monkeypatch.setattr(cleanup, "detach", detach)
+    cleanup.cleanup(EVENT)
+    assert not pad.exists()
+
+
 def test_mount(pad):
     (cleanup.PROC / "self/mountinfo").write_text(f"1 2 3 / {pad}/build rw")
     cleanup.cleanup(EVENT)
@@ -146,7 +162,7 @@ def test_foreign_process(pad, monkeypatch):
     # Simulate another user without creating privileged fixtures.
     with monkeypatch.context() as patch:
         patch.setattr(cleanup.os, "getuid", lambda: -1)
-        assert not cleanup.busy(SID, pad)
+        assert not cleanup.busy(SID, pad, 1)
 
 
 def test_parent_returns_before_scan(pad, monkeypatch):
@@ -158,7 +174,7 @@ def test_parent_returns_before_scan(pad, monkeypatch):
 @pytest.mark.parametrize("client", ["claude", "codex", "pi", "copilot"])
 def test_temp_lifecycle(client, pad, tmp_path, monkeypatch, capsys):
     cleanup.cleanup(EVENT)
-    pad.mkdir()
+    pad.mkdir(mode=0o700)
     env_file = tmp_path / "env"
     monkeypatch.setenv("CLAUDE_ENV_FILE", str(env_file))
     if client == "copilot":
