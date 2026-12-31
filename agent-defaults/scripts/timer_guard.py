@@ -8,7 +8,8 @@ from timers import waits_on_clock
 REASON = (
     "Blocked: this command only waits out a clock. Check once or run long jobs "
     "detached or in the background. Use delegate_task, Monitor or an event listener "
-    "when available. End the turn or work on independent tasks until notified."
+    "when available. End the turn or work on independent tasks until notified. "
+    "A short readiness check can run inside `timeout 60 bash -c '...'`."
 )
 
 
