@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+Keeps the content of `.last-update.json` fixed, so branches that refresh different wiki pages no longer conflict in it.
+
 ## 0.2.2
 
 Moves the wiki check into the project's validation command and the OpenWiki download into a separate `wiki install` step.
