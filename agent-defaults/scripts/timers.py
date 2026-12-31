@@ -24,7 +24,9 @@ FOREVER = float("inf")
 POLL = 1e300  # a check without a short bound, which a short timeout makes safe
 
 UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
-INERT_COMMANDS = set(": cd clear date echo export false printf pwd set true".split())
+INERT_COMMANDS = set(
+    ": cd clear date echo export false printf pwd seq set true".split()
+)
 LOOK_COMMANDS = set(
     "[ awk cat cut df du file free grep head jq ls pgrep ps rg sort stat tail test tr"
     " uniq uptime wc".split()
@@ -297,9 +299,9 @@ class Parser:
                 lists.append(self.parse(*after))
             node = ("if", lists)
         elif token == "for":
-            if "do" not in self.tokens[self.at :]:
+            if "do" not in self.tokens[self.at + 1 :]:
                 raise Unparsed
-            start, self.at = self.at, self.tokens.index("do", self.at) + 1
+            start, self.at = self.at, self.tokens.index("do", self.at + 1) + 1
             items = self.tokens[start : self.at - 1]
             node = ("loop", "for", items, [], self.parse("done"))
         else:
@@ -471,6 +473,26 @@ def substitutions(word):
         return [[([("other",)], False)]]
 
 
+def words_of(node):
+    """The words that the shell expands before it runs this node."""
+    return node[1] if node[0] == "simple" else node[2] if node[0] == "loop" else []
+
+
+def simple_commands(parts):
+    """The words of every simple command, also inside other commands."""
+    for pipeline, _ in parts:
+        for node in pipeline:
+            if node[0] == "simple":
+                yield unwrap(node[1])[0]
+            inner = {"group": node[1:2], "loop": node[3:5], "if": node[1:2]}
+            for part in inner.get(node[0], ()):
+                for each in part if node[0] == "if" else [part]:
+                    yield from simple_commands(each)
+            for word in words_of(node):
+                for each in substitutions(word):
+                    yield from simple_commands(each)
+
+
 def names(parts):
     """Every command name in a parsed list, also inside loops and groups."""
     for pipeline, _ in parts:
@@ -509,9 +531,18 @@ PROBES = (
 )
 
 
-# Commands that ask another machine. They can also do work there, such as one
-# `gh` call for each item of a list.
+# Commands that ask another machine. They can also do work there.
 REMOTE = set("curl gh glab nc ping wget".split())
+
+
+def asks_remote(variable, parts):
+    """Whether a `for` loop repeats one remote question, not a call for each item."""
+    used = re.compile(rf"\$\{{?{re.escape(variable)}\b")
+    return not any(
+        used.search(" ".join(words))
+        for words in simple_commands(parts)
+        if any(base(word) in REMOTE for word in words[:1])
+    )
 
 
 def measure_loop(keyword, items, condition, body):
@@ -529,7 +560,8 @@ def measure_loop(keyword, items, condition, body):
             return (FOREVER if kind == INERT else POLL), INERT
         return 0, kind
     # An early exit does not make a long poll safe.
-    asks = PROBES | REMOTE if EXITS & commands else PROBES
+    polls = EXITS & commands and asks_remote(items[0], parts)
+    asks = PROBES | REMOTE if polls else PROBES
     if commands <= asks and waited * repeats(items) > POLL_SECONDS:
         return (waited * repeats(items) if kind == INERT else POLL), INERT
     if kind == WORK or EXITS & commands:
@@ -551,6 +583,13 @@ def measure(parts):
 
 
 def measure_node(node, piped=False):
+    inner = [measure(part) for word in words_of(node) for part in substitutions(word)]
+    waited, kind = measure_command(node, piped)
+    return waited + sum(waited for waited, _ in inner), kind
+
+
+def measure_command(node, piped=False):
+    """Measure a command without the substitutions in its own words."""
     if node[0] == "group":
         return measure(node[1])
     if node[0] == "loop":
@@ -561,13 +600,6 @@ def measure_node(node, piped=False):
         return waited, max(kind for _, kind in found)
     if node[0] == "other":
         return 0, WORK
-    inner = [measure(part) for word in node[1] for part in substitutions(word)]
-    waited, kind = measure_command(node, piped)
-    return waited + sum(waited for waited, _ in inner), kind
-
-
-def measure_command(node, piped=False):
-    """Measure a simple command without the substitutions in its words."""
     words, limit = unwrap(node[1])
     script = script_of(words)
     if script is None:
@@ -611,8 +643,7 @@ class Judge:
 
     def blocks(self, parts, limit=FOREVER):
         for pipeline, background in parts:
-            commands = [node for node in pipeline if node[0] == "simple"]
-            words = [word for node in commands for word in node[1]]
+            words = [word for node in pipeline for word in words_of(node)]
             inner = [part for word in words for part in substitutions(word)]
             if not background and any(self.blocks(part, limit) for part in inner):
                 return True
@@ -646,23 +677,22 @@ class Judge:
                 return self.blocks(Parser(script).parse(), limit)
             if words and words[0] == "wait" and not self.jobs:
                 return self.after(bounded(self.asleep, limit), INERT)
-            waited, kind = measure_command(node)
-        else:
-            waited, kind = measure_node(node)
+        waited, kind = measure_command(node)
         return self.after(bounded(waited, limit), kind)
 
     def blocks_if(self, lists, limit):
-        """Only one branch runs, so the waits of two branches do not add up."""
-        start, ends = self.waited, []
+        """Only one branch runs, so the branches do not affect each other."""
+        start, ends = (self.waited, self.worked), []
         for i, part in enumerate(lists):
             if self.blocks(part, limit):
                 return True
             if i % 2:
-                ends.append(self.waited)
-                self.waited = start
+                ends.append((self.waited, self.worked))
+                self.waited, self.worked = start
             else:
-                start = self.waited
-        self.waited = max(ends)
+                start = self.waited, self.worked
+        self.waited = max(waited for waited, _ in ends)
+        self.worked = any(worked for _, worked in ends)
         return False
 
 

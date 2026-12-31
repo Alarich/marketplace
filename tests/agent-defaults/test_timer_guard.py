@@ -14,6 +14,11 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 from timers import waits_on_clock  # noqa: E402
 
 BLOCKED = [
+    "for i in $(seq 100); do echo try $i; gh pr checks 5 && break; sleep 30; done",
+    "for i in $(seq 100); do if gh pr checks 5; then break; fi; sleep 30; done",
+    "for x in $(until gh api x; do sleep 30; done); do echo $x; done",
+    "for x in $(sleep 60; ls); do echo $x; done | cat",
+    "if [ -f x ]; then make; else sleep 30; fi",
     "until curl -sf localhost:80; do sleep 1; done",
     "until gh run view 5 | grep -q completed; do sleep 30; done",
     "while true; do gh pr checks 5 && break; sleep 30; done",
@@ -118,6 +123,11 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    "for do gh x && break; sleep 9; done",
+    "for n in $(seq 100); do gh pr comment $n -b hi || exit 1; sleep 5; done",
+    "for n in $(seq 100); do out=$(gh pr view ${n}) || break; sleep 5; done",
+    "for x in $(gh pr list); do echo $x; done",
+    "if ls; then make; else sleep 5; fi; sleep 20",
     "git commit -m \"$(cat <<'EOF'\nStop `sleep 60` and `flock x y`\nEOF\n)\"",
     "echo '`sleep 60`' $(date) \\`sleep 60\\`",
     "x=$((1 + 2)); while read -r l; do echo $((x)); done < f",
