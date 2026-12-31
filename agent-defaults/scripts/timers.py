@@ -651,7 +651,11 @@ class Judge:
                 if self.blocks_node(pipeline[0], limit):
                     return True
                 continue
-            waited, kind = measure([(pipeline, False)])
+            # The substitutions of a foreground command were judged above.
+            look = measure_node if background else measure_command
+            found = [look(node, len(pipeline) > 1) for node in pipeline]
+            waited = max(waited for waited, _ in found)
+            kind = max(kind for _, kind in found)
             if background and kind == INERT:
                 self.asleep = max(self.asleep, waited)
             elif background:

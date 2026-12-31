@@ -123,6 +123,7 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    "for n in $(sleep 6; seq 3); do echo $n; done | sort",
     "for do gh x && break; sleep 9; done",
     "for n in $(seq 100); do gh pr comment $n -b hi || exit 1; sleep 5; done",
     "for n in $(seq 100); do out=$(gh pr view ${n}) || break; sleep 5; done",
