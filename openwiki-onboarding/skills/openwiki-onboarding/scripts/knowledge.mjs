@@ -56,7 +56,7 @@ if (!pages.includes(paths.quickstartPage) || lastUpdate.status !== "complete") {
   problem("Complete the native wiki update including quickstart");
 } else if (lastUpdate.gitHead || lastUpdate.layoutFingerprint) {
   problem(
-    `Restore ${paths.directory}/.last-update.json from the main branch. Its commit makes parallel refreshes conflict`,
+    `Run wiki begin, submit_plan '{"pages":[]}' and finish. The commit in .last-update.json makes parallel refreshes conflict`,
   );
 }
 for (const page of orphanPages) problem("Reconcile orphaned Claims for " + page);

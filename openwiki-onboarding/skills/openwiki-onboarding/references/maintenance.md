@@ -39,7 +39,7 @@ exec node devtools/lib/wiki.mjs "$@"
 
 Commit `.last-update.json` and `.page-manifest.json` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore only `.run.json`.
 
-`wiki finish` gives `.last-update.json` the same content every time, without OpenWiki's time and commit. Otherwise two branches that refresh different pages always conflict in it. OpenWiki takes the commit of each page from `.page-manifest.json`, and Git has the time. After a refresh with the OpenWiki tools of a client, restore the file from the main branch. The checker reports it otherwise.
+`wiki finish` gives `.last-update.json` the same content every time, without OpenWiki's time and commit. Otherwise two branches that refresh different pages always conflict in it. OpenWiki takes the commit of each page from `.page-manifest.json`, and Git has the time. The checker reports a file that still has a commit, as after an upgrade from before 0.2.3 or a refresh with the OpenWiki tools of a client. Then run `wiki begin`, `wiki submit_plan '{"pages":[]}'` and `wiki finish`. If the main branch already has the fixed file, restoring it from there is enough.
 
 ## Run with the project's validation
 
