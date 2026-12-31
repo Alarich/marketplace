@@ -8,7 +8,7 @@
 //        devtools/wiki search|read JSON        the same retrieval as the openwiki_search and openwiki_read tools
 //
 // JSON holds the tool's arguments without root and runId, and - reads it from standard input. The steps are in
-// docs/openwiki.md. Needs Node 22.22 or later. Without the download it exits with 77.
+// docs/openwiki.md. Needs Node 22.22 or later. Without them it exits with 77.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,7 +20,7 @@ const VERSION = "0.11.0";
 const RUN = ["submit_plan", "next_page", "inspect_page_claims", "submit_page", "finish"];
 const here = dirname(fileURLToPath(import.meta.url));
 const [command, ...rest] = process.argv.slice(2);
-if (!command || ["-h", "--help", "help"].includes(command)) {
+if (!command || command === "help" || [command, rest[0]].some((word) => ["-h", "--help"].includes(word))) {
   const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
   console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.slice(3)).join("\n"));
   process.exit(command ? 0 : 2);
@@ -28,6 +28,11 @@ if (!command || ["-h", "--help", "help"].includes(command)) {
 if (!["install", "check", "begin", "search", "read", ...RUN].includes(command)) {
   console.error(`Unknown command ${command}. See devtools/wiki --help.`);
   process.exit(2);
+}
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 22 || (major === 22 && minor < 22)) {
+  console.error(`openwiki needs Node.js 22.22 or later, and this is ${process.versions.node}.`);
+  process.exit(77);
 }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "openwiki-cli");
