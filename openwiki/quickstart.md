@@ -5,16 +5,16 @@ description: "Find the right marketplace guide for installation, first use, trou
 tags: [marketplace, quickstart]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T11:55:47.491Z
+    at: 2027-01-01T12:44:57.232Z
 sources:
   - id: openwiki-source-c57ed165012643493e1b1b05
     resource: repo://docs/tool-development.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "codex", at: "2026-12-30T11:04:14.143Z" }
+generated: { by: "claude-code", at: "2027-01-01T12:44:57.232Z" }
 ---
 
-The `ai-dev-tools` marketplace lists self-contained plugins by public install name and supported client. The catalog links to each plugin's original README. Evidence `repo://README.md#L1-L7` and `repo://README.md#L51-L69` and `repo://docs/tool-development.md#L29-L31`.
+The `ai-dev-tools` marketplace lists self-contained plugins by public install name and supported client. The catalog links to each plugin's original README. Evidence `repo://README.md#L1-L7` and `repo://README.md#L51-L70` and `repo://docs/tool-development.md#L29-L31`.
 
 ## Start with your task
 

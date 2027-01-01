@@ -60,6 +60,11 @@
       "description": "Local GitHub productivity and quality reports for the login gh is signed in as. Needs the gh CLI."
     },
     {
+      "name": "gitlab-report",
+      "source": "./gitlab-report",
+      "description": "Archived, no longer developed. Local GitLab productivity and quality reports for the user glab is signed in as. Needs the glab CLI."
+    },
+    {
       "name": "ccc",
       "source": "./ccc",
       "description": "ccc launcher: resume or start an interactive Claude Code, Copilot CLI, Codex or pi session in the current folder. Offers to install itself to ~/.local/bin/ccc."

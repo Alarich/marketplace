@@ -15,6 +15,7 @@ PLUGINS = (
     "session-analyzer",
     "topic-time",
     "github-report",
+    "gitlab-report",
 )
 
 
@@ -25,7 +26,7 @@ def test_standalone_plugins_work_before_init(tmp_path, home_style):
     tools = tmp_path / "bin"
     tools.mkdir()
     (tools / "python3").symlink_to(sys.executable)
-    for plugin, executable in (("github-report", "gh"),):
+    for plugin, executable in (("github-report", "gh"), ("gitlab-report", "glab")):
         shutil.copy2(
             ROOT / "tests" / "fixtures" / plugin / f"fake-{executable}",
             tools / executable,
@@ -48,6 +49,7 @@ def test_standalone_plugins_work_before_init(tmp_path, home_style):
         "PYTHONDONTWRITEBYTECODE": "1",
         "TZ": "UTC",
         "GITHUB_REPORT_TODAY": "2026-03-04",
+        "GITLAB_REPORT_TODAY": "2026-03-04",
     }
     config_home, data_home = tmp_path / "config", tmp_path / "data"
     if home_style == "override":
@@ -115,6 +117,7 @@ def test_standalone_plugins_work_before_init(tmp_path, home_style):
     assert run("session-analyzer", "report").strip()
     assert run("topic-time", "report", "--keywords", "pricing").strip()
     assert run("github-report", "report").strip()
+    assert run("gitlab-report", "report").strip()
 
     sentinel = data_home / "aiusage" / ".doctor-write-test"
     sentinel.parent.mkdir(parents=True, exist_ok=True)

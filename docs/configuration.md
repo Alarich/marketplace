@@ -16,6 +16,7 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
   session-archive/                   # archive mirror (hosts/), report/, .lastsync
   session-analyzer/                  # sessions.db, report/
   topic-time/                        # report/, logs/
+  gitlab-report/                     # archived plugin, same layout
   github-report/                     # cache/, reports/, .lastsync
   drive-backup/                      # password, recovery-settings/, failures, temporary sqlite-exports/
   <tool>/logs/                       # optional logs, off by default

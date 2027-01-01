@@ -9,8 +9,9 @@ unmeasured = [
     "agent-defaults/scripts/timer_guard.py",
     "aiusage/readers/fixture-reader.py",
     "aiusage/readers/usage-log-reader.py",
-    # It holds only a docstring.
+    # They hold only a docstring.
     "github-report/github_report/__init__.py",
+    "gitlab-report/gitlab_report/__init__.py",
 ]
 
 # A part can't fall below its floor. Raise a floor when you add tests, and never lower one.
@@ -21,6 +22,7 @@ autocleanup = 97
 devtools-kit = 98
 drive-backup = 98
 github-report = 95
+gitlab-report = 92
 html-report = 87
 openwiki-onboarding = 98
 session-analyzer = 95
