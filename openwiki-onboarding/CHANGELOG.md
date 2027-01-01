@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+Restores Python 3.9+ compatibility for the snapshot helper.
+
 ## 0.2.3
 
 Keeps the content of `.last-update.json` fixed, so branches that refresh different wiki pages no longer conflict in it, and asks for one refresh after the upgrade to convert an existing file.

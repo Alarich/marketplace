@@ -4367,7 +4367,7 @@ def _zero_bucket() -> dict[str, int]:
 def _add(
     bucket: dict[str, int], row: sqlite3.Row | tuple[Any, ...], cols: list[str]
 ) -> None:
-    data = dict(zip(cols, row, strict=False))
+    data = dict(zip(cols, row))
     for key in bucket:
         bucket[key] += int(data.get(key) or 0)
 
@@ -4873,7 +4873,7 @@ def render_report(
         "tool": defaultdict(_zero_bucket),
     }
     for row in rows:
-        rec = dict(zip(cols, row, strict=False))
+        rec = dict(zip(cols, row))
         _add(by_date[rec["date"]], row, cols)
         _add(by_project[rec["project"]], row, cols)
         harness = str(rec["harness"])
@@ -4915,7 +4915,7 @@ def render_report(
             f"{date.fromisoformat(d).strftime('%b %d'):<7}  {day:<4}  {b['tool_calls']:>6,}  {fmt_cost(costs.get(d)):>8}  {re_s:>5}  {blind_s:>7}  {frust_s:>7}  {hook_s:>6}  {tool_s:>6}"
         )
     if getattr(args, "by_project", False) and not args.project:
-        row_dicts = [dict(zip(cols, row, strict=False)) for row in rows]
+        row_dicts = [dict(zip(cols, row)) for row in rows]
         for project in sorted(
             by_project, key=lambda key: -by_project[key]["tool_calls"]
         ):

@@ -1,6 +1,6 @@
 {
   "name": "github-report",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Local GitHub productivity and quality reports for the login gh is signed in as: pull request, commit and review counts, current-versus-previous comparisons and quality-panel signals. Needs the gh CLI signed in.",
   "author": {
     "name": "alarich",

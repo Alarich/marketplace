@@ -61,4 +61,4 @@ The plugin stores nothing. `scripts/check` reads the instructions of recent suba
 
 ## Development
 
-Run `devtools/validate --plugin worker` from the marketplace root. The scripts require Python 3.12 or newer. `tests/worker/` tests them and proves that the graders accept right answers and refuse wrong ones.
+Run `devtools/validate --plugin worker` from the marketplace root. The scripts require Python 3.9 or newer. `tests/worker/` tests them and proves that the graders accept right answers and refuse wrong ones.

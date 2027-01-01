@@ -1,5 +1,9 @@
 # report changelog
 
+## 0.2.3
+
+- Restores Python 3.9+ support for the palette and chart scripts.
+
 ## 0.2.2
 
 - The palette and chart scripts now require Python 3.12 or newer.

@@ -418,7 +418,7 @@ def plan_day(
             row = counted.setdefault(
                 (slug, provider, model), DayRow([0] * 5, Counter())
             )
-            row.counts = [a + b for a, b in zip(row.counts, counts, strict=False)]
+            row.counts = [a + b for a, b in zip(row.counts, counts)]
             if index:
                 continue
             row.shape.update(request["shape"])

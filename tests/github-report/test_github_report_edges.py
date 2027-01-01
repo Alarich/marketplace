@@ -1214,7 +1214,7 @@ def test_profile_and_repository_are_kept_for_seven_days(
         f"repos/{REPO}": {"id": 1001, "full_name": REPO},
     }
     names = ("user.json", "repo_example-org~example-repo.json")
-    for name, reply in zip(names, replies.values(), strict=False):
+    for name, reply in zip(names, replies.values()):
         module._dump_json(static / name, reply)
         read = (static / name).stat().st_mtime - 7 * 24 * 3600 + spare
         os.utime(static / name, (read, read))

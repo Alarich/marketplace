@@ -292,7 +292,7 @@ def test_rank_ten_repeated_failures_by_measured_time():
     found = log.failures()
     table = stats.retry_table(found.retries, 10)
     assert len(table) == 11
-    for i, line in zip(range(10, 0, -1), table[1:], strict=True):
+    for i, line in zip(range(10, 0, -1), table[1:]):
         assert line.split() == [f"tool{i}", f"{i}.00", "wrong", "option", f"tool{i}"]
     report = stats.render("Failures", log.rows(), found, 3)
     assert "Potential time saved" in report

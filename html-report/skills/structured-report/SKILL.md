@@ -1,6 +1,6 @@
 ---
 name: structured-report
-version: 0.1.2
+version: 0.1.3
 description: Renders content that already exists as a standalone, indexed HTML page from a versioned template and publishes it as an Artifact where the client can. Use when an unstyled written deliverable is wanted (analysis, write-up, handover, runbook, assessment, research answer); it is the default for those. Not for other named formats, apps, tools, dashboards, or a page that is just one copyable block. Gathers nothing itself; research first, then render.
 when_to_use: "Trigger phrases: 'write this up', 'make a page', 'make an artifact', 'put it on a page', 'something I can send the team', 'handover', 'runbook', 'assessment', 'status page', 'write-up'."
 argument-hint: "[TOPIC or REPORT-PATH to update]"
@@ -104,7 +104,7 @@ The template already styles these:
 
 ## Figures
 
-Generate figures with `${CLAUDE_PLUGIN_ROOT}/skills/structured-report/scripts/report_components.py`. `--help` lists the components, and `COMPONENT --json '{…}'` prints the snippet for literal, hand-written values. Whenever a value comes from source material, write the JSON to a file with your file-writing tool, not a shell command, and pass `--json-file PATH`: an apostrophe inside inline `--json` ends the shell quote, and crafted text could run as a command. The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It emits inline SVG or HTML styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block alone. Never pull in external JS or CSS for a chart. The script needs python3 3.12 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep it inline.
+Generate figures with `${CLAUDE_PLUGIN_ROOT}/skills/structured-report/scripts/report_components.py`. `--help` lists the components, and `COMPONENT --json '{…}'` prints the snippet for literal, hand-written values. Whenever a value comes from source material, write the JSON to a file with your file-writing tool, not a shell command, and pass `--json-file PATH`: an apostrophe inside inline `--json` ends the shell quote, and crafted text could run as a command. The script escapes every text argument except `figure`'s `svg`, which must be another component's output. It emits inline SVG or HTML styled by [references/components.css](references/components.css), which the template embeds between `/* components.css start */` and `/* components.css end */`; leave that block alone. Never pull in external JS or CSS for a chart. The script needs python3 3.9 or newer. If the host has none, hand-write the markup with the same component vocabulary (the classes are in components.css) and keep it inline.
 
 A figure earns its place only when it encodes a relation the prose would need a paragraph for:
 

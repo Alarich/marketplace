@@ -41,7 +41,7 @@ class Book:
             self.conn,
             date,
             *key,
-            dict(zip(names, tokens, strict=False)),
+            dict(zip(names, tokens)),
             cost,
             "{}",
             "x",

@@ -4,7 +4,7 @@
 # Usage: devtools/install
 # Puts the Python packages of devtools/lib/requirements.txt into a folder of their own below ~/.cache/ai-dev-tools-dev
 # (or $XDG_CACHE_HOME), which all checkouts share, and openwiki into ~/.cache/openwiki-cli. It changes nothing in the repository and nothing else on the machine.
-# Needs Python 3.12+, uv, Node.js 22.22+ and, for a version that is not there yet, a network. Run it again after requirements.txt changed.
+# Needs uv, Node.js 22.22+ and, for a version that is not there yet, a network. Run it again after requirements.txt changed.
 #
 # Exit: 0 ok, 1 something could not be installed, 2 wrong use.
 set -euo pipefail
@@ -23,10 +23,6 @@ case "$#:${1:-}" in
     exit 2
     ;;
 esac
-if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
-  echo "devtools/install: put Python 3.12 or newer on PATH as python3" >&2
-  exit 1
-fi
 if ! command -v uv >/dev/null 2>&1; then
   echo "devtools/install: uv is missing. Install it from https://docs.astral.sh/uv/ or with: python3 -m pip install uv" >&2
   exit 1
@@ -40,7 +36,7 @@ if [[ ! -f "$env/ready" ]]; then
   # by their real path, and --relocatable keeps their first lines right after the move.
   part="$(mktemp -d "$env.XXXXXX")"
   trap 'rm -rf -- "$part"' EXIT
-  uv venv --quiet --relocatable --clear --python 3.12 "$part"
+  uv venv --quiet --relocatable --clear --python 3.9 "$part"
   uv pip install --quiet --python "$part/bin/python" -r "$lib/requirements.txt"
   touch "$part/ready"
   mv "$part" "$env" 2>/dev/null || [[ -f "$env/ready" ]]

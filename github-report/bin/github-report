@@ -1429,7 +1429,7 @@ class UserReportBuilder:
                     projects,
                 )
             )
-        return [project for project, ok in zip(projects, available, strict=False) if ok]
+        return [project for project, ok in zip(projects, available) if ok]
 
     def _window_commits(
         self, projects: list, dates: list[str], cache_base: Path
@@ -2794,7 +2794,7 @@ def render_report(
         lines.append(f"*Filtered LOC excludes:* `{filter_globs}`")
     header = [_row("Metric", [login]), _sep(1)]
     lines.extend(["", f"**Current {days} Days ({since} → {today})**", "", *header])
-    for field, label, prefix in zip(fields, labels, prefixes, strict=False):
+    for field, label, prefix in zip(fields, labels, prefixes):
         value = "—" if current is None else _fmt_num(_get_total(current, field), prefix)
         lines.append(_row(label, [value]))
     if current and "commit_lines_added_filtered" in (current.get("totals") or {}):
@@ -2811,14 +2811,12 @@ def render_report(
     lines.extend(
         ["", f"**Previous {days} Days ({since_prev} → {since_cur})**", "", *header]
     )
-    for field, label, prefix in zip(
-        prev_fields, prev_labels, prev_prefixes, strict=False
-    ):
+    for field, label, prefix in zip(prev_fields, prev_labels, prev_prefixes):
         value = "—" if prior is None else _fmt_num(_get_total(prior, field), prefix)
         lines.append(_row(label, [value]))
 
     lines.extend(["", f"**Change (current {days}d vs previous {days}d)**", "", *header])
-    for field, label in zip(prev_fields, prev_labels, strict=False):
+    for field, label in zip(prev_fields, prev_labels):
         if current is None or prior is None:
             lines.append(_row(label, ["—"]))
             continue

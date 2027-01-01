@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:cbb6df92d1d5043f8609d15137724ed300ff6511d7687eddeaf48d7ddd1b047b",
+  "pageVersion": "sha256:f0e78d2e2b82bdf59cbe85ca1b385d05db92c485790e859a148913c089db5ba9",
   "claims": [
     {
       "id": "claim_4e332bcbd39e413ba5486d004ebc9a66",
@@ -25,15 +25,15 @@
       "statement": "For an isolated trial, set both home overrides to separate absolute directories and give cooperating tools the same trial roots. Changing a home does not migrate files. Relative paths in a config resolve against its directory. A relative command-line --archive-root resolves against the current directory. Use paths to check the resolved locations.",
       "evidence": [
         {
-          "resource": "repo://docs/configuration.md#L24-L26",
+          "resource": "repo://docs/configuration.md#L25-L27",
           "version": "repo-lines-v1:sha256:8fa634ac02effb4ad86e518eac78744002ce26113f66b66d595dd777c360fe6c:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjU1MjQwYTcwYzJjOWYxNWM4ZTI2MmY4ODE1YjVkNjE0MjVkMDAyN2RiNjFiMDkzYzEwMmI1NjdmMTYwMDk2MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDg3Yzg5NTY3N2M1Mzg0OThjOGExZDUxNzQxOGZiZmViYzYyMGM4ZTcxMWRiMTFjZjhkMTE2MDgxZWFhZDE3NSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjgyODI4NTU2M2M1Yzg2Y2RiODc1MTY0MTNmMjMwM2Y1ZDUxZmU1MTQwMGUyNDkxMTYyZWFhNWQyYWNlZDg5ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzBkNzI4OGY4MDZlNTcwZTFmYTZhMGQyZWNlZmM1MzhlZWNlN2E1YzAxNmYyYzE1MjJiNDU2NGZiNjRmMzY1YiJ9"
         },
         {
-          "resource": "repo://docs/configuration.md#L32-L36",
+          "resource": "repo://docs/configuration.md#L33-L37",
           "version": "repo-lines-v1:sha256:d1b5f105d237fee99c9bbc5107de0ebb9375ca869f1a17fb2dff07b1322825c3:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTk5MWQ1ZTcyNGE5MGRiMmY2Yjk0ZGZkYmQ4NGJiMTZiOGYwMTZmYTE5ZGM2MDljYWEwZjFkOWU3ZjBlNjc5NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNWUwMDhmODQwMDllZGYyYmFjOGFiMTU3ZDQzOTE0NjI5YmE5MzRhMTc4ZGVjZjc3NGIyNTA1OGFjOWNkOWQ0ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWEzMzNmNmRkYjM3ODcxODA3M2ViMTg3OTM1ZGRlNGI0YzI3MjViNzVhZGZkOTdkNGNiMmQ3NmUzMTk0NzkzYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzgwYmRkNWYyZGIyZTViMzE5ZGVhMDhjZGE3YjdhMDY5YzgwY2E0NDU0YmVlOWVhMzNlYWFlNjZhNmJhYzE2OSJ9"
         },
         {
-          "resource": "repo://docs/configuration.md#L53-L55",
+          "resource": "repo://docs/configuration.md#L54-L56",
           "version": "repo-lines-v1:sha256:eb48d4a4d8ca3407e3477d6449f55e841ee58df1ccac49e0c53d7986987269cf:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTMzMzBhODMwZDgxOTEzNGI3OWNlNWM4MjkyYzU0NTMwZGZjMTg4YmEwZWRkZDQ4M2Q1NjM4MGE2ZTgzYjNkMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWM1Y2JmMjYwN2QzYTdkMWY1MzdmZmY3OWE5ZGQ2YTUxNjZjOGI1YjcxNWQxMzQzZmM3NjhlMzI5NjBjMDk4MCJ9"
         },
         {
@@ -47,11 +47,11 @@
       "statement": "AI Usage, Session Archive, Session Analyzer, Topic Time and GitHub Report have built-in defaults. Start with paths and doctor, then use init only if you want editable settings. An explicitly selected missing --config PATH is an error for operations that read it. GitHub Report also supports previewing prospective config locations with paths. Keep credentials in provider authentication or environment variables.",
       "evidence": [
         {
-          "resource": "repo://docs/configuration.md#L24-L30",
+          "resource": "repo://docs/configuration.md#L25-L31",
           "version": "repo-lines-v1:sha256:f4b78d3939565389a7a35edc608020f9f39d7fbeb116636eb41584b760e5cc7a:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjU1MjQwYTcwYzJjOWYxNWM4ZTI2MmY4ODE1YjVkNjE0MjVkMDAyN2RiNjFiMDkzYzEwMmI1NjdmMTYwMDk2MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzA1YmM2ZmJlZTIwZWIyMWI2NmVhNjM3ZGE0ZTJlMzViMTk5ZmQzZjczMTgwOTAyZWY2N2UzYzhmMmQzYmM0YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjgyODI4NTU2M2M1Yzg2Y2RiODc1MTY0MTNmMjMwM2Y1ZDUxZmU1MTQwMGUyNDkxMTYyZWFhNWQyYWNlZDg5ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTcwYmUyNDBlNjFlMDkzYmQ5OWNjYTQ3ZGJhZmI5NmUxMTkwODZhNjFiODJiYTZmMGUwNDc0YjkyMGRkM2JkYSJ9"
         },
         {
-          "resource": "repo://docs/configuration.md#L54-L58",
+          "resource": "repo://docs/configuration.md#L55-L59",
           "version": "repo-lines-v1:sha256:eeabdf98f9bb0ddcb0edf7c024cde23c6dc2d858548169059c2ab75e95475257:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTc2MWJkZTdjZDg4ZmZkOGRiNWQ4YTFmMjc2MDZjNmEwZmJlOTNmNGQwMjdiNjAxNzIxYjRlODg4MTFkMjkyNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYTA4MWQyYmNkYzU1NjE3NWExYmM0YjUyNDE0Yjg5Yzk3MTM0MWMzZmZhOWVlYmI5Njg5MjFlYWM0Yzk0NzNjZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTEwZTkyOTkzNTAwZjJhZWYyMGY0YjAzMDE3OGRlYzkwM2FjYzllNTQzMWEwZWQwZTQ0ZWJmMjkxYmIwNDViNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
         }
       ]
@@ -65,7 +65,7 @@
           "version": "repo-lines-v1:sha256:d06e7ba4bd16ad242adc91f30c004cc99fe4a884fdb51ada0df61a05437cd284:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzk3ZTA5M2QyNDQ3YWFkZDE3NTIwNmE5MTYyNTg5NDM2MzBlODA3NDlmNzk2ZThiNzM5NTdkZDE2YzIyNDQ0YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjJjMTQ2ZDNmMmYyMDNmYzlkNjU3ZTZlYjMzZDUwMzkzOGJhYjcwYjdjMzM4MGIyNWMwYWViYTBkMDJhZWU3NiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTcxNmNjZTNiNzliZmQyZGY3MjJkYzU2MTVjZjliNzlmZWIyODA3NTY3NDEzM2VhYTU5N2Q2NjUyNTdlMjIyOSJ9"
         },
         {
-          "resource": "repo://docs/configuration.md#L40-L44",
+          "resource": "repo://docs/configuration.md#L41-L45",
           "version": "repo-lines-v1:sha256:32a3c6764393d07a77358629e99e3a36f436557f593be3329309cd4cd932a645:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzEyM2YwODAzMGU1ZWI5ZGQyZDBkODIxNWQ1OTlmMjAxZWZiYzEyOWNkZjVmYjgxYmVlY2FkNzk2YmMwZmQyNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNjBiNjQ3NTcwMDgwZmI0OTAyYzNhMWQ1MmM5ODY3NmI1ZTVhMzhiZjZkNmM4NTg1NTIwZTM5MmMxMzRkYzQ5NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzgwYmRkNWYyZGIyZTViMzE5ZGVhMDhjZGE3YjdhMDY5YzgwY2E0NDU0YmVlOWVhMzNlYWFlNjZhNmJhYzE2OSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZmU1OTI4NWUyOGQ1ZWU3MGUwODBiYjI1ODFhNjljMWQ3ZTFiZTgyODZjNmZkZTZkMDgzZGQ0ZGUyYTU5N2QzZSJ9"
         },
         {
@@ -101,11 +101,11 @@
           "version": "repo-lines-v1:sha256:4de0336bf6b5d0a212b1e2fd6cac161f3b32db67278e321ddb270e6ed3619904:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWJhOTM4ZTA4OWFlNGE3ZjNjMDIyYTc3MWYwZjg4YTkwMzhmNTg1ZWJjZmFhZDhkZTM2NTViN2VhNTdlNzU3YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTNlNjRjMmEyZDk3YTI2YTQzNzc1ODY2ZmFhYjFjYTZmYmU4Mjc4NmQwZTFlYzgzYzc3NmFlOThlNGQyMzc2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjIsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWFhNzY5MDk0OGVmNTQ0ZmE1YTdlZDAxYTRlMWUzZDQxMTQ4YmYzOTdkYjI4NzNjYTNkMzQzOTg4MDNlZDgxNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGYyZGI1ODA5YzRjOGUxMDM3MmZlYjU1YmNmMmQ1ZDIxNDFmYzNiODg0ZDc5OGU1MjhkOGU5MTM5MzhjMDY1NSJ9"
         },
         {
-          "resource": "repo://docs/configuration.md#L26-L30",
+          "resource": "repo://docs/configuration.md#L27-L31",
           "version": "repo-lines-v1:sha256:2c7a35a35812b815739d7c83c0595d99a7a1274a0507dab87f0c33be910244e6:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDg3Yzg5NTY3N2M1Mzg0OThjOGExZDUxNzQxOGZiZmViYzYyMGM4ZTcxMWRiMTFjZjhkMTE2MDgxZWFhZDE3NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzA1YmM2ZmJlZTIwZWIyMWI2NmVhNjM3ZGE0ZTJlMzViMTk5ZmQzZjczMTgwOTAyZWY2N2UzYzhmMmQzYmM0YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODkyZjMyNzYwODg4NTJjOGVmYzI3NThmNDRkY2U4YmFmOTM3OTc5MGRmZTJmODA5MWU5YjkxYTUyYThlZmM2YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTcwYmUyNDBlNjFlMDkzYmQ5OWNjYTQ3ZGJhZmI5NmUxMTkwODZhNjFiODJiYTZmMGUwNDc0YjkyMGRkM2JkYSJ9"
         },
         {
-          "resource": "repo://docs/configuration.md#L44-L47",
+          "resource": "repo://docs/configuration.md#L45-L48",
           "version": "repo-lines-v1:sha256:efe34e24d1df21349a623c5fdfe7029911b521bd46c346e6c731ccca9839da36:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjBiNjQ3NTcwMDgwZmI0OTAyYzNhMWQ1MmM5ODY3NmI1ZTVhMzhiZjZkNmM4NTg1NTIwZTM5MmMxMzRkYzQ5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2RiYjQxM2I4ZGE5YTBjN2M2YTNkZmYzOWNkMzJhMDE1YjRmZTc5MTExMDVhZjA2NjNjYTU1ZDhlODY0YWQ5YSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTkwN2RkMjBhODI5NzkyYmQ1NTQ5MDRhZGZjZWU0MmU4N2IwOWJkODIwYThiYWJmOWQ4Mzc1NjNmN2FkYTI5YiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzE0OWQxNjE1YmQxNzRhOWE1NTNiMzViNGNlMDNmODFjNTRiNGZkYmM5NTE3ODJmZWNlMTJjMzZkOGVkMjIxMCJ9"
         },
         {
@@ -119,7 +119,7 @@
       "statement": "Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client, and its agent-setup install also writes external skills to ~/.agents/skills and ~/.claude/skills. Devtools Kit configures each target repo's devtools/, and Report accepts an optional palette.",
       "evidence": [
         {
-          "resource": "repo://docs/configuration.md#L48-L52",
+          "resource": "repo://docs/configuration.md#L49-L53",
           "version": "repo-lines-v1:sha256:48fec872b5ab08e449cac672b0fe0111be397452135d080d32f1787a475d3cf1:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWM0YWEwODkzZWU5MTA1N2M1OGI3ODc0ODMxNjBkMmFiN2EzM2E4ZDFjNTJiN2ZhYjE4MTdjMzVmNTE1NDBlNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDczZmI1MjIyNzdjNDExZDZkZGI2MjQ2OGZlYjJlMTc2ZWVjY2FjZDNlMTY3NjhmNGRhYmQxNDJiODg4ZDU2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmU1OTI4NWUyOGQ1ZWU3MGUwODBiYjI1ODFhNjljMWQ3ZTFiZTgyODZjNmZkZTZkMDgzZGQ0ZGUyYTU5N2QzZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI0OGQ0YTRkOGNhMzQwN2UzNDc3ZDY0NDlmNTVlODQxZWU1OGRmMWNjYWM0OWUwYzUzZDc5ODY5ODcyNjljZiJ9"
         }
       ]
@@ -130,13 +130,13 @@
       "evidence": [
         {
           "resource": "repo://openwiki-onboarding/README.md#L40-L48",
-          "version": "repo-lines-v1:sha256:acae015fa8e02ad3caa1e42b5ed92676c34ecffbf8c162106f2efff122da2f79:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjY1NTAzMmQ4OTA5ODU4MzgyZWJmZGM1NTM0OTAyZDQ1NGRlYzNhMzE1ODk5MjAzOTZiYjNjMDAxOGQ1Y2U5MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmNhZjMxM2NhN2FiMDFjNDE3MzkxZTk1ZjJkODczNDU0MzczYmIxMmEwZjgwNGJmZjNmZTg4MWRlYjYxMzE2YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjUxOTBiYjE0NjhhMzE1MzhhMTlhODkxZDg0NTJlMzdhY2JiZDNmMDUxMWU0Mzg1ZWExMDA2ODE4YjUxZjVmOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGExOGQyMzQ1NTRlNDc2NDc2ZWQ5YTM0NGYwYzdhZThjNTQ0ZDc2ZGZiZjQzZWY1ODExMDYwNzYzMjA0YjMwZCJ9"
+          "version": "repo-lines-v1:sha256:0b0d7f18ecebb77e03d15fedf5593b030b61acd0c306e6ee561d7775cbf0a5e4:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjY1NTAzMmQ4OTA5ODU4MzgyZWJmZGM1NTM0OTAyZDQ1NGRlYzNhMzE1ODk5MjAzOTZiYjNjMDAxOGQ1Y2U5MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmNhZjMxM2NhN2FiMDFjNDE3MzkxZTk1ZjJkODczNDU0MzczYmIxMmEwZjgwNGJmZjNmZTg4MWRlYjYxMzE2YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjUxOTBiYjE0NjhhMzE1MzhhMTlhODkxZDg0NTJlMzdhY2JiZDNmMDUxMWU0Mzg1ZWExMDA2ODE4YjUxZjVmOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNGExOGQyMzQ1NTRlNDc2NDc2ZWQ5YTM0NGYwYzdhZThjNTQ0ZDc2ZGZiZjQzZWY1ODExMDYwNzYzMjA0YjMwZCJ9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2026-12-30T21:04:29.540Z"
+    "at": "2027-01-01T21:45:05.701Z"
   }
 }

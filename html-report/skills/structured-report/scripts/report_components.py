@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report components: HTML and inline-SVG snippets for structured-report and stylized-report.
 
-Stdlib only, Python 3.12+. Every function returns a string. Every text argument is
+Stdlib only, Python 3.9+. Every function returns a string. Every text argument is
 HTML-escaped; the only markup argument is figure()'s `svg`, which takes the output of
 another component. Colours are palette token names (see TOKENS) or #rgb / #rrggbb.
 The classes used here are styled by references/components.css, which both report
@@ -9,7 +9,6 @@ templates embed after the palette tokens from theme/palette.css. This file is du
 """
 
 import html
-import itertools
 import json
 import math
 import os
@@ -393,7 +392,7 @@ def _value_rows(name, rows, total, unit):
     for r in rs:
         r["value"] = _field(r, "value")
     lab_w, lines = _label_column([r["label"] for r in rs])
-    for r, ls in zip(rs, lines, strict=True):
+    for r, ls in zip(rs, lines):
         r["lines"] = ls
         r["val"] = "%s%s" % (_num(r["value"]), unit)
         r["share"] = " · %d %%" % _pct(r["value"], total) if total is not None else ""
@@ -505,7 +504,7 @@ def stacked(rows, segments, aria, n_label="n"):
         body.append(_text(lab_w, yc, lines[i], "lab", "end"))
         x = x0
         row_tips = []
-        for s, v in zip(segs, r["values"], strict=True):
+        for s, v in zip(segs, r["values"]):
             if v <= 0:
                 continue
             w = avail * (v / tot)
@@ -836,7 +835,7 @@ def ordinal_scale(levels, variant="ladder", aria="Scale", groups=None, columns=N
             boundaries.update((g["from"], g["to"] + 1))
         cuts = sorted(boundaries)
         out = []
-        for first, last in itertools.pairwise(cuts):
+        for first, last in zip(cuts, cuts[1:]):
             labels = [_s(g["label"]) for g in gs if g["from"] <= first <= g["to"]]
             out.append(
                 _chip_group(lv[first:last], " · ".join(labels) if labels else None)

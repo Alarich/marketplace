@@ -1,5 +1,9 @@
 # devtools-kit changelog
 
+## 0.1.10
+
+- Restores Python 3.9+ support for the kit and Rust cache installer when `tomli` is installed on Python 3.9 or 3.10.
+
 ## 0.1.9
 
 - Compares feature branches with the last fetched default branch so a stale local branch no longer expands `--changed`.

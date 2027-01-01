@@ -637,7 +637,7 @@ def measure_command(node, piped=False):
         found = [measure(part) for part in node[1]]
         # A branch comes after its own condition and the ones before it.
         tested = accumulate(w for w, _ in found[::2])
-        waited = max(t + w for t, (w, _) in zip(tested, found[1::2], strict=True))
+        waited = max(t + w for t, (w, _) in zip(tested, found[1::2]))
         return waited, max(kind for _, kind in found)
     if node[0] == "other":
         return 0, WORK
@@ -736,9 +736,7 @@ class Judge:
                 self.waited, self.worked, self.asleep, self.jobs = start
             else:
                 start = self.state()
-        self.waited, self.worked, self.asleep, self.jobs = map(
-            max, zip(*ends, strict=True)
-        )
+        self.waited, self.worked, self.asleep, self.jobs = map(max, zip(*ends))
         return False
 
     def state(self):

@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable, TypeGuard
+from typing import Any, Callable, Iterable
 from urllib.parse import quote, urlparse
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -778,7 +778,7 @@ def _validate_commit_stats(data: Any) -> None:
         raise MissingCommitStats("provider commit details omitted line totals")
 
 
-def _has_commit_stats(stats: Any) -> TypeGuard[dict]:
+def _has_commit_stats(stats: Any) -> bool:
     return isinstance(stats, dict) and all(
         type(stats.get(key)) is int and stats[key] >= 0
         for key in ("additions", "deletions")
@@ -1381,7 +1381,7 @@ class UserReportBuilder:
         with ThreadPoolExecutor(max_workers=min(8, max(1, len(projects)))) as pool:
             errors = list(pool.map(fetch, projects))
         readable = []
-        for project, error in zip(projects, errors, strict=False):
+        for project, error in zip(projects, errors):
             if error is None:
                 readable.append(project)
                 continue
@@ -1614,7 +1614,7 @@ class UserReportBuilder:
         for prefix, reason in self.config.quality.excluded_commits.items():
             if sha.lower().startswith(prefix.lower()):
                 return 0, 0, reason
-        if _has_commit_stats(listed):
+        if listed is not None and _has_commit_stats(listed):
             return listed["additions"], listed["deletions"], None
         try:
             stats = self._fetch_commit_totals(project_id, sha, cache_base)
@@ -1667,7 +1667,8 @@ class UserReportBuilder:
             if (
                 not FULL_SHA_RE.fullmatch(sha)
                 or sha.startswith(excluded)
-                or _has_commit_stats(stats)
+                or isinstance(stats, dict)
+                and _has_commit_stats(stats)
                 and stats["additions"] + stats["deletions"] <= threshold
             ):
                 continue
@@ -1785,7 +1786,7 @@ class UserReportBuilder:
                 return 0, 0, 0, 0, reason
 
         stats = commit.get("stats")
-        if _has_commit_stats(stats):
+        if isinstance(stats, dict) and _has_commit_stats(stats):
             add = int(stats.get("additions") or 0)
             delete = int(stats.get("deletions") or 0)
             if add + delete <= threshold:
@@ -1809,7 +1810,7 @@ class UserReportBuilder:
             if not self._path_excluded(path_name, exclude_globs):
                 filtered_add += add
                 filtered_delete += delete
-        if _has_commit_stats(stats):
+        if isinstance(stats, dict) and _has_commit_stats(stats):
             stats_add = int(stats.get("additions") or 0)
             stats_delete = int(stats.get("deletions") or 0)
             if raw_add < stats_add or raw_delete < stats_delete:
@@ -2871,7 +2872,7 @@ def render_report(
         lines.append(f"*Filtered LOC excludes:* `{filter_globs}`")
     header = [_row("Metric", [login]), _sep(1)]
     lines.extend(["", f"**Current {days} Days ({since} → {today})**", "", *header])
-    for field, label, prefix in zip(fields, labels, prefixes, strict=False):
+    for field, label, prefix in zip(fields, labels, prefixes):
         value = "—" if current is None else _fmt_num(_get_total(current, field), prefix)
         lines.append(_row(label, [value]))
     if current and "commit_lines_added_filtered" in (current.get("totals") or {}):
@@ -2888,14 +2889,12 @@ def render_report(
     lines.extend(
         ["", f"**Previous {days} Days ({since_prev} → {since_cur})**", "", *header]
     )
-    for field, label, prefix in zip(
-        prev_fields, prev_labels, prev_prefixes, strict=False
-    ):
+    for field, label, prefix in zip(prev_fields, prev_labels, prev_prefixes):
         value = "—" if prior is None else _fmt_num(_get_total(prior, field), prefix)
         lines.append(_row(label, [value]))
 
     lines.extend(["", f"**Change (current {days}d vs previous {days}d)**", "", *header])
-    for field, label in zip(prev_fields, prev_labels, strict=False):
+    for field, label in zip(prev_fields, prev_labels):
         if current is None or prior is None:
             lines.append(_row(label, ["—"]))
             continue

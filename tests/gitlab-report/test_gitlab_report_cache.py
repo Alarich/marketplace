@@ -417,7 +417,7 @@ def test_many_commits_in_one_second_are_read_from_their_branches(
         ]
         for name in ("a", "b")
     }
-    listed = [item for pair in zip(*branches.values(), strict=True) for item in pair]
+    listed = [item for pair in zip(*branches.values()) for item in pair]
     calls = []
 
     class Commits(module.GlabProvider):

@@ -25,7 +25,7 @@ def report(samples, budget, current=None):
     result = [f"Repository: {size:,} bytes"]
     rates = [
         (b - a) * DAY / (end - start)
-        for (start, a), (end, b) in zip(samples, samples[1:], strict=False)
+        for (start, a), (end, b) in zip(samples, samples[1:])
     ]
     if rates:
         elapsed = (now - samples[0][0]) / DAY

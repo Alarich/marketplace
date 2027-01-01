@@ -54,7 +54,7 @@ git clone https://github.com/alarich/marketplace
 pi install "$PWD/marketplace/agent-defaults"
 ```
 
-To do all of this at once, with the rules and external skills, run `agent-defaults/bin/agent-setup install` from a clone on each machine. Register the marketplace once per client. Start a new session after installation. The guard alone works with Python 3.9+ as `python3`. Other commands require 3.12+.
+To do all of this at once, with the rules and external skills, run `agent-defaults/bin/agent-setup install` from a clone on each machine. Register the marketplace once per client. Start a new session after installation. Python commands require Python 3.9 or newer as `python3`.
 
 ## Usage
 

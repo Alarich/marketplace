@@ -1,6 +1,6 @@
 # Set up a machine
 
-`bin/agent-setup install` prepares every coding agent on a machine. Run it from a clone, or from the installed plugin's folder. It needs Python 3.12+, Node 22.20+ with npm, and network access. Run it again to update.
+`bin/agent-setup install` prepares every coding agent on a machine. Run it from a clone, or from the installed plugin's folder. It needs Python 3.9+, Node 22.20+ with npm, and network access. Run it again to update.
 
 It does four things. If one fails, the others still run, and the command ends with an error.
 

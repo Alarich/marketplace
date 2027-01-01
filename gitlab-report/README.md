@@ -15,7 +15,7 @@ You get one view of your GitLab output and review quality, without dashboards or
 
 ## Install
 
-Use Python 3.12 or newer as `python3`.
+Use Python 3.9 or newer as `python3`.
 
 Claude Code
 

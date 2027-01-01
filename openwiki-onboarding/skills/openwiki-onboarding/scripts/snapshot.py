@@ -1,5 +1,7 @@
 """Build or verify a lossless, searchable snapshot of explicitly selected docs."""
 
+from __future__ import annotations
+
 import argparse
 import codecs
 import hashlib

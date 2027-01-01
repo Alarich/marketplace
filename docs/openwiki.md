@@ -19,7 +19,7 @@ Never edit `.claims`, `.last-update.json` or `.page-manifest.json` by hand. If t
 
 The snapshot covers the Markdown paths in the source allowlist except this maintenance guide, which contains evaluation questions. It omits implementation, contributor prompts, private-overlay docs and worker-specific docs that discuss evals. Check [the worker catalog row](../README.md#plugins) for availability. Follow source links in the real checkout when the selected docs lack detail. The snapshot keeps links verbatim and covers only selected targets. Its index records the original path and complete section line and byte ranges.
 
-From a stable checkout using Python 3.12 or later, build into a new path in an owner-only directory outside the repo. For example:
+From a stable checkout using Python 3.9 or later, build into a new path in an owner-only directory outside the repo. For example:
 
 ```sh
 umask 077

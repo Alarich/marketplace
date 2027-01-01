@@ -26,7 +26,7 @@ def reply(
     uid: str, stamp: str | None, number: int, tokens: tuple, *blocks: dict, **extra: Any
 ) -> dict:
     names = ("input_tokens", "output_tokens", "cache_creation_input_tokens")
-    usage = dict(zip((*names, "cache_read_input_tokens"), tokens, strict=False))
+    usage = dict(zip((*names, "cache_read_input_tokens"), tokens))
     message = {"id": f"m{number}", "model": "claude-example", "usage": usage}
     extra = {"requestId": f"r{number}", "message": message, **extra}
     return record("assistant", uid, stamp, list(blocks), **extra)

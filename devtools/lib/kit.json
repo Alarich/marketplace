@@ -5,5 +5,5 @@
     "devtools/lib/run_parts.py": "b94e65f6fc15515843aaca54d3ca66324403b1ff2d4e98a914f3f1cf033474e7",
     "devtools/validate.d/05-devtools": "3a6f1ebd728487d758d7471355b3b25804bee5bb1d87c5917e9a6151f14209ce"
   },
-  "version": "0.1.9"
+  "version": "0.1.10"
 }

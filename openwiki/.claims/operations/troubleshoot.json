@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:b66f762e13e29c25f3c4af9705deeb412ca7becf09090096340bfbfbb1c8a59e",
+  "pageVersion": "sha256:e2652a3d5b1869c689d979f47adf83c0ba6431a6b974024328776c9add6f86aa",
   "claims": [
     {
       "id": "claim_326d484f317040779747cf42cb47ca66",
@@ -11,22 +11,22 @@
           "version": "repo-lines-v1:sha256:f730413bf27a2c61be583e063a98f3b0240c9b3a524eb203438ab7598681cf3c:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiZmIyMGFmNjZlNzU2MTI0NmEzZDEwZDlmMzRkOGU2YmYxYjJkM2JmZGUyNjJmNmQ5YmRhZWMzNTA3MjkyYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWYxZWNmMGJhMGVmMDIwODEwMGZmNjA0NzY1YzA4YjhjNzc2N2MxYWU0MDU2NTliMDdhZDFmYjFhNDA4ZmU3NCJ9"
         },
         {
-          "resource": "repo://README.md#L79-L81",
+          "resource": "repo://README.md#L80-L82",
           "version": "repo-lines-v1:sha256:bea318d22fdba7165852d572f6bf6e6bad6f62d212b56d54ecf858134aa1cc1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNhMTY1NTViNmRlYWRkMjYwY2E3MmM5MmJkNzQ2ZjZiMGM4ZjY4YmIxNjlkYWRjNDUxYjc2NTE0YjIzYmQ2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2IwY2Y3ZTc0MTcwYTc3MzBkMmYwNWE1ZDg0N2Y2NTgyZTMyZTg3NGZkZDJkYzBmOGQyODAyYjA1YWFjNDYzOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjM0MWI3YmQyYzJjZjExMzMwZjc3ZDJjOGYzNDA2YWViOGU1ZjczYzdlOWRiOGFjMjZhYjQ4YmI1MWViYWFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
         }
       ]
     },
     {
       "id": "claim_5ef677bb69b84cc88486273e919a2005",
-      "statement": "If a Python plugin fails on launch, run python3 --version in the shell that starts the client. Put Python 3.12 or later on its PATH and restart the client. For ccc, Copilot and Codex session lookup falls back to a new session when Python is too old or unavailable.",
+      "statement": "If a Python plugin fails on launch, check python3 --version in the shell that starts the client; Python 3.9 or newer is required (works with default macOS Python). For ccc, Copilot and Codex session lookup falls back to a new session when Python is too old or unavailable.",
       "evidence": [
         {
           "resource": "repo://README.md#L29-L32",
-          "version": "repo-lines-v1:sha256:176687ada4ecb636a02eff6300a3a99a279430294dc2a8916cc17e21adb8a232:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTI5NzA3ZjQyYjVkYzgyODkyNDdhZGQ2YTU0YTc0ZWFlOWU3YmNmMTY0NTllNjg5NDg0MGNiNDc2ZmIwMWVhYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODkyZjMyNzYwODg4NTJjOGVmYzI3NThmNDRkY2U4YmFmOTM3OTc5MGRmZTJmODA5MWU5YjkxYTUyYThlZmM2YyJ9"
+          "version": "repo-lines-v1:sha256:e6cbea9237638f8e88df0a2dd0beeb615f0cbcf0825e2c54b75e76a97dc9800a:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMGNmNjEzODEwMThiZTliYjgzNGQxYWMyNTExODhhZjVmMzM4NzEyYTQxOTY5ZDhjNjJhZmVmM2Y0NGRhZTFjNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2UzMWUzM2RlM2I4ZDI2ZTJjZDVlZjU1MWI3OTQ1Yzc4MjdhM2I2M2NkYzU1MWViYmI2YmI4Zjg3YmZiODFkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODkyZjMyNzYwODg4NTJjOGVmYzI3NThmNDRkY2U4YmFmOTM3OTc5MGRmZTJmODA5MWU5YjkxYTUyYThlZmM2YyJ9"
         },
         {
           "resource": "repo://ccc/README.md#L63-L69",
-          "version": "repo-lines-v1:sha256:6457ba488d1f447e94c33839fea4e664c5f84a0238c9edb8662330000798da92:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDU0ZWNmNTAzNjA5ZTMxNzI5MzM4ZDlmZmY3MWY3MWQ4ZGVkNWI2ZGRjMzRhYjRhNThmMjU4NzY5OTY0MTMyYiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZmQxMDMwYTIzZThhOTM4OTdiY2RmMDNkN2M5MzVkNTg2ZmFkMWVhODAzZDY1OGJmZDRmZDAxZDkxOWYxYmI0ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzZiOTEyOTkzY2M2YWFhMWJhM2RlNjdhZjAyYTQyMTBlYzljYTA2NWExNTA3Yzc5NDk0MDc1MWU0YTVkZTAyNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjdmMzIwMTgyZWE5YjEwYTNhNTE0OTlkOWI1YzY3MzkxYTE1Y2ZiNWFmNDIxOTBmMWFjYjU2MjI2NTVhYWIwOSJ9"
+          "version": "repo-lines-v1:sha256:20495e9190e1e52234b4c791b4e595641277e4240844c222dc5186b2f01e1049:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDU0ZWNmNTAzNjA5ZTMxNzI5MzM4ZDlmZmY3MWY3MWQ4ZGVkNWI2ZGRjMzRhYjRhNThmMjU4NzY5OTY0MTMyYiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTc1OGFkZDllNDBmMzY2YTU2Y2Q2OGQ2YmFlNzhlZThjOTBhMDE5YmE2ZTFmNTJlMzk1MGRkMDdkOTY5NmFkOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzZiOTEyOTkzY2M2YWFhMWJhM2RlNjdhZjAyYTQyMTBlYzljYTA2NWExNTA3Yzc5NDk0MDc1MWU0YTVkZTAyNyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjdmMzIwMTgyZWE5YjEwYTNhNTE0OTlkOWI1YzY3MzkxYTE1Y2ZiNWFmNDIxOTBmMWFjYjU2MjI2NTVhYWIwOSJ9"
         }
       ]
     },
@@ -85,6 +85,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2026-12-30T10:28:49.339Z"
+    "at": "2027-01-01T21:45:05.701Z"
   }
 }

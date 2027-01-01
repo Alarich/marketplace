@@ -282,14 +282,25 @@ def test_installer_finds_existing_python(repo):
     (repo.root / ".agents/skills/devtools/SKILL.md").unlink()
     assert repo.install().returncode == 0
     tools = repo.root / "tools"
+    no_toml_python = """#!/bin/sh
+if [ "$1" = -c ]; then
+    case "$2" in
+        *version_info*) exit 0 ;;
+        *) exit 1 ;;
+    esac
+fi
+echo no-toml
+"""
     old_python = """#!/bin/sh
 if [ "$1" = -c ]; then
-    [ "$2" = 'import tomllib' ]
-    exit $?
+    case "$2" in
+        *version_info*) exit 1 ;;
+        *) exit 0 ;;
+    esac
 fi
 echo too-old
 """
-    repo.write("tools/python3", old_python, 0o755)
+    repo.write("tools/python3", no_toml_python, 0o755)
     repo.write("tools/python3.11", old_python, 0o755)
     (tools / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
 
@@ -298,7 +309,7 @@ echo too-old
     assert setup.returncode == 0
     assert undo.returncode == 1
     assert setup.stdout == undo.stdout == ""
-    assert "Python 3.12 or newer is required" in setup.stderr
+    assert "Python 3.11+ or Python 3.9+ with tomli is required" in setup.stderr
     assert undo.stderr == setup.stderr
 
     def run():
@@ -309,7 +320,7 @@ echo too-old
     repo.write(
         "tools/uv",
         """#!/bin/sh
-[ "$*" = "python find --no-python-downloads >=3.12" ] || exit 1
+[ "$*" = "python find --no-python-downloads >=3.11" ] || exit 1
 echo "$PATH/new python"
 """,
         0o755,
@@ -320,11 +331,19 @@ echo "$PATH/new python"
     assert run() == f"uv {repo.root}/devtools/lib/rust_cache.py --undo"
     repo.write("tools/python3.14", old_python, 0o755)
     repo.write(
-        "tools/python3.12", '#!/bin/sh\n[ "$1" = -c ] && exit 0\necho path\n', 0o755
+        "tools/python3.11", '#!/bin/sh\n[ "$1" = -c ] && exit 0\necho path\n', 0o755
     )
     assert run() == "path"
     repo.write(
-        "tools/python3", '#!/bin/sh\n[ "$1" = -c ] && exit 0\necho default\n', 0o755
+        "tools/python3",
+        """#!/bin/sh
+if [ "$1" = -c ]; then
+    [ "$2" != 'import tomllib' ]
+    exit $?
+fi
+echo default
+""",
+        0o755,
     )
     assert run() == "default"
 

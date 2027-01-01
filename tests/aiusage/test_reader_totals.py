@@ -99,7 +99,7 @@ def summed(items):
         for provider, model, *counts in parts:
             old = totals.get((date[-2:], provider, model), (0,) * 5)
             totals[date[-2:], provider, model] = tuple(
-                a + b for a, b in zip(old, counts, strict=False)
+                a + b for a, b in zip(old, counts)
             )
     return totals
 
@@ -774,7 +774,7 @@ def pi_logs(request, tmp_path):
                 "role": "assistant",
                 "provider": provider,
                 "model": model,
-                "usage": dict(zip(fields, (*counts, 9999), strict=False)),
+                "usage": dict(zip(fields, (*counts, 9999))),
             },
         }
 

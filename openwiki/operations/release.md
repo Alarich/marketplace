@@ -5,7 +5,7 @@ description: "Verify packaging, client behavior, public safety and release readi
 tags: [release, validation, packaging]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-31T08:20:25.978Z
+    at: 2027-01-01T21:45:05.701Z
 sources:
   - id: openwiki-source-7f1128611d8d832ea8e26c38
     resource: repo://.github/workflows/validate.yml
@@ -15,7 +15,7 @@ sources:
     resource: repo://docs/tool-development.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "claude-code", at: "2026-12-31T08:20:25.978Z" }
+generated: { by: "claude-code", at: "2027-01-01T21:45:05.701Z" }
 ---
 
 ## Prepare the release candidate
@@ -26,7 +26,7 @@ Start a new plugin at `0.1.0`. Keep the newest changelog sentence aligned with t
 
 ## Run the validation gate
 
-Use Python 3.12 or later and Node.js 22.22 or later, and install pinned tools and OpenWiki with `devtools/install`. Run `devtools/validate --changed` while working and run the full `devtools/validate` unpiped on the release candidate. Inspect failures and skips. The `23-wiki` item fails when a claim of this wiki no longer matches its source. Evidence `repo://README.md#L79-L81` and `repo://docs/tool-development.md#L110-L114` and `repo://docs/release-checklist.md#L11-L13`.
+Use Python 3.9 or later and Node.js 22.22 or later, and install pinned tools and OpenWiki with `devtools/install`. Run `devtools/validate --changed` while working and run the full `devtools/validate` unpiped on the release candidate. Inspect failures and skips. The `23-wiki` item fails when a claim of this wiki no longer matches its source. Evidence `repo://README.md#L79-L81` and `repo://docs/tool-development.md#L110-L114` and `repo://docs/release-checklist.md#L11-L13`.
 
 GitHub runs Linux validation on pull requests, pushes to main and manual runs. The optional Apple Silicon job is advisory. Main reuses a recent successful PR check only when the merge, head, previous main commit, tree and Linux environment match. Evidence `repo://.github/workflows/validate.yml#L3-L12` and `repo://.github/workflows/validate.yml#L23-L32` and `repo://.github/workflows/validate.yml#L121-L135` and `repo://docs/tool-development.md#L109-L110`.
 

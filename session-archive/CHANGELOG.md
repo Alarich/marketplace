@@ -1,5 +1,9 @@
 # session-archive changelog
 
+## 0.2.2
+
+- Restores Python 3.9+ compatibility.
+
 ## 0.2.1
 
 - Sync keeps one archive per session log, the longer one, and no longer saves a shorter version beside it.

@@ -1,5 +1,9 @@
 # github-report changelog
 
+## 0.1.2
+
+- Restores Python 3.9+ compatibility.
+
 ## 0.1.1
 
 - Requires Python 3.12 or newer.

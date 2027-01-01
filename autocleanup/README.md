@@ -14,7 +14,7 @@ On exit, a detached process checks for live jobs and mounts before moving each e
 
 ## Install
 
-Linux with Python 3.12 or newer. Register the marketplace once per client.
+Linux with Python 3.9 or newer. Register the marketplace once per client.
 
 Claude Code
 

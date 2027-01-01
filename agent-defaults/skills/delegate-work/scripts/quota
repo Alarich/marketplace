@@ -121,11 +121,7 @@ def neon(probe):
     if re.search(r"429|quota|cooling|RESOURCE_EXHAUSTED", text, re.I):
         m = re.search(r"Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", text)
         secs = (
-            sum(
-                int(v or 0) * f for v, f in zip(m.groups(), (3600, 60, 1), strict=False)
-            )
-            if m
-            else 0
+            sum(int(v or 0) * f for v, f in zip(m.groups(), (3600, 60, 1))) if m else 0
         )
         until = NOW + (secs or 1800)
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)

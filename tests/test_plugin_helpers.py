@@ -20,8 +20,8 @@ SETUP_CHECK = ROOT / "lib" / "setup-check"
 
 
 def test_old_python_explains_how_to_upgrade(monkeypatch):
-    with pytest.raises(SystemExit, match="Python 3.12 or newer"):
-        monkeypatch.setattr(sys, "version_info", (3, 11, 0))
+    with pytest.raises(SystemExit, match="Python 3.9 or newer"):
+        monkeypatch.setattr(sys, "version_info", (3, 8, 0))
         aidt_paths.require_python()
 
 

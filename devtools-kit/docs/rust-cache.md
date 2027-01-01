@@ -6,7 +6,7 @@ In a trusted Rust project, run `devtools/install` once. The kit detects root and
 python3 devtools/lib/rust_cache.py
 ```
 
-Setup requires Python 3.12 or newer. If `python3` is missing or too old, the generated installer looks for an existing interpreter on PATH or through uv with downloads disabled. Use a Python 3.12 or newer interpreter when invoking the helper directly. The helper checks the SHA-256 of Mozilla's sccache 0.23.0 archive for Linux (including WSL) or macOS on x86-64 or ARM64. If setup is unavailable, read the warning and continue with ordinary Cargo.
+Setup needs Python 3.11+ or Python 3.9–3.10 with `tomli`. If `python3` lacks a TOML reader, the generated installer looks for an existing interpreter on PATH or through uv with downloads disabled. It checks the SHA-256 of Mozilla's sccache 0.23.0 archive for Linux (including WSL) or macOS on x86-64 or ARM64. If setup is unavailable, read the warning and continue with ordinary Cargo.
 
 The default applies to the whole trusted account. It adds only `build.rustc-wrapper` to Cargo home's `config` or `config.toml`. Setup and undo refuse symlinks and homes with both names present. Existing wrappers win. The adapter resolves rustup proxies in the checkout so the cache server sees the project toolchain even without a default. No shell profile changes. Set `RUSTC_WRAPPER=` for one uncached command. A missing binary, explicit sccache settings, incremental compilation and server connection failures fall back to the compiler. Keep Cargo's target directory warm. Reuse helps most when dependencies have to build again in another target.
 

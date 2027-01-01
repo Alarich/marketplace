@@ -1,5 +1,9 @@
 # aiusage changelog
 
+## 0.4.1
+
+- Restores Python 3.9+ compatibility, including trailing `Z` timestamps in sync markers.
+
 ## 0.4.0
 
 - Preview historical usage changes on a standalone backup with cached prices before reingesting.

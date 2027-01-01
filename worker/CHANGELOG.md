@@ -1,5 +1,9 @@
 # worker changelog
 
+## 0.1.5
+
+- Restores Python 3.9+ compatibility for the check and evaluation scripts.
+
 ## 0.1.4
 
 - The check and evaluation scripts now require Python 3.12 or newer.

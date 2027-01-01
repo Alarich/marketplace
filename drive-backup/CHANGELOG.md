@@ -1,5 +1,9 @@
 # drive-backup changelog
 
+## 0.5.2
+
+- Restores Python 3.9+ compatibility.
+
 ## 0.5.1
 
 - `doctor` now quotes the password path in the `chmod` command it suggests, so the command also works for a path with spaces.

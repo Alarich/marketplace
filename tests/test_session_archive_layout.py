@@ -580,3 +580,21 @@ def test_pi_parent_directly_in_a_custom_root(pi_child):
     child.write_text("{}\n", encoding="utf-8")
     for reference in ("/data/pi/p.jsonl", "/p.jsonl"):
         assert layout.pi_parent_path(child, reference) == sessions / "p.jsonl.gz"
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        ("2026-01-01T00:00:00z", "2026-01-01T00:00:00Z"),
+        ("2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00Z"),
+        ("2026-01-01T00:00:00", "2026-01-01T00:00:00Z"),
+        ("not-a-date", None),
+        ("Z", None),
+        ("", None),
+        (None, None),
+        (123, None),
+    ],
+)
+def test_sync_date_parses_z_offset_naive_and_invalid(raw, expected):
+    assert layout._sync_date(raw) == expected

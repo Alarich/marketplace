@@ -1,5 +1,9 @@
 # autocleanup changelog
 
+## 0.1.3
+
+- Restores Python 3.9+ support in the plugin documentation.
+
 ## 0.1.2
 
 - Session files are no longer left behind when the exiting hook itself looked like a running job.
