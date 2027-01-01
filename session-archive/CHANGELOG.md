@@ -1,5 +1,9 @@
 # session-archive changelog
 
+## 0.2.1
+
+- Sync keeps one archive per session log, the longer one, and no longer saves a shorter version beside it.
+
 ## 0.2.0
 
 - Sync preserves divergent shorter logs privately beside the longer archive without counting a session twice.
