@@ -5,7 +5,7 @@
 It does four things. If one fails, the others still run, and the command ends with an error.
 
 1. **Rules.** It runs `agent-defaults install` for each client that has a home folder.
-2. **Plugin.** It adds agent-defaults to Claude Code, Copilot CLI, Codex and Pi where it is missing. On Windows it copies this plugin's skills instead, because the hooks need a POSIX shell.
+2. **Plugin.** It adds agent-defaults to Claude Code, Copilot CLI, Codex and Pi where it is missing. On Windows it copies this plugin's skills instead, because the hooks need a POSIX shell. Pi loads the plugin from its folder, so it is only added from a clone.
 3. **External skills.** It downloads the skills in the table below.
 4. **OpenSpec.** It installs the OpenSpec command and its dependencies.
 

@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.16
+
+`agent-setup` now installs the plugin in a Codex that only lists it and registers Pi from a clone only, and the timer guard allows loops that count up to a limit, judges the branches of `if` apart and sees waits in redirect targets.
+
 ## 0.2.15
 
 The timer guard also blocks loops that poll another machine, such as with `gh` or `curl`, and waits inside `if` and `$(...)`.

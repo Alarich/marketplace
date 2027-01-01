@@ -14,6 +14,17 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 from timers import waits_on_clock  # noqa: E402
 
 BLOCKED = [
+    "while [ $i -lt 5 ]; do sleep 10; curl -f url || continue; i=$((i+1)); done",
+    "while [ $i -lt 5 ]; do i=$((i+1)); flock .lock make || break; done",
+    "for i in 1 2 3; do flock .lock make || break; done",
+    'cat < "$(flock .lock cat latest)"',
+    "make > $(sleep 60; echo log)",
+    "i=0; while [ $i -lt 100 ]; do gh pr checks 5 && break; i=$((i+1)); sleep 30; done",
+    "i=0; while [ $i -lt 30 ]; do tail -1 log; i=$((i + 1)); sleep 10; done",
+    "while [ $i -lt 3 ]; do curl -sf url; sleep 2; done",
+    "while [ $n -lt 3 ]; do curl -sf url; i=$((i+1)); sleep 2; done",
+    "if [ -f x ]; then sleep 60 & fi; wait",
+    "if [ -f x ]; then echo; elif sleep 8; then sleep 3; fi | tail -1",
     "for i in $(seq 100); do echo try $i; gh pr checks 5 && break; sleep 30; done",
     "for i in $(seq 100); do if gh pr checks 5; then break; fi; sleep 30; done",
     "for x in $(until gh api x; do sleep 30; done); do echo $x; done",
@@ -123,6 +134,14 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    "while [ $i -lt 5 ]; do i=$((i+1)); curl -X POST url || continue; sleep 2; done",
+    "for i in 1 2 3; do flock -n .lock make || break; done",
+    'i=0; while test "$i" -lt 3; do curl -X POST "$url"; i=$((i+1)); sleep 2; done',
+    "i=0; until [ ${i} -ge 3 ]; do curl -X POST url; sleep 2; i=$(( $i + 1 )); done",
+    "if test -f x; then sleep 60 & else wait; fi",
+    "if test -f x; then sleep 8; echo; elif sleep 3; then echo; fi | tail -1",
+    "grep -m1 ready < <(tail -f log)",
+    "cat < $(ls -t | head -1)",
     "for n in $(sleep 6; seq 3); do echo $n; done | sort",
     "for do gh x && break; sleep 9; done",
     "for n in $(seq 100); do gh pr comment $n -b hi || exit 1; sleep 5; done",
