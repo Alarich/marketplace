@@ -25,8 +25,9 @@ The guard sorts each part of a command into one of three kinds. Inert parts do n
 | `until [ "$(date +%H)" = 17 ]; do sleep 30; done` | blocked | polling the clock |
 | `timeout 60 bash -c 'until curl -sf url; do sleep 2; done'` | allowed | the timeout covers the whole loop for at most a minute |
 | `until curl -sf url; do sleep 2; done`, `until gh run view 5 \| grep -q completed; do sleep 30; done` | blocked | polling another machine with `curl`, `wget`, `gh`, `glab`, `nc` or `ping` |
-| `if true; then flock .lock make; fi`, `out=$(sleep 60)` | blocked | same wait inside `if` or a substitution |
+| `if true; then flock .lock make; fi`, `out=$(sleep 60)` | blocked | same wait inside `if`, a substitution or a redirect target |
 | `for i in $(seq 20); do curl -sf url && break; sleep 10; done` | allowed | can end early, and in 4 minutes at the latest |
+| `i=0; while [ $i -lt 3 ]; do curl -X POST url; i=$((i+1)); sleep 2; done` | allowed | counts up to a limit, so it is judged like `for` |
 | `for i in $(seq 100); do [ -f done ] && break; sleep 30; done` | blocked | can poll for more than 4 minutes |
 | `for i in $(seq 20); do [ -f done ] \|\| sleep 10; done` | allowed | can end early, and in 4 minutes at the latest |
 | `for i in $(seq 30); do free -m; sleep 1; done` | allowed | sampling in short steps |

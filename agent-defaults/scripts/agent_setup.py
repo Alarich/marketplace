@@ -23,6 +23,7 @@ LOCK = ROOT / "external" / "skills.json"
 OPENSPEC = ROOT / "external" / "openspec"
 OPENSPEC_PACKAGE = "node_modules/@fission-ai/openspec"
 PLUGIN = "agent-defaults@ai-dev-tools"
+CACHE = "/plugins/cache/"  # where clients keep a folder for each plugin version
 MARKETPLACE = "https://github.com/alarich/marketplace"
 WINDOWS = os.name == "nt"
 
@@ -296,6 +297,36 @@ def install_rules():
     print(run(sys.executable, script, "install", env=env).strip())
 
 
+def has_plugin(listing):
+    """Codex also lists the plugins of a marketplace that are not installed."""
+    return any(
+        PLUGIN in line.split() and "not installed" not in line
+        for line in listing.splitlines()
+    )
+
+
+def install_in_pi():
+    """Pi loads the plugin from a folder, so that must be one which no client update replaces."""
+    # Pi lists a package relative to its own folder, and also by its full path while that exists.
+    base = home("PI_CODING_AGENT_DIR", ".pi/agent")
+    found = {
+        os.path.normpath(base / line.strip())
+        for line in run("pi", "list").splitlines()
+        if "agent-defaults" in line
+    }
+    replaced = {path for path in found if CACHE in path}
+    if found - replaced:
+        return False
+    if CACHE in ROOT.as_posix():
+        raise SetupError(
+            f"pi: run this from a clone, because updates replace the folder {ROOT}"
+        )
+    run("pi", "install", str(ROOT))
+    for path in sorted(replaced):
+        run("pi", "remove", path)
+    return True
+
+
 def install_plugin():
     """Add this plugin to the clients that lack it. Updates stay with each client."""
     problems = []
@@ -309,11 +340,10 @@ def install_plugin():
             continue
         try:
             if client == "pi":
-                if "agent-defaults" in run("pi", "list"):
+                if not install_in_pi():
                     continue
-                run("pi", add, str(ROOT))
             else:
-                if PLUGIN in run(client, "plugin", "list"):
+                if has_plugin(run(client, "plugin", "list")):
                     continue
                 if "ai-dev-tools" not in run(client, "plugin", "marketplace", "list"):
                     run(client, "plugin", "marketplace", "add", MARKETPLACE)

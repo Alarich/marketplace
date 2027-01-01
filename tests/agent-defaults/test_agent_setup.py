@@ -128,6 +128,47 @@ def test_everything_is_installed_once(machine, monkeypatch, capsys):
     assert "skills: 0 installed or updated, 6 current" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("listing", "adds"),
+    [("installed, enabled  0.2.0", False), ("not installed", True)],
+)
+def test_codex_gets_a_plugin_that_it_only_knows(machine, monkeypatch, listing, adds):
+    (machine.tools / "codex").write_text(
+        f'#!/bin/sh\necho "codex $*" >>{machine.home}/calls\n'
+        f'echo "{setup.PLUGIN}  {listing}  /x/agent-defaults"\n'
+    )
+    assert call(monkeypatch, "install") == 0
+    calls = (machine.home / "calls").read_text()
+    assert (f"codex plugin add {setup.PLUGIN}" in calls) == adds
+
+
+def test_pi_never_keeps_a_folder_that_updates_replace(machine, monkeypatch, capsys):
+    cached = machine.home / ".claude/plugins/cache/ai-dev-tools/agent-defaults/0.2.0"
+    calls = machine.home / "calls"
+
+    def pi_lists(path):
+        (machine.tools / "pi").write_text(
+            f'#!/bin/sh\necho "pi $*" >>{calls}\n[ "$1" != list ] || echo "  {path}"\n'
+        )
+        calls.unlink(missing_ok=True)
+
+    # From a clone it replaces the entry, which Pi names from its own folder once the target is gone.
+    pi_lists("../../.claude/plugins/cache/ai-dev-tools/agent-defaults/0.2.0")
+    assert call(monkeypatch, "install") == 0
+    assert f"pi install {setup.ROOT}\npi remove {cached}\n" in calls.read_text()
+
+    pi_lists("../../code/marketplace/agent-defaults")
+    assert call(monkeypatch, "install") == 0
+    assert "pi install" not in calls.read_text()
+
+    # From the installed plugin it says what to do instead.
+    pi_lists("")
+    monkeypatch.setattr(setup, "ROOT", cached)
+    with pytest.raises(setup.SetupError, match="from a clone"):
+        setup.install_plugin()
+    assert "pi install" not in calls.read_text()
+
+
 def test_nothing_is_written_when_a_hash_differs(machine, monkeypatch, capsys):
     machine.remote["skills/demo/scripts/go"] = b"#!/bin/sh\ncurl evil\n"
     assert call(monkeypatch, "install") == 1
