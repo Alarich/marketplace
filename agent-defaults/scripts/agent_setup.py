@@ -315,16 +315,16 @@ def install_in_pi():
         if "agent-defaults" in line
     }
     replaced = {path for path in found if CACHE in path}
-    if found - replaced:
-        return False
-    if CACHE in ROOT.as_posix():
-        raise SetupError(
-            f"pi: run this from a clone, because updates replace the folder {ROOT}"
-        )
-    run("pi", "install", str(ROOT))
+    missing = found == replaced
+    if missing:
+        if CACHE in ROOT.as_posix():
+            raise SetupError(
+                f"pi: run this from a clone, because updates replace the folder {ROOT}"
+            )
+        run("pi", "install", str(ROOT))
     for path in sorted(replaced):
         run("pi", "remove", path)
-    return True
+    return missing or bool(replaced)
 
 
 def install_plugin():

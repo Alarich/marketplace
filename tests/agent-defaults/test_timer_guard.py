@@ -14,6 +14,9 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 from timers import waits_on_clock  # noqa: E402
 
 BLOCKED = [
+    "while [ $i -lt 5 ]; do sleep 10; curl -f url || continue; i=$((i+1)); done",
+    "while [ $i -lt 5 ]; do i=$((i+1)); flock .lock make || break; done",
+    "for i in 1 2 3; do flock .lock make || break; done",
     'cat < "$(flock .lock cat latest)"',
     "make > $(sleep 60; echo log)",
     "i=0; while [ $i -lt 100 ]; do gh pr checks 5 && break; i=$((i+1)); sleep 30; done",
@@ -131,6 +134,8 @@ BLOCKED = [
     "sleep 118; if grep -q x log; then echo ok; fi",
 ]
 ALLOWED = [
+    "while [ $i -lt 5 ]; do i=$((i+1)); curl -X POST url || continue; sleep 2; done",
+    "for i in 1 2 3; do flock -n .lock make || break; done",
     'i=0; while test "$i" -lt 3; do curl -X POST "$url"; i=$((i+1)); sleep 2; done',
     "i=0; until [ ${i} -ge 3 ]; do curl -X POST url; sleep 2; i=$(( $i + 1 )); done",
     "if test -f x; then sleep 60 & else wait; fi",

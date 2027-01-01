@@ -161,6 +161,12 @@ def test_pi_never_keeps_a_folder_that_updates_replace(machine, monkeypatch, caps
     assert call(monkeypatch, "install") == 0
     assert "pi install" not in calls.read_text()
 
+    # An earlier run that could not remove the old entry is finished.
+    pi_lists(f"../../code/marketplace/agent-defaults\n  {cached}")
+    assert call(monkeypatch, "install") == 0
+    assert "pi install" not in calls.read_text()
+    assert f"pi remove {cached}\n" in calls.read_text()
+
     # From the installed plugin it says what to do instead.
     pi_lists("")
     monkeypatch.setattr(setup, "ROOT", cached)

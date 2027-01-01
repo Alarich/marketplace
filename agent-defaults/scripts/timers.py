@@ -566,14 +566,18 @@ def counted(keyword, condition, body):
     if not match:
         return None
     step = re.compile(rf"{match[1]}=\$\(\(\s*\$?{match[1]}\s*\+\s*1\s*\)\)")
-    counts = any(
-        len(pipeline) == 1
-        and not background
-        and pipeline[0][0] == "simple"
-        and any(step.fullmatch(word) for word in pipeline[0][1])
-        for pipeline, background in body
-    )
-    return (match[1], int(match[3]) + (match[2] in ("le", "gt"))) if counts else None
+    for i, (pipeline, background) in enumerate(body):
+        if (
+            len(pipeline) == 1
+            and not background
+            and pipeline[0][0] == "simple"
+            and any(step.fullmatch(word) for word in pipeline[0][1])
+        ):
+            # A `continue` before the step would skip it.
+            if "continue" in names(body[:i]):
+                return None
+            return match[1], int(match[3]) + (match[2] in ("le", "gt"))
+    return None
 
 
 def measure_loop(keyword, items, condition, body):
@@ -591,6 +595,8 @@ def measure_loop(keyword, items, condition, body):
         if waited and kind != WORK and not {"read", "exec"} & set(names(condition)):
             return (FOREVER if kind == INERT else POLL), INERT
         return 0, kind
+    if waited >= POLL:
+        return waited, kind
     # An early exit does not make a long poll safe.
     variable, rounds = count or (items[0], repeats(items))
     polls = EXITS & commands and asks_remote(variable, parts)
