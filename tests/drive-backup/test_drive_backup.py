@@ -9,7 +9,6 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import unittest
 import zipfile
@@ -263,10 +262,10 @@ esac
         source.write_text("invalid")
         self.configure(sources=[], private={"sqlite": [str(source)]})
         failure = self.run_cmd(TOOL, "backup", ok=False)
-        self.assertIn("entry 1", failure.stderr)
-        self.assertIn(
-            "SQLITE_NOTADB" if sys.version_info >= (3, 11) else "OperationalError",
+        self.assertRegex(
             failure.stderr,
+            r"SQLite backup incomplete at private\.sqlite entry 1\. "
+            r"(?:SQLITE_NOTADB|DatabaseError|OperationalError)\b",
         )
         self.assertFalse((self.root / "data/drive-backup/sqlite-exports").exists())
         self.assertEqual(list((self.drive / "private/snapshots").iterdir()), [])
