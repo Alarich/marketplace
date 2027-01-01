@@ -1106,6 +1106,10 @@ def test_aiusage_lastsync_is_tracked_per_db(tmp_path):
     assert not aiusage._lastsync_is_fresh(marker)
     aiusage._lastsync_write(marker)
     assert aiusage._lastsync_is_fresh(marker)
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    data["collected_at"] = data["collected_at"].replace("+00:00", "Z")
+    marker.write_text(json.dumps(data) + "\n", encoding="utf-8")
+    assert aiusage._lastsync_is_fresh(marker)
 
 
 COPILOT_FIXTURE = ROOT / "tests" / "fixtures" / "copilot" / "session-state"

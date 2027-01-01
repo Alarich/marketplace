@@ -19,7 +19,7 @@ Reports number mirrored hosts in local directory order. Times are UTC. A failed 
 
 ## Install
 
-Use Python 3.12 or newer as `python3`.
+Use Python 3.9 or newer as `python3`.
 
 Claude Code
 

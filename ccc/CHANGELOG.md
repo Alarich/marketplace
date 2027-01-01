@@ -1,5 +1,9 @@
 # ccc changelog
 
+## 0.1.3
+
+- Restores Python 3.9+ support for Codex and Copilot session lookup.
+
 ## 0.1.2
 
 - Codex and Copilot session lookup now requires Python 3.12 or newer.

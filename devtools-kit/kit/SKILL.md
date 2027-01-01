@@ -6,7 +6,7 @@ description: The manual for this repository's development commands in devtools/.
 # Development commands
 
 Use these commands instead of working a procedure out by hand. `devtools/help` lists them, and each explains itself with `--help`.
-The development commands require Python 3.12 or newer.
+The development commands require Python 3.9 or newer.
 
 | When | Command |
 |---|---|

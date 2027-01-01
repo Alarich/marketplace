@@ -106,14 +106,14 @@ def download(lock):
         )
     wrong = [
         f"{source['repo']}/{path}"
-        for (source, path, entry), content in zip(wanted, contents, strict=True)
+        for (source, path, entry), content in zip(wanted, contents)
         if sha256(content) != entry["sha256"]
     ]
     if wrong:
         raise SetupError(f"downloaded files differ from the lock: {', '.join(wrong)}")
     by_path = {
         (source["repo"], path): (content, entry.get("executable", False))
-        for (source, path, entry), content in zip(wanted, contents, strict=True)
+        for (source, path, entry), content in zip(wanted, contents)
     }
     skills, agents = {}, {}
     for source in lock["sources"]:
@@ -538,7 +538,7 @@ def relock():
             contents = pool.map(
                 lambda path, s=source: fetch(s["repo"], s["commit"], path), paths
             )
-        for path, content in zip(paths, contents, strict=True):
+        for path, content in zip(paths, contents):
             entry = {"sha256": sha256(content)}
             if files[path] == "100755":
                 entry["executable"] = True

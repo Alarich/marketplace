@@ -1,5 +1,9 @@
 # session-analyzer changelog
 
+## 0.3.1
+
+- Restores Python 3.9+ compatibility, including trailing `Z` sync timestamps.
+
 ## 0.3.0
 
 - After `sync`, rank repeated command failures by non-overlapping minutes before a changed command succeeded.

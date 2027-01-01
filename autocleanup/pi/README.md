@@ -1,6 +1,6 @@
 # Pi installation
 
-On Linux with Python 3.12 or newer installed, keep the `autocleanup` directory intact so the
+On Linux with Python 3.9 or newer installed, keep the `autocleanup` directory intact so the
 extension can find `hooks/cleanup.py`. To load it for one run from the repository
 root:
 

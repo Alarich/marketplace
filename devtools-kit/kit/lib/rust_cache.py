@@ -103,7 +103,7 @@ def write(path, data, mode=0o600):
 
 
 def parse(text):
-    # Older generated installers are repository-owned and can still select these interpreters.
+    # Python 3.9 and 3.10 need tomli; Python 3.11+ ships tomllib in the stdlib.
     if sys.version_info >= (3, 11):
         import tomllib
     else:

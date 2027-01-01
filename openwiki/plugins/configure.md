@@ -5,7 +5,7 @@ description: "Resolve config and data homes, first-run prerequisites and consent
 tags: [configuration, storage, setup]
 verified:
   - by: openwiki/0.11.0
-    at: 2026-12-30T21:04:29.540Z
+    at: 2027-01-01T21:45:05.701Z
 sources:
   - id: openwiki-source-2a01509cea3ed6e672ced8c9
     resource: repo://ccc/hooks/hooks.json

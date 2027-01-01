@@ -664,7 +664,7 @@ def test_claude_bills_the_most_complete_copy_of_a_response(tmp_path, final):
     times = ["2026-04-20T23:59:58Z", "2026-04-20T23:59:59Z", "2026-04-21T00:00:00Z"]
     usages: list[dict] = [{"input_tokens": 5, "output_tokens": 1}] * 3
     usages[final] = {"input_tokens": 5, "output_tokens": 90, "speed": "standard"}
-    records = [claude_turn("a", *pair) for pair in zip(times, usages, strict=False)]
+    records = [claude_turn("a", *pair) for pair in zip(times, usages)]
     write_records(tmp_path / "session.jsonl", records)
 
     out = json.loads(

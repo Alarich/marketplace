@@ -41,7 +41,7 @@ Ask the agent to use the `openwiki-onboarding` skill to onboard the current repo
 
 ## Configuration
 
-The plugin has no settings file. Native generation requires Node.js 22.22.0 or later, the pinned LangChain OpenWiki release, and its integration for the active client. Onboarding requires both [setup](skills/openwiki-onboarding/references/setup.md) and [maintenance](skills/openwiki-onboarding/references/maintenance.md). The snapshot helper requires Python 3.12 or later and accepts an explicit source list and output directory.
+The plugin has no settings file. Native generation requires Node.js 22.22.0 or later, the pinned LangChain OpenWiki release, and its integration for the active client. Onboarding requires both [setup](skills/openwiki-onboarding/references/setup.md) and [maintenance](skills/openwiki-onboarding/references/maintenance.md). The snapshot helper requires Python 3.9 or later and accepts an explicit source list and output directory.
 
 ## Data
 

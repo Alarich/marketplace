@@ -491,6 +491,8 @@ def open_jsonl(path: Path) -> Generator[IO[str], None, None]:
 
 def _sync_date(value: object) -> str | None:
     if isinstance(value, str):
+        if value.endswith(("Z", "z")):
+            value = value[:-1] + "+00:00"
         try:
             stamp = datetime.fromisoformat(value)
             if stamp.tzinfo is None:

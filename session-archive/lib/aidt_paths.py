@@ -14,8 +14,8 @@ APP_DIR = "ai-dev-tools"
 
 
 def require_python() -> None:
-    if sys.version_info < (3, 12):
-        raise SystemExit("Put Python 3.12 or newer on PATH as python3.")
+    if sys.version_info < (3, 9):
+        raise SystemExit("Put Python 3.9 or newer on PATH as python3.")
 
 
 def _absolute_env(name: str) -> Path | None:

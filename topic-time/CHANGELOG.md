@@ -1,5 +1,9 @@
 # topic-time changelog
 
+## 0.3.2
+
+- Restores Python 3.9+ compatibility, including trailing `Z` sync timestamps.
+
 ## 0.3.1
 
 - Raw searches limit gzip memory use and protect cached misses with a private local key.

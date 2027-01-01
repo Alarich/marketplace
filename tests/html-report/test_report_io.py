@@ -405,10 +405,7 @@ def test_components_preserve_dense_chart_geometry_and_exact_integer_shares(skill
     markers = rail.findall("circle")
     centers = [float(marker.attrib["cx"]) for marker in markers]
     assert len(centers) == 25
-    assert (
-        min(right - left for left, right in zip(centers, centers[1:], strict=False))
-        >= 27
-    )
+    assert min(right - left for left, right in zip(centers, centers[1:])) >= 27
 
 
 @pytest.mark.parametrize("skill", ["structured-report", "stylized-report"])

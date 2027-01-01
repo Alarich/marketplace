@@ -29,7 +29,7 @@ codex plugin add aiusage@ai-dev-tools
 
 Start a new session. Codex runs a plugin's hooks only after you trust them in `/hooks`, and asks again when an update changes them. Check installed plugins with `claude plugin list`, `copilot plugin list` or `codex plugin list`. Installed plugins stay on their version until you update them. In Claude Code run `/plugin marketplace update ai-dev-tools` followed by `/plugin update aiusage@ai-dev-tools` for the example plugin. In a shell, Copilot CLI uses `copilot plugin marketplace update ai-dev-tools` and `copilot plugin update aiusage@ai-dev-tools`. For Codex, `codex plugin marketplace upgrade ai-dev-tools` updates the marketplace and every plugin you installed from it.
 
-The Python tools and development commands require Python 3.12 or newer on Linux or macOS. Check `python3 --version` in the shell that launches your client. On macOS, if Apple's developer tools supply an older Python, install a current [Python for macOS](https://www.python.org/downloads/macos/) or use `brew install python` and put Homebrew first on `PATH`. Restart the client after changing `PATH`. Check each plugin's README for other requirements.
+Use Linux or macOS with Python 3.9 or newer as `python3` (works with default macOS Python). Check each plugin's README for other requirements.
 
 ## First run
 

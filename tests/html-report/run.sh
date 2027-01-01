@@ -8,8 +8,8 @@ dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 plugin="$(cd "$dir/../../html-report" && pwd)"
 skills="$plugin/skills"
 
-if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
-  echo "FAIL python3 3.12+ is required"; exit 1
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
+  echo "FAIL python3 3.9+ is required"; exit 1
 fi
 
 status=0

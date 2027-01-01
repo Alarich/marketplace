@@ -1,6 +1,6 @@
 {
   "name": "gitlab-report",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Archived, no longer developed. Local GitLab productivity and quality reports for the user glab is signed in as: MR, commit and review counts, current-versus-previous comparisons and quality-panel signals. Needs the glab CLI signed in.",
   "author": {
     "name": "alarich",

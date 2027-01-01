@@ -20,7 +20,7 @@ You can fix the script, permission rule or instruction that slows your agents do
 
 ## Install
 
-Use Python 3.12 or newer as `python3`.
+Use Python 3.9 or newer as `python3`.
 
 Claude Code
 

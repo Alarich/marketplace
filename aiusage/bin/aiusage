@@ -728,7 +728,7 @@ def _migrate_provider_keys(conn: sqlite3.Connection) -> None:
     if columns:
         rows = conn.execute(f"SELECT * FROM {old_table}").fetchall()
         for row in rows:
-            item = dict(zip(columns, row, strict=False))
+            item = dict(zip(columns, row))
             provider = canonical_provider_name(
                 item.get("provider")
                 or _provider_from_source_raw(item.get("source_raw"), item.get("model")),
@@ -786,7 +786,7 @@ def _migrate_provider_keys(conn: sqlite3.Connection) -> None:
     if columns:
         rows = conn.execute(f"SELECT * FROM {old_table}").fetchall()
         for row in rows:
-            item = dict(zip(columns, row, strict=False))
+            item = dict(zip(columns, row))
             provider = canonical_provider_name(item.get("provider"), item.get("model"))
             if "supported_counters" in item and item.get("supported_counters"):
                 supported_counters = item.get("supported_counters")
@@ -1688,7 +1688,6 @@ def heal_zero_cost_rows(conn: sqlite3.Connection, pricing: dict) -> int:
                     "cache_read_tokens",
                 ),
                 counts,
-                strict=False,
             )
         )
         cost = compute_cost_from_pricing(
@@ -1744,7 +1743,7 @@ def _price_logged_calls(
         entry = resolve_model_pricing(pricing, provider, model)
         known = entry is not None
         for call_id, _, *counts in rows:
-            tokens = dict(zip(DUPLICATE_KEY_COLS, counts, strict=False))
+            tokens = dict(zip(DUPLICATE_KEY_COLS, counts))
             costs[call_id] = compute_cost_from_pricing(tokens, entry) if entry else None
     conn.executemany(
         "UPDATE logged_calls SET counted_cost_usd=? WHERE tool=? AND id=?",
@@ -2321,8 +2320,7 @@ def _prepare_model_breakdown(
         if partial or (
             not reingest
             and any(
-                totals[date][key] < old
-                for key, old in zip(ROLLUP_COUNTERS, counts, strict=False)
+                totals[date][key] < old for key, old in zip(ROLLUP_COUNTERS, counts)
             )
         ):
             protected.add(date)
@@ -2357,7 +2355,7 @@ def _discard_relabeled_provisional_rows(
             "FROM daily_usage WHERE date=? AND host=? AND tool=?",
             (date, host, tool),
         ):
-            stored.update(dict(zip(DUPLICATE_KEY_COLS, counts, strict=False)))
+            stored.update(dict(zip(DUPLICATE_KEY_COLS, counts)))
             if partial and any(counts) and (provider, model) not in models:
                 relabeled.append((provider, model))
         if any(totals[key] != stored[key] for key in DUPLICATE_KEY_COLS):
@@ -2497,7 +2495,7 @@ def _store_logged_calls(
         if added:
             changed.add(group)
         elif stored[1:] != tuple(call.values()):
-            old = dict(zip(call, stored[1:], strict=False))
+            old = dict(zip(call, stored[1:]))
             conn.execute(
                 f"UPDATE logged_calls SET {', '.join(f'{key}=?' for key in call)} "
                 "WHERE tool=? AND id=?",
@@ -3006,7 +3004,7 @@ def _stored_rows(
             f"SELECT {', '.join(columns)} FROM {table} WHERE date BETWEEN ? AND ?",
             (_iso_day(since), _iso_day(until)),
         ):
-            values = dict(zip(columns, row, strict=False))
+            values = dict(zip(columns, row))
             rows.setdefault(tuple(values[c] for c in DAILY_KEY), {})[table] = row
     return rows
 
@@ -3107,9 +3105,7 @@ def _collect_requests(
                 )
                 for number, (host, _, batch) in enumerate(jobs)
             ]
-            for number, (run, (_, source, batch)) in enumerate(
-                zip(runs, jobs, strict=False)
-            ):
+            for number, (run, (_, source, batch)) in enumerate(zip(runs, jobs)):
                 error = run.result()
                 try:
                     for item in archive_source.read_items(f"{folder}/{number}"):
@@ -3403,7 +3399,7 @@ def _store_archived_days(
             unclear_tokens += unclear
             unclear_hosts.update(plan.unclear_hosts)
         for (host, provider, model), row in sorted(rows.items()):
-            tokens = dict(zip(DUPLICATE_KEY_COLS, row.counts, strict=False))
+            tokens = dict(zip(DUPLICATE_KEY_COLS, row.counts))
             entry = resolve_model_pricing(pricing, provider, model, tool=tool)
             estimated = row.shape.pop("cache_creation_estimated_tokens", 0)
             origin = {"source": archive_source.ARCHIVE_TOOL}
@@ -3773,7 +3769,7 @@ def query_shape_efficiency(
         supported = _supported_set(row[i + len(SHAPE_COUNTERS)])
         if supported:
             b["shape_rows"] += 1
-        shape_map = dict(zip(SHAPE_COUNTERS, shape_values, strict=False))
+        shape_map = dict(zip(SHAPE_COUNTERS, shape_values))
         if "assistant_turns" in supported:
             b["assistant_turns"] += shape_map.get("assistant_turns") or 0
             b["assistant_turn_output_tokens"] += out_t or 0
@@ -4598,7 +4594,7 @@ def workflow_run(conn: sqlite3.Connection, days: int) -> int:
     for tool, workflow, *_, cost, _unpriced, _estimated in rows:
         workflow_cost[tool, workflow] += cost
     rows.sort(key=lambda r: (-workflow_cost[r[0], r[1]], r[0], r[1], -r[8], r[2]))
-    sums = [sum(column) for column in zip(*(row[3:] for row in rows), strict=False)]
+    sums = [sum(column) for column in zip(*(row[3:] for row in rows))]
     print(f"=== aiusage {days}-day workflows: {window[0]} .. {window[1]} ===")
     _print_table(
         ["Tool", "Workflow", "Model", "Calls"]
@@ -4863,7 +4859,10 @@ def _lastsync_is_fresh(
             or marker["until"] < until
         ):
             return False
-        ts = datetime.fromisoformat(marker["collected_at"])
+        collected_at = marker["collected_at"]
+        if isinstance(collected_at, str) and collected_at.endswith(("Z", "z")):
+            collected_at = collected_at[:-1] + "+00:00"
+        ts = datetime.fromisoformat(collected_at)
         age = (datetime.now(timezone.utc) - ts).total_seconds()
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
         return False
@@ -5201,7 +5200,7 @@ def _preview_rows(conn: sqlite3.Connection, pricing: dict) -> dict[tuple, _Previ
             # An available rate need not have been applied. Only a genuinely
             # free combination of rates and counters explains a stored zero.
             entry = resolve_model_pricing(pricing, provider, model, tool=tool)
-            usage = dict(zip(counts, detail[: len(counts)], strict=True))
+            usage = dict(zip(counts, detail[: len(counts)]))
             missing = entry is None or compute_cost_from_pricing(usage, entry) != 0
         rows[day, host, tool, provider, model] = _PreviewRow(
             tokens or 0, cost or 0.0, int(missing), tuple(detail)
