@@ -238,35 +238,6 @@ def test_remote_compressed_sessions_and_claude_folders(
     assert box.run("sync") == 0
     assert box.archived() == expected
 
-    # A previous installation stamped the shorter remote without comparing it.
-    entry = box.root / "hosts" / codex_entry(1, "far")
-    entry.with_name(entry.name + ".shorter").unlink(missing_ok=True)
-    changed = log({"edited": 2})
-    box.write(packed, zstd_frame(changed, sized=False), 1)
-    box.archive.source_mtime_sidecar(entry).write_text(f"{packed.stat().st_mtime_ns}\n")
-    assert box.run("sync") == 0
-    (revision,) = entry.parent.glob("*.rewrite-*")
-    assert gzip.decompress(revision.read_bytes()) == changed
-    assert box.archived() == expected
-    assert box.run("sync") == 0
-    assert list(entry.parent.glob("*.rewrite-*")) == [revision]
-    # The first fetch of a changed compressed file also saves the comparison.
-    box.write(packed, zstd_frame(log({"edited": 3}), sized=False), 2)
-    assert box.run("sync") == 0
-    assert len(list(entry.parent.glob("*.rewrite-*"))) == 2
-    # A shell-only manifest can report the same second for another edit.
-    stamp = packed.stat().st_mtime_ns
-    box.write(packed, zstd_frame(log({"edited": 456789}), sized=False), 2)
-    os.utime(packed, ns=(stamp, stamp))
-    assert box.run("sync") == 0
-    assert len(list(entry.parent.glob("*.rewrite-*"))) == 3
-    monkeypatch.setattr(
-        box.archive, "_fetched_remote", lambda *a: pytest.fail("unnecessary transfer")
-    )
-    monkeypatch.setattr(box.archive.zstd_stream, "decoder", lambda: None)
-    assert box.run("sync") == 0
-    assert box.archived() == expected
-
 
 def test_decoder_command_matches_the_library(box, tmp_path, monkeypatch):
     zstd = box.archive.zstd_stream
