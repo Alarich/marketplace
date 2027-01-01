@@ -13,6 +13,7 @@ extra-paths = [
   "topic-time",
   "topic-time/lib",
   "github-report/lib",
+  "gitlab-report/lib",
   "drive-backup/lib",
   "agent-defaults/scripts",
   "autocleanup/hooks",

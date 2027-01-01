@@ -10,6 +10,7 @@ unparseable = "unparseable" # a usual spelling of "unparsable", and the name of 
 authenticat = "authenticat" # the start of several words, in a search
 caf = "caf"                 # café, written with an escape
 ategory = "ategory"         # [Cc]ategory
+noteable_type = "noteable_type" # a field of the GitLab API
 
 [files]
 # A job whose task is to correct a misspelled word.

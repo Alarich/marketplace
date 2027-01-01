@@ -57,6 +57,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [session-analyzer](session-analyzer/README.md) | Which commands waste time, fail or get refused, and session-quality reports over the archive. | yes | yes | yes |
 | [topic-time](topic-time/README.md) | Time spent on a topic or issue key, from the archive. | yes | yes | yes |
 | [github-report](github-report/README.md) | GitHub productivity and quality reports for the login `gh` is signed in as. | yes | yes | yes |
+| [gitlab-report](gitlab-report/README.md) | Archived: GitLab productivity and quality reports for the user `glab` is signed in as. | yes | yes | yes |
 | [drive-backup](drive-backup/README.md) | Hourly versioned backup of chosen local files to Google Drive, with an optional encrypted part. | yes | yes | yes |
 | [ccc](ccc/README.md) | Launcher that resumes or starts a Claude Code, Copilot CLI, Codex or pi session in the current folder. | yes | yes | yes |
 | [review](review/README.md) | Code review of GitHub pull requests, GitLab merge requests and local work, with one or three independent reviewers. | yes | yes | yes |

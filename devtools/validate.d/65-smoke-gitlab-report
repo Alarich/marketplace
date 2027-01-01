@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# gitlab-report: paths, then doctor, sync and report against the fake glab provider.
+# inputs: gitlab-report/ tests/fixtures/
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: gitlab-report"
+
+gitlab-report/bin/gitlab-report paths >/dev/null
+
+python3 - "$ROOT" "$workdir" <<'PY'
+import json
+import shlex
+import sys
+from pathlib import Path
+root, workdir = map(Path, sys.argv[1:])
+config = {
+    'provider': {'command': shlex.quote(str(root / 'tests/fixtures/gitlab-report/fake-glab')), 'timeout_sec': 5},
+    'quality': {
+        'review_bot_usernames': ['example-review-bot'],
+        'excluded_commits': {},
+        'ticket_regex': r'\b[A-Z]{2,}-\d+\b',
+        'release_title_patterns': ['^Release '],
+    },
+    'paths': {
+        'data_dir': str(workdir / 'gitlab-report-data'),
+        'cache_dir': str(workdir / 'gitlab-report-data' / 'cache'),
+        'reports_dir': str(workdir / 'gitlab-report-data' / 'reports'),
+        'log_dir': str(workdir / 'gitlab-report-logs'),
+        'lastsync_path': str(workdir / 'gitlab-report-data' / '.lastsync'),
+    },
+    'logging': {'enabled': False},
+}
+path = workdir / 'gitlab-report.json'
+path.write_text(json.dumps(config), encoding='utf-8')
+PY
+export GITLAB_REPORT_TODAY=2026-02-10
+gitlab-report/bin/gitlab-report doctor \
+  --config "$workdir/gitlab-report.json" >"$workdir/gitlab-doctor.out"
+grep -q 'signed in as example.user1 on gitlab.example.invalid' "$workdir/gitlab-doctor.out"
+gitlab-report/bin/gitlab-report sync \
+  --config "$workdir/gitlab-report.json" \
+  --days 7 \
+  --quality >"$workdir/gitlab-sync.out"
+gitlab-report/bin/gitlab-report report \
+  --config "$workdir/gitlab-report.json" \
+  --days 7 \
+  --quality >"$workdir/gitlab-report.out"
+grep -q 'example.user1 — Productivity Report' "$workdir/gitlab-report.out"
+grep -q '^## Quality$' "$workdir/gitlab-report.out"
+grep -q 'Per-Project Breakdown' "$workdir/gitlab-report.out"
