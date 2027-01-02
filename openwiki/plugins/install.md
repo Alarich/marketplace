@@ -5,7 +5,7 @@ description: "Find public plugin names, supported clients and live or copied ins
 tags: [plugins, install, codex, copilot, claude]
 verified:
   - by: openwiki/0.11.0
-    at: 2027-01-01T21:45:05.701Z
+    at: 2027-01-02T11:33:03.460Z
 sources:
   - id: openwiki-source-09160a15c85836458c6d2077
     resource: repo://.claude-plugin/marketplace.json
@@ -15,7 +15,7 @@ sources:
     resource: repo://docs/release-checklist.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "claude-code", at: "2027-01-01T12:44:57.232Z" }
+generated: { by: "claude-code", at: "2027-01-02T11:33:03.460Z" }
 ---
 
 ## Choose by task and client
@@ -36,7 +36,7 @@ Start a new session and check the active client's `plugin list`. Codex hooks req
 
 ## Refresh a local clone in Codex, Claude Code or Copilot CLI
 
-Register the absolute path of your checkout in place of the hosted URL. Claude Code and Copilot CLI read the clone live. Codex copies the plugin on install, so repeat `codex plugin add NAME@ai-dev-tools` to pick up source edits. Evidence `repo://README.md#L79-L81`.
+Register the absolute path of your checkout in place of the hosted URL. Claude Code and Copilot CLI read the clone live. Codex copies the plugin on install, so repeat `codex plugin add NAME@ai-dev-tools` to pick up source edits. Evidence `repo://README.md#L88-L90`.
 
 ## Upgrade an installed hosted version
 

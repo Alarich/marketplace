@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:9689410754d16439302961ba4752f343462f92ec26e763a37e0e7282cb43687c",
+  "pageVersion": "sha256:ede22dc93ad151adb60efe8039e7ce3d7c0fae110bb412a9ec5a291398ec6460",
   "claims": [
     {
       "id": "claim_73f34debb9674977878a5b68dc8364ed",
@@ -77,8 +77,8 @@
       "statement": "Register the absolute path of your checkout in place of the hosted URL. Claude Code and Copilot CLI read the clone live. Codex copies the plugin on install, so repeat codex plugin add NAME@ai-dev-tools to pick up source edits.",
       "evidence": [
         {
-          "resource": "repo://README.md#L80-L82",
-          "version": "repo-lines-v1:sha256:bea318d22fdba7165852d572f6bf6e6bad6f62d212b56d54ecf858134aa1cc1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNhMTY1NTViNmRlYWRkMjYwY2E3MmM5MmJkNzQ2ZjZiMGM4ZjY4YmIxNjlkYWRjNDUxYjc2NTE0YjIzYmQ2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2IwY2Y3ZTc0MTcwYTc3MzBkMmYwNWE1ZDg0N2Y2NTgyZTMyZTg3NGZkZDJkYzBmOGQyODAyYjA1YWFjNDYzOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjM0MWI3YmQyYzJjZjExMzMwZjc3ZDJjOGYzNDA2YWViOGU1ZjczYzdlOWRiOGFjMjZhYjQ4YmI1MWViYWFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
+          "resource": "repo://README.md#L88-L90",
+          "version": "repo-lines-v1:sha256:b3e3c02408c8d8e2a5c0538fb697ad6491f346afbc91557f41f1641c38c34a50:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMGY2NWM2YWMyMmZlYmY4NzY5YjVmMTUyNTcyM2NmYzI5NmFiOTVhNTk3YjNkNTNlNjM5Y2QwMWVjNWMwYzAzMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGQzZWYwZDJkZWM4MjZhNjRhNDNiMWVmZTIwMzQyMmViMmEzZjBiN2I5ZjFmY2RiZTBhMTRlODZiMGRlN2MwNyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZWVkNjQyM2E1MDc1ZWNkYjk4ZjA5ZjBlMGUxZTdmMTk3NDJkNGQwNTg1ZmM5ZDdkODcwZGQ1Njk4MWRjZGRiOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
         }
       ]
     },
@@ -113,6 +113,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2027-01-01T21:45:05.701Z"
+    "at": "2027-01-02T11:33:03.460Z"
   }
 }

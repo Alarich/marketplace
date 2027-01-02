@@ -1,34 +1,89 @@
 #!/usr/bin/env bash
-# Install the pinned checkers and the test runner that devtools/validate needs.
+# Set up everything that devtools/validate needs, and name the system packages that are missing.
 #
-# Usage: devtools/install
-# Puts the Python packages of devtools/lib/requirements.txt into a folder of their own below ~/.cache/ai-dev-tools-dev
-# (or $XDG_CACHE_HOME), which all checkouts share, and openwiki into ~/.cache/openwiki-cli. It changes nothing in the repository and nothing else on the machine.
-# Needs uv, Node.js 22.22+ and, for a version that is not there yet, a network. Run it again after requirements.txt changed.
+# Usage: devtools/install [--hooks]
+#   --hooks  also turn on the Git hooks in .githooks for this clone
+# Needs uv, Node.js 22.22+ and, for a version that is not there yet, a network. It never uses sudo.
+# The Python packages of devtools/lib/requirements.txt and the programs of devtools/lib/bins.json (gitleaks, restic and
+# rclone) go into folders of their own below ~/.cache/ai-dev-tools-dev (or $XDG_CACHE_HOME), which all checkouts share,
+# and openwiki into ~/.cache/openwiki-cli. Run it again after one of those lists changed.
 #
-# Exit: 0 ok, 1 something could not be installed, 2 wrong use.
+# Exit: 0 ok, 1 something is missing or could not be installed, 2 wrong use.
 set -euo pipefail
 
 help() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-case "$#:${1:-}" in
-  0:) ;;
-  1:-h | 1:--help)
-    help
-    exit 0
-    ;;
-  *)
-    printf 'devtools/install: unexpected arguments: %s\n\n' "$*" >&2
-    help >&2
-    exit 2
-    ;;
-esac
+hooks=0
+for arg in "$@"; do
+  case "$arg" in
+    --hooks) hooks=1 ;;
+    -h | --help)
+      help
+      exit 0
+      ;;
+    *)
+      printf 'devtools/install: unexpected argument: %s\n\n' "$arg" >&2
+      help >&2
+      exit 2
+      ;;
+  esac
+done
 if ! command -v uv >/dev/null 2>&1; then
   echo "devtools/install: uv is missing. Install it from https://docs.astral.sh/uv/ or with: python3 -m pip install uv" >&2
   exit 1
 fi
 
 lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+repo_root="$(cd "$lib/../.." && pwd)"
+
+node_ok() {
+  command -v node >/dev/null 2>&1 &&
+    node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 22) ? 0 : 1)'
+}
+
+# Stop with the command that installs what the machine itself has to provide.
+check_system() {
+  local missing="" packages="" program
+  for program in git python3 shellcheck bats jq; do
+    if ! command -v "$program" >/dev/null 2>&1; then
+      missing+=" $program"
+      if [[ "$program" == bats && "$(uname -s)" == Darwin ]]; then
+        packages+=" bats-core"
+      else
+        packages+=" $program"
+      fi
+    fi
+  done
+  if ! node_ok; then
+    missing+=" node>=22.22"
+  elif ! command -v npm >/dev/null 2>&1; then
+    missing+=" npm"
+    # Homebrew has npm in its node package.
+    if [[ "$(uname -s)" == Darwin ]]; then
+      packages+=" node"
+    else
+      packages+=" npm"
+    fi
+  fi
+  [[ -n "$missing" ]] || return 0
+  echo "devtools/install: missing:$missing" >&2
+  if [[ -n "$packages" ]]; then
+    if [[ "$(uname -s)" == Darwin ]]; then
+      echo "  brew install$packages" >&2
+    else
+      echo "  sudo apt-get install -y$packages" >&2
+    fi
+  fi
+  node_ok || echo "  Node.js 22.22 or later: https://nodejs.org/en/download" >&2
+  echo "Then run devtools/install again." >&2
+  exit 1
+}
+
+# The steps below use these two themselves.
+if ! command -v git >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+  check_system
+fi
+
 env="$("$lib/tool" --folder)"
 if [[ ! -f "$env/ready" ]]; then
   mkdir -p "$(dirname "$env")"
@@ -41,5 +96,16 @@ if [[ ! -f "$env/ready" ]]; then
   touch "$part/ready"
   mv "$part" "$env" 2>/dev/null || [[ -f "$env/ready" ]]
 fi
-"$lib/../wiki" install
-echo "devtools/install: ok, the tools are in $env"
+if node_ok && command -v npm >/dev/null 2>&1; then
+  "$lib/../wiki" install
+fi
+bins="$("$lib/tool" --bin-folder)"
+python3 -I "$lib/install_bins.py" install
+check_system
+
+if [[ "$hooks" == 1 ]]; then
+  git -C "$repo_root" config core.hooksPath .githooks
+elif [[ -z "${CI:-}" && "$(git -C "$repo_root" config --get core.hooksPath || true)" != .githooks ]]; then
+  echo "note: git hooks are off; run devtools/install --hooks to enable .githooks"
+fi
+echo "devtools/install: ok, tools in $env and $bins"

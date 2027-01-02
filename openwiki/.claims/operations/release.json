@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:9b734ad6f7dc5f2737832c9a26ebba3fff68a2549873017e87d5f81b2c97c450",
+  "pageVersion": "sha256:91e32d1247095780e6420ac4931add2fc0164ff680a3ad1eff8593a5df6e9eeb",
   "claims": [
     {
       "id": "claim_dd4f3a4df3b244479ebc4578819246dd",
@@ -24,19 +24,19 @@
     },
     {
       "id": "claim_f55f2718dc8a4186a7c9ac1ba11d0e9e",
-      "statement": "Use Python 3.9 or later and Node.js 22.22 or later, and install pinned tools and OpenWiki with devtools/install. Run devtools/validate --changed while working and run the full devtools/validate unpiped on the release candidate. Inspect failures and skips. The 23-wiki item fails when a wiki claim no longer matches its source.",
+      "statement": "Use Python 3.9 or later and Node.js 22.22 or later. Run devtools/install to install the pinned checkers, pytest, OpenWiki, gitleaks, restic and rclone without sudo. It names missing system packages, and --hooks turns on the Git hooks. Run devtools/validate --changed while working and run the full devtools/validate unpiped on the release candidate. Inspect failures and skips. The 23-wiki item fails when a wiki claim no longer matches its source.",
       "evidence": [
         {
-          "resource": "repo://README.md#L80-L82",
-          "version": "repo-lines-v1:sha256:bea318d22fdba7165852d572f6bf6e6bad6f62d212b56d54ecf858134aa1cc1f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjNhMTY1NTViNmRlYWRkMjYwY2E3MmM5MmJkNzQ2ZjZiMGM4ZjY4YmIxNjlkYWRjNDUxYjc2NTE0YjIzYmQ2NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiM2IwY2Y3ZTc0MTcwYTc3MzBkMmYwNWE1ZDg0N2Y2NTgyZTMyZTg3NGZkZDJkYzBmOGQyODAyYjA1YWFjNDYzOSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjM0MWI3YmQyYzJjZjExMzMwZjc3ZDJjOGYzNDA2YWViOGU1ZjczYzdlOWRiOGFjMjZhYjQ4YmI1MWViYWFlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDVmNzUzMDFjOTBmYzJkZmUzNjAzODgyMGVhNzBkYzVlZDUwYmNmMmU3NjUwZjk0ODM2NDRhNjg1YTEzOTI1NSJ9"
+          "resource": "repo://README.md#L80-L90",
+          "version": "repo-lines-v1:sha256:4b2c48751c159b89fd7eae3b755144cf6f251a72efe29e2722b26db009e08bdf:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIzYTE2NTU1YjZkZWFkZDI2MGNhNzJjOTJiZDc0NmY2YjBjOGY2OGJiMTY5ZGFkYzQ1MWI3NjUxNGIyM2JkNjYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhkM2VmMGQyZGVjODI2YTY0YTQzYjFlZmUyMDM0MjJlYjJhM2YwYjdiOWYxZmNkYmUwYTE0ZTg2YjBkZTdjMDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIzNDFiN2JkMmMyY2YxMTMzMGY3N2QyYzhmMzQwNmFlYjhlNWY3M2M3ZTlkYjhhYzI2YWI0OGJiNTFlYmFhZTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA1Zjc1MzAxYzkwZmMyZGZlMzYwMzg4MjBlYTcwZGM1ZWQ1MGJjZjJlNzY1MGY5NDgzNjQ0YTY4NWExMzkyNTUifQ"
         },
         {
           "resource": "repo://docs/release-checklist.md#L11-L13",
           "version": "repo-lines-v1:sha256:e9f1b87a5969361e9617cab445ffa7bc423c355d94ce686de42ab2cb31ecd27f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTQyOWQyNzVhODRmYWM3ZjA5OWFhNGU0YzcwNmFhZjk2NTg2MjdiNDVhY2RmN2I3OTA4ZTJiNzhjM2ZhNGQwYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzE4MTg2ZmNlYjdiMTA0NDdhNDU2OTlhZmIxMDEwMDE3MTI2OWRhNDNlMWNhZGQ4MDViZjczZDEwY2JlMWY2YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDgwNzM0ODJkMWMyYzJiMjY2NjNlNWZlMzJmMzQwZjhiMjQyNmJlN2YwNjU4ZDE1ZmU4Y2M4ZDI0ZGEzNTNlNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTJlZmU1NjI0MmZkZTZhNGViYjhkZTE5OTRiYTQxYTc1ZWRlZjVjYzViMWI3NmZjYThiYjNkZjY0ZjM3MDA3YyJ9"
         },
         {
-          "resource": "repo://docs/tool-development.md#L110-L114",
-          "version": "repo-lines-v1:sha256:a199a73b8281d737839b4297c9c36bf09ab6bd656c8bcb7c501dd661f9a6b890:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZGYzMWUyYzEyMjU1YmM5MDI2OWE4MTZlOTdiN2ZhOWViNzRmMTZhODU1MTIzMzA5MTQyOWFkOWRkYjZkN2JlZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNDFiY2E1M2MxNTQ3YmQ3YTNhYzExOWQ5ZDgzNDllZDg0NzgyN2Y4OTQ5MjNmMWM2YmMxMjkwM2JkYjE0N2ZhMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOWM1Y2Q2ZjQ3ZTdhMmIwMzgyYmFjZjkxNmMwNmQxN2YzNGRhNDc1ZTQzOWQ1MTA4NTIxZmNhZDdkZTAzNTBkZSJ9"
+          "resource": "repo://docs/tool-development.md#L112-L121",
+          "version": "repo-lines-v1:sha256:2adcf2a3f259c1dac1e16115555f621a5485f032ef43c58dad968413686d20d6:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU4YjgwYzkzODNjYjE5YTVhZDA1MDRjZGQ1ZjI4YjEzNTlmMGE0MWM2OGQ3ZmMzNzJlNDMzMDQxOThlYzE2YjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmMzFlMmMxMjI1NWJjOTAyNjlhODE2ZTk3YjdmYTllYjc0ZjE2YTg1NTEyMzMwOTE0MjlhZDlkZGI2ZDdiZWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJkMGJlZjk3OTRkMGUzMDgyZmIwY2M2MDJiNGY1ZmI0MjI3NzNhOTlmZTY1NGYzNmEzNjNlMmMyY2MwODkwYjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljNWNkNmY0N2U3YTJiMDM4MmJhY2Y5MTZjMDZkMTdmMzRkYTQ3NWU0MzlkNTEwODUyMWZjYWQ3ZGUwMzUwZGUifQ"
         }
       ]
     },
@@ -45,20 +45,20 @@
       "statement": "GitHub runs Linux validation on pull requests, pushes to main and manual runs. The optional Apple Silicon job is advisory. Main reuses a recent successful PR check only when the merge, head, previous main commit, tree and Linux environment match.",
       "evidence": [
         {
-          "resource": "repo://.github/workflows/validate.yml#L122-L136",
-          "version": "repo-lines-v1:sha256:1b00b6f4a22d7e1b356ac275b6b1c6d7f77eea06ef0b55a6819e20c675773358:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhMjg3MGFkOWZiMDE0MWUyMmI3OTllY2VkMjYyYzc2MmM0Yzg3N2Y3YzI4M2RhNmZlOWU1ZDM3ZTRiZWFkNTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhZTZlNzI5MTZkNjM0MTM2YjkxNWI3YTVmY2Y5NTUxZDM4ZjE3YjY5ODk0ZGUwZTMxMmQ1NmRjMzMzNDkyOTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjMWJiNDc3NThjNDhlYjdjOGNmYjliOThlODMwNzI1NDlhNjY2YzI3Y2FkMzBiN2M1ZGFmYzc1YzQ0MThjZDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM3MmM0OGFjMWI0ZWYzNDIzMWQ2ZDQ2NDhmZjgyODA2MGEwYjBhNTAxZmU3MTBmOWY2MDgyNjQyNjdkNTdkM2YifQ"
-        },
-        {
           "resource": "repo://.github/workflows/validate.yml#L23-L32",
-          "version": "repo-lines-v1:sha256:9c4aa80b19d9936d854a727048fbec10a7db62b8dc6c9d9ed09a9172e69f23f8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5ZDgwMTU0ZWQ0MmZjNWM3NzliMTMzMTU3OGI1OGI4OWM4MDFlYWNlNzRmMjRjZDQ4ZWI0YTIzNTc5NDBhOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxZjRmZjVmZGZmODAwODI1NGE4OWU3YzM5NWYxYTQ1NjkwMGIwN2U0N2QwMTY5MzIxNDU1YTM1YmQ5NjMwNTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNDZhYTZlMmFkZDU2ZjJjMmFjNzk1NzgzNDNlY2QxYzA0YzE3NDNjNDAxOWQ1Y2JiZDRjZDNiOTU5NmU5NDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4MzlmNWFmNzQxY2RlYzQ4NzNmZTY4ZmZjMTRkOTU3YWNhZGNhMDA5MzQ3NTQ5ZjZmYjRmYWI3MTU4YWNlYTYifQ"
+          "version": "repo-lines-v1:sha256:9c4aa80b19d9936d854a727048fbec10a7db62b8dc6c9d9ed09a9172e69f23f8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5ZDgwMTU0ZWQ0MmZjNWM3NzliMTMzMTU3OGI1OGI4OWM4MDFlYWNlNzRmMjRjZDQ4ZWI0YTIzNTc5NDBhOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxZjRmZjVmZGZmODAwODI1NGE4OWU3YzM5NWYxYTQ1NjkwMGIwN2U0N2QwMTY5MzIxNDU1YTM1YmQ5NjMwNTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJiNDZhYTZlMmFkZDU2ZjJjMmFjNzk1NzgzNDNlY2QxYzA0YzE3NDNjNDAxOWQ1Y2JiZDRjZDNiOTU5NmU5NDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE3YTA2NzNjOGIwNWMzNDA4NzVhZmVmNmRhOGZjNjVjNDA3YzQxODgzOTU2NjNiZTg0YjhhYjNjODkwZjljZTgifQ"
         },
         {
           "resource": "repo://.github/workflows/validate.yml#L3-L12",
           "version": "repo-lines-v1:sha256:a6ec9a91f3d3edc811e590a2424be8c622ed3ea3751b95659f147d87a3d0a87f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU5NmRjNDgxNDlmNWE4M2QxZWQ2ZGJiMzliYmM3ZTJiOTAyYWEzZDM0ZDZiZDVhZTRiMjkxYjY4ZGYwY2E3OWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ1ODg1MDMyMjZiZGQ4MzY1MDE2YjViMzU5ZDdjZGE2MmI5MWYxZTc2NTcwZDRjOTNiMGI2NDU1OTE0NjYwM2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjoyLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI5ZjgxOTRmMDFhZDI5NTZiNDdjNzU1MmM5NTU1MDg1ZWQ1OGQxYzQ3YjI3MzYzOTA5ZTQyZDgyNjk4M2I0NzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFlNGVhMTgzN2E0NjY1NmY2YzZkNmEyNjJmMTQyMjY3OWJkOGVlYTVjM2YwZTZiOTdkZTMxOTQyZjRkMmIzZjEifQ"
         },
         {
+          "resource": "repo://.github/workflows/validate.yml#L91-L105",
+          "version": "repo-lines-v1:sha256:1b00b6f4a22d7e1b356ac275b6b1c6d7f77eea06ef0b55a6819e20c675773358:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhMjg3MGFkOWZiMDE0MWUyMmI3OTllY2VkMjYyYzc2MmM0Yzg3N2Y3YzI4M2RhNmZlOWU1ZDM3ZTRiZWFkNTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhZTZlNzI5MTZkNjM0MTM2YjkxNWI3YTVmY2Y5NTUxZDM4ZjE3YjY5ODk0ZGUwZTMxMmQ1NmRjMzMzNDkyOTQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjMWJiNDc3NThjNDhlYjdjOGNmYjliOThlODMwNzI1NDlhNjY2YzI3Y2FkMzBiN2M1ZGFmYzc1YzQ0MThjZDkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM3MmM0OGFjMWI0ZWYzNDIzMWQ2ZDQ2NDhmZjgyODA2MGEwYjBhNTAxZmU3MTBmOWY2MDgyNjQyNjdkNTdkM2YifQ"
+        },
+        {
           "resource": "repo://docs/tool-development.md#L109-L110",
-          "version": "repo-lines-v1:sha256:5f9f6c595562ef0a07e7d90131432c4107a7920fc44843451e3fd57ca2ae01bb:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWQ0MGZlMTY0NTMzNWFhNGY0YzIzZWY3ZDE5NjNiNGQ5ODIwODQ5MTgxYzdmOWViYzE3ZDNiMDViNTIwMjc3MSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzQyZDY5ODEyMmFkNTg0YmFmNWUwZjE5NmIxYmM3NDBkM2Q4YzJhZDliZTUwNWFjNGMyNmNhMmE0N2EwMTExMiJ9"
+          "version": "repo-lines-v1:sha256:5f9f6c595562ef0a07e7d90131432c4107a7920fc44843451e3fd57ca2ae01bb:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmU4NmZiMWJiNjRhMTdiYTM2N2E2NmViZDhlMGRmZWQxYjg4YzkyNmNiNDlkZTFkMDk4Y2Q2NzFkYjNlM2RhZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNWQ0MGZlMTY0NTMzNWFhNGY0YzIzZWY3ZDE5NjNiNGQ5ODIwODQ5MTgxYzdmOWViYzE3ZDNiMDViNTIwMjc3MSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTczODI0Y2U4Y2RiNDY2NzIwZDRkN2MyMzk1OThmMTkwNmZjNTc1NDFlNjhiMzUxODMxZDA4Mzc3MTM2ZWQ2NSJ9"
         }
       ]
     },
@@ -95,6 +95,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2027-01-01T21:45:05.701Z"
+    "at": "2027-01-02T11:33:03.460Z"
   }
 }

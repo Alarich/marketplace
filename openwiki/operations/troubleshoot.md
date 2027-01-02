@@ -5,7 +5,7 @@ description: "Trace stale installations, hook events, Python paths and missing a
 tags: [troubleshooting, hooks, reports]
 verified:
   - by: openwiki/0.11.0
-    at: 2027-01-01T21:45:05.701Z
+    at: 2027-01-02T11:33:03.460Z
 sources:
   - id: openwiki-source-99a485f07797095b79bedd48
     resource: repo://ccc/README.md
@@ -17,12 +17,12 @@ sources:
     resource: repo://session-analyzer/README.md
   - id: openwiki-source-6532154e1b4c84540770ba3c
     resource: repo://skill-guard/README.md
-generated: { by: "claude-code", at: "2027-01-01T21:45:05.701Z" }
+generated: { by: "claude-code", at: "2027-01-02T11:33:03.460Z" }
 ---
 
 ## Check what the client loaded
 
-List installed plugins in the active client and start a fresh session. For a hosted install, verify the installed version and use that client's update command. For a local clone, Claude Code and Copilot CLI read the folder live, while Codex needs another `codex plugin add NAME@ai-dev-tools`. For a Codex hook that never fires, check trust in `/hooks` after install or an update that changed the hook. Evidence `repo://README.md#L29-L30` and `repo://README.md#L79-L81`.
+List installed plugins in the active client and start a fresh session. For a hosted install, verify the installed version and use that client's update command. For a local clone, Claude Code and Copilot CLI read the folder live, while Codex needs another `codex plugin add NAME@ai-dev-tools`. For a Codex hook that never fires, check trust in `/hooks` after install or an update that changed the hook. Evidence `repo://README.md#L29-L30` and `repo://README.md#L88-L90`.
 
 If a Python plugin fails on launch, check `python3 --version` in the shell that starts the client; Python 3.9 or newer is required (works with default macOS Python). For ccc, Copilot and Codex session lookup falls back to a new session when Python is too old or unavailable. Evidence `repo://README.md#L29-L32` and `repo://ccc/README.md#L63-L69`.
 
