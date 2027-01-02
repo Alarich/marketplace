@@ -88,12 +88,22 @@ class Checkpoints(unittest.TestCase):
 
     def test_a_newer_manifest_wins_when_the_page_text_stayed_the_same(self):
         self.put(".pages/quickstart.json", json.dumps(entry("new")))
-        newer = {**entry("new"), "gitHead": "c1"}
+        newer = {**entry("new"), "gitHead": "c1", "completedRunId": "r1"}
         rows = {"/openwiki/quickstart.md": newer}
         self.put(".page-manifest.json", json.dumps({"schemaVersion": 1, "pages": rows}))
         self.run_wiki("split")
         saved = (self.wiki / ".pages/quickstart.json").read_text(encoding="utf-8")
         self.assertEqual(json.loads(saved), newer)
+
+    def test_a_page_that_nobody_checked_keeps_its_commit(self):
+        old = entry("new")
+        self.put(".pages/quickstart.json", json.dumps(old))
+        moved = {**old, "gitHead": "c1", "sourceFingerprint": "s1"}
+        rows = {"/openwiki/quickstart.md": moved}
+        self.put(".page-manifest.json", json.dumps({"schemaVersion": 1, "pages": rows}))
+        self.run_wiki("split")
+        saved = (self.wiki / ".pages/quickstart.json").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(saved), old)
 
     def test_a_deleted_page_loses_its_checkpoint(self):
         self.put(".pages/quickstart.json", json.dumps(entry("new")))
