@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:9b734ad6f7dc5f2737832c9a26ebba3fff68a2549873017e87d5f81b2c97c450",
+  "pageVersion": "sha256:0173a83b23d6aeb546b44e444720344781caddcd8df02084371872e4c2061fbc",
   "claims": [
     {
       "id": "claim_dd4f3a4df3b244479ebc4578819246dd",
@@ -84,17 +84,17 @@
     },
     {
       "id": "claim_cd27884fbc034ab1a7212d56b3f846e9",
-      "statement": "Inspect candidate paths, links, contents and commit identity for private material. Run devtools/validate --only 10-public-audit,12-gitleaks in the disposable checkout. Check hosted validation and verify a fresh hosted install plus a previously installed upgrade for later releases.",
+      "statement": "Inspect candidate paths, links, contents and commit identity for private material. Run devtools/validate --only 10-public-audit,12-gitleaks in the disposable checkout. Check hosted validation for the intended repository and default branch.",
       "evidence": [
         {
-          "resource": "repo://docs/release-checklist.md#L36-L40",
-          "version": "repo-lines-v1:sha256:c4858c795e575e35b7dc9946ef67f3f1fbe3808cbc0b06b3b6292b05d1eed1df:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDVmOTc3MDUwMDFkNWM5Y2YyMDg1OTY3ZmY0NDUzMWIzMDViZjRmZGFhNzkxZjYyMDgyYWJmOTc2MWIxYTc3OCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzNiMDM2MmRjNmExOGE1NTUyZTNhMzM2NGU3ZDUxZTY2MmJkMTUzZGEwZGEyNzViOTBmODNiMjRmNjcxMDc1ZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDc0MTljNjJjMTNkYjI0MjRhYjFlZTUwZTg5MmUxZmIyZmUwNGZhODM4ZWEzNGVhZWJkZGIwMTdhMjM5N2NhMCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+          "resource": "repo://docs/release-checklist.md#L38-L39",
+          "version": "repo-lines-v1:sha256:05bffda617a2cab87d31c9af4602752ab3b4e49802e41ef4f8873c1120ed48b1:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNGZlMmQyMWU1YzU4OWJhM2IyOGYyZjBkMzk0MWVhZGQyNWRhNzllODgwN2M2NDMzNzVmNGNjZmZjYTcwOWU1NiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDk3ZjVhODAxMTE5NjQ4MGQ0ZTU3ZGQ4YzQ2ZDJhOTMyODYxMGFiNjZiN2NkZTU0M2Y4ZWE0NTIzMjQzYTEzMiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmE0MDMzZjNlNjEyYTZkNmUyMDkwNTM1NGY4MGIzZDFiOTQzNTZmZjMxZmVjMWY4ZWM0NTQ0ZjZjNTJkYzc5NiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzNiMDM2MmRjNmExOGE1NTUyZTNhMzM2NGU3ZDUxZTY2MmJkMTUzZGEwZGEyNzViOTBmODNiMjRmNjcxMDc1ZiJ9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2027-01-01T21:45:05.701Z"
+    "at": "2027-01-02T12:06:14.091Z"
   }
 }

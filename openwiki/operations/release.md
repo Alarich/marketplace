@@ -5,7 +5,7 @@ description: "Verify packaging, client behavior, public safety and release readi
 tags: [release, validation, packaging]
 verified:
   - by: openwiki/0.11.0
-    at: 2027-01-01T21:45:05.701Z
+    at: 2027-01-02T12:06:14.091Z
 sources:
   - id: openwiki-source-7f1128611d8d832ea8e26c38
     resource: repo://.github/workflows/validate.yml
@@ -15,7 +15,7 @@ sources:
     resource: repo://docs/tool-development.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "claude-code", at: "2027-01-01T21:45:05.701Z" }
+generated: { by: "claude-code", at: "2027-01-02T12:06:14.091Z" }
 ---
 
 ## Prepare the release candidate
@@ -38,6 +38,6 @@ For cached upgrades, seed synthetic state, record its hashes, publish bumped plu
 
 ## Verify public safety and hosted installation
 
-Inspect candidate paths, links, contents and commit identity for private material. Run `devtools/validate --only 10-public-audit,12-gitleaks` in the disposable checkout. Check hosted validation and verify a fresh hosted install plus a previously installed upgrade for later releases. Evidence `repo://docs/release-checklist.md#L36-L40`.
+Inspect candidate paths, links, contents and commit identity for private material. Run `devtools/validate --only 10-public-audit,12-gitleaks` in the disposable checkout. Check hosted validation for the intended repository and default branch. Evidence `repo://docs/release-checklist.md#L38-L39`.
 
 See the [original release checklist](../../docs/release-checklist.md) for the complete sequence and rehearsal history.
