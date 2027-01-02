@@ -68,6 +68,7 @@ See the [configuration and storage guide](docs/configuration.md) for all plugins
 | [devtools-kit](devtools-kit/README.md) | Sets up `devtools/` with one gate and a manual for agents. Helps speed up local checks and GitHub Actions. | yes | yes | yes |
 | [agent-defaults](agent-defaults/README.md) | General working rules, installed on request, skills for splitting work across agents and machines and for handling pull request reviews, a guard that blocks commands that only wait out a clock, and a hook that keeps waiting Claude Code subagents cached. Also for Pi. | yes | yes | yes |
 | [skill-guard](skill-guard/README.md) | Tracks required workflow steps using your private rules and reminds the agent about missed calls. | yes | yes | yes |
+| [t3-watchdog](t3-watchdog/README.md) | T3 Code-only zero-LLM tripwire monitor and lazy per-project Driver dispatcher for long unattended runner threads. | yes | yes | yes |
 
 ## Privacy
 

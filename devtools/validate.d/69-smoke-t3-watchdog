@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# t3-watchdog: context gating, SessionStart hook, init, paths, doctor, report, and dry-run.
+# inputs: t3-watchdog/
+# side by side: yes
+set -euo pipefail
+
+# shellcheck source=devtools/lib/smoke-env.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
+
+echo "==> tool smoke: t3-watchdog"
+
+tool="$ROOT/t3-watchdog/bin/t3-watchdog"
+hook="$ROOT/t3-watchdog/hooks/t3-context-check"
+
+# Outside T3 context: detect exits 1 and the hook stays completely silent.
+status=0
+env -u T3CODE_THREAD_ID -u T3_ACP_MCP_ENDPOINT -u T3_ACP_MCP_NODE \
+  -u T3CODE_DESKTOP_HOST_SCOPE -u T3CODE_LISTENER_OWNER \
+  "$tool" detect >/dev/null || status=$?
+expect test "$status" -eq 1
+
+hook_out="$(env -u T3CODE_THREAD_ID -u T3_ACP_MCP_ENDPOINT -u T3_ACP_MCP_NODE \
+  -u T3CODE_DESKTOP_HOST_SCOPE -u T3CODE_LISTENER_OWNER \
+  "$hook")"
+expect test -z "$hook_out"
+
+# Inside T3 context (non-secret variable only): detect exits 0.
+T3CODE_THREAD_ID="smoke-thread" "$tool" detect >/dev/null
+
+# Report before init works cleanly and leaves config absent.
+"$tool" report >"$workdir/report.out"
+grep -Fxq "no sweep data yet" "$workdir/report.out"
+expect test ! -e "$homes/config/t3-watchdog/config.json"
+
+# Init, paths, and doctor.
+"$tool" init >/dev/null
+expect test -f "$homes/config/t3-watchdog/config.json"
+expect test -d "$homes/share/t3-watchdog"
+
+"$tool" paths >"$workdir/paths.out"
+grep -Fxq "config: $homes/config/t3-watchdog/config.json" "$workdir/paths.out"
+grep -Fxq "state: $homes/share/t3-watchdog/watchdog-state.json" "$workdir/paths.out"
+
+"$tool" doctor >"$workdir/doctor.out"
+grep -q '^t3_context: ' "$workdir/doctor.out"
+
+# Synthetic dry-run against a minimal T3 SQLite DB writes no state.
+export T3CODE_HOME="$workdir/t3home"
+mkdir -p "$T3CODE_HOME/userdata"
+python3 - "$T3CODE_HOME/userdata/statev2.sqlite" <<'PYTHON'
+import sqlite3
+import sys
+
+conn = sqlite3.connect(sys.argv[1])
+conn.executescript(
+    """
+    CREATE TABLE projection_projects (project_id TEXT, title TEXT, workspace_root TEXT, archived_at TEXT, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, title TEXT, created_at TEXT, updated_at TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, ordinal INTEGER, status TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_thread_item_counts (thread_id TEXT, item_count INTEGER);
+    CREATE TABLE orchestration_v2_projection_messages (thread_id TEXT, role TEXT, created_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, status TEXT, resolved_at TEXT);
+    CREATE TABLE projection_thread_pull_requests (thread_id TEXT, repository TEXT, number INTEGER, url TEXT, snapshot_json TEXT);
+    """
+)
+conn.commit()
+conn.close()
+PYTHON
+"$tool" run --dry-run --json >"$workdir/dry.json"
+expect test ! -e "$homes/share/t3-watchdog/watchdog-state.json"
+
+# Writing inside the marketplace checkout must be refused.
+status=0
+"$tool" init --data-dir "$ROOT/t3-watchdog/.tmp-bad" >/dev/null 2>&1 || status=$?
+expect test "$status" -eq 1

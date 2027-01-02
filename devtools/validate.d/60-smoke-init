@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Every tool's init creates its config and data folders in the default homes.
-# inputs: aiusage/ session-archive/ session-analyzer/ topic-time/ github-report/ gitlab-report/
+# inputs: aiusage/ session-archive/ session-analyzer/ topic-time/ github-report/ gitlab-report/ t3-watchdog/
 # side by side: yes
 set -euo pipefail
 
@@ -9,7 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-env.sh"
 
 echo "==> tool smoke: init"
 
-for tool in aiusage session-archive session-analyzer topic-time github-report gitlab-report; do
+for tool in aiusage session-archive session-analyzer topic-time github-report gitlab-report t3-watchdog; do
   "$tool/bin/$tool" init >/dev/null
   expect test -f "$homes/config/$tool/config.json"
   expect test -d "$homes/share/$tool"

@@ -1,0 +1,87 @@
+#!/bin/sh
+# SessionStart hook for t3-watchdog.
+# Completely silent outside T3 Code (zero stdout, zero stderr, zero disk reads).
+# Inside T3 Code, warns once per session startup only if a local sweep checkpoint
+# exists and has gone stale past its grace window.
+
+main() {
+  # Detect T3 context strictly from non-secret variable names.
+  if [ -z "${T3CODE_THREAD_ID:-}" ] &&
+     [ -z "${T3_ACP_MCP_ENDPOINT:-}" ] &&
+     [ -z "${T3_ACP_MCP_NODE:-}" ] &&
+     [ -z "${T3CODE_DESKTOP_HOST_SCOPE:-}" ] &&
+     [ -z "${T3CODE_LISTENER_OWNER:-}" ]; then
+    return 0
+  fi
+
+  command -v python3 >/dev/null 2>&1 || return 0
+  note="$(python3 -I - <<'PYTHON' 2>/dev/null
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+def abs_env(name):
+    raw = os.environ.get(name, "")
+    if name.startswith("AI_DEV_TOOLS_") and (raw == "~" or raw.startswith("~/")):
+        if not os.environ.get("HOME", "/").startswith("/"):
+            return None
+        raw = os.path.expanduser(raw)
+    p = Path(raw)
+    return p if raw and p.is_absolute() else None
+
+override = abs_env("AI_DEV_TOOLS_DATA_HOME")
+if override is not None:
+    data_home = override
+else:
+    xdg = abs_env("XDG_DATA_HOME")
+    home = os.environ.get("HOME", "")
+    if xdg is not None:
+        data_home = xdg / "ai-dev-tools"
+    elif home.startswith("/"):
+        data_home = Path(home) / ".local" / "share" / "ai-dev-tools"
+    else:
+        sys.exit(0)
+
+state_file = data_home / "t3-watchdog" / "watchdog-state.json"
+if not state_file.is_file():
+    sys.exit(0)
+try:
+    raw = json.loads(state_file.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(0)
+last = raw.get("last_sweep") if isinstance(raw, dict) else None
+if not isinstance(last, dict) or not isinstance(last.get("at"), str):
+    sys.exit(0)
+stamp = last["at"].strip()
+if stamp.endswith("Z"):
+    stamp = stamp[:-1] + "+00:00"
+try:
+    ts = datetime.fromisoformat(stamp)
+except ValueError:
+    sys.exit(0)
+if ts.tzinfo is None:
+    ts = ts.replace(tzinfo=timezone.utc)
+grace = last.get("grace_minutes")
+grace_min = int(grace) if isinstance(grace, int) and grace >= 5 else 20
+age_min = (datetime.now(timezone.utc) - ts.astimezone(timezone.utc)).total_seconds() / 60.0
+if age_min <= grace_min:
+    sys.exit(0)
+print(
+    f"t3-watchdog checkpoint is stale ({int(age_min)}m old, grace {grace_min}m). "
+    "Run t3-watchdog doctor or check the scheduled sweep."
+)
+PYTHON
+)"
+  [ -n "$note" ] || return 0
+  note="$(printf '%s' "$note" | LC_ALL=C sed 's/[\\"]/\\&/g')" || return 0
+  top=""
+  if [ -n "${COPILOT_PLUGIN_ROOT:-}" ] && [ "$COPILOT_PLUGIN_ROOT" = "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+    top="\"additionalContext\":\"$note\","
+  fi
+  printf '{%s"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$top" "$note"
+}
+
+main "$@" 2>/dev/null
+exit 0

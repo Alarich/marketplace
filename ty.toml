@@ -15,6 +15,8 @@ extra-paths = [
   "github-report/lib",
   "gitlab-report/lib",
   "drive-backup/lib",
+  "t3-watchdog",
+  "t3-watchdog/lib",
   "agent-defaults/scripts",
   "autocleanup/hooks",
   "skill-guard/scripts",

@@ -51,6 +51,7 @@
 - `autocleanup/README.md`: Session temporary directories and exit hooks for Claude Code, Codex, Copilot CLI and Pi on Linux.
 - `worker/README.md`: the lean subagent `worker:worker`. `worker/agents/worker.md` holds its short text, and `worker/scripts/check` says when Claude Code's own instructions for subagents change. `worker/docs/evals.md` explains the evals, which call models and are no part of `devtools/validate`.
 - `openwiki-onboarding/README.md`: Onboards a repository to LangChain OpenWiki with question-based guides, a lossless source fallback, targeted refreshes, and model-free PR checks for coverage and retrieval.
+- `t3-watchdog/README.md`: T3 Code-only zero-LLM tripwire monitor and lazy per-project Driver dispatcher, silent outside T3 Code, with optional SSH peers, quota-aware Driver switching, and `notifier_command` escalation. Details live in `t3-watchdog/docs/architecture.md`.
 - `review/README.md`, `skill-guard/README.md`, `html-report/README.md`: Marketplace plugins for Claude Code, Copilot CLI and Codex. Keep user guard rules private and use synthetic examples. Skill Guard serializes state updates with flock or Perl. The report plugin lives in `html-report/` because `report/` paths are reserved for generated output.
 
 When creating or changing tools, follow `docs/tool-development.md`. When moving files, renaming commands, or changing behavior, update this index plus the nearest tool README/docs in the same change.

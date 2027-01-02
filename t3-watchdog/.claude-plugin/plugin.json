@@ -1,0 +1,12 @@
+{
+  "name": "t3-watchdog",
+  "version": "0.1.0",
+  "description": "T3 Code-only zero-LLM tripwire monitor and lazy per-project Driver dispatcher for long unattended runner threads across Linux hosts.",
+  "author": {
+    "name": "alarich",
+    "url": "https://github.com/alarich"
+  },
+  "homepage": "https://github.com/alarich/marketplace/tree/main/t3-watchdog",
+  "repository": "https://github.com/alarich/marketplace",
+  "license": "MIT"
+}

@@ -1,0 +1,507 @@
+"""Tests for t3_watchdog.engine (scan, dispatch, reconciliation, reporting)."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import watchdog_test_helpers  # noqa: F401
+from t3_watchdog import config, engine, store, t3_cli
+
+
+class FakeCLI:
+    def __init__(self) -> None:
+        self.threads: list[dict] = []
+        self.shown: dict[str, dict] = {}
+        self.started: list[tuple] = []
+        self.sent: list[tuple[str, str]] = []
+        self.configured: list[tuple] = []
+        self.start_exc: Exception | None = None
+        self.send_exc: Exception | None = None
+
+    def list_threads(self, project_path: str, timeout: int = 30, t3_bin=None):
+        return list(self.threads)
+
+    def show_thread(
+        self, thread_id: str, messages: int = 20, timeout: int = 30, t3_bin=None
+    ):
+        return self.shown.get(thread_id, {"thread": {"status": "idle"}, "messages": []})
+
+    def configure_thread(
+        self,
+        thread_id: str,
+        provider: str,
+        model: str,
+        options=None,
+        timeout: int = 30,
+        t3_bin=None,
+    ):
+        self.configured.append((thread_id, provider, model, list(options or [])))
+        return {"ok": True}
+
+    def start_driver_thread(
+        self,
+        project_path: str,
+        title: str,
+        message: str,
+        *,
+        provider: str,
+        model: str,
+        options=None,
+        timeout: int = 45,
+        t3_bin=None,
+    ):
+        if self.start_exc:
+            raise self.start_exc
+        self.started.append(
+            (project_path, title, message, provider, model, list(options or []))
+        )
+        return {"threadId": "drv-new"}
+
+    def send_message(
+        self, thread_id: str, message: str, timeout: int = 45, t3_bin=None
+    ):
+        if self.send_exc:
+            raise self.send_exc
+        self.sent.append((thread_id, message))
+        return {"ok": True}
+
+    @staticmethod
+    def is_busy(shown: dict) -> bool:
+        return t3_cli.is_busy(shown)
+
+
+def _sample_action(
+    inc: str = "inc-1", proj: str = "example/service", severity: str = "hard"
+) -> dict:
+    return {
+        "incident_id": inc,
+        "episode_id": "ep-1",
+        "rule": "runaway_turn",
+        "severity": severity,
+        "thread_key": "env:t1",
+        "environment_id": "env",
+        "thread_id": "t1",
+        "target_thread_id": "t1",
+        "is_delegated_child": False,
+        "project": proj,
+        "project_path": "/home/user/code/service",
+        "authorization": "queue_only",
+        "title": "Runner",
+        "link": "https://app.t3.codes/threads/env/t1",
+        "metrics": "active 50m",
+        "attempt": 1,
+        "packet": f"WATCHDOG-INCIDENT: {inc}\n\n## Tripwire Packet\n",
+    }
+
+
+def _now() -> datetime:
+    return datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+
+def test_dry_run_makes_zero_writes_and_live_scan_writes_checkpoint(tmp_path):
+    cfg = config.default_config_copy()
+    cfg["logging"]["enabled"] = True
+    fleet = {
+        "local_host_name": "local",
+        "host_status": {"local": "ok"},
+        "degraded_hosts": [],
+        "threads": [],
+        "capacity": {"ok": False},
+        "quota": {"ok": False, "providers": {}},
+    }
+    data_dir = tmp_path / "data"
+    dry = engine.run_scan(
+        cfg=cfg, data_dir=data_dir, dry_run=True, fleet=fleet, now=_now()
+    )
+    assert dry["mode"] == "dry"
+    assert not (data_dir / "watchdog-state.json").exists()
+    assert "no sweep data yet" in engine.format_report(data_dir)
+    assert (
+        json.loads(engine.format_report(data_dir, as_json=True))["status"] == "no_data"
+    )
+
+    dry_disp = engine.run_dispatch(
+        {
+            "actions": [_sample_action()],
+            "host_alerts": [{"host": "h1", "message": "low"}],
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        dry_run=True,
+        now=_now(),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert dry_disp["launched"] == ["example/service"]
+    assert dry_disp["notified"] == ["would_notify:host_pressure:h1"]
+    assert not (data_dir / "watchdog-state.json").exists()
+
+    live = engine.run_scan(
+        cfg=cfg, data_dir=data_dir, dry_run=False, fleet=fleet, now=_now()
+    )
+    assert live["mode"] == "live"
+    assert (data_dir / "watchdog-state.json").is_file()
+    assert (data_dir / "logs" / "watchdog.log").is_file()
+    rep = engine.format_report(data_dir)
+    assert "last_sweep:" in rep
+    assert json.loads(engine.format_report(data_dir, as_json=True))["status"] == "ok"
+
+
+def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
+    cfg = config.default_config_copy()
+    cfg["driver"]["primary_provider"] = "p1"
+    cfg["driver"]["primary_model"] = "m1"
+    cfg["driver"]["fallback_provider"] = "p2"
+    cfg["driver"]["fallback_model"] = "m2"
+    cfg["driver"]["fallback_options"] = ["effort=low"]
+    cfg["max_drivers_per_sweep"] = 1
+    cfg["max_wakes_per_day"] = 2
+    data_dir = tmp_path / "data"
+    cli = FakeCLI()
+    notices: list[str] = []
+
+    def ok_notify(text, **kwargs):
+        notices.append(text)
+        return True, "ok"
+
+    out1 = engine.run_dispatch(
+        {
+            "actions": [
+                _sample_action("inc-1"),
+                _sample_action("inc-cap", proj="example/other", severity="soft"),
+            ],
+            "host_alerts": [],
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=ok_notify,
+        quota_reader=lambda t3_bin=None: {
+            "ok": True,
+            "providers": {"p1": {"min_remaining_pct": 50}},
+        },
+    )
+    assert out1["launched"] == ["example/service"]
+    assert out1["deferred"] == ["inc-cap"]
+    assert "Watchdog Driver Operating Rules" in cli.started[0][2]
+
+    # Busy Driver defers provider switch.
+    cli.shown["drv-new"] = {"thread": {"status": "running"}, "messages": []}
+    out_busy = engine.run_dispatch(
+        {"actions": [_sample_action("inc-2")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=ok_notify,
+        quota_reader=lambda t3_bin=None: {
+            "ok": True,
+            "providers": {
+                "p1": {"min_remaining_pct": 1},
+                "p2": {"min_remaining_pct": 40},
+            },
+        },
+    )
+    assert out_busy["deferred"] == ["inc-2"]
+    assert cli.configured == []
+
+    # Idle Driver switches via configure_thread and wakes with incremental packet.
+    cli.shown["drv-new"] = {"thread": {"status": "idle"}, "messages": []}
+    out_sw = engine.run_dispatch(
+        {"actions": [_sample_action("inc-3")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=ok_notify,
+        quota_reader=lambda t3_bin=None: {
+            "ok": True,
+            "providers": {
+                "p1": {"min_remaining_pct": 1},
+                "p2": {"min_remaining_pct": 40},
+            },
+        },
+    )
+    assert out_sw["configured"] == ["example/service"]
+    assert out_sw["woken"] == ["inc-3"]
+    assert cli.configured[0] == ("drv-new", "p2", "m2", ["effort=low"])
+
+    # Daily cap hit notifies once and defers.
+    out_day = engine.run_dispatch(
+        {"actions": [_sample_action("inc-day")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=ok_notify,
+        quota_reader=lambda t3_bin=None: {
+            "ok": True,
+            "providers": {"p2": {"min_remaining_pct": 40}},
+        },
+    )
+    assert out_day["deferred"] == ["inc-day"]
+    assert "daily_cap" in out_day["notified"]
+
+    # Both quotas exhausted notifies once and defers.
+    out_q = engine.run_dispatch(
+        {"actions": [_sample_action("inc-4")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=ok_notify,
+        quota_reader=lambda t3_bin=None: {
+            "ok": True,
+            "providers": {
+                "p1": {"min_remaining_pct": 1},
+                "p2": {"min_remaining_pct": 1},
+            },
+        },
+    )
+    assert out_q["deferred"] == ["inc-4"]
+    assert "quota_exhausted" in out_q["notified"]
+
+
+def test_reconcile_pending_launch_wake_absent_and_unsure_escalation(tmp_path):
+    cfg = config.default_config_copy()
+    cfg["unsure_escalation_minutes"] = 10
+    data_dir = tmp_path / "data"
+    cli = FakeCLI()
+    cli.start_exc = t3_cli.Unsure("timeout")
+    out1 = engine.run_dispatch(
+        {
+            "actions": [_sample_action("inc-1")],
+            "host_alerts": [{"host": "h1", "message": "low"}],
+            "escalations": [
+                {
+                    "thread_key": "env:t1",
+                    "episode_id": "ep-1",
+                    "project": "example/service",
+                    "driver_thread_id": "",
+                    "message": "esc",
+                }
+            ],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (False, "down"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert out1["deferred"] == ["inc-1"]
+    assert "host_pressure:h1" in out1["notify_failed"]
+    assert "escalation:env:t1" in out1["notify_failed"]
+
+    # Reconcile pending launch by adopting matching thread from thread list.
+    cli.start_exc = None
+    cli.threads = [
+        {
+            "threadId": "drv-adopted",
+            "title": "[Watchdog Driver] service",
+            "createdAt": "2026-01-01T12:00:00Z",
+        }
+    ]
+    cli.send_exc = t3_cli.Unsure("send timeout")
+    out2 = engine.run_dispatch(
+        {"actions": [_sample_action("inc-2")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(minutes=1),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert "adopted launch example/service:drv-adopted" in out2["reconciled"]
+    assert out2["deferred"] == ["inc-2"]
+
+    # Unverifiable wake beyond unsure_escalation_minutes notifies once.
+    cli.shown["drv-adopted"] = {
+        "thread": {"status": "running", "updatedAt": "2026-01-01T12:15:00Z"},
+        "messages": [],
+    }
+    out_unsure = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(minutes=15),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert "unsure_wake:inc-2" in out_unsure["notified"]
+
+    # Reconcile pending wake by finding WATCHDOG-INCIDENT marker in show_thread.
+    cli.send_exc = None
+    cli.shown["drv-adopted"] = {
+        "thread": {"status": "idle", "updatedAt": "2026-01-01T12:01:05Z"},
+        "messages": [
+            {
+                "text": "WATCHDOG-INCIDENT: inc-2\nbody",
+                "createdAt": "2026-01-01T12:01:00Z",
+            }
+        ],
+    }
+    out3 = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(minutes=16),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert "confirmed wake inc-2" in out3["reconciled"]
+    st = store.load(data_dir)
+    assert st["threads"]["env:t1"]["failed_interventions"] == 1
+
+    # Confirmed-absent wake clears pending_wake.
+    with store.lock(data_dir):
+        st2 = store.load(data_dir)
+        st2["drivers"]["example/service"]["pending_wake"] = {
+            "incident_id": "inc-ghost",
+            "driver_thread_id": "drv-adopted",
+            "requested_at": "2026-01-01T12:15:00Z",
+            "notified": False,
+        }
+        store.save(st2, data_dir)
+    cli.shown["drv-adopted"] = {
+        "thread": {"status": "idle", "updatedAt": "2026-01-01T12:01:05Z"},
+        "messages": [],
+    }
+    out4 = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(minutes=17),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert "confirmed absent wake inc-ghost" in out4["reconciled"]
+
+
+def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
+    cfg = config.default_config_copy()
+    cfg["unsure_escalation_minutes"] = 5
+    data_dir = tmp_path / "data"
+    cli = FakeCLI()
+
+    # Adopt existing unrecorded Driver thread.
+    cli.threads = [{"threadId": "drv-exist", "title": "[Watchdog Driver] service"}]
+    out_adopt = engine.run_dispatch(
+        {"actions": [_sample_action("inc-ad")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert out_adopt["woken"] == ["inc-ad"]
+    assert any("adopted existing driver" in r for r in out_adopt["reconciled"])
+
+    # Pending launch confirmed absent past unsure_escalation_minutes notifies and clears.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"]["example/other"] = {
+            "driver_thread_id": None,
+            "project_path": "/p",
+            "title": "[Watchdog Driver] other",
+            "pending_launch": {
+                "requested_at": "2026-01-01T11:40:00Z",
+                "title": "[Watchdog Driver] other",
+                "project_path": "/p",
+                "notified": False,
+            },
+        }
+        store.save(st, data_dir)
+    cli.threads = []
+    out_clear = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert "cleared missing launch example/other" in out_clear["reconciled"]
+    assert "unsure_launch:example/other" in out_clear["notified"]
+
+    # Launch refused records failed state and skips cleanly.
+    cli.start_exc = t3_cli.Refused("denied")
+    out_ref = engine.run_dispatch(
+        {
+            "actions": [_sample_action("inc-ref", proj="example/ref")],
+            "host_alerts": [],
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert out_ref["skipped"] == ["inc-ref:launch_refused"]
+
+    # Empty project_path skips cleanly.
+    act_no_path = _sample_action("inc-np", proj="example/np")
+    act_no_path["project_path"] = ""
+    out_np = engine.run_dispatch(
+        {"actions": [act_no_path], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert out_np["skipped"] == ["inc-np:missing_project_path"]
+
+    # Existing Driver disappears on send_message -> self-heals via relaunch.
+    cli.start_exc = None
+    cli.send_exc = t3_cli.Gone("gone")
+    out_heal = engine.run_dispatch(
+        {"actions": [_sample_action("inc-heal")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+    )
+    assert out_heal["launched"] == ["example/service"]
+
+    # Report on state file without last_sweep reports no sweep data yet.
+    empty_dir = tmp_path / "empty-state"
+    store.save(store.default_state(), empty_dir)
+    assert "no sweep data yet" in engine.format_report(empty_dir)
+    assert (
+        json.loads(engine.format_report(empty_dir, as_json=True))["status"] == "no_data"
+    )
+
+    # last_sweep_epoch rejects invalid/corrupt/future checkpoints.
+    bad_file = tmp_path / "bad-state"
+    bad_file.mkdir()
+    (bad_file / "watchdog-state.json").write_text("{bad", encoding="utf-8")
+    assert engine.last_sweep_epoch(bad_file / "watchdog-state.json", 1000)[0] is None
+    (bad_file / "watchdog-state.json").write_text(
+        json.dumps({"last_sweep": "nope"}), encoding="utf-8"
+    )
+    assert engine.last_sweep_epoch(bad_file / "watchdog-state.json", 1000)[0] is None
+    (bad_file / "watchdog-state.json").write_text(
+        json.dumps({"last_sweep": {"at": "2099-01-01T00:00:00Z", "grace_minutes": 10}}),
+        encoding="utf-8",
+    )
+    assert engine.last_sweep_epoch(bad_file / "watchdog-state.json", 1000)[0] is None
+
+    # Non-marker watchdog check returns healthy/unhealthy cleanly.
+    ok_f, _ = engine.check_watchdog(bad_file, 1000, grace_minutes=15)
+    assert ok_f is False
+    ok_t, _ = engine.check_watchdog(data_dir, 1000, grace_minutes=15)
+    assert ok_t is False
