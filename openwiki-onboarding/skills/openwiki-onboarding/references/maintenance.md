@@ -4,7 +4,7 @@
 
 Copy the [checker](../scripts/knowledge.mjs) and [checkpoints.mjs](../scripts/checkpoints.mjs), which it loads, beside the project's existing validation helpers. Before you replace an existing copy, compare it with the new one and keep what the project added. Keep it outside the generated wiki. Use Node 24 and OpenWiki 0.11.0. The checker uses internal modules of that exact package for evidence resolution, search and read. Verify compatibility before updating it. Use a single repository in an isolated checkout without linked workspaces. Keep the project's current permission boundaries.
 
-Create `knowledge.json` next to the copy. Replace every example value with the project's actual wiki directory, approved Git pathspecs, guide references, source paths and answer fragments. Omit `lessons` if there is no lesson log. The file is a project regression suite, separate from the private [answer evaluation](evaluation.md).
+Create `knowledge.json` next to the copy. Replace every example value with the project's actual wiki directory, Git pathspecs, guide references, source paths and answer fragments. Omit `lessons` if there is no lesson log. The file is a project regression suite, separate from the private [answer evaluation](evaluation.md).
 
 ```json
 {
@@ -22,7 +22,7 @@ Create `knowledge.json` next to the copy. Replace every example value with the p
 }
 ```
 
-Choose the files that must have a material Claim, including new guides and feature entrypoints such as workflow manifests. Exclude generated, sensitive and third-party material. Git's ordinary star pathspec can match nested paths. The checker applies the repository's OpenWiki ignore rules. For a large project start with the approved scope and record outstanding areas. Add representative cases, including exact field names, common phrasing, failure modes, permissions and costs where relevant. Check the actual setting, unit, exception and consequence. For example, a retry reserve might already be part of a price.
+Choose the files that must have a material Claim, including new guides and feature entrypoints such as workflow manifests. Exclude generated, sensitive and third-party material. Keep volatile sources such as `openspec/changes/*/tasks.md`, dated status checkpoints, active queues and playtest lists out of both `coverage` and Claim evidence. Avoid ranges that run to the end of append-heavy docs. Git's ordinary star pathspec can match nested paths. The checker applies the repository's OpenWiki ignore rules. For a large project start with core sources and record outstanding areas. Add representative cases, including exact field names, common phrasing, failure modes, permissions and costs where relevant. Check the actual setting, unit, exception and consequence. For example, a retry reserve might already be part of a price.
 
 Each release changes the line with a version, and a claim that cites it goes stale although nothing that it says has changed. Name such lines under `versions`, and the checker refuses claims that cite them: `"versions": [{"files": ["*/plugin.json"], "line": "^\\s*\"version\":"}]`.
 
@@ -38,6 +38,8 @@ exec node devtools/lib/wiki.mjs "$@"
 ```
 
 `wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. `wiki install` downloads the pinned OpenWiki into the user's cache, and the other commands exit with 77 without it. A refresh then works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
+
+Run `devtools/wiki check` first. If it exits 0 with zero issues and no new or changed durable behavior needs documenting, skip `begin` through `finish` to avoid `.page-manifest.json` and checkpoint churn. On parallel branches, workers record changes to documented behavior and leave `openwiki/` to the integrator, who refreshes once per merge batch.
 
 Commit `.last-update.json` and the checkpoints in `.pages/` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore `.run.json` and `.page-manifest.json`.
 
