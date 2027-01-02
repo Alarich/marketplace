@@ -57,6 +57,13 @@ def file_at(commit: str, name: str) -> str:
     return done.stdout if done.returncode == 0 else ""
 
 
+def search_path() -> str:
+    """The PATH with the programs of devtools/install first, if they are there."""
+    folder = output(str(LIB / "tool"), "--bin-folder").strip()
+    path = os.environ["PATH"]
+    return f"{folder}:{path}" if Path(folder, "ready").is_file() else path
+
+
 def workers() -> int:
     """Cap workers at six because the tests also launch their own processes."""
     return max(2, min(6, (os.cpu_count() or 2) * 3 // 4))
@@ -113,7 +120,7 @@ def run_tests(tests: list[str], data: Path) -> int:
         **clean,
         "COVERAGE_FILE": str(data / "counts"),
         "DEVTOOLS_KIT_COPIES": str(copies_of_kit),
-        "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}",
+        "PATH": f"{Path(sys.executable).parent}:{search_path()}",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
     pytest = [
@@ -260,11 +267,12 @@ def check(data: Path) -> int:
     if not tests:
         print("this plugin has no pytest tests")
         return NOTHING
+    tool_path = search_path()
     for part in sorted(parts):
         for program in PROGRAMS.get(part, ()):
-            if not shutil.which(program):
+            if not shutil.which(program, path=tool_path):
                 print(
-                    f"the tests of {part} need {program} (apt or brew install {program})",
+                    f"the tests of {part} need {program} (run devtools/install, or apt/brew install {program})",
                     file=sys.stderr,
                 )
                 return 1

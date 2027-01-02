@@ -1,0 +1,71 @@
+{
+  "gitleaks": {
+    "version": "8.21.2",
+    "format": "tar.gz",
+    "url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_{target}.tar.gz",
+    "platforms": {
+      "linux-amd64": {
+        "target": "linux_x64",
+        "sha256": "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba"
+      },
+      "linux-arm64": {
+        "target": "linux_arm64",
+        "sha256": "654c935542c89f565aabe7bf7c6c500830f116c114f0aeb509d2460c1ac2e6da"
+      },
+      "darwin-arm64": {
+        "target": "darwin_arm64",
+        "sha256": "cad3de5dc9a4d5447d967a70a4d49499c557f04db028274cc324f9ff983f6502"
+      },
+      "darwin-amd64": {
+        "target": "darwin_x64",
+        "sha256": "5b42c6e4b1fd693eaeb2b5b7faa5f17a1434299d4deb2de63d4b2efd7c753128"
+      }
+    }
+  },
+  "restic": {
+    "version": "0.18.1",
+    "format": "bz2",
+    "url": "https://github.com/restic/restic/releases/download/v{version}/restic_{version}_{target}.bz2",
+    "platforms": {
+      "linux-amd64": {
+        "target": "linux_amd64",
+        "sha256": "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d"
+      },
+      "linux-arm64": {
+        "target": "linux_arm64",
+        "sha256": "87f53fddde38764095e9c058a3b31834052c37e5826d2acf34e18923c006bd45"
+      },
+      "darwin-arm64": {
+        "target": "darwin_arm64",
+        "sha256": "193fccc8bb4567b498923bc70261e104ff22be88016f0f108b035dad372ab711"
+      },
+      "darwin-amd64": {
+        "target": "darwin_amd64",
+        "sha256": "eb8543ed92ff1ddb67762daebf09f7bea4b0c37d21edb6a910bee3d4f514015f"
+      }
+    }
+  },
+  "rclone": {
+    "version": "1.71.2",
+    "format": "zip",
+    "url": "https://downloads.rclone.org/v{version}/rclone-v{version}-{target}.zip",
+    "platforms": {
+      "linux-amd64": {
+        "target": "linux-amd64",
+        "sha256": "ab9fa5877cee91c64fdfd61a27028a458cf618b39259e5c371dc2ec34a12e415"
+      },
+      "linux-arm64": {
+        "target": "linux-arm64",
+        "sha256": "e2e2efc7ed143026352d60216ef0d46d3fa4fe9d647eff1bd929e6fea498e6f1"
+      },
+      "darwin-arm64": {
+        "target": "osx-arm64",
+        "sha256": "d1cea838b618f9b4f15984748502232684e92ff0b90e3c4c8bd91ac21f4d8695"
+      },
+      "darwin-amd64": {
+        "target": "osx-amd64",
+        "sha256": "37e50641cd736de296b8aca8149e607b9923b357d79abb902e89c4cdb1fcc790"
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scan the public git scope for secrets with gitleaks.
-# needs: gitleaks (version 8.18 or newer from https://github.com/gitleaks/gitleaks/releases)
+# needs: gitleaks (run devtools/install)
 # side by side: yes
 set -euo pipefail
 
@@ -15,11 +15,16 @@ elif [[ $# -ne 0 ]]; then
   [[ $# == 2 && "$1" == --root && -e "$2/.git" ]] || exit 2
   SCOPE="$2"
 fi
+# The Git hooks start this item without devtools/validate.
+bins="$("$ROOT/devtools/lib/tool" --bin-folder)"
+if [[ -f "$bins/ready" ]]; then
+  export PATH="$bins:$PATH"
+fi
 MIN_VERSION="${GITLEAKS_MIN_VERSION:-8.18.0}"
 
 echo "==> gitleaks"
 if ! command -v gitleaks &>/dev/null; then
-  echo "gitleaks: missing required command; install gitleaks >= v${MIN_VERSION}" >&2
+  echo "gitleaks: missing required command; run devtools/install, or install gitleaks >= v${MIN_VERSION}" >&2
   exit 1
 fi
 

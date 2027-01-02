@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Start a pinned tool of devtools/lib/requirements.txt: devtools/lib/tool NAME [ARG]...
-# With --folder it only prints where devtools/install puts them. The name of the folder changes with the versions.
+# With --folder it only prints where devtools/install puts them, and with --bin-folder where it puts the programs of
+# devtools/lib/bins.json. The names of the folders change with the versions.
 set -euo pipefail
-list="$(dirname "${BASH_SOURCE[0]}")/requirements.txt"
+lib="$(dirname "${BASH_SOURCE[0]}")"
+if [[ "${1:-}" == --bin-folder ]]; then
+  exec python3 -I "$lib/install_bins.py" --folder
+fi
+list="$lib/requirements.txt"
 env="${XDG_CACHE_HOME:-$HOME/.cache}/ai-dev-tools-dev/$(git hash-object --no-filters -- "$list" | cut -c1-12)"
 if [[ "${1:-}" == --folder ]]; then
   echo "$env"

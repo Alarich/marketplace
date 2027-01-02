@@ -79,7 +79,15 @@ Report bugs in [Issues](https://github.com/Alarich/marketplace/issues). Remove p
 
 ## Development
 
-Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it. Run `devtools/install` once for the pinned checkers; it needs [uv](https://docs.astral.sh/uv/). While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. GitHub runs the same gate on pull requests, pushes to `main` and manual runs. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
+Use the [release checklist](docs/release-checklist.md) before publishing. See [AGENTS.md](AGENTS.md) for how the repo is organised and the rules for changing it.
+
+Set up a clone once:
+
+1. Install [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/en/download) 22.22 or newer, ShellCheck, Bats and jq. On Debian or Ubuntu: `sudo apt-get install -y shellcheck bats jq`. On macOS: `brew install shellcheck bats-core jq`.
+2. Run `devtools/install --hooks`. It installs the pinned checkers, pytest, OpenWiki, gitleaks, restic and rclone into `~/.cache`, names any missing system package and turns on the Git hooks in `.githooks`. Leave out `--hooks` to keep the hooks off.
+3. Run `devtools/validate`.
+
+While you work, run `devtools/validate --changed`, or `devtools/validate --plugin NAME` for a single plugin. Each suite lives under `tests/<plugin folder>/`. The full `devtools/validate` command is the required gate. GitHub runs the same gate on pull requests, pushes to `main` and manual runs. To try your changes, register your clone with its absolute path instead of the URL. Claude Code and Copilot CLI read it live. Codex copies each plugin when you install it, so run `codex plugin add NAME@ai-dev-tools` again after a change.
 
 Use the [marketplace OpenWiki quickstart](openwiki/quickstart.md) to find task guides across plugins. See [wiki maintenance](docs/openwiki.md) for source scope and the full-text fallback.
 
