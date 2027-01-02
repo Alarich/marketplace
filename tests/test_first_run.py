@@ -16,6 +16,7 @@ PLUGINS = (
     "topic-time",
     "github-report",
     "gitlab-report",
+    "t3-watchdog",
 )
 
 
@@ -118,6 +119,7 @@ def test_standalone_plugins_work_before_init(tmp_path, home_style):
     assert run("topic-time", "report", "--keywords", "pricing").strip()
     assert run("github-report", "report").strip()
     assert run("gitlab-report", "report").strip()
+    assert "no sweep data yet" in run("t3-watchdog", "report")
 
     sentinel = data_home / "aiusage" / ".doctor-write-test"
     sentinel.parent.mkdir(parents=True, exist_ok=True)

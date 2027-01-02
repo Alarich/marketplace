@@ -19,6 +19,7 @@ Plugin settings and runtime state live outside the checkout on Linux and macOS. 
   gitlab-report/                     # archived plugin, same layout
   github-report/                     # cache/, reports/, .lastsync
   drive-backup/                      # password, recovery-settings/, failures, temporary sqlite-exports/
+  t3-watchdog/                       # watchdog-state.json, watchdog.lock, logs/
   <tool>/logs/                       # optional logs, off by default
 ```
 
@@ -51,6 +52,7 @@ Where supported, pass `--config PATH` for tests or alternate profiles. A differe
 | `review` | No plugin setup file. Remote reviews need the appropriate authenticated provider CLI. | Reads Git and provider data. Reports go to `~/.local/share/ai-dev-tools/review/` whatever the data home is, or to the folder you name. |
 | `worker` | No setup file. | Stores nothing. Its check reads recent subagent sessions, and its evals write to `worker/evals/results/`. |
 | `report` | The `html-report/` plugin accepts an optional `<config home>/report/palette.css`. | Writes standalone files to the chosen destination. |
+| `t3-watchdog` | Runs from local-only defaults inside T3 Code (`detect` checks non-secret env var names). JSON can add Linux SSH peers, Driver provider/model pairs, `capacity_command`, and `notifier_command`. | Writes `watchdog-state.json`, `watchdog.lock`, and optional logs under `<data home>/t3-watchdog/`. Never reads `T3_ACP_MCP_AUTHORIZATION`. |
 
 By default, Session Analyzer and Topic Time read the mirror at `<data home>/session-archive`. AI Usage reads it too, at the path in Session Archive's `sinks` if one is set. Session Analyzer joins costs from `<data home>/aiusage/aiusage.db`. Topic Time can read analyzer data under `<data home>/session-analyzer` and pricing from `<data home>/aiusage/cache/litellm_pricing.json`. If you move a mirror or database independently, update the tools that read it. Changing a home override does not move your existing data.
 

@@ -28,5 +28,6 @@ openwiki-onboarding = 98
 session-analyzer = 95
 session-archive = 88
 shared = 92 # lib/
+t3-watchdog = 90
 topic-time = 87
 worker = 95

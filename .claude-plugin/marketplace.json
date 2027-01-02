@@ -88,6 +88,11 @@
       "name": "openwiki-onboarding",
       "source": "./openwiki-onboarding",
       "description": "Onboard and maintain LangChain OpenWiki with question-based guides, a lossless source fallback, and model-free coverage and retrieval checks."
+    },
+    {
+      "name": "t3-watchdog",
+      "source": "./t3-watchdog",
+      "description": "T3 Code-only zero-LLM tripwire monitor and lazy per-project Driver dispatcher for long unattended runner threads."
     }
   ]
 }

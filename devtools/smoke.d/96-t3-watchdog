@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# t3-watchdog: detect, paths, doctor, and report (read-only).
+set -euo pipefail
+# shellcheck source=devtools/lib/smoke-live.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/smoke-live.sh"
+tool="$REPO/t3-watchdog/bin/t3-watchdog"
+step "paths" "$tool" paths
+step "doctor" "$tool" doctor
+step "report" "$tool" report

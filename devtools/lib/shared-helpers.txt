@@ -13,6 +13,7 @@ lib/aidt_paths.py -> topic-time/lib/aidt_paths.py
 lib/aidt_paths.py -> github-report/lib/aidt_paths.py
 lib/aidt_paths.py -> gitlab-report/lib/aidt_paths.py
 lib/aidt_paths.py -> drive-backup/lib/aidt_paths.py
+lib/aidt_paths.py -> t3-watchdog/lib/aidt_paths.py
 
 lib/setup-check -> skill-guard/hooks/setup-check
 lib/setup-check -> drive-backup/hooks/setup-check

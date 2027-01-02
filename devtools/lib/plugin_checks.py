@@ -29,6 +29,7 @@ DEFAULT_CLI_PLUGINS = {
     "topic-time",
     "github-report",
     "gitlab-report",
+    "t3-watchdog",
 }
 JSON_PLUGINS = CONFIGURED_PLUGINS | DEFAULT_CLI_PLUGINS
 CLI_PLUGINS = (
