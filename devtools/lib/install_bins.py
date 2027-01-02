@@ -18,6 +18,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -45,13 +46,14 @@ def this_platform() -> str:
 
 def download(url: str) -> bytes:
     request = urllib.request.Request(url, headers=AGENT)
-    for left in reversed(range(TRIES)):
+    for attempt in range(TRIES):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return response.read()
         except (OSError, http.client.HTTPException) as error:
-            if not left:
+            if attempt == TRIES - 1:
                 sys.exit(f"install_bins: cannot download {url}: {error}")
+            time.sleep(2**attempt)
     raise AssertionError("unreachable")
 
 

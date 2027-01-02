@@ -54,7 +54,17 @@ check_system() {
       fi
     fi
   done
-  node_ok || missing+=" node>=22.22"
+  if ! node_ok; then
+    missing+=" node>=22.22"
+  elif ! command -v npm >/dev/null 2>&1; then
+    missing+=" npm"
+    # Homebrew has npm in its node package.
+    if [[ "$(uname -s)" == Darwin ]]; then
+      packages+=" node"
+    else
+      packages+=" npm"
+    fi
+  fi
   [[ -n "$missing" ]] || return 0
   echo "devtools/install: missing:$missing" >&2
   if [[ -n "$packages" ]]; then
@@ -86,7 +96,7 @@ if [[ ! -f "$env/ready" ]]; then
   touch "$part/ready"
   mv "$part" "$env" 2>/dev/null || [[ -f "$env/ready" ]]
 fi
-if node_ok; then
+if node_ok && command -v npm >/dev/null 2>&1; then
   "$lib/../wiki" install
 fi
 bins="$("$lib/tool" --bin-folder)"
