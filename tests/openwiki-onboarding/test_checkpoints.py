@@ -23,7 +23,17 @@ def entry(version):
     }
 
 
-@unittest.skipUnless(shutil.which("node"), "node is not installed")
+def node_is_new_enough():
+    if not shutil.which("node"):
+        return False
+    found = subprocess.run(
+        ["node", "--version"], capture_output=True, text=True, check=True
+    )
+    major, minor = found.stdout.strip().lstrip("v").split(".")[:2]
+    return (int(major), int(minor)) >= (22, 22)
+
+
+@unittest.skipUnless(node_is_new_enough(), "needs Node.js 22.22 or later")
 class Checkpoints(unittest.TestCase):
     def setUp(self):
         holder = tempfile.TemporaryDirectory()
@@ -75,6 +85,15 @@ class Checkpoints(unittest.TestCase):
         self.assertEqual(
             [self.saved("quickstart"), self.saved("operations/import")], ["new", "new"]
         )
+
+    def test_a_newer_manifest_wins_when_the_page_text_stayed_the_same(self):
+        self.put(".pages/quickstart.json", json.dumps(entry("new")))
+        newer = {**entry("new"), "gitHead": "c1"}
+        rows = {"/openwiki/quickstart.md": newer}
+        self.put(".page-manifest.json", json.dumps({"schemaVersion": 1, "pages": rows}))
+        self.run_wiki("split")
+        saved = (self.wiki / ".pages/quickstart.json").read_text(encoding="utf-8")
+        self.assertEqual(json.loads(saved), newer)
 
     def test_a_deleted_page_loses_its_checkpoint(self):
         self.put(".pages/quickstart.json", json.dumps(entry("new")))

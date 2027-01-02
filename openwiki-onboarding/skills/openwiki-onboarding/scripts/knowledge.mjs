@@ -62,15 +62,16 @@ if (!pages.includes(paths.quickstartPage) || lastUpdate.status !== "complete") {
 }
 for (const page of orphanPages) problem("Reconcile orphaned Claims for " + page);
 // Each release changes these lines, and then a claim goes stale although nothing that it says has changed.
-const versions = (policy.versions ?? []).map(({ files, line }) => ({
-  files: new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...files).split("\0")),
-  line: new RegExp(line, "u"),
-}));
+const versions = (policy.versions ?? []).map(({ files, line }) => {
+  if (!Array.isArray(files) || !files.length || !line) throw Error("Each rule under versions needs files and a line");
+  const names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...files).split("\0");
+  return { files: new Set(names), line: new RegExp(line, "u") };
+});
 function versionLines(resource) {
   const [file, range] = resource.slice(7).split("#");
   const rules = versions.filter(({ files }) => files.has(file));
   if (!rules.length || !existsSync(file)) return [];
-  const lines = read(file).split("\n");
+  const lines = read(file).split(/\r?\n/u);
   const [first, last] = range?.match(/\d+/gu)?.map(Number) ?? [1, lines.length];
   const found = [];
   for (let number = first; number <= Math.min(last ?? first, lines.length); number++)

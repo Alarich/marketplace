@@ -46,8 +46,8 @@ function separateEntries(root, directory) {
 }
 
 /**
- * The checkpoint of each guide, and the separate files that belong to no guide. A joined file that a killed step left
- * behind counts too: its entry wins if it matches the claims of the guide and the separate one does not.
+ * The checkpoint of each guide, and the separate files that belong to no guide. A joined file that a killed step or
+ * OpenWiki's own tools left behind is newer: its entry wins, unless it does not match the claims of the guide.
  */
 export function readCheckpoints(root, directory) {
   const own = separateEntries(root, directory);
@@ -61,7 +61,7 @@ export function readCheckpoints(root, directory) {
   for (const page of [...new Set([own, left].flatMap(Object.keys))].sort()) {
     if (!existsSync(join(root, page))) continue;
     const version = claimed(page);
-    const matching = [own, left].map((form) => form[page]).find((entry) => entry && entry.pageVersion === version);
+    const matching = [left, own].map((form) => form[page]).find((entry) => entry && entry.pageVersion === version);
     const entry = matching ?? own[page];
     if (entry) pages[page] = ordered(entry, page);
   }
