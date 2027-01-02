@@ -34,7 +34,8 @@ HARNESSES = {
         ".copilot",
         ["instructions/agent-defaults.instructions.md"],
     ),
-    "codex": ("CODEX_HOME", ".codex", ["AGENTS.md"]),
+    "codex": ("CODEX_HOME", ".codex", ["AGENTS.override.md", "AGENTS.md"]),
+    "opencode": ("OPENCODE_CONFIG_DIR", ".config/opencode", ["AGENTS.md"]),
     "pi": (
         "PI_CODING_AGENT_DIR",
         ".pi/agent",
@@ -46,11 +47,17 @@ HARNESSES = {
 
 def home_of(harness):
     variable, default, _ = HARNESSES[harness]
-    return Path(os.environ.get(variable) or Path.home() / default).expanduser()
+    base = Path.home() / default
+    if harness == "opencode" and os.environ.get("XDG_CONFIG_HOME"):
+        base = Path(os.environ["XDG_CONFIG_HOME"]) / "opencode"
+    return Path(os.environ.get(variable) or base).expanduser()
 
 
 def target_of(harness):
     files = [home_of(harness) / name for name in HARNESSES[harness][2]]
+    if harness == "codex" and files[0].is_file() and not files[0].is_symlink():
+        if not files[0].read_bytes().strip():
+            return files[1]
     new = next((f for f in files if f.name == "AGENTS.md"), files[0])
     return next((f for f in files if f.exists() or f.is_symlink()), new)
 

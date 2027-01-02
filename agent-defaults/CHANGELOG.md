@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.3.0
+
+Sync shorter working rules, skills and supported hooks across six clients and check them with optional live model probes.
+
 ## 0.2.18
 
 Adds Antigravity (`agy`) support to `agent-defaults` and `agent-setup`, wiring rules, agents, external skills (including OpenSpec) and active marketplace plugin skills across `~/.gemini`, `GEMINI_HOME` and T3 Code Antigravity homes.

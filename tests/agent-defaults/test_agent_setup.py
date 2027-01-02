@@ -497,6 +497,15 @@ def test_the_lock_in_the_repository_is_complete():
         assert not name or package["integrity"].startswith("sha512-")
 
 
+def test_launcher_repair_stays_offline(machine, monkeypatch):
+    assert call(monkeypatch, "install") == 0
+    launcher = machine.home / ".local/bin/openspec"
+    launcher.unlink()
+    monkeypatch.setattr(setup, "download", lambda _: pytest.fail("unexpected download"))
+    assert setup.install(False, external_only=True) == 0
+    assert launcher.exists()
+
+
 def test_antigravity_t3_homes_and_override(machine, monkeypatch):
     p1 = machine.home / ".t3/userdata/providers/antigravity/p1"
     p2 = machine.home / ".t3/userdata/providers/antigravity/p2"

@@ -9,6 +9,8 @@ import pytest
 
 PLUGIN = Path(__file__).resolve().parents[2] / "agent-defaults"
 HOMES = (
+    "OPENCODE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
     "CLAUDE_CONFIG_DIR",
     "COPILOT_HOME",
     "CODEX_HOME",
@@ -20,6 +22,7 @@ FILES = {
     "claude": ".claude/rules/agent-defaults.md",
     "copilot": ".copilot/instructions/agent-defaults.instructions.md",
     "codex": ".codex/AGENTS.md",
+    "opencode": ".config/opencode/AGENTS.md",
     "pi": ".pi/agent/AGENTS.md",
     "antigravity": ".gemini/config/AGENTS.md",
 }
@@ -232,6 +235,18 @@ def test_status(run, tmp_path):
     ]
     outdate(tmp_path / FILES["claude"])
     assert run("status", "claude").stdout.startswith("claude: outdated (")
+
+
+def test_empty_codex_override_stays_empty(run, tmp_path):
+    base = tmp_path / ".codex"
+    base.mkdir()
+    override = base / "AGENTS.override.md"
+    override.write_text(" \n")
+    rules = base / "AGENTS.md"
+    rules.write_text("personal")
+    assert run("install", "codex").returncode == 0
+    assert rules.read_text().startswith("personal") and RULE in rules.read_text()
+    assert override.read_text() == " \n"
 
 
 def test_antigravity_gemini_home_override(run, tmp_path):

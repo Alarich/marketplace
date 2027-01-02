@@ -653,7 +653,7 @@ def antigravity_skills_ok(skills_json, wanted_paths):
     )
 
 
-def install(replace):
+def install(replace, external_only=False):
     problems = []
 
     def skills():
@@ -669,13 +669,15 @@ def install(replace):
             )
 
     steps = [
-        install_rules,
-        skills,
         lambda: install_openspec(replace),
         lambda: sync_antigravity_skills(replace),
     ]
-    if not WINDOWS:
-        steps.insert(1, install_plugin)
+    if not external_only or skill_problems():
+        steps.insert(0, skills)
+    if not external_only:
+        steps.insert(0, install_rules)
+        if not WINDOWS:
+            steps.insert(1, install_plugin)
     for step in steps:
         try:
             step()
@@ -686,8 +688,7 @@ def install(replace):
     return 1 if problems else 0
 
 
-def status():
-    """Compare what is installed with the lock, without the network."""
+def skill_problems():
     expected = {}
     for source in json.loads(LOCK.read_text())["sources"]:
         for folder in source["skills"]:
@@ -707,12 +708,17 @@ def status():
                 digest = entry["sha256" if convert is bytes else "codex_sha256"]
                 path = folder / (PurePosixPath(agent).stem + suffix)
                 expected[path] = {"": (digest, False)}
-    program, commands = launchers()
-    problems = [
+    return [
         f"differs or missing: {p}"
         for p, files in expected.items()
         if not matches(p, files)
     ]
+
+
+def status():
+    """Compare what is installed with the lock, without the network."""
+    program, commands = launchers()
+    problems = skill_problems()
     if not program.exists():
         problems.append(f"differs or missing: {program}")
     for path, content in commands.items():
@@ -788,8 +794,22 @@ def main():
     )
     commands.add_parser("status", help="compare the skills and OpenSpec with the lock")
     commands.add_parser("lock", help="for maintainers: refresh the hashes in the lock")
+    for name in ("sync", "doctor"):
+        command = commands.add_parser(name, help="sync or verify installed clients")
+        command.add_argument(
+            "--eval", action="store_true", help="run paid live model probes"
+        )
     args = parser.parse_args()
     try:
+        if args.command in ("sync", "doctor"):
+            from harness_sync import sync
+
+            apply = args.command == "sync"
+            failed = sync(apply, args.eval)
+            missing = status()
+            if apply and missing:
+                missing = install(False, external_only=True) or status()
+            return failed or missing
         if args.command == "install":
             return install(args.replace)
         return status() if args.command == "status" else relock()

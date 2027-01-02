@@ -16,7 +16,7 @@ Nonblocking locks, lock waits under 60 seconds and polling with a `timeout` of a
 
 **Worktree cleanup.** Off by default. Once a day, starting a session removes this repository's merged branches and its merged, clean and unused git worktrees, and names old ones that still hold work. Turn it on with `git config --global agentDefaults.cleanWorktrees true`. Exact rules are in [docs/worktree-cleanup.md](docs/worktree-cleanup.md).
 
-**Rules.** [rules.md](rules.md) holds 16 short rules, the author's own, such as reporting once at the end, reading the error before retrying and validating only what changed. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
+**Rules.** [rules.md](rules.md) defines scope, approval, validation, delegation and delivery. No client loads instructions from inside a plugin, so a command puts them in your user-level instructions. Nothing is installed until you ask.
 
 **Machine setup.** One command installs the rules, this plugin, OpenSpec and a list of external skills for every client. It checks each download against a locked hash. See [docs/agent-setup.md](docs/agent-setup.md).
 
@@ -58,10 +58,12 @@ To do all of this at once, with the rules and external skills, run `agent-defaul
 
 ## Usage
 
+From a trusted checkout on a POSIX machine, run `agent-defaults/bin/agent-setup sync --eval` to install this release in every detected CLI and run two paid probes per client. Omit `--eval` for local checks alone. Use `agent-defaults/bin/agent-setup doctor` to check without installing. See [client details and limitations](docs/agent-setup.md#sync-and-check).
+
 The guard needs no commands. To add the rules, ask the agent to install the agent-defaults rules, or run the command from a clone:
 
 ```sh
-agent-defaults/bin/agent-defaults install claude   # or copilot, codex, pi, antigravity
+agent-defaults/bin/agent-defaults install claude   # or copilot, codex, pi, opencode, antigravity
 agent-defaults/bin/agent-defaults status
 agent-defaults/bin/agent-defaults uninstall claude
 ```
@@ -73,6 +75,7 @@ Without a name, each covers every client home on this machine.
 | Claude Code | `~/.claude/rules/agent-defaults.md` |
 | Copilot CLI | `~/.copilot/instructions/agent-defaults.instructions.md` |
 | Codex | a marked block at the end of `~/.codex/AGENTS.md` |
+| OpenCode | `~/.config/opencode/AGENTS.md` |
 | Pi | a marked block at the end of `~/.pi/agent/AGENTS.md`, or `AGENTS.override.md` or `CLAUDE.md` |
 | Antigravity | a marked block at the end of `config/AGENTS.md` under `~/.gemini`, `GEMINI_HOME` or T3 Code's Antigravity folders |
 
@@ -95,9 +98,9 @@ The guard reads the command, and the warm-up reads the subagent's transcript. Bo
 - The guard is a reminder, not a security boundary. A sleep inside a script file, an `if` block or `ssh` is not seen.
 - Codex has its own `clock.sleep` tool and timers inside its JavaScript tool. The guard leaves both alone. `clock.sleep` ends early when you send a message.
 - In Claude Code the guard covers the Bash tool, not the PowerShell tool.
-- Codex reads only one global file. If `~/.codex/AGENTS.override.md` exists, it hides the rules in `AGENTS.md`.
+- Codex reads only one global file. If `~/.codex/AGENTS.override.md` exists, the installer uses that file.
 - Built-in Claude Code agents such as Explore and Plan skip user instructions.
 
 ## Development
 
-Run `devtools/validate --plugin agent-defaults` from the marketplace root. `scripts/timers.py` decides, and `tests/agent-defaults/` lists every case. All four clients run the same `hooks/timer-guard`.
+Run `devtools/validate --plugin agent-defaults` from the marketplace root. `scripts/timers.py` decides, and `tests/agent-defaults/` lists every case. All six clients run the same `hooks/timer-guard`.

@@ -526,3 +526,11 @@ def test_permission_prompts_are_denied_only_when_asked(value, denies):
     if denies:
         decision = json.loads(result.stdout)["hookSpecificOutput"]["decision"]
         assert decision["behavior"] == "deny"
+
+
+def test_antigravity_native_hook():
+    call = {"name": "run_command", "args": {"CommandLine": "sleep 10"}}
+    denied = json.loads(run_hook({"toolCall": call}).stdout)
+    assert denied["decision"] == "deny" and "Blocked" in denied["reason"]
+    call["args"] = {"CommandLine": "echo hello"}
+    assert not run_hook({"toolCall": call}).stdout
