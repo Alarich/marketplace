@@ -105,14 +105,21 @@ def _latest_pr_signals(thread: dict[str, Any]) -> dict[str, Any]:
     head_sha = None
     merged_count = 0
     latest_pr_update: datetime | None = None
+    latest_merged_at: datetime | None = None
     conflicting = False
     max_behind = 0
     for pr in thread.get("pull_requests", []):
         snap = pr.get("snapshot") or {}
         if not isinstance(snap, dict):
             continue
-        if snap.get("mergedAt") or str(snap.get("state") or "").upper() == "MERGED":
+        is_merged = bool(
+            snap.get("mergedAt") or str(snap.get("state") or "").upper() == "MERGED"
+        )
+        if is_merged:
             merged_count += 1
+            merged_ts = store.parse_iso(snap.get("mergedAt") or snap.get("updatedAt"))
+            if merged_ts and (latest_merged_at is None or merged_ts > latest_merged_at):
+                latest_merged_at = merged_ts
         sha = snap.get("headSha") or snap.get("headRefOid") or snap.get("headCommit")
         if isinstance(sha, str) and sha:
             head_sha = sha
@@ -131,6 +138,7 @@ def _latest_pr_signals(thread: dict[str, Any]) -> dict[str, Any]:
         "head_sha": head_sha,
         "merged_count": merged_count,
         "latest_pr_update": latest_pr_update,
+        "latest_merged_at": latest_merged_at,
         "conflicting": conflicting,
         "max_behind": max_behind,
     }
@@ -190,10 +198,12 @@ def detect_progress_reset(
     pr_info: dict[str, Any],
     now: datetime,
 ) -> tuple[bool, str | None]:
+    prev_commit = entry.get("last_commit_sha")
     prev_pr_sha = entry.get("last_pr_head_sha")
     prev_merged = int(entry.get("last_pr_merged_count") or 0)
     prev_completed = entry.get("last_completed_run_id")
 
+    head_commit = thread.get("head_commit_sha")
     latest_completed = None
     for run in reversed(thread.get("runs", [])):
         if run.get("status") == "completed" and run.get("completed_at"):
@@ -204,17 +214,16 @@ def detect_progress_reset(
     progressed = False
     reason = None
     if not is_first_sighting:
-        if pr_info["head_sha"] and prev_pr_sha and pr_info["head_sha"] != prev_pr_sha:
+        if head_commit and head_commit != prev_commit:
+            progressed = True
+            reason = "commit_updated"
+        elif pr_info["head_sha"] and pr_info["head_sha"] != prev_pr_sha:
             progressed = True
             reason = "pr_head_updated"
         elif pr_info["merged_count"] > prev_merged:
             progressed = True
             reason = "pr_merged"
-        elif (
-            latest_completed
-            and prev_completed
-            and latest_completed["run_id"] != prev_completed
-        ):
+        elif latest_completed and latest_completed["run_id"] != prev_completed:
             if (
                 entry.get("active_episode_id")
                 or entry.get("failed_interventions")
@@ -223,6 +232,8 @@ def detect_progress_reset(
                 progressed = True
                 reason = "run_completed_recovery"
 
+    if head_commit:
+        entry["last_commit_sha"] = head_commit
     if pr_info["head_sha"]:
         entry["last_pr_head_sha"] = pr_info["head_sha"]
     entry["last_pr_merged_count"] = max(prev_merged, pr_info["merged_count"])
@@ -243,10 +254,11 @@ def evaluate_host_pressure(
     settings: dict[str, Any],
     now: datetime,
     local_host_name: str = "",
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     alerts: list[dict[str, Any]] = []
+    local_pressured = False
     if not capacity.get("ok"):
-        return alerts
+        return alerts, local_pressured
     min_ram = float(settings["min_free_ram_gib"])
     cooldown = timedelta(minutes=int(settings["cooldown_minutes"]))
     retry_after_delta = timedelta(minutes=int(settings["escalation_retry_minutes"]))
@@ -273,6 +285,8 @@ def evaluate_host_pressure(
         )
         if not severe_keys and not ram_low:
             continue
+        if is_local:
+            local_pressured = True
 
         entry = store.get_host(state, host)
         cd_until = store.parse_iso(entry.get("pressure_cooldown_until"))
@@ -314,7 +328,7 @@ def evaluate_host_pressure(
                 "_retry_seconds": int(retry_after_delta.total_seconds()),
             }
         )
-    return alerts
+    return alerts, local_pressured
 
 
 def _evaluate_thread_rules(
@@ -335,6 +349,9 @@ def _evaluate_thread_rules(
         last_progress is None or pr_info["latest_pr_update"] > last_progress
     ):
         last_progress = pr_info["latest_pr_update"]
+    commit_at = store.parse_iso(thread.get("head_commit_at"))
+    if commit_at and (last_progress is None or commit_at > last_progress):
+        last_progress = commit_at
 
     pending_int = store.parse_iso(entry.get("pending_interrupt_followup_at"))
     if pending_int:
@@ -372,9 +389,11 @@ def _evaluate_thread_rules(
                 and started
                 and pr_info["latest_pr_update"] > started
             )
+            commit_updated_since = commit_at and started and commit_at > started
             if (
                 elapsed >= int(settings["runaway_turn_minutes"])
                 and not pr_updated_since
+                and not commit_updated_since
             ):
                 fired.append(
                     {
@@ -388,17 +407,33 @@ def _evaluate_thread_rules(
                 )
 
         consec_failures = 0
-        sig_counts: dict[str, int] = {}
         for run in reversed(runs):
             status = run.get("status")
             if status in ("running", "queued", "preparing", "starting"):
                 continue
             if status == "failed":
                 consec_failures += 1
-                sig = _failure_signature(run, thread)
-                sig_counts[sig] = sig_counts.get(sig, 0) + 1
             else:
                 break
+        sig_counts: dict[str, int] = {}
+        sig_floor = max(
+            [
+                d
+                for d in (
+                    last_progress,
+                    now - timedelta(minutes=int(settings["cancel_window_minutes"])),
+                )
+                if d is not None
+            ],
+            default=None,
+        )
+        for run in runs:
+            if run.get("status") != "failed":
+                continue
+            ts = store.parse_iso(run.get("completed_at") or run.get("requested_at"))
+            if sig_floor is None or ts is None or ts >= sig_floor:
+                sig = _failure_signature(run, thread)
+                sig_counts[sig] = sig_counts.get(sig, 0) + 1
         max_sig = max(sig_counts.values(), default=0)
         threshold = int(settings["repeat_failure_count"])
         if consec_failures >= threshold or max_sig >= threshold:
@@ -459,9 +494,7 @@ def _evaluate_thread_rules(
             )
 
         last_goal = store.parse_iso(entry.get("last_goal_check_at"))
-        last_merged_anchor = (
-            pr_info["latest_pr_update"] if pr_info["merged_count"] > 0 else None
-        )
+        last_merged_anchor = pr_info["latest_merged_at"]
         drift_since = max(
             [d for d in (last_goal, last_merged_anchor) if d is not None], default=None
         )
@@ -533,6 +566,8 @@ def _cooldown_allows(
     own_until = store.parse_iso(cooldowns.get(rule))
     if own_until and now < own_until:
         return False
+    if rule == "interrupted_followup_missing":
+        return True
     if severity == "hard":
         return True
     for other_rule, until_str in cooldowns.items():
@@ -728,7 +763,7 @@ def evaluate_fleet(
     actions.sort(
         key=lambda a: (0 if a["severity"] == "hard" else 1, a["project"], a["rule"])
     )
-    host_alerts = evaluate_host_pressure(
+    host_alerts, local_host_pressured = evaluate_host_pressure(
         fleet.get("capacity", {}),
         state=state,
         settings=settings,
@@ -755,6 +790,7 @@ def evaluate_fleet(
         "eligible_runners": len(eligible),
         "actions": actions,
         "host_alerts": host_alerts,
+        "local_host_pressured": local_host_pressured,
         "escalations": escalations,
         "resets": sorted(set(resets)),
         "reconcile_only": reconcile_only,

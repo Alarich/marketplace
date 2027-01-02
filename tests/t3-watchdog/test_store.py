@@ -26,6 +26,13 @@ def test_roundtrip_permissions_and_quarantine(tmp_path):
         saved = store.save(st, data_dir)
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
     assert stat.S_IMODE(data_dir.stat().st_mode) == 0o700
+    # Existing data directory permissions are preserved on subsequent sweeps.
+    existing_dir = tmp_path / "shared"
+    existing_dir.mkdir(mode=0o750)
+    existing_dir.chmod(0o750)
+    with store.lock(existing_dir):
+        store.save(store.default_state(), existing_dir)
+    assert stat.S_IMODE(existing_dir.stat().st_mode) == 0o750
     loaded = store.load(data_dir)
     assert loaded["last_sweep"]["eligible_runners"] == 2
 

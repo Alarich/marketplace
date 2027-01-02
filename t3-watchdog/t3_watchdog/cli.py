@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -78,9 +79,22 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_paths(args: argparse.Namespace) -> int:
+    t3_home_override: str | None = None
+    log_override: str | None = None
+    target_cfg = (
+        Path(args.config_path).expanduser().resolve()
+        if args.config_path is not None
+        else config.resolve_paths()["config"]
+    )
+    if target_cfg.is_file():
+        cfg, _, _, _ = config.load_config(args.config_path)
+        t3_home_override = cfg.get("t3_home")
+        log_override = (cfg.get("logging") or {}).get("path")
     paths = config.resolve_paths(
         config_path=args.config_path,
         data_dir_override=args.data_dir,
+        t3_home_override=t3_home_override,
+        logging_path_override=log_override,
     )
     print(f"config: {paths['config']}")
     print(f"data: {paths['data_dir']}")
@@ -183,7 +197,10 @@ def _cmd_watchdog(args: argparse.Namespace) -> int:
     marker = None
     if args.notify:
         runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-        marker = Path(runtime) / "t3-watchdog-warning"
+        digest = hashlib.sha256(
+            str(paths["data_dir"].resolve()).encode("utf-8")
+        ).hexdigest()[:12]
+        marker = Path(runtime) / f"t3-watchdog-warning-{digest}"
     healthy, message = engine.check_watchdog(
         paths["data_dir"],
         grace_minutes=args.grace_minutes,

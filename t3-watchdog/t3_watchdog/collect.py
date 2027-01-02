@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -63,9 +64,24 @@ REQUIRED_TABLES: dict[str, set[str]] = {
 }
 
 REMOTE_SNAPSHOT_SCRIPT = r"""
-import base64, json, os, sqlite3, sys
+import base64, json, os, sqlite3, subprocess, sys
 from contextlib import closing
 from pathlib import Path
+
+def read_git_head(path):
+    if not path or not os.path.isdir(path):
+        return None, None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", path, "log", "-1", "--format=%H%n%cI"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    if proc.returncode != 0:
+        return None, None
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    return (lines[0], lines[1] if len(lines) > 1 else None) if lines else (None, None)
 
 t3_home = Path(os.path.expanduser(sys.argv[1]))
 userdata = t3_home / "userdata"
@@ -77,6 +93,7 @@ env_id_file = userdata / "environment-id"
 env_id = env_id_file.read_text(encoding="utf-8").strip() if env_id_file.is_file() else ""
 uri = db_path.resolve().as_uri() + "?mode=ro"
 required = json.loads(base64.b64decode(sys.argv[2]).decode("utf-8"))
+open_filter = "SELECT thread_id FROM orchestration_v2_projection_threads WHERE archived_at IS NULL AND deleted_at IS NULL"
 try:
     with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as conn:
         conn.row_factory = sqlite3.Row
@@ -93,40 +110,44 @@ try:
         projects = [dict(r) for r in conn.execute(
             "SELECT project_id, title, workspace_root, archived_at, deleted_at FROM projection_projects"
         )]
+        proj_roots = {p["project_id"]: p.get("workspace_root") or "" for p in projects}
         threads = [dict(r) for r in conn.execute(
             "SELECT thread_id, project_id, title, created_at, updated_at, archived_at, deleted_at, payload_json "
             "FROM orchestration_v2_projection_threads WHERE archived_at IS NULL AND deleted_at IS NULL"
         )]
         thread_ids = [t["thread_id"] for t in threads]
-        thread_id_set = set(thread_ids)
         counts = {r["thread_id"]: r["item_count"] for r in conn.execute(
-            "SELECT thread_id, item_count FROM orchestration_v2_projection_thread_item_counts"
+            "SELECT thread_id, item_count FROM orchestration_v2_projection_thread_item_counts "
+            "WHERE thread_id IN (" + open_filter + ")"
         )}
         runs_by_thread = {}
         for r in conn.execute(
             "SELECT run_id, thread_id, ordinal, status, requested_at, completed_at, payload_json "
-            "FROM orchestration_v2_projection_runs ORDER BY thread_id, ordinal ASC"
+            "FROM orchestration_v2_projection_runs "
+            "WHERE thread_id IN (" + open_filter + ") ORDER BY thread_id, ordinal ASC"
         ):
             tid = r["thread_id"]
-            if tid in thread_id_set:
-                bucket = runs_by_thread.setdefault(tid, [])
-                bucket.append(dict(r))
-                if len(bucket) > 40:
-                    del bucket[:-40]
+            bucket = runs_by_thread.setdefault(tid, [])
+            bucket.append(dict(r))
+            if len(bucket) > 40:
+                del bucket[:-40]
         prs_by_thread = {}
         for r in conn.execute(
-            "SELECT thread_id, repository, number, url, snapshot_json FROM projection_thread_pull_requests"
+            "SELECT thread_id, repository, number, url, snapshot_json FROM projection_thread_pull_requests "
+            "WHERE thread_id IN (" + open_filter + ")"
         ):
-            if r["thread_id"] in thread_id_set:
-                prs_by_thread.setdefault(r["thread_id"], []).append(dict(r))
+            prs_by_thread.setdefault(r["thread_id"], []).append(dict(r))
         pending_reqs = {}
         for r in conn.execute(
             "SELECT thread_id, COUNT(*) AS cnt FROM orchestration_v2_projection_runtime_requests "
-            "WHERE resolved_at IS NULL AND status IN ('pending','open','waiting') GROUP BY thread_id"
+            "WHERE resolved_at IS NULL AND status IN ('pending','open','waiting') "
+            "AND thread_id IN (" + open_filter + ") GROUP BY thread_id"
         ):
             pending_reqs[r["thread_id"]] = r["cnt"]
         msgs_by_thread = {}
-        for tid in thread_ids:
+        git_heads = {}
+        for t in threads:
+            tid = t["thread_id"]
             first_user = [dict(r) for r in conn.execute(
                 "SELECT role, created_at, payload_json FROM orchestration_v2_projection_messages "
                 "WHERE thread_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 3",
@@ -138,6 +159,15 @@ try:
                 (tid,),
             )]
             msgs_by_thread[tid] = {"first_user": first_user, "recent": list(reversed(recent))}
+            try:
+                pl = json.loads(t.get("payload_json") or "{}")
+            except ValueError:
+                pl = {}
+            wt = pl.get("worktreePath") if isinstance(pl, dict) else ""
+            target = wt if (isinstance(wt, str) and wt and os.path.isdir(wt)) else proj_roots.get(t.get("project_id"), "")
+            sha, ctime = read_git_head(target)
+            if sha:
+                git_heads[tid] = {"sha": sha, "at": ctime}
     print(json.dumps({
         "ok": True,
         "environment_id": env_id,
@@ -148,16 +178,100 @@ try:
         "pull_requests": prs_by_thread,
         "pending_requests": pending_reqs,
         "messages": msgs_by_thread,
+        "git_heads": git_heads,
     }))
 except (OSError, sqlite3.Error, ValueError) as exc:
     print(json.dumps({"ok": False, "error": "sqlite_error:" + type(exc).__name__}))
 """
 
 
+_ORIGIN_URL_RE = re.compile(
+    r"(?:git@[^:]+:|ssh://[^/]+/|https?://[^/]+/)([^/\s]+/[^/\s]+?)(?:\.git)?/?$"
+)
+
+
+def _read_git_head(path: str) -> tuple[str | None, str | None]:
+    if not path or not Path(path).is_dir():
+        return None, None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", path, "log", "-1", "--format=%H%n%cI"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    if proc.returncode != 0:
+        return None, None
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        return None, None
+    return lines[0], lines[1] if len(lines) > 1 else None
+
+
+def _git_config_path(workspace_root: str) -> Path | None:
+    if not workspace_root:
+        return None
+    git_entry = Path(workspace_root) / ".git"
+    if git_entry.is_dir():
+        cfg_file = git_entry / "config"
+        return cfg_file if cfg_file.is_file() else None
+    if git_entry.is_file():
+        try:
+            text = git_entry.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        if not text.startswith("gitdir:"):
+            return None
+        raw_dir = text.split(":", 1)[1].strip()
+        gitdir = Path(raw_dir)
+        if not gitdir.is_absolute():
+            gitdir = (git_entry.parent / gitdir).resolve()
+        common_file = gitdir / "commondir"
+        if common_file.is_file():
+            try:
+                common = Path(common_file.read_text(encoding="utf-8").strip())
+                if not common.is_absolute():
+                    common = (gitdir / common).resolve()
+                cfg_file = common / "config"
+                if cfg_file.is_file():
+                    return cfg_file
+            except OSError:
+                pass
+        cfg_file = gitdir / "config"
+        return cfg_file if cfg_file.is_file() else None
+    return None
+
+
+def _git_origin_slug(workspace_root: str) -> str:
+    cfg_file = _git_config_path(workspace_root)
+    if cfg_file is None:
+        return ""
+    try:
+        lines = cfg_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    in_origin = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_origin = stripped.lower() == '[remote "origin"]'
+            continue
+        if in_origin and stripped.lower().startswith("url"):
+            _, sep, val = stripped.partition("=")
+            if sep:
+                match = _ORIGIN_URL_RE.match(val.strip())
+                if match:
+                    return match.group(1).lower()
+    return ""
+
+
 def find_t3_binary(configured: str | None = None) -> str | None:
     if configured:
         path = Path(configured).expanduser()
-        return str(path) if path.is_file() else None
+        return str(path.resolve()) if path.is_file() else None
     found = shutil.which("t3")
     if found:
         return found
@@ -235,23 +349,30 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
                     "WHERE archived_at IS NULL AND deleted_at IS NULL"
                 )
             ]
-            thread_ids = {t["thread_id"] for t in threads}
+            open_sub = (
+                "SELECT thread_id FROM orchestration_v2_projection_threads "
+                "WHERE archived_at IS NULL AND deleted_at IS NULL"
+            )
+            proj_roots = {
+                str(p["project_id"]): str(p.get("workspace_root") or "")
+                for p in projects
+            }
             counts = {
                 row["thread_id"]: int(row["item_count"] or 0)
                 for row in conn.execute(
                     "SELECT thread_id, item_count "
-                    "FROM orchestration_v2_projection_thread_item_counts"
+                    "FROM orchestration_v2_projection_thread_item_counts "
+                    f"WHERE thread_id IN ({open_sub})"
                 )
             }
             runs_by_thread: dict[str, list[dict[str, Any]]] = {}
             for row in conn.execute(
                 "SELECT run_id, thread_id, ordinal, status, requested_at, "
                 "completed_at, payload_json "
-                "FROM orchestration_v2_projection_runs ORDER BY thread_id, ordinal ASC"
+                "FROM orchestration_v2_projection_runs "
+                f"WHERE thread_id IN ({open_sub}) ORDER BY thread_id, ordinal ASC"
             ):
                 tid = row["thread_id"]
-                if tid not in thread_ids:
-                    continue
                 bucket = runs_by_thread.setdefault(tid, [])
                 bucket.append(dict(row))
                 if len(bucket) > 40:
@@ -259,21 +380,23 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
             prs_by_thread: dict[str, list[dict[str, Any]]] = {}
             for row in conn.execute(
                 "SELECT thread_id, repository, number, url, snapshot_json "
-                "FROM projection_thread_pull_requests"
+                "FROM projection_thread_pull_requests "
+                f"WHERE thread_id IN ({open_sub})"
             ):
-                if row["thread_id"] in thread_ids:
-                    prs_by_thread.setdefault(row["thread_id"], []).append(dict(row))
+                prs_by_thread.setdefault(row["thread_id"], []).append(dict(row))
             pending_reqs = {
                 row["thread_id"]: int(row["cnt"] or 0)
                 for row in conn.execute(
                     "SELECT thread_id, COUNT(*) AS cnt "
                     "FROM orchestration_v2_projection_runtime_requests "
                     "WHERE resolved_at IS NULL AND status IN ('pending','open','waiting') "
-                    "GROUP BY thread_id"
+                    f"AND thread_id IN ({open_sub}) GROUP BY thread_id"
                 )
             }
             msgs_by_thread: dict[str, dict[str, list[dict[str, Any]]]] = {}
-            for tid in thread_ids:
+            git_heads: dict[str, dict[str, str | None]] = {}
+            for th in threads:
+                tid = th["thread_id"]
                 first_user = [
                     dict(row)
                     for row in conn.execute(
@@ -297,6 +420,16 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
                     "first_user": first_user,
                     "recent": list(reversed(recent)),
                 }
+                pl = _safe_json(th.get("payload_json"), {})
+                wt = pl.get("worktreePath") if isinstance(pl, dict) else ""
+                target = (
+                    wt
+                    if isinstance(wt, str) and wt and Path(wt).is_dir()
+                    else proj_roots.get(str(th.get("project_id") or ""), "")
+                )
+                sha, ctime = _read_git_head(target)
+                if sha:
+                    git_heads[tid] = {"sha": sha, "at": ctime}
     except (OSError, sqlite3.Error, ValueError) as exc:
         return {"ok": False, "error": f"sqlite_error:{type(exc).__name__}"}
     return {
@@ -309,6 +442,7 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
         "pull_requests": prs_by_thread,
         "pending_requests": pending_reqs,
         "messages": msgs_by_thread,
+        "git_heads": git_heads,
     }
 
 
@@ -316,10 +450,16 @@ def read_local_cli_fallback(
     project_paths: list[str],
     environment_id: str,
     t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> dict[str, Any]:
     binary = find_t3_binary(t3_bin)
     if not binary:
         return {"ok": False, "error": "t3_cli_missing"}
+    env = (
+        {**os.environ, "T3CODE_HOME": str(Path(t3_home).expanduser())}
+        if t3_home is not None
+        else None
+    )
     projects: list[dict[str, Any]] = []
     threads: list[dict[str, Any]] = []
     for path in sorted(set(project_paths)):
@@ -331,6 +471,7 @@ def read_local_cli_fallback(
                 capture_output=True,
                 text=True,
                 timeout=20,
+                env=env,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -497,16 +638,24 @@ def read_capacity(
     }
 
 
-def read_quota_limits(t3_bin: str | None = None) -> dict[str, Any]:
+def read_quota_limits(
+    t3_bin: str | None = None, t3_home: str | Path | None = None
+) -> dict[str, Any]:
     binary = find_t3_binary(t3_bin)
     if not binary:
         return {"ok": False, "providers": {}}
+    env = (
+        {**os.environ, "T3CODE_HOME": str(Path(t3_home).expanduser())}
+        if t3_home is not None
+        else None
+    )
     try:
         proc = subprocess.run(
             [binary, "usage", "limits"],
             capture_output=True,
             text=True,
             timeout=15,
+            env=env,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -562,6 +711,8 @@ def _resolve_project_mapping(
             slug = repo
             break
     if not slug:
+        slug = _git_origin_slug(workspace_root)
+    if not slug:
         folder = Path(workspace_root).name.lower() if workspace_root else ""
         for key, local_path in projects_by_slug.items():
             if "/" in key and folder and key.endswith("/" + folder):
@@ -606,6 +757,7 @@ def normalize_snapshot(
     prs_map = snapshot.get("pull_requests") or {}
     reqs_map = snapshot.get("pending_requests") or {}
     msgs_map = snapshot.get("messages") or {}
+    git_heads_map = snapshot.get("git_heads") or {}
 
     normalized: list[dict[str, Any]] = []
     for row in snapshot.get("threads", []):
@@ -632,8 +784,14 @@ def normalize_snapshot(
                     "snapshot": snap if isinstance(snap, dict) else {},
                 }
             )
-        if not thread_prs and isinstance(payload.get("pullRequests"), list):
-            for raw_pr in payload["pullRequests"]:
+        if not thread_prs:
+            raw_candidates: list[Any] = []
+            if isinstance(payload.get("pullRequests"), list):
+                raw_candidates.extend(payload["pullRequests"])
+            for single_key in ("linkedPullRequest", "branchPullRequest"):
+                if isinstance(payload.get(single_key), dict):
+                    raw_candidates.append(payload[single_key])
+            for raw_pr in raw_candidates:
                 if isinstance(raw_pr, dict):
                     snap = (
                         raw_pr.get("snapshot")
@@ -705,6 +863,7 @@ def normalize_snapshot(
             and (not unsettled_at or str(settled_at) > str(unsettled_at))
             and settled_override != "unsettled"
         )
+        git_head = git_heads_map.get(tid) or {}
         normalized.append(
             {
                 "thread_key": f"{env_id}:{tid}",
@@ -717,6 +876,12 @@ def normalize_snapshot(
                 "workspace_root": workspace_root,
                 "branch": str(payload.get("branch") or ""),
                 "worktree_path": str(payload.get("worktreePath") or ""),
+                "head_commit_sha": (
+                    str(git_head.get("sha")) if git_head.get("sha") else None
+                ),
+                "head_commit_at": (
+                    str(git_head.get("at")) if git_head.get("at") else None
+                ),
                 "link": link,
                 "created_at": str(row.get("created_at") or ""),
                 "updated_at": str(row.get("updated_at") or ""),
@@ -747,6 +912,14 @@ def collect_fleet(cfg: dict[str, Any]) -> dict[str, Any]:
     projects_by_slug: dict[str, str] = dict(cfg.get("projects") or {})
     fallback_path = str(cfg.get("fallback_project") or "")
     t3_home = local_t3_home(cfg.get("t3_home"))
+    env_file = t3_home / "userdata" / "environment-id"
+    try:
+        local_env_id = (
+            env_file.read_text(encoding="utf-8").strip() if env_file.is_file() else ""
+        )
+    except OSError:
+        local_env_id = ""
+    local_env_id = local_env_id or local_name
     t3_bin = cfg.get("t3_bin")
     ssh_timeout_s = int(cfg.get("ssh_timeout_s", 15))
 
@@ -761,7 +934,7 @@ def collect_fleet(cfg: dict[str, Any]) -> dict[str, Any]:
             normalize_snapshot(
                 local_snap,
                 host_name=local_name,
-                fallback_env_id=local_name,
+                fallback_env_id=local_env_id,
                 projects_by_slug=projects_by_slug,
                 fallback_project_path=fallback_path,
             )
@@ -771,7 +944,7 @@ def collect_fleet(cfg: dict[str, Any]) -> dict[str, Any]:
         if fallback_path:
             fallback_paths.append(fallback_path)
         fallback_snap = read_local_cli_fallback(
-            fallback_paths, local_name, t3_bin=t3_bin
+            fallback_paths, local_env_id, t3_bin=t3_bin, t3_home=t3_home
         )
         if fallback_snap.get("ok"):
             host_status[local_name] = "degraded_schema_fallback"
@@ -780,7 +953,7 @@ def collect_fleet(cfg: dict[str, Any]) -> dict[str, Any]:
                 normalize_snapshot(
                     fallback_snap,
                     host_name=local_name,
-                    fallback_env_id=local_name,
+                    fallback_env_id=local_env_id,
                     projects_by_slug=projects_by_slug,
                     fallback_project_path=fallback_path,
                 )
@@ -813,7 +986,7 @@ def collect_fleet(cfg: dict[str, Any]) -> dict[str, Any]:
         capacity_command=cfg.get("capacity_command"),
         local_host_name=local_name,
     )
-    quota = read_quota_limits(t3_bin=t3_bin)
+    quota = read_quota_limits(t3_bin=t3_bin, t3_home=t3_home)
     return {
         "local_host_name": local_name,
         "host_status": host_status,

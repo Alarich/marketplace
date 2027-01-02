@@ -18,13 +18,26 @@ class FakeCLI:
         self.configured: list[tuple] = []
         self.start_exc: Exception | None = None
         self.send_exc: Exception | None = None
+        self.show_exc: Exception | None = None
+        self.list_exc: Exception | None = None
 
-    def list_threads(self, project_path: str, timeout: int = 30, t3_bin=None):
+    def list_threads(
+        self, project_path: str, timeout: int = 30, t3_bin=None, t3_home=None
+    ):
+        if self.list_exc:
+            raise self.list_exc
         return list(self.threads)
 
     def show_thread(
-        self, thread_id: str, messages: int = 20, timeout: int = 30, t3_bin=None
+        self,
+        thread_id: str,
+        messages: int = 20,
+        timeout: int = 30,
+        t3_bin=None,
+        t3_home=None,
     ):
+        if self.show_exc:
+            raise self.show_exc
         return self.shown.get(thread_id, {"thread": {"status": "idle"}, "messages": []})
 
     def configure_thread(
@@ -35,6 +48,7 @@ class FakeCLI:
         options=None,
         timeout: int = 30,
         t3_bin=None,
+        t3_home=None,
     ):
         self.configured.append((thread_id, provider, model, list(options or [])))
         return {"ok": True}
@@ -50,6 +64,7 @@ class FakeCLI:
         options=None,
         timeout: int = 45,
         t3_bin=None,
+        t3_home=None,
     ):
         if self.start_exc:
             raise self.start_exc
@@ -59,7 +74,12 @@ class FakeCLI:
         return {"threadId": "drv-new"}
 
     def send_message(
-        self, thread_id: str, message: str, timeout: int = 45, t3_bin=None
+        self,
+        thread_id: str,
+        message: str,
+        timeout: int = 45,
+        t3_bin=None,
+        t3_home=None,
     ):
         if self.send_exc:
             raise self.send_exc
@@ -72,23 +92,28 @@ class FakeCLI:
 
 
 def _sample_action(
-    inc: str = "inc-1", proj: str = "example/service", severity: str = "hard"
+    inc: str = "inc-1",
+    proj: str = "example/service",
+    severity: str = "hard",
+    thread_key: str = "env:t1",
 ) -> dict:
+    tid = thread_key.split(":", 1)[-1]
+    short = proj.rsplit("/", 1)[-1]
     return {
         "incident_id": inc,
         "episode_id": "ep-1",
         "rule": "runaway_turn",
         "severity": severity,
-        "thread_key": "env:t1",
+        "thread_key": thread_key,
         "environment_id": "env",
-        "thread_id": "t1",
-        "target_thread_id": "t1",
+        "thread_id": tid,
+        "target_thread_id": tid,
         "is_delegated_child": False,
         "project": proj,
-        "project_path": "/home/user/code/service",
+        "project_path": f"/home/user/code/{short}",
         "authorization": "queue_only",
         "title": "Runner",
-        "link": "https://app.t3.codes/threads/env/t1",
+        "link": f"https://app.t3.codes/threads/env/{tid}",
         "metrics": "active 50m",
         "attempt": 1,
         "packet": f"WATCHDOG-INCIDENT: {inc}\n\n## Tripwire Packet\n",
@@ -131,7 +156,7 @@ def test_dry_run_makes_zero_writes_and_live_scan_writes_checkpoint(tmp_path):
         data_dir=data_dir,
         dry_run=True,
         now=_now(),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert dry_disp["launched"] == ["example/service"]
     assert dry_disp["notified"] == ["would_notify:host_pressure:h1"]
@@ -168,8 +193,13 @@ def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
     out1 = engine.run_dispatch(
         {
             "actions": [
-                _sample_action("inc-1"),
-                _sample_action("inc-cap", proj="example/other", severity="soft"),
+                _sample_action("inc-1", thread_key="env:t1"),
+                _sample_action(
+                    "inc-cap",
+                    proj="example/other",
+                    severity="soft",
+                    thread_key="env:t2",
+                ),
             ],
             "host_alerts": [],
             "escalations": [],
@@ -179,7 +209,7 @@ def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
         now=_now(),
         cli=cli,
         notifier=ok_notify,
-        quota_reader=lambda t3_bin=None: {
+        quota_reader=lambda t3_bin=None, t3_home=None: {
             "ok": True,
             "providers": {"p1": {"min_remaining_pct": 50}},
         },
@@ -191,13 +221,17 @@ def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
     # Busy Driver defers provider switch.
     cli.shown["drv-new"] = {"thread": {"status": "running"}, "messages": []}
     out_busy = engine.run_dispatch(
-        {"actions": [_sample_action("inc-2")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-2", thread_key="env:t2")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now(),
         cli=cli,
         notifier=ok_notify,
-        quota_reader=lambda t3_bin=None: {
+        quota_reader=lambda t3_bin=None, t3_home=None: {
             "ok": True,
             "providers": {
                 "p1": {"min_remaining_pct": 1},
@@ -211,13 +245,17 @@ def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
     # Idle Driver switches via configure_thread and wakes with incremental packet.
     cli.shown["drv-new"] = {"thread": {"status": "idle"}, "messages": []}
     out_sw = engine.run_dispatch(
-        {"actions": [_sample_action("inc-3")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-3", thread_key="env:t3")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now(),
         cli=cli,
         notifier=ok_notify,
-        quota_reader=lambda t3_bin=None: {
+        quota_reader=lambda t3_bin=None, t3_home=None: {
             "ok": True,
             "providers": {
                 "p1": {"min_remaining_pct": 1},
@@ -231,13 +269,17 @@ def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
 
     # Daily cap hit notifies once and defers.
     out_day = engine.run_dispatch(
-        {"actions": [_sample_action("inc-day")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-day", thread_key="env:t4")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now(),
         cli=cli,
         notifier=ok_notify,
-        quota_reader=lambda t3_bin=None: {
+        quota_reader=lambda t3_bin=None, t3_home=None: {
             "ok": True,
             "providers": {"p2": {"min_remaining_pct": 40}},
         },
@@ -247,13 +289,17 @@ def test_dispatch_launch_reuse_configure_caps_and_quota_fallback(tmp_path):
 
     # Both quotas exhausted notifies once and defers.
     out_q = engine.run_dispatch(
-        {"actions": [_sample_action("inc-4")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-4", thread_key="env:t5")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now(),
         cli=cli,
         notifier=ok_notify,
-        quota_reader=lambda t3_bin=None: {
+        quota_reader=lambda t3_bin=None, t3_home=None: {
             "ok": True,
             "providers": {
                 "p1": {"min_remaining_pct": 1},
@@ -290,7 +336,7 @@ def test_reconcile_pending_launch_wake_absent_and_unsure_escalation(tmp_path):
         now=_now(),
         cli=cli,
         notifier=lambda *a, **kw: (False, "down"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert out1["deferred"] == ["inc-1"]
     assert "host_pressure:h1" in out1["notify_failed"]
@@ -307,13 +353,17 @@ def test_reconcile_pending_launch_wake_absent_and_unsure_escalation(tmp_path):
     ]
     cli.send_exc = t3_cli.Unsure("send timeout")
     out2 = engine.run_dispatch(
-        {"actions": [_sample_action("inc-2")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-2", thread_key="env:t2")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now() + timedelta(minutes=1),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert "adopted launch example/service:drv-adopted" in out2["reconciled"]
     assert out2["deferred"] == ["inc-2"]
@@ -330,7 +380,7 @@ def test_reconcile_pending_launch_wake_absent_and_unsure_escalation(tmp_path):
         now=_now() + timedelta(minutes=15),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert "unsure_wake:inc-2" in out_unsure["notified"]
 
@@ -352,11 +402,11 @@ def test_reconcile_pending_launch_wake_absent_and_unsure_escalation(tmp_path):
         now=_now() + timedelta(minutes=16),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert "confirmed wake inc-2" in out3["reconciled"]
     st = store.load(data_dir)
-    assert st["threads"]["env:t1"]["failed_interventions"] == 1
+    assert st["threads"]["env:t2"]["failed_interventions"] == 1
 
     # Confirmed-absent wake clears pending_wake.
     with store.lock(data_dir):
@@ -379,7 +429,7 @@ def test_reconcile_pending_launch_wake_absent_and_unsure_escalation(tmp_path):
         now=_now() + timedelta(minutes=17),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert "confirmed absent wake inc-ghost" in out4["reconciled"]
 
@@ -399,7 +449,7 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
         now=_now(),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert out_adopt["woken"] == ["inc-ad"]
     assert any("adopted existing driver" in r for r in out_adopt["reconciled"])
@@ -427,7 +477,7 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
         now=_now(),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert "cleared missing launch example/other" in out_clear["reconciled"]
     assert "unsure_launch:example/other" in out_clear["notified"]
@@ -436,7 +486,9 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
     cli.start_exc = t3_cli.Refused("denied")
     out_ref = engine.run_dispatch(
         {
-            "actions": [_sample_action("inc-ref", proj="example/ref")],
+            "actions": [
+                _sample_action("inc-ref", proj="example/ref", thread_key="env:tref")
+            ],
             "host_alerts": [],
             "escalations": [],
         },
@@ -445,12 +497,12 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
         now=_now(),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert out_ref["skipped"] == ["inc-ref:launch_refused"]
 
     # Empty project_path skips cleanly.
-    act_no_path = _sample_action("inc-np", proj="example/np")
+    act_no_path = _sample_action("inc-np", proj="example/np", thread_key="env:tnp")
     act_no_path["project_path"] = ""
     out_np = engine.run_dispatch(
         {"actions": [act_no_path], "host_alerts": [], "escalations": []},
@@ -459,7 +511,7 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
         now=_now(),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert out_np["skipped"] == ["inc-np:missing_project_path"]
 
@@ -467,13 +519,17 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
     cli.start_exc = None
     cli.send_exc = t3_cli.Gone("gone")
     out_heal = engine.run_dispatch(
-        {"actions": [_sample_action("inc-heal")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-heal", thread_key="env:theal")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now(),
         cli=cli,
         notifier=lambda *a, **kw: (True, "ok"),
-        quota_reader=lambda t3_bin=None: {"ok": False, "providers": {}},
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
     )
     assert out_heal["launched"] == ["example/service"]
 
@@ -505,3 +561,270 @@ def test_dispatch_adopt_existing_missing_launch_and_errors(tmp_path):
     assert ok_f is False
     ok_t, _ = engine.check_watchdog(data_dir, 1000, grace_minutes=15)
     assert ok_t is False
+
+
+def test_review_fixes_pressure_dedupe_adoption_recovery_and_report(tmp_path):
+    cfg = config.default_config_copy()
+    cfg["driver"]["primary_provider"] = "p1"
+    cfg["driver"]["primary_model"] = "m1"
+    cfg["driver"]["fallback_provider"] = "p2"
+    cfg["driver"]["fallback_model"] = "m2"
+    cfg["unsure_escalation_minutes"] = 5
+    data_dir = tmp_path / "data"
+    cli = FakeCLI()
+    quota_calls: list[int] = []
+
+    def count_quota(t3_bin=None, t3_home=None):
+        quota_calls.append(1)
+        return {
+            "ok": True,
+            "providers": {
+                "p1": {"min_remaining_pct": 1},
+                "p2": {"min_remaining_pct": 80},
+            },
+        }
+
+    # F23: Quiet live dispatch does not invoke quota_reader.
+    engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert quota_calls == []
+
+    # F3: local_host_pressured defers Driver wakes in both dry and live modes.
+    out_p = engine.run_dispatch(
+        {
+            "actions": [_sample_action("inc-p")],
+            "host_alerts": [{"host": "local", "message": "low RAM"}],
+            "local_host_pressured": True,
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert out_p["deferred"] == ["inc-p"]
+    assert out_p["launched"] == []
+    assert quota_calls == []
+
+    # F22: Dry run predicts one launch and one wake for two sibling runners.
+    out_dry_sib = engine.run_dispatch(
+        {
+            "actions": [_sample_action("inc-s1"), _sample_action("inc-s2")],
+            "host_alerts": [],
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        dry_run=True,
+        now=_now(),
+        cli=cli,
+        quota_reader=count_quota,
+    )
+    assert out_dry_sib["launched"] == ["example/service"]
+    assert out_dry_sib["woken"] == ["inc-s2"]
+
+    # F24: Adopting existing Driver switches idle Driver to fallback provider.
+    cli.threads = [
+        {
+            "threadId": "drv-old",
+            "title": "[Watchdog Driver] service",
+            "providerInstanceId": "p1",
+            "model": "m1",
+        }
+    ]
+    out_adopt = engine.run_dispatch(
+        {"actions": [_sample_action("inc-ad")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert out_adopt["configured"] == ["example/service"]
+    assert out_adopt["woken"] == ["inc-ad"]
+
+    # F4: Replaying already-delivered or already-escalated incident is skipped under lock.
+    out_dup = engine.run_dispatch(
+        {"actions": [_sample_action("inc-ad")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert out_dup["skipped"] == ["inc-ad:already_delivered"]
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        e_esc = store.get_thread(st, "env:tesc", "example/service")
+        e_esc["escalated_episode_id"] = "ep-1"
+        e_esc["escalation_state"] = "sent"
+        store.save(st, data_dir)
+    out_esc = engine.run_dispatch(
+        {
+            "actions": [_sample_action("inc-esc", thread_key="env:tesc")],
+            "host_alerts": [],
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert out_esc["skipped"] == ["inc-esc:already_escalated"]
+
+    # F1: Driver registered under short name migrates to canonical slug by project_path.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"] = {
+            "service": {
+                "driver_thread_id": "drv-short",
+                "project_path": "/home/user/code/service",
+                "provider": "p2",
+                "model": "m2",
+                "options": [],
+            }
+        }
+        store.save(st, data_dir)
+    out_mig = engine.run_dispatch(
+        {"actions": [_sample_action("inc-mig")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(hours=1),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert out_mig["woken"] == ["inc-mig"]
+    assert "example/service" in store.load(data_dir)["drivers"]
+    assert "service" not in store.load(data_dir)["drivers"]
+
+    # F5: Server outage (Unavailable) on send_message defers cleanly without crashing.
+    cli.send_exc = t3_cli.Unavailable("offline")
+    out_off = engine.run_dispatch(
+        {"actions": [_sample_action("inc-off")], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(hours=2),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert out_off["deferred"] == ["inc-off"]
+    cli.send_exc = None
+
+    # F2: show_thread raising Gone during pending_wake retires the Driver cleanly.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"]["example/service"]["pending_wake"] = {
+            "incident_id": "inc-gone",
+            "driver_thread_id": "drv-short",
+            "requested_at": "2026-01-01T12:00:00Z",
+        }
+        store.save(st, data_dir)
+    cli.show_exc = t3_cli.Gone("not found")
+    out_gone = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(hours=2),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert "retired missing driver example/service:drv-short" in out_gone["reconciled"]
+    cli.show_exc = None
+
+    # F19: Unverifiable pending_launch alerts past unsure_escalation_minutes.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"]["example/out"] = {
+            "driver_thread_id": None,
+            "project_path": "/p",
+            "title": "[Watchdog Driver] out",
+            "pending_launch": {
+                "requested_at": "2026-01-01T11:40:00Z",
+                "title": "[Watchdog Driver] out",
+                "project_path": "/p",
+                "notified": False,
+                "action": _sample_action("inc-out", proj="example/out"),
+            },
+        }
+        store.save(st, data_dir)
+    cli.list_exc = t3_cli.Unavailable("down")
+    out_ul_fail = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (False, "down"),
+        quota_reader=count_quota,
+    )
+    assert "unsure_launch:example/out" in out_ul_fail["notify_failed"]
+    out_ul = engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(minutes=11),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    assert "unsure_launch:example/out" in out_ul["notified"]
+    cli.list_exc = None
+
+    # F6, F20, F21: Adopted launch charges daily wakes & skips restoring strike if runner progressed.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["daily_counts"] = {"day": store.local_day(_now()), "wakes": 0}
+        e = store.get_thread(st, "env:t1", "example/out")
+        e["last_progress_at"] = "2026-01-01T12:05:00Z"
+        e["failed_interventions"] = 0
+        store.save(st, data_dir)
+    cli.threads = [
+        {
+            "threadId": "drv-out-1",
+            "title": "[Watchdog Driver] out",
+            "createdAt": "2026-01-01T11:40:00Z",
+        }
+    ]
+    engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now() + timedelta(minutes=10),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=count_quota,
+    )
+    st_after = store.load(data_dir)
+    assert st_after["daily_counts"]["wakes"] == 1
+    assert st_after["threads"]["env:t1"]["failed_interventions"] == 0
+
+    # F25: Report shows 0 daily wakes when stored day is yesterday.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        store.record_sweep(
+            st,
+            checked_at="2026-01-01T00:00:00Z",
+            hosts={"local": "ok"},
+            eligible_runners=0,
+            actions_emitted=0,
+            grace_minutes=20,
+        )
+        st["daily_counts"] = {"day": "1999-12-31", "wakes": 7}
+        store.save(st, data_dir)
+    assert json.loads(engine.format_report(data_dir, as_json=True))["daily_wakes"] == 0

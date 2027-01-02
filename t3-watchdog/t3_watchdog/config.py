@@ -117,6 +117,7 @@ def resolve_paths(
     config_path: str | Path | None = None,
     data_dir_override: str | Path | None = None,
     t3_home_override: str | None = None,
+    logging_path_override: str | None = None,
 ) -> dict[str, Path]:
     if config_path is not None:
         cfg_file = Path(config_path).expanduser().resolve()
@@ -129,12 +130,17 @@ def resolve_paths(
     env_t3 = os.environ.get("T3CODE_HOME")
     raw_t3 = t3_home_override or env_t3 or "~/.t3"
     t3_home = Path(raw_t3).expanduser()
+    logs_dir = (
+        Path(logging_path_override).expanduser()
+        if logging_path_override
+        else runtime_dir / "logs"
+    )
     return {
         "config": cfg_file,
         "data_dir": runtime_dir,
         "state": runtime_dir / "watchdog-state.json",
         "lock": runtime_dir / "watchdog.lock",
-        "logs": runtime_dir / "logs",
+        "logs": logs_dir,
         "t3_home": t3_home,
     }
 

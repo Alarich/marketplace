@@ -66,7 +66,17 @@ conn.executescript(
 conn.commit()
 conn.close()
 PYTHON
-"$tool" run --dry-run --json >"$workdir/dry.json"
+cat >"$workdir/fake-t3" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$workdir/fake-t3"
+cat >"$workdir/smoke-config.json" <<EOF
+{
+  "t3_bin": "$workdir/fake-t3"
+}
+EOF
+"$tool" run --dry-run --json --config "$workdir/smoke-config.json" >"$workdir/dry.json"
 expect test ! -e "$homes/share/t3-watchdog/watchdog-state.json"
 
 # Writing inside the marketplace checkout must be refused.

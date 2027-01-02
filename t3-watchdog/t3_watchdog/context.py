@@ -7,7 +7,7 @@ from typing import Mapping
 
 # Presence-only check on non-secret variables.
 # T3_ACP_MCP_AUTHORIZATION is intentionally never inspected or logged.
-NON_SECRET_T3_VARS = (
+T3_CONTEXT_VARS = (
     "T3CODE_THREAD_ID",
     "T3_ACP_MCP_ENDPOINT",
     "T3_ACP_MCP_NODE",
@@ -19,7 +19,7 @@ NON_SECRET_T3_VARS = (
 def active_vars(environ: Mapping[str, str] | None = None) -> list[str]:
     """Return non-secret T3 Code environment variable names currently set."""
     env = os.environ if environ is None else environ
-    return [name for name in NON_SECRET_T3_VARS if env.get(name)]
+    return [name for name in T3_CONTEXT_VARS if env.get(name)]
 
 
 def in_t3_context(environ: Mapping[str, str] | None = None) -> bool:

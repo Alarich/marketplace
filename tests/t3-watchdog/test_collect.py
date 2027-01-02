@@ -293,3 +293,144 @@ def test_collect_edge_cases_and_peers(tmp_path, monkeypatch):
 
     monkeypatch.setattr(collect.subprocess, "run", bad_json)
     assert collect.read_peer_sqlite({"ssh_host": "h"})["error"] == "invalid_json"
+
+
+def test_git_origin_slug_head_linked_pr_and_env_id(tmp_path, monkeypatch):
+    # Regular repo .git/config (HTTPS and SSH URLs) plus worktree .git file.
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = git@github.com:ExampleOrg/Service.git\n',
+        encoding="utf-8",
+    )
+    assert collect._git_origin_slug(str(repo)) == "exampleorg/service"
+    slug, path = collect._resolve_project_mapping(str(repo), "svc", [], {}, "/fb")
+    assert (slug, path) == ("exampleorg/service", str(repo))
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    gitdir = repo / ".git" / "worktrees" / "wt"
+    gitdir.mkdir(parents=True)
+    (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+    (wt / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+    assert collect._git_origin_slug(str(wt)) == "exampleorg/service"
+
+    # Singular linkedPullRequest is preserved when pullRequests list is absent.
+    rows = collect.normalize_snapshot(
+        {
+            "environment_id": "env-1",
+            "projects": [
+                {"project_id": "p1", "title": "svc", "workspace_root": str(repo)}
+            ],
+            "threads": [
+                {
+                    "thread_id": "t-link",
+                    "project_id": "p1",
+                    "title": "Linked",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:01:00Z",
+                    "payload_json": json.dumps(
+                        {
+                            "linkedPullRequest": {
+                                "repository": "example/linked",
+                                "number": 42,
+                                "url": "https://github.com/example/linked/pull/42",
+                                "snapshot": {"state": "OPEN"},
+                            }
+                        }
+                    ),
+                }
+            ],
+            "git_heads": {"t-link": {"sha": "deadbeef", "at": "2026-01-01T00:00:30Z"}},
+        },
+        host_name="local",
+        fallback_env_id="fallback",
+        projects_by_slug={},
+        fallback_project_path="/fb",
+    )
+    assert rows[0]["project"] == "example/linked"
+    assert rows[0]["pull_requests"][0]["number"] == 42
+    assert rows[0]["head_commit_sha"] == "deadbeef"
+
+    # CLI fallback uses environment-id file when available and skips archived SQL runs.
+    t3_home = tmp_path / "t3-fb"
+    create_synthetic_t3_db(
+        t3_home / "userdata" / "statev2.sqlite",
+        projects=[("p1", "svc", str(repo))],
+        threads=[
+            {"thread_id": "open-1", "project_id": "p1", "title": "Open"},
+            {
+                "thread_id": "arch-1",
+                "project_id": "p1",
+                "title": "Archived",
+                "archived_at": "2026-01-01T00:00:00Z",
+            },
+        ],
+        runs=[
+            {"run_id": "r-open", "thread_id": "open-1", "status": "completed"},
+            {"run_id": "r-arch", "thread_id": "arch-1", "status": "completed"},
+        ],
+    )
+    (t3_home / "userdata" / "environment-id").write_text("env-real\n", encoding="utf-8")
+    snap = collect.read_local_sqlite(t3_home)
+    assert list(snap["runs"].keys()) == ["open-1"]
+
+    # Relative t3_bin resolves via Path.resolve().
+    rel_t3 = tmp_path / "rel-t3"
+    rel_t3.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    rel_t3.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    assert collect.find_t3_binary("./rel-t3") == str(rel_t3.resolve())
+
+    # CLI fallback passes T3CODE_HOME and preserves environment-id.
+    cfg = config.default_config_copy()
+    cfg["t3_home"] = str(t3_home)
+    cfg["t3_bin"] = str(rel_t3)
+    (t3_home / "userdata" / "statev2.sqlite").unlink()
+    captured: dict = {}
+
+    def fake_fb(paths, env_id, t3_bin=None, t3_home=None):
+        captured["env_id"] = env_id
+        captured["t3_home"] = t3_home
+        return {"ok": True, "schema_degraded": True, "projects": [], "threads": []}
+
+    monkeypatch.setattr(collect, "read_local_cli_fallback", fake_fb)
+    collect.collect_fleet(cfg)
+    assert captured["env_id"] == "env-real"
+    assert captured["t3_home"] == t3_home
+
+    # _read_git_head reads SHA + timestamp from a real temp git repo, and None otherwise.
+    assert collect._read_git_head(str(tmp_path / "missing-dir")) == (None, None)
+    assert collect._read_git_head(str(tmp_path)) == (None, None)
+    real_repo = tmp_path / "real-repo"
+    real_repo.mkdir()
+    subprocess.run(["git", "-C", str(real_repo), "init", "-q"], check=True)
+    subprocess.run(
+        ["git", "-C", str(real_repo), "config", "user.email", "dev@example.com"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(real_repo), "config", "user.name", "Example"],
+        check=True,
+    )
+    (real_repo / "a.txt").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(real_repo), "add", "a.txt"], check=True)
+    subprocess.run(
+        ["git", "-C", str(real_repo), "commit", "-q", "-m", "init"], check=True
+    )
+    sha, ctime = collect._read_git_head(str(real_repo))
+    assert sha is not None and len(sha) == 40
+    assert ctime is not None
+    # read_local_sqlite attaches git_heads when thread workspace_root is a real repo.
+    t3_git = tmp_path / "t3-git"
+    create_synthetic_t3_db(
+        t3_git / "userdata" / "statev2.sqlite",
+        projects=[("pg", "gitproj", str(real_repo))],
+        threads=[{"thread_id": "tg", "project_id": "pg", "title": "Git thread"}],
+    )
+    assert collect.read_local_sqlite(t3_git)["git_heads"]["tg"]["sha"] == sha
+    # Bad .git file returns empty slug cleanly.
+    bad_wt = tmp_path / "bad-wt"
+    bad_wt.mkdir()
+    (bad_wt / ".git").write_text("not-a-gitdir\n", encoding="utf-8")
+    assert collect._git_origin_slug(str(bad_wt)) == ""

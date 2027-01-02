@@ -157,12 +157,84 @@ def _mark_action_delivered(
     )
 
 
-def _reconcile_pending_launch(
+def _lookup_driver(
+    drivers: dict[str, Any], proj: str, proj_path: str
+) -> dict[str, Any] | None:
+    existing = drivers.get(proj)
+    if isinstance(existing, dict):
+        return existing
+    if proj_path:
+        for old_key, drv in list(drivers.items()):
+            if (
+                isinstance(drv, dict)
+                and drv.get("project_path") == proj_path
+                and drv.get("driver_thread_id")
+            ):
+                drivers[proj] = drv
+                if old_key != proj:
+                    del drivers[old_key]
+                return drv
+    return None
+
+
+def _should_mark_delivered(
+    st: dict[str, Any], action: dict[str, Any], req_at: datetime | None
+) -> bool:
+    if req_at is None:
+        return True
+    entry = st.get("threads", {}).get(action["thread_key"])
+    if not isinstance(entry, dict):
+        return True
+    last_prog = store.parse_iso(entry.get("last_progress_at"))
+    if last_prog is not None and last_prog > req_at:
+        return False
+    return True
+
+
+def _maybe_escalate_unsure_launch(
     project: str,
-    drv: dict[str, Any],
+    pending: dict[str, Any],
     *,
     now: datetime,
     cfg: dict[str, Any],
+    notified: list[str],
+    notify_failed: list[str],
+    notifier: NotifierFn,
+) -> bool:
+    req_at = store.parse_iso(pending.get("requested_at"))
+    age_min = ((now - req_at).total_seconds() / 60.0) if req_at else 0.0
+    retry_at = store.parse_iso(pending.get("notify_retry_after"))
+    title = str(pending.get("title") or _driver_title(project))
+    if (
+        age_min >= int(cfg["unsure_escalation_minutes"])
+        and not pending.get("notified")
+        and (retry_at is None or now >= retry_at)
+    ):
+        ok, _ = notifier(
+            f"t3-watchdog launch for {project} ({title}) remains unverifiable after "
+            f"{age_min:.0f}m; holding retry to avoid duplicate Driver threads."
+        )
+        if ok:
+            pending["notified"] = True
+            pending["notify_retry_after"] = None
+            notified.append(f"unsure_launch:{project}")
+        else:
+            pending["notify_retry_after"] = store.iso_utc(
+                now + timedelta(minutes=int(cfg["escalation_retry_minutes"]))
+            )
+            notify_failed.append(f"unsure_launch:{project}")
+    return True
+
+
+def _reconcile_pending_launch(
+    project: str,
+    drv: dict[str, Any],
+    st: dict[str, Any],
+    daily: dict[str, Any],
+    *,
+    now: datetime,
+    cfg: dict[str, Any],
+    t3_home: Path | None,
     reconciled: list[str],
     notified: list[str],
     notify_failed: list[str],
@@ -175,10 +247,19 @@ def _reconcile_pending_launch(
     proj_path = str(pending.get("project_path") or drv.get("project_path") or "")
     title = str(pending.get("title") or drv.get("title") or _driver_title(project))
     req_at = store.parse_iso(pending.get("requested_at"))
+    action = pending.get("action") if isinstance(pending.get("action"), dict) else None
     try:
-        rows = cli.list_threads(proj_path, t3_bin=cfg.get("t3_bin"))
+        rows = cli.list_threads(proj_path, t3_bin=cfg.get("t3_bin"), t3_home=t3_home)
     except (t3_cli.Unavailable, t3_cli.Gone):
-        return True
+        return _maybe_escalate_unsure_launch(
+            project,
+            pending,
+            now=now,
+            cfg=cfg,
+            notified=notified,
+            notify_failed=notify_failed,
+            notifier=notifier,
+        )
 
     for row in rows:
         if row.get("archived") or row.get("title") != title:
@@ -196,6 +277,10 @@ def _reconcile_pending_launch(
                 drv["state"] = "active"
                 drv["standing_prompt_sent"] = True
                 drv["last_woken_at"] = store.iso_utc(now)
+                if action:
+                    daily["wakes"] = int(daily.get("wakes") or 0) + 1
+                    if _should_mark_delivered(st, action, req_at):
+                        _mark_action_delivered(st, action, cfg, now)
                 reconciled.append(f"adopted launch {project}:{tid}")
                 return False
 
@@ -255,9 +340,11 @@ def _reconcile_pending_wake(
     project: str,
     drv: dict[str, Any],
     st: dict[str, Any],
+    daily: dict[str, Any],
     *,
     now: datetime,
     cfg: dict[str, Any],
+    t3_home: Path | None,
     reconciled: list[str],
     notified: list[str],
     notify_failed: list[str],
@@ -273,8 +360,16 @@ def _reconcile_pending_wake(
     req_at = store.parse_iso(pending.get("requested_at"))
     action = pending.get("action") if isinstance(pending.get("action"), dict) else None
     try:
-        shown = cli.show_thread(tid, messages=20, t3_bin=cfg.get("t3_bin"))
-    except (t3_cli.Unavailable, t3_cli.Gone):
+        shown = cli.show_thread(
+            tid, messages=20, t3_bin=cfg.get("t3_bin"), t3_home=t3_home
+        )
+    except t3_cli.Gone:
+        drv["pending_wake"] = None
+        drv["driver_thread_id"] = None
+        drv["state"] = "retired"
+        reconciled.append(f"retired missing driver {project}:{tid}")
+        return False
+    except t3_cli.Unavailable:
         return _maybe_escalate_unsure_wake(
             project,
             pending,
@@ -289,7 +384,9 @@ def _reconcile_pending_wake(
     for msg in messages:
         if isinstance(msg, dict) and marker in str(msg.get("text") or ""):
             if action:
-                _mark_action_delivered(st, action, cfg, now)
+                daily["wakes"] = int(daily.get("wakes") or 0) + 1
+                if _should_mark_delivered(st, action, req_at):
+                    _mark_action_delivered(st, action, cfg, now)
             drv["pending_wake"] = None
             drv["last_woken_at"] = store.iso_utc(now)
             reconciled.append(f"confirmed wake {inc_id}")
@@ -329,10 +426,14 @@ def _reconcile_pending_wake(
 
 
 def _find_adoptable_driver(
-    project_path: str, title: str, cli: Any, t3_bin: str | None
+    project_path: str,
+    title: str,
+    cli: Any,
+    t3_bin: str | None,
+    t3_home: Path | None = None,
 ) -> dict[str, Any] | None:
     try:
-        rows = cli.list_threads(project_path, t3_bin=t3_bin)
+        rows = cli.list_threads(project_path, t3_bin=t3_bin, t3_home=t3_home)
     except (t3_cli.Unavailable, t3_cli.Gone):
         return None
     for row in rows:
@@ -507,6 +608,7 @@ def run_scan(
             "checked_at": checked_at,
             "eligible_runners": int(result["eligible_runners"]),
             "reconcile_only": bool(result["reconcile_only"]),
+            "local_host_pressured": bool(result["local_host_pressured"]),
             "actions": actions_out,
             "host_alerts": host_alerts_out,
             "escalations": result["escalations"],
@@ -556,6 +658,7 @@ def run_dispatch(
     current = now or store.utc_now()
     send_fn = _make_notifier(cfg, notifier)
     t3_bin = cfg.get("t3_bin")
+    t3_home = collect.local_t3_home(cfg.get("t3_home"))
 
     launched: list[str] = []
     woken: list[str] = []
@@ -569,12 +672,11 @@ def run_dispatch(
     actions = list(scan.get("actions") or [])
     host_alerts = list(scan.get("host_alerts") or [])
     escalations = list(scan.get("escalations") or [])
+    local_pressured = bool(scan.get("local_host_pressured"))
 
     if dry_run:
         st = store.load(data_dir, quarantine_corrupt=False)
         daily = store.ensure_daily_rollover(st, current)
-        quota = quota_reader(t3_bin=t3_bin)
-        selected = select_driver_provider(quota, cfg)
         drivers = st.get("drivers") or {}
         per_sweep = int(cfg["max_drivers_per_sweep"])
         remaining_daily = max(
@@ -584,22 +686,42 @@ def run_dispatch(
             notified.append(f"would_notify:host_pressure:{a['host']}")
         for e in escalations:
             notified.append(f"would_notify:escalation:{e['thread_key']}")
+        selected = (
+            select_driver_provider(quota_reader(t3_bin=t3_bin, t3_home=t3_home), cfg)
+            if actions and not local_pressured
+            else None
+        )
+        planned_launches: set[str] = set()
         used = 0
         for act in actions:
-            if used >= per_sweep or used >= remaining_daily or selected is None:
+            if (
+                local_pressured
+                or used >= per_sweep
+                or used >= remaining_daily
+                or selected is None
+            ):
                 deferred.append(act["incident_id"])
                 continue
-            drv = drivers.get(act["project"])
-            if isinstance(drv, dict) and drv.get("driver_thread_id"):
+            proj = act["project"]
+            drv = drivers.get(proj)
+            if (
+                isinstance(drv, dict) and drv.get("driver_thread_id")
+            ) or proj in planned_launches:
                 if (
-                    drv.get("provider"),
-                    drv.get("model"),
-                    list(drv.get("options") or []),
-                ) != selected:
-                    configured.append(act["project"])
+                    isinstance(drv, dict)
+                    and drv.get("driver_thread_id")
+                    and (
+                        drv.get("provider"),
+                        drv.get("model"),
+                        list(drv.get("options") or []),
+                    )
+                    != selected
+                ):
+                    configured.append(proj)
                 woken.append(act["incident_id"])
             else:
-                launched.append(act["project"])
+                launched.append(proj)
+                planned_launches.add(proj)
             used += 1
         summary = (
             f"mode=dry would_launch={len(launched)} would_wake={len(woken)} "
@@ -631,8 +753,11 @@ def run_dispatch(
             if drv.get("pending_launch") and _reconcile_pending_launch(
                 proj,
                 drv,
+                st,
+                daily,
                 now=current,
                 cfg=cfg,
+                t3_home=t3_home,
                 reconciled=reconciled,
                 notified=notified,
                 notify_failed=notify_failed,
@@ -644,8 +769,10 @@ def run_dispatch(
                 proj,
                 drv,
                 st,
+                daily,
                 now=current,
                 cfg=cfg,
+                t3_home=t3_home,
                 reconciled=reconciled,
                 notified=notified,
                 notify_failed=notify_failed,
@@ -675,11 +802,30 @@ def run_dispatch(
         )
         store.save(st, data_dir)
 
+        if actions and local_pressured:
+            deferred.extend(a["incident_id"] for a in actions)
+            out = _dispatch_result(
+                mode,
+                launched,
+                woken,
+                configured,
+                reconciled,
+                deferred,
+                notified,
+                notify_failed,
+                skipped,
+            )
+            _write_log(cfg, data_dir, f"dispatch {out['summary']}")
+            return out
+
         actions.sort(
             key=lambda a: (0 if a["severity"] == "hard" else 1, a["project"], a["rule"])
         )
-        quota = quota_reader(t3_bin=t3_bin)
-        selected = select_driver_provider(quota, cfg)
+        selected = (
+            select_driver_provider(quota_reader(t3_bin=t3_bin, t3_home=t3_home), cfg)
+            if actions
+            else None
+        )
         if actions and selected is None:
             _notify_daily_once(
                 daily,
@@ -720,6 +866,26 @@ def run_dispatch(
             inc_id = act["incident_id"]
             proj = act["project"]
             proj_path = act["project_path"]
+            t_entry = st.get("threads", {}).get(act["thread_key"])
+            if isinstance(t_entry, dict):
+                hist = t_entry.get("history") or []
+                if any(
+                    isinstance(h, dict) and h.get("incident_id") == inc_id for h in hist
+                ):
+                    skipped.append(f"{inc_id}:already_delivered")
+                    continue
+                if (
+                    t_entry.get("escalated_episode_id") == act["episode_id"]
+                    and t_entry.get("escalation_state") == "sent"
+                ):
+                    skipped.append(f"{inc_id}:already_escalated")
+                    continue
+                if not tripwires._cooldown_allows(
+                    act["rule"], act["severity"], t_entry, current
+                ):
+                    skipped.append(f"{inc_id}:cooldown_active")
+                    continue
+
             if proj in blocked_projects:
                 deferred.append(inc_id)
                 continue
@@ -747,19 +913,50 @@ def run_dispatch(
 
             assert selected is not None
             sel_provider, sel_model, sel_options = selected
-            drv = drivers.get(proj)
+            drv = _lookup_driver(drivers, proj, proj_path)
             title = _driver_title(proj)
+
+            if (
+                not isinstance(drv, dict) or not drv.get("driver_thread_id")
+            ) and proj_path:
+                existing = _find_adoptable_driver(
+                    proj_path, title, cli, t3_bin, t3_home
+                )
+                if existing is not None:
+                    tid = str(existing["threadId"])
+                    drv = {
+                        "driver_thread_id": tid,
+                        "project_path": proj_path,
+                        "title": title,
+                        "provider": str(
+                            existing.get("providerInstanceId") or sel_provider
+                        ),
+                        "model": str(existing.get("model") or sel_model),
+                        "options": list(existing.get("options") or []),
+                        "standing_prompt_sent": True,
+                        "state": "active",
+                        "pending_launch": None,
+                        "pending_wake": None,
+                        "last_woken_at": store.iso_utc(current),
+                    }
+                    drivers[proj] = drv
+                    store.save(st, data_dir)
+                    reconciled.append(f"adopted existing driver {proj}:{tid}")
 
             if isinstance(drv, dict) and drv.get("driver_thread_id"):
                 tid = str(drv["driver_thread_id"])
+                raw_opts = drv.get("options")
+                cur_opts = list(raw_opts) if isinstance(raw_opts, list) else []
                 needs_switch = (
                     drv.get("provider"),
                     drv.get("model"),
-                    list(drv.get("options") or []),
+                    cur_opts,
                 ) != (sel_provider, sel_model, sel_options)
                 if needs_switch:
                     try:
-                        shown = cli.show_thread(tid, messages=1, t3_bin=t3_bin)
+                        shown = cli.show_thread(
+                            tid, messages=1, t3_bin=t3_bin, t3_home=t3_home
+                        )
                     except t3_cli.Gone:
                         drv["driver_thread_id"] = None
                         drv["state"] = "retired"
@@ -778,6 +975,7 @@ def run_dispatch(
                                 sel_model,
                                 options=sel_options,
                                 t3_bin=t3_bin,
+                                t3_home=t3_home,
                             )
                         except t3_cli.Gone:
                             drv["driver_thread_id"] = None
@@ -813,12 +1011,20 @@ def run_dispatch(
                     }
                     store.save(st, data_dir)
                     try:
-                        cli.send_message(tid, act["packet"], t3_bin=t3_bin)
+                        cli.send_message(
+                            tid, act["packet"], t3_bin=t3_bin, t3_home=t3_home
+                        )
                     except t3_cli.Gone:
                         drv["pending_wake"] = None
                         drv["driver_thread_id"] = None
                         drv["state"] = "retired"
                         store.save(st, data_dir)
+                    except t3_cli.Unavailable:
+                        drv["pending_wake"] = None
+                        blocked_projects.add(proj)
+                        deferred.append(inc_id)
+                        store.save(st, data_dir)
+                        continue
                     except t3_cli.Unsure:
                         blocked_projects.add(proj)
                         deferred.append(inc_id)
@@ -837,54 +1043,6 @@ def run_dispatch(
                 skipped.append(f"{inc_id}:missing_project_path")
                 continue
 
-            existing = _find_adoptable_driver(proj_path, title, cli, t3_bin)
-            if existing is not None:
-                tid = str(existing["threadId"])
-                drivers[proj] = {
-                    "driver_thread_id": tid,
-                    "project_path": proj_path,
-                    "title": title,
-                    "provider": str(existing.get("providerInstanceId") or sel_provider),
-                    "model": str(existing.get("model") or sel_model),
-                    "options": list(sel_options),
-                    "standing_prompt_sent": True,
-                    "state": "active",
-                    "pending_launch": None,
-                    "pending_wake": {
-                        "incident_id": inc_id,
-                        "driver_thread_id": tid,
-                        "requested_at": store.iso_utc(current),
-                        "state": "unsure",
-                        "notified": False,
-                        "notify_retry_after": None,
-                        "action": {
-                            "incident_id": inc_id,
-                            "episode_id": act["episode_id"],
-                            "rule": act["rule"],
-                            "thread_key": act["thread_key"],
-                            "project": proj,
-                            "authorization": act["authorization"],
-                            "attempt": act["attempt"],
-                        },
-                    },
-                    "last_woken_at": store.iso_utc(current),
-                }
-                store.save(st, data_dir)
-                reconciled.append(f"adopted existing driver {proj}:{tid}")
-                try:
-                    cli.send_message(tid, act["packet"], t3_bin=t3_bin)
-                except (t3_cli.Gone, t3_cli.Unsure):
-                    blocked_projects.add(proj)
-                    deferred.append(inc_id)
-                    continue
-                drivers[proj]["pending_wake"] = None
-                _mark_action_delivered(st, act, cfg, current)
-                daily["wakes"] = int(daily.get("wakes") or 0) + 1
-                used_sweep += 1
-                woken.append(inc_id)
-                store.save(st, data_dir)
-                continue
-
             launch_prompt = packet.prepend_standing_instructions(act["packet"])
             drivers[proj] = {
                 "driver_thread_id": None,
@@ -901,6 +1059,16 @@ def run_dispatch(
                     "project_path": proj_path,
                     "state": "unsure",
                     "notified": False,
+                    "notify_retry_after": None,
+                    "action": {
+                        "incident_id": inc_id,
+                        "episode_id": act["episode_id"],
+                        "rule": act["rule"],
+                        "thread_key": act["thread_key"],
+                        "project": proj,
+                        "authorization": act["authorization"],
+                        "attempt": act["attempt"],
+                    },
                 },
                 "pending_wake": None,
                 "last_woken_at": None,
@@ -915,6 +1083,7 @@ def run_dispatch(
                     model=sel_model,
                     options=sel_options,
                     t3_bin=t3_bin,
+                    t3_home=t3_home,
                 )
             except t3_cli.Unsure:
                 blocked_projects.add(proj)
@@ -986,13 +1155,16 @@ def format_report(data_dir: Path, *, as_json: bool = False) -> str:
         for t in threads.values()
         if isinstance(t, dict) and t.get("escalated_episode_id")
     )
+    daily_wakes = (
+        int(daily.get("wakes") or 0) if daily.get("day") == store.local_day() else 0
+    )
     payload = {
         "status": "ok",
         "last_sweep": last,
         "drivers": len(drivers),
         "tracked_threads": len(threads),
         "escalated_threads": escalated,
-        "daily_wakes": int(daily.get("wakes") or 0),
+        "daily_wakes": daily_wakes,
     }
     if as_json:
         return json.dumps(payload, indent=2) + "\n"

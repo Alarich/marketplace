@@ -124,6 +124,22 @@ def test_t3_cli_wrappers_and_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(t3_cli.subprocess, "run", fake_gone)
     with pytest.raises(t3_cli.Gone):
         t3_cli.send_message("missing", "msg", t3_bin=str(fake_bin))
+    with pytest.raises(t3_cli.Gone):
+        t3_cli.show_thread("missing", t3_bin=str(fake_bin))
+
+    # Relative t3_bin resolves to absolute path; t3_home sets T3CODE_HOME in env.
+    monkeypatch.chdir(tmp_path)
+    assert t3_cli.program("./t3") == str(fake_bin.resolve())
+    seen_env: dict = {}
+
+    def capture_env(cmd, **kwargs):
+        seen_env.clear()
+        seen_env.update(kwargs.get("env") or {})
+        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(t3_cli.subprocess, "run", capture_env)
+    t3_cli.list_threads("/p", t3_bin="./t3", t3_home=tmp_path / "custom-t3")
+    assert seen_env.get("T3CODE_HOME") == str(tmp_path / "custom-t3")
 
     def fake_refused(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="bad request")

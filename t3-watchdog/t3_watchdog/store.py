@@ -142,9 +142,11 @@ def _normalize_state(raw: Any) -> dict[str, Any]:
 
 
 def _ensure_private_dir(directory: Path) -> None:
+    existed = directory.exists()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with contextlib.suppress(OSError):
-        directory.chmod(0o700)
+    if not existed:
+        with contextlib.suppress(OSError):
+            directory.chmod(0o700)
 
 
 def _fsync_dir(directory: Path) -> None:

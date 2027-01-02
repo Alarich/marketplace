@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -34,7 +35,7 @@ def program(configured: str | None = None) -> str:
     if configured:
         path = Path(configured).expanduser()
         if path.is_file():
-            return str(path)
+            return str(path.resolve())
         raise Unavailable(f"Configured T3 Code CLI not found: {path}")
     found = shutil.which("t3")
     if found:
@@ -57,8 +58,12 @@ def _run(
     timeout: int = 30,
     mutating: bool = False,
     t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> str:
     exe = program(t3_bin)
+    env = None
+    if t3_home is not None:
+        env = {**os.environ, "T3CODE_HOME": str(Path(t3_home).expanduser())}
     try:
         done = subprocess.run(
             [exe, *args],
@@ -66,6 +71,7 @@ def _run(
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -89,19 +95,23 @@ def _run(
             if NO_THREAD in msg.lower():
                 raise Gone(msg)
             raise Refused(msg)
-        if NO_PROJECT in combined:
+        if NO_PROJECT in combined or NO_THREAD in msg.lower():
             raise Gone(msg)
         raise Unavailable(msg)
     return done.stdout
 
 
 def list_threads(
-    project_path: str, timeout: int = 30, t3_bin: str | None = None
+    project_path: str,
+    timeout: int = 30,
+    t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     raw = _run(
         ["thread", "list", "--project", project_path, "--json"],
         timeout=timeout,
         t3_bin=t3_bin,
+        t3_home=t3_home,
     )
     try:
         parsed = json.loads(raw)
@@ -117,11 +127,13 @@ def show_thread(
     messages: int = 20,
     timeout: int = 30,
     t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> dict[str, Any]:
     raw = _run(
         ["thread", "show", "--messages", str(messages), "--json", thread_id],
         timeout=timeout,
         t3_bin=t3_bin,
+        t3_home=t3_home,
     )
     try:
         parsed = json.loads(raw)
@@ -139,12 +151,13 @@ def configure_thread(
     options: list[str] | None = None,
     timeout: int = 30,
     t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> dict[str, Any]:
     args = ["thread", "configure", "--provider", provider, "--model", model]
     for opt in options or []:
         args.extend(["--option", opt])
     args.extend(["--json", thread_id])
-    raw = _run(args, timeout=timeout, mutating=True, t3_bin=t3_bin)
+    raw = _run(args, timeout=timeout, mutating=True, t3_bin=t3_bin, t3_home=t3_home)
     try:
         parsed = json.loads(raw)
     except ValueError:
@@ -162,6 +175,7 @@ def start_driver_thread(
     options: list[str] | None = None,
     timeout: int = 45,
     t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> dict[str, Any]:
     args = [
         "thread",
@@ -175,7 +189,14 @@ def start_driver_thread(
     for opt in options or []:
         args.extend(["--option", opt])
     args.extend(["--title", title, "--json", project_path, "-"])
-    raw = _run(args, text=message, timeout=timeout, mutating=True, t3_bin=t3_bin)
+    raw = _run(
+        args,
+        text=message,
+        timeout=timeout,
+        mutating=True,
+        t3_bin=t3_bin,
+        t3_home=t3_home,
+    )
     try:
         parsed = json.loads(raw)
     except ValueError:
@@ -190,6 +211,7 @@ def send_message(
     message: str,
     timeout: int = 45,
     t3_bin: str | None = None,
+    t3_home: str | Path | None = None,
 ) -> dict[str, Any]:
     try:
         raw = _run(
@@ -198,6 +220,7 @@ def send_message(
             timeout=timeout,
             mutating=True,
             t3_bin=t3_bin,
+            t3_home=t3_home,
         )
     except Refused as exc:
         if isinstance(exc, Gone):

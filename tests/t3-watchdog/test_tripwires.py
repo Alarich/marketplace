@@ -414,7 +414,7 @@ def test_tripwire_edge_cases_messages_and_host_cooldowns():
     h2 = store.get_host(st, "node-rt")
     h2["pressure_notify_state"] = "pending"
     h2["pressure_retry_after"] = "2026-01-01T12:30:00Z"
-    alerts = tripwires.evaluate_host_pressure(
+    alerts, local_pressured = tripwires.evaluate_host_pressure(
         {
             "ok": True,
             "nodes": [
@@ -428,3 +428,171 @@ def test_tripwire_edge_cases_messages_and_host_cooldowns():
         now=now,
     )
     assert alerts == []
+    assert local_pressured is False
+
+
+def test_review_fixes_for_resets_drift_commits_signatures_and_interrupts():
+    now = _now()
+    cfg = config.default_config_copy()
+    st = store.default_state()
+
+    # F7: Opening the first PR clears prior strikes/escalation.
+    e_pr = store.get_thread(st, "env:t-pr1", "example/service")
+    e_pr["last_progress_at"] = "2026-01-01T10:00:00Z"
+    e_pr["last_pr_head_sha"] = None
+    e_pr["failed_interventions"] = 2
+    e_pr["active_episode_id"] = "ep-pr1"
+    t_pr1 = _thread("t-pr1", prs=[{"snapshot": {"headSha": "first-sha"}}])
+    res_pr1 = tripwires.evaluate_fleet(
+        {"threads": [t_pr1], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert res_pr1["resets"] == ["env:t-pr1"]
+    assert e_pr["failed_interventions"] == 0
+
+    # F8: First completed run clears an escalated failure loop.
+    e_rec = store.get_thread(st, "env:t-rec1", "example/service")
+    e_rec["last_progress_at"] = "2026-01-01T10:00:00Z"
+    e_rec["last_completed_run_id"] = None
+    e_rec["escalated_episode_id"] = "ep-rec1"
+    e_rec["escalation_state"] = "sent"
+    t_rec1 = _thread(
+        "t-rec1",
+        runs=[
+            {
+                "run_id": "r-first-ok",
+                "status": "completed",
+                "requested_at": "2026-01-01T11:40:00Z",
+                "completed_at": "2026-01-01T11:45:00Z",
+            }
+        ],
+    )
+    res_rec1 = tripwires.evaluate_fleet(
+        {"threads": [t_rec1], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert res_rec1["resets"] == ["env:t-rec1"]
+    assert e_rec["escalated_episode_id"] is None
+
+    # F9: Recent git commit suppresses runaway_turn and resets prior episode on SHA change.
+    t_cmt = _thread(
+        "t-cmt",
+        runs=[
+            {"run_id": "r1", "status": "running", "started_at": "2026-01-01T10:00:00Z"}
+        ],
+    )
+    t_cmt["head_commit_sha"] = "abc999"
+    t_cmt["head_commit_at"] = "2026-01-01T11:40:00Z"
+    e_cmt = store.get_thread(st, "env:t-cmt", "example/service")
+    e_cmt["last_progress_at"] = "2026-01-01T10:00:00Z"
+    e_cmt["last_commit_sha"] = "abc000"
+    e_cmt["failed_interventions"] = 1
+    res_cmt = tripwires.evaluate_fleet(
+        {"threads": [t_cmt], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert res_cmt["resets"] == ["env:t-cmt"]
+    assert res_cmt["actions"] == []
+
+    # F10: Open PR updates do NOT reset goal_drift_checkpoint anchor.
+    t_drift = _thread(
+        "t-drift2",
+        runs=[
+            {
+                "run_id": "d1",
+                "status": "completed",
+                "started_at": "2026-01-01T08:00:00Z",
+                "completed_at": "2026-01-01T11:30:00Z",
+            }
+        ],
+        prs=[
+            {"snapshot": {"state": "MERGED", "mergedAt": "2026-01-01T08:00:00Z"}},
+            {"snapshot": {"state": "OPEN", "updatedAt": "2026-01-01T11:50:00Z"}},
+        ],
+    )
+    e_drift = store.get_thread(st, "env:t-drift2", "example/service")
+    e_drift["last_progress_at"] = "2026-01-01T11:50:00Z"
+    res_drift = tripwires.evaluate_fleet(
+        {"threads": [t_drift], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert any(a["rule"] == "goal_drift_checkpoint" for a in res_drift["actions"])
+
+    # F11: interrupted_followup_missing bypasses hard-rule cooldown.
+    t_int = _thread(
+        "t-int2",
+        runs=[
+            {
+                "run_id": "i1",
+                "status": "interrupted",
+                "requested_at": "2026-01-01T11:50:00Z",
+                "completed_at": "2026-01-01T11:51:00Z",
+            }
+        ],
+    )
+    e_int = store.get_thread(st, "env:t-int2", "example/service")
+    e_int["pending_interrupt_followup_at"] = "2026-01-01T11:50:00Z"
+    e_int["cooldowns"] = {"runaway_turn": "2026-01-01T12:30:00Z"}
+    res_int = tripwires.evaluate_fleet(
+        {"threads": [t_int], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert [a["rule"] for a in res_int["actions"]] == ["interrupted_followup_missing"]
+
+    # F27: Same error signature across alternating passing/failing turns triggers.
+    t_alt = _thread(
+        "t-alt",
+        runs=[
+            {
+                "run_id": "f1",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:20:00Z",
+                "error_text": "disk full",
+            },
+            {
+                "run_id": "ok1",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:25:00Z",
+            },
+            {
+                "run_id": "f2",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:30:00Z",
+                "error_text": "disk full",
+            },
+            {
+                "run_id": "ok2",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:35:00Z",
+            },
+            {
+                "run_id": "f3",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:40:00Z",
+                "error_text": "disk full",
+            },
+        ],
+    )
+    e_alt = store.get_thread(st, "env:t-alt", "example/service")
+    e_alt["last_progress_at"] = "2026-01-01T11:00:00Z"
+    res_alt = tripwires.evaluate_fleet(
+        {"threads": [t_alt], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert any(a["rule"] == "repeat_failure_loop" for a in res_alt["actions"])
+
+    # F3: local_host_pressured stays True even while alert is in cooldown.
+    hl = store.get_host(st, "local-host")
+    hl["pressure_cooldown_until"] = "2026-01-01T12:30:00Z"
+    alerts_cd, pressured_cd = tripwires.evaluate_host_pressure(
+        {
+            "ok": True,
+            "nodes": [
+                {
+                    "host": "local-host",
+                    "online": True,
+                    "is_local": True,
+                    "available": 1.0,
+                }
+            ],
+        },
+        state=st,
+        settings=cfg,
+        now=now,
+    )
+    assert alerts_cd == []
+    assert pressured_cd is True

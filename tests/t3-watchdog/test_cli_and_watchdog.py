@@ -156,5 +156,27 @@ def test_watchdog_fresh_stale_and_deduped_notify(tmp_path, monkeypatch, capsys):
     assert cli.main(["watchdog", "--data-dir", str(data_dir)]) == 0
     assert "recent sweep" in capsys.readouterr().out
     assert (
-        cli.main(["watchdog", "--data-dir", str(tmp_path / "empty"), "--notify"]) == 1
+        cli.main(["watchdog", "--data-dir", str(tmp_path / "empty-a"), "--notify"]) == 1
     )
+    assert (
+        cli.main(["watchdog", "--data-dir", str(tmp_path / "empty-b"), "--notify"]) == 1
+    )
+    markers = list(tmp_path.glob("t3-watchdog-warning-*"))
+    assert len(markers) == 2
+
+    # F13: paths prints configured logging.path and t3_home overrides.
+    custom_cfg = tmp_path / "custom-paths.json"
+    custom_logs = tmp_path / "custom-logs"
+    custom_cfg.write_text(
+        json.dumps(
+            {
+                "t3_home": str(tmp_path / "alt-t3"),
+                "logging": {"enabled": True, "path": str(custom_logs)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli.main(["paths", "--config", str(custom_cfg)]) == 0
+    paths_out = capsys.readouterr().out
+    assert f"logs: {custom_logs.resolve()}" in paths_out
+    assert f"t3_home: {tmp_path / 'alt-t3'}" in paths_out
