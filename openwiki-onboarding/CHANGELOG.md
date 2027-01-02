@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+Defaults to opt-out `.openwikiignore`, fixes snapshot selection examples, and limits wiki refresh churn with stable citations and one refresh per merge batch.
+
 ## 0.3.1
 
 Leaves the checkpoint of a page alone that a refresh did not check, because two branches could still conflict there.

@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:4cca9d01c99201dae90d756975f528ebcea9bf98902d4c96de9fb465d9309559",
+  "claims": [
+    {
+      "id": "claim_1fe9b63fa2954c1a94643f0576e6cd06",
+      "statement": "A public plugin's primary executable is in its own bin/ directory. Put additional behavior behind a subcommand unless its README explains why it needs a separate executable. Repository checks live under devtools/validate.d/ with shared helpers under devtools/lib/.",
+      "evidence": [
+        {
+          "resource": "repo://docs/architecture.md#L7-L9",
+          "version": "repo-lines-v1:sha256:577771e8021daa849138edd4a1ebb46dfaa31986b75b937f3275d99c2286c8c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWNjYTZmZGU1ZjA2ZDU2ZWJlMGYyM2U4ZTYxMGU0MTgxYzMxNzFiODJmMGJjZjE1ZWQzNzUxM2Y1NzNjNzE4OSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMGI5MGZhMTNmODE0NDNmMmMxOTY1ZDNjYTRiNTAxMzM1NTYwNjViZTUyZmE1ZWY2ZmQzMTBmZmQ0OThkMmJiMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZGNkY2Q3ZWQyNWM4YWQ5YjQ3MDg4MTczMTk3Y2Y2OGU3M2I4ZTY1Y2Q3YTdjNmZjMDYxODYyNjAxZmJiM2JkYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjcyMDA5ZjhmZDA5MWNhMmFiOTk1MTBhODBiODFmOTc1MDI0NmUyZDg1YTk3ODkzMjIyZDRlZjM3OWNlMjVkZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_0de1b78b137c4833aa4a1c15b101b205",
+      "statement": "An unavailable optional provider emits a warning and is skipped. Reports use the local data available, so some work may be missing. Explicitly requested providers fail with a targeted error if unavailable.",
+      "evidence": [
+        {
+          "resource": "repo://docs/providers.md#L16-L22",
+          "version": "repo-lines-v1:sha256:88897e36ee715a280e0fcb7127a9558ae1dfdb6090a7c55975db8d10c92528b7:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjgwZjFmMjkxMjI0MWFjZWY2MDJlNzZjMzU2YjFmMGU5MmUwNGI5MDdmOGViYmU4NWNmYjIzOGMyZDNiMWJkMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTk0NGU5NzE5MzFkZjc5YTNmMTM0OTU2YTIxMzg0ODUzYmZlNWRhY2ExZjUxMDJhMWRiMDhlZTA0ZWUyYjU2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiY2IxNTVjYWM5YTlkNWVjMzkxNzFhZDIwMzM4ZmM5MDk3MjdhZTJlMzNkZTljNTkxM2NjMmE5ZmRjMGVjNzgxYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNzQ3YmM2OWI5NWIxMTY4ZGQ1ODVjMzU0YjhiODJmODg4YWRmNjRiMGUxNTIyMmFiYjJiZWI4NmE3YTA4YmI5ZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_86337a818ad54d1182519a8f9aa00497",
+      "statement": "Keep real settings and runtime state in the external config and data homes. Public fixtures are synthetic. Keep SQLite databases, generated reports and raw session archives out of Git. The public audit and Gitleaks inspect the raw Git index as well as the working tree.",
+      "evidence": [
+        {
+          "resource": "repo://docs/privacy.md#L19-L21",
+          "version": "repo-lines-v1:sha256:d7e1f93b7d60d995ee2dab566701771ecdd326379a5c149bc0bcb20484b0c8c0:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2VmMDE0NzNmNWNiOTUwZWNkYmFiYTRhZDkyMTY2MDZlYjdlNjg4NTBkZmY3NTgzYTRjMjRiZjg1YjJjMThlYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjEwODZhNWY3ZmFmZjg3NDJkYmY0ZjVmNDk1YmE5YWI0ZDI5ZmY0ZTU3YzBlNGU3YWMwNTgzMGQ1MGQxMTUzNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDQ2MjFjYjQ5N2FjODc0N2Y5ZTlmZDMxMWJlYjI0ZGYzMTA2Y2FiZTMwM2YwNmNkMWFlZTAwNzBiYmQ1OTYzYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGNiOGZkYWYyN2E1OTBmMjc4MjBhOGY2MWRkYjVlMGNjNGU1Mzk0YzY3NTA1NmEyM2IzMTJmZTU3NDhhY2I2NSJ9"
+        },
+        {
+          "resource": "repo://docs/privacy.md#L24-L26",
+          "version": "repo-lines-v1:sha256:dfb7b896aedec107f751aee5f5e1df5d75c3b0361504c833d59b095a3a6105bf:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMDI4N2M1NGQ3ZGFjNWUyNzQ1OTMxMThiM2NiN2QwYWE5MDljNGVjOGFkY2UxYmZhYTgzMmEzMWRlNjI3YWQ2YiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODc3ZWE0ZGIwMjEzZjYzMDAxMjBjZDM5NGExZTk3NTVmMzAyMzk4NDI3ZTljNzUyOTBlYmEwZDA5MmFmNmNkYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWM4OGQyNmE4MDYyOTJjMGNhMDE3M2FiYWYwYTBiMjEzY2QxNTUwZjk1YjRlYmI3ZmZlZmYzNzYwNjI1MTU1YSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZjBhYmU1M2RjZTc4NTI0YzAyZGVkMzQxZDhiNWEwNjRiZjZhNTBiMTEzYTU0ZWVjMDRkM2YzMmUxZDM4NjZiZSJ9"
+        },
+        {
+          "resource": "repo://docs/privacy.md#L3-L5",
+          "version": "repo-lines-v1:sha256:33071d46edba42a4e0b28148aa20047670415f2c395ade48ea90698c8727e8f2:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiM2JiMDcwZjJjMjc2NTQ3OWU5YzA1MDY0MTJkM2E5N2IzOGZjOTEwZTQzZWEwNzY5ZDIzN2Y2MTg5ZjNiMzM0YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDI5MmVkN2QzNjBlZjExMjIzMmQyYWM2NzZkOWI0NzQ0NWRjOTg0Mzc1MDFkMmQ3NjNkY2E3MWIwODE2MzA5MiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjIsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTM1OTliMzQxMmNjOTczNmU0MDY4Zjc1MTM3MWYyNGRkYzI4YjNjY2ExM2E0M2Y3OTMzMGRlNjQzMjA3NTY0ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDI4MjdjNTcyMDJjZjFmOGQxOGEzNDJiYTZlMTdmZTM1NDA0ZTViMTIyZDc2MjMyODdiNGQ4Y2YwMGNiOGFiZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_950faa380a02417e809091e80acb34ae",
+      "statement": "Run devtools/wiki check first. Skip the refresh if it exits 0 with zero issues and no new or changed durable behavior needs documenting. On parallel branches, workers record changes to documented behavior, and the integrator refreshes once per merge batch. Cite durable ranges and avoid drafts, version lines and dated status.",
+      "evidence": [
+        {
+          "resource": "repo://docs/openwiki.md#L9-L13",
+          "version": "repo-lines-v1:sha256:70ad4cb2e0353dba78b9cef9f04eaf1bbb442a4cea7a20e0669ed55a91aebef6:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTMzYTk3ODQ1ZDJmOTIxNjkyNGM4ZTYyZjVlM2M2NWY2YWFlNGNjOTI2NDZkZGJkODdiZDY3YjM4MjkyZjEzMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTIxMTRmYWJiYTFhYTBlNTc2OTg1MzRiMjUzNWE3ODRiMGY5Yjg5ODE1MTQzYTYwMmVmYjgwZmVhZmYxODM5NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTE5NTMxOWI1YmY5Y2ViNjQxMTkxYjBiNjZlMjUyMzY2OWM5MTE2YTQyNGQwNzJmN2M4NjI1ZjhiMmUwMjhlYSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjk5MGE3ZDhkMmI1ZDE2NDYxOTk1NmNmNmQ5MWExMzdhM2NjNmQ4Nzg1MTY0NGRjYWE3OTY1YTcyMmMyMmU5MSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_1f8b645d79664f7eb7e60a10a0f41541",
+      "statement": "Tracked first-party code and docs are in scope by default. The opt-out .openwikiignore filters out local and secret data along with noisy sources. The full-text snapshot selects tracked non-hidden Markdown and omits the generated wiki and its maintenance guide.",
+      "evidence": [
+        {
+          "resource": "repo://docs/openwiki.md#L28-L28",
+          "version": "repo-lines-v1:sha256:c6d0ad08a5433dd8d4624c96f5b3f061828a5543dc466faeb825a78d80bf419d:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzZkMGFkMDhhNTQzM2RkOGQ0NjI0Yzk2ZjViM2YwNjE4MjhhNTU0M2RjNDY2ZmFlYjgyNWE3OGQ4MGJmNDE5ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYzZkMGFkMDhhNTQzM2RkOGQ0NjI0Yzk2ZjViM2YwNjE4MjhhNTU0M2RjNDY2ZmFlYjgyNWE3OGQ4MGJmNDE5ZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiN2MzMjc4ZjQzY2IxYjQ5MjRkZTI3ZmFmM2Q4ZTc4MzdiNTZjZWQ4NGJmMWE3ODZhODhmNWVkZDhiMWVjOTE0NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjcwODRkNWJkNjc1OWMzZGYyNzg0ZjkwYWNjOGIwNmE1MGE0ODZkZGE0MGIwYWYxOWMwNGMwNGM0OTE0Yzc1ZSJ9"
+        },
+        {
+          "resource": "repo://docs/openwiki.md#L7-L7",
+          "version": "repo-lines-v1:sha256:56022a593d2cbc1f3fa9ac857d6fb257d1200fa7dab7cf4d0cc99b5518996101:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTYwMjJhNTkzZDJjYmMxZjNmYTlhYzg1N2Q2ZmIyNTdkMTIwMGZhN2RhYjdjZjRkMGNjOTliNTUxODk5NjEwMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTYwMjJhNTkzZDJjYmMxZjNmYTlhYzg1N2Q2ZmIyNTdkMTIwMGZhN2RhYjdjZjRkMGNjOTliNTUxODk5NjEwMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYmVjZTE5NDY4ZjVmODk2MzllYTNhYjg1ZDU4OTVmNDBiZDI0MTg3MjNjMDYwMTUxOWJkMzU4OTA1MDBjYzA0MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMWEyNmI1YmUzYzRiMzIxMDQzOTkxOWY0ZmUyYTAyYmZhM2E1Y2M5NzhlOTI1NzhiZTgxM2NmY2ViMGFhZjE5YSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2027-01-02T12:06:14.091Z"
+  }
+}

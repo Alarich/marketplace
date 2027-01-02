@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:9e2be3598566cd96a1e8704664c1a813e1d870f68e998753d7864cc4920324a9",
+  "claims": [
+    {
+      "id": "claim_78b850a98dff4d37b839ff7022c42eac",
+      "statement": "Run devtools-kit/bin/devtools-kit status PATH to see which files are current, outdated or edited. Use devtools-kit/bin/devtools-kit install PATH to add or update shared files. The installer preserves files created before setup and files you edited.",
+      "evidence": [
+        {
+          "resource": "repo://devtools-kit/README.md#L55-L62",
+          "version": "repo-lines-v1:sha256:41d8e0e6066ffb0efb3f0aa2210aadc7f65d65a8406d788ebd7a403c22080a58:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDFjNGJjNWZlOGI3OWExZmNmYTk1YTBiZDAwZDI0NDRjMzE1MTk3NDFhZWY3ZTlhNTNlYjEwZTZhODYyNzRkNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZmUyYmNkNDlmYzA5NTM0NzNmMzAyMjI5MDdkZWE5MDQ3MjFjNWNmMzJlY2QwYTc1Nzk4ZWE4M2NjODE0ZTM5NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzM0ODc2MzgwYjM0OTYxNDMxN2NlZTQ3NjlmMzk3MjJmNzcyM2Y4NGZiZTgxNjBkZDNmNGVkYjRhNThlNjcyZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMWZhNTgxODg0OWZkZWY4ZGZiNDdhMGQwOTUxNjYxZmQ2MjNhZTg5OTdjZmM0YWE0ODk0MWIwMTcwNjYyY2M1NyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_134dfb9703ac4657ba84cbcf4cd2426f",
+      "statement": "Use review for one independent reviewer and review-hard for three. Both save a report and leave the pull or merge request untouched. Remote request review uses the provider CLI's access. When the base is available locally, a local review can include unpushed commits.",
+      "evidence": [
+        {
+          "resource": "repo://review/README.md#L11-L19",
+          "version": "repo-lines-v1:sha256:73d38b9e443e647948ff10e5aaf7867de7077ae9a608f3fd63b45b29d844f33e:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTQ2ZjUwMTRlNTEwMTgwMmJhNTBkNWRmYjUzOWM1MzAyZjJmN2Y1YTIxYmMwY2I4NzJlMDU3M2Q4ZTViMzFiYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzU5YWViNmYxM2RjN2M3MmMzNzBmNmUzMmI4NzRhN2I3YjdmZGYwYzJhZTNhNzcxYjI1OTllNGFiOGZlYTY5NCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTI1NDNlMDJhMjhmMzI4YmEwYjgwMzBlYjBmYzEyNjI4MTIyYzVmODM4Njk3NTNiZmE0MzQ4NjM0ZmZkMjJkNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTZhOGVmYjM4MzE1OTQxNGQ5ZjkzMjBjNWMzMjk0MjYxNWQ2YWY2ZmVjYmQzODM2ZGVjYmQ1Y2UxZmUxNzI1MCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_aabc75acfac944ffb808292c63b73aa8",
+      "statement": "Use worker:worker for jobs that need file access, shell or web. Claude Code's general-purpose agent is appropriate when a job requires inherited user rules, the skill list, MCP tools or its own subagents.",
+      "evidence": [
+        {
+          "resource": "repo://worker/README.md#L11-L15",
+          "version": "repo-lines-v1:sha256:da5be95263c2a2150057a90c0d12799af5db6b9a5c6da5674e181c9aac55c7a4:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzJlYWY0Mzg2M2YzZDlkYWIzZWJjODRiNjM0ZTExNTg0ZTFkMWE4OGY3MjQyMWU2YTRlM2Q3NjMwMDk0ZTRhMyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNThjYTNiMzBhNDQ3OTgxYzkxMjkzZDcxYzI0MzM0MTI3ODdhNzJjMGIyMzNjMWM3ZDczZWEzNTgzNTAyMjIwZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOTI1NDNlMDJhMjhmMzI4YmEwYjgwMzBlYjBmYzEyNjI4MTIyYzVmODM4Njk3NTNiZmE0MzQ4NjM0ZmZkMjJkNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzc3ZDcwMmIwYTllYjZmMGY2ZjQyNzQyMWQyZjVkZGZjM2UzZDU1ZDMxZTFmYmI3ZTUzMjZhZDFlZDA5MTdkZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_414240fa337547999b2caddac4f9c928",
+      "statement": "Run drive-backup schedule to start the systemd user timer. It runs three minutes after startup and one hour after the preceding backup ends. Use systemctl --user status drive-backup to see the last result.",
+      "evidence": [
+        {
+          "resource": "repo://drive-backup/README.md#L69-L69",
+          "version": "repo-lines-v1:sha256:58908da85dffcd6825f7b7414c28af72a6dc8c531e453bcd658eb366685dedec:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTg5MDhkYTg1ZGZmY2Q2ODI1ZjdiNzQxNGMyOGFmNzJhNmRjOGM1MzFlNDUzYmNkNjU4ZWIzNjY2ODVkZWRlYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTg5MDhkYTg1ZGZmY2Q2ODI1ZjdiNzQxNGMyOGFmNzJhNmRjOGM1MzFlNDUzYmNkNjU4ZWIzNjY2ODVkZWRlYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOGE2OTRkMjM4YmFiMTcwZDBhNzU1ZjdmZWEzZjk3MzI2M2MzOGM2YTM2MTA3YTljNzE2ZDgxN2VjMjQzZjEyNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTdkN2FmMzgwYzBkNmU2OGI3ZjRhOWFlYzVjMzA5M2QzMTc5YWQ2M2RkZDNiZDJiYTE1M2JlNmEwMTBlNjI2MyJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2027-01-02T12:06:14.091Z"
+  }
+}

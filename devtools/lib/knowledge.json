@@ -1,12 +1,33 @@
 {
   "directory": "openwiki",
+  "versions": [
+    {
+      "files": [
+        "*/.claude-plugin/plugin.json"
+      ],
+      "line": "^\\s*\"version\":"
+    }
+  ],
   "coverage": [
     "README.md",
     "docs/configuration.md",
     "agent-defaults/README.md",
     "session-analyzer/README.md",
     "skill-guard/README.md",
-    "openwiki-onboarding/README.md"
+    "openwiki-onboarding/README.md",
+    "aiusage/README.md",
+    "devtools-kit/README.md",
+    "docs/architecture.md",
+    "docs/openwiki.md",
+    "docs/privacy.md",
+    "docs/providers.md",
+    "docs/release-checklist.md",
+    "docs/tool-development.md",
+    "drive-backup/README.md",
+    "review/README.md",
+    "session-archive/README.md",
+    "topic-time/README.md",
+    "worker/README.md"
   ],
   "cases": [
     {
@@ -32,6 +53,102 @@
       "source": "README.md",
       "includes": [
         "Codex"
+      ]
+    },
+    {
+      "query": "Where do plugin commands and repository checks live?",
+      "ref": "openwiki/operations/maintain.md#where-do-plugin-commands-and-repository-checks-live",
+      "source": "docs/architecture.md",
+      "includes": [
+        "primary executable"
+      ]
+    },
+    {
+      "query": "What happens when an optional provider is unavailable?",
+      "ref": "openwiki/operations/maintain.md#what-happens-when-an-optional-provider-is-unavailable",
+      "source": "docs/providers.md",
+      "includes": [
+        "targeted error"
+      ]
+    },
+    {
+      "query": "Where should private config and session data go?",
+      "ref": "openwiki/operations/maintain.md#where-should-private-config-and-session-data-go",
+      "source": "docs/privacy.md",
+      "includes": [
+        "raw Git index"
+      ]
+    },
+    {
+      "query": "When can I skip refreshing the marketplace wiki?",
+      "ref": "openwiki/operations/maintain.md#when-can-i-skip-refreshing-the-marketplace-wiki",
+      "source": "docs/openwiki.md",
+      "includes": [
+        "once per merge batch"
+      ]
+    },
+    {
+      "query": "Which sources should I use for the wiki and snapshot?",
+      "ref": "openwiki/operations/maintain.md#which-sources-should-i-use-for-the-wiki-and-snapshot",
+      "source": "docs/openwiki.md",
+      "includes": [
+        "opt-out"
+      ]
+    },
+    {
+      "query": "Does session-archive sync need SSH configuration?",
+      "ref": "openwiki/plugins/session-data.md#does-session-archive-sync-need-ssh-configuration",
+      "source": "session-archive/README.md",
+      "includes": [
+        "completion timestamp unset"
+      ]
+    },
+    {
+      "query": "How do I render an AI Usage report without contacting hosts?",
+      "ref": "openwiki/plugins/session-data.md#how-do-i-render-an-ai-usage-report-without-contacting-hosts",
+      "source": "aiusage/README.md",
+      "includes": [
+        "still applies schema migrations"
+      ]
+    },
+    {
+      "query": "Which data does topic-time use for time and cost?",
+      "ref": "openwiki/plugins/session-data.md#which-data-does-topic-time-use-for-time-and-cost",
+      "source": "topic-time/README.md",
+      "includes": [
+        "cached LiteLLM prices"
+      ]
+    },
+    {
+      "query": "How do I update Devtools Kit files without overwriting local edits?",
+      "ref": "openwiki/plugins/workflows.md#how-do-i-update-devtools-kit-files-without-overwriting-local-edits",
+      "source": "devtools-kit/README.md",
+      "includes": [
+        "preserves files created before setup"
+      ]
+    },
+    {
+      "query": "How many reviewers do review and review-hard use?",
+      "ref": "openwiki/plugins/workflows.md#how-many-reviewers-do-review-and-review-hard-use",
+      "source": "review/README.md",
+      "includes": [
+        "three"
+      ]
+    },
+    {
+      "query": "When does the Claude Code worker need a general-purpose agent?",
+      "ref": "openwiki/plugins/workflows.md#when-does-the-claude-code-worker-need-a-general-purpose-agent",
+      "source": "worker/README.md",
+      "includes": [
+        "inherited user rules"
+      ]
+    },
+    {
+      "query": "When does the Drive Backup timer run?",
+      "ref": "openwiki/plugins/workflows.md#when-does-the-drive-backup-timer-run",
+      "source": "drive-backup/README.md",
+      "includes": [
+        "one hour after the preceding backup ends"
       ]
     }
   ]
