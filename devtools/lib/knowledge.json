@@ -1,5 +1,11 @@
 {
   "directory": "openwiki",
+  "versions": [
+    {
+      "files": ["*/.claude-plugin/plugin.json"],
+      "line": "^\\s*\"version\":"
+    }
+  ],
   "coverage": [
     "README.md",
     "docs/configuration.md",

@@ -4,7 +4,13 @@ The [quickstart](../openwiki/quickstart.md) routes catalog, setup, client and re
 
 ## Refresh after a change
 
-Do this in the branch of the change. It needs Node.js 22.22 or later and calls no model. [The allowlist](../.openwikiignore) covers catalog docs and selected manifests, hooks, workflow and path implementation, and OpenWiki reads nothing else. Review a new source before allowing it.
+The refresh needs Node.js 22.22 or later and calls no model. Tracked first-party code and docs are in scope by default. The opt-out [`.openwikiignore`](../.openwikiignore) excludes local and secret data, generated or binary output, third-party material, drafts, fixtures, and archived or unchecked sources. It filters wiki sources. Checkout access still permits reading tracked files.
+
+**Volatility rule.** Cite narrow ranges in durable sources. Exclude `openspec/changes/`, `CHANGELOG.md`, `plugin.json` version lines, dated checkpoints, active queues, playtest lists and ranges that run to the end of append-heavy docs.
+
+**Skip no-op refreshes.** If `devtools/wiki check` exits 0 with zero issues and no new or changed durable behavior needs documenting, skip `begin` through `finish` to avoid manifest and checkpoint churn.
+
+**Worker and integrator responsibilities.** Parallel workers record changes to documented behavior and leave `openwiki/` to the integrator, who refreshes it once per merge batch through `devtools/wiki`.
 
 1. Run `devtools/wiki check`. It names each claim whose source changed or disappeared, sources without a claim and questions that no longer find their answer. Look at your own diff too: new behavior has no claim yet.
 2. Run `devtools/wiki begin`, then `devtools/wiki submit_plan` with the pages to change. Pages with a stale claim are added by themselves. For example `{"pages": [{"path": "/openwiki/PAGE.md", "title": "Its title", "purpose": "What changes"}]}`.
@@ -19,7 +25,7 @@ Never edit `.claims`, `.pages` or `.last-update.json` by hand. If the OpenWiki t
 
 ## Refresh the full-text fallback
 
-The snapshot covers the Markdown paths in the source allowlist except this maintenance guide, which contains evaluation questions. It omits implementation, contributor prompts, private-overlay docs and worker-specific docs that discuss evals. Check [the worker catalog row](../README.md#plugins) for availability. Follow source links in the real checkout when the selected docs lack detail. The snapshot keeps links verbatim and covers only selected targets. Its index records the original path and complete section line and byte ranges.
+The snapshot covers tracked, non-hidden Markdown files outside the opt-out exclusions. It leaves out generated wiki pages and this maintenance guide, which contains evaluation questions. The snapshot keeps source links verbatim. Follow them in the checkout for detail outside the selection. Its index records the original path and complete section line and byte ranges.
 
 From a stable checkout using Python 3.9 or later, build into a new path in an owner-only directory outside the repo. For example:
 
@@ -31,13 +37,39 @@ selection="$snapshot_parent/selection.txt"
 helper="$root/openwiki-onboarding/skills/openwiki-onboarding/scripts/snapshot.py"
 git -C "$root" rev-parse HEAD > "$snapshot_parent/revision"
 git -C "$root" status --porcelain=v1 > "$snapshot_parent/checkout-status"
-sed -n '\|^!/docs/openwiki\.md$|d; s|^!/\(.*\.md\)$|\1|p' "$root/.openwikiignore" > "$selection"
+
+python3 - "$root" > "$selection" <<'PY'
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+
+def tracked(*args):
+    output = subprocess.check_output(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", *args]
+    )
+    return set(output.decode("utf-8").split("\0")) - {""}
+
+ignored = tracked("--ignored", "--exclude-from=.openwikiignore")
+for name in sorted(tracked() - ignored):
+    path = Path(name)
+    if path.suffix != ".md" or path.parts[0] == "openwiki" or name == "docs/openwiki.md":
+        continue
+    if any(part.startswith(".") for part in path.parts):
+        continue
+    if (root / path).is_file() and not any(
+        (root / part).is_symlink() for part in (path, *path.parents)
+    ):
+        print(name)
+PY
+
 python3 "$helper" build "$root" "$selection" "$snapshot_parent/snapshot" &&
     python3 "$helper" verify "$root" "$selection" "$snapshot_parent/snapshot" &&
     rg --no-ignore -n 'upgrade ai-dev-tools' "$snapshot_parent/snapshot/files"
 ```
 
-Record the path privately. After any selection or source change, build and verify at a fresh path before switching readers. Keep copies, indexes and records outside Git.
+`git ls-files --cached --ignored --exclude-from=.openwikiignore` reports tracked files matched by that file's patterns. Subtracting these paths keeps the selection within tracked sources. Record the path privately. After any selection or source change, build and verify at a fresh path before switching readers. Keep copies, indexes and records outside Git.
 
 ## Evaluate retrieval
 
