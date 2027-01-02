@@ -2,7 +2,7 @@
 
 ## Install the check in the target project
 
-Copy the [checker](../scripts/knowledge.mjs) beside the project's existing validation helpers. Keep it outside the generated wiki. Use Node 24 and OpenWiki 0.11.0. The checker uses internal modules of that exact package for evidence resolution, search and read. Verify compatibility before updating it. Use a single repository in an isolated checkout without linked workspaces. Keep the project's current permission boundaries.
+Copy the [checker](../scripts/knowledge.mjs) and [checkpoints.mjs](../scripts/checkpoints.mjs), which it loads, beside the project's existing validation helpers. Before you replace an existing copy, compare it with the new one and keep what the project added. Keep it outside the generated wiki. Use Node 24 and OpenWiki 0.11.0. The checker uses internal modules of that exact package for evidence resolution, search and read. Verify compatibility before updating it. Use a single repository in an isolated checkout without linked workspaces. Keep the project's current permission boundaries.
 
 Create `knowledge.json` next to the copy. Replace every example value with the project's actual wiki directory, approved Git pathspecs, guide references, source paths and answer fragments. Omit `lessons` if there is no lesson log. The file is a project regression suite, separate from the private [answer evaluation](evaluation.md).
 
@@ -24,6 +24,8 @@ Create `knowledge.json` next to the copy. Replace every example value with the p
 
 Choose the files that must have a material Claim, including new guides and feature entrypoints such as workflow manifests. Exclude generated, sensitive and third-party material. Git's ordinary star pathspec can match nested paths. The checker applies the repository's OpenWiki ignore rules. For a large project start with the approved scope and record outstanding areas. Add representative cases, including exact field names, common phrasing, failure modes, permissions and costs where relevant. Check the actual setting, unit, exception and consequence. For example, a retry reserve might already be part of a price.
 
+Each release changes the line with a version, and a claim that cites it goes stale although nothing that it says has changed. Name such lines under `versions`, and the checker refuses claims that cite them: `"versions": [{"files": ["*/plugin.json"], "line": "^\\s*\"version\":"}]`.
+
 ## Give the project one command
 
 Copy [wiki.mjs](../scripts/wiki.mjs) beside the checker, for example in `devtools/lib/`, and keep its extension. Start it from a small `devtools/wiki` shell script that first changes to the repository root, so that it works from any folder:
@@ -37,9 +39,13 @@ exec node devtools/lib/wiki.mjs "$@"
 
 `wiki check` runs the checker, and `wiki begin`, `submit_plan`, `next_page`, `submit_page` and `finish` run the native update. `wiki install` downloads the pinned OpenWiki into the user's cache, and the other commands exit with 77 without it. A refresh then works on a machine whose client has no OpenWiki integration. It reads the policy from `devtools/lib/knowledge.json` if that exists, and otherwise beside the checker.
 
-Commit `.last-update.json` and `.page-manifest.json` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore only `.run.json`.
+Commit `.last-update.json` and the checkpoints in `.pages/` with the pages. Without them the next refresh and the checker cannot run in a normal checkout. Ignore `.run.json` and `.page-manifest.json`.
 
-`wiki finish` gives `.last-update.json` the same content every time, without OpenWiki's time and commit. Otherwise two branches that refresh different pages always conflict in it. OpenWiki takes the commit of each page from `.page-manifest.json`, and Git has the time. The checker reports a file that still has a commit, as after an upgrade from before 0.2.3 or a refresh with the OpenWiki tools of a client. Then run `wiki begin`, `wiki submit_plan '{"pages":[]}'` and `wiki finish`. If the main branch already has the fixed file, restoring it from there is enough.
+OpenWiki itself keeps the checkpoints of all pages in `.page-manifest.json`, so two branches that refresh different pages always conflict there. `wiki` therefore gives each page a file of its own, such as `.pages/operations/import.json`. It joins them into the manifest before each step and splits them again afterwards. Run one step at a time. If a step was killed, the next one takes over what it had written.
+
+Convert a wiki from before 0.3.0 once: run `wiki split`, add `.page-manifest.json` to `.gitignore`, and commit the deleted manifest with the new `.pages/`. The checker asks for it while the manifest is still there. Until then, an open branch that refreshed a page in the old form conflicts once: keep its manifest and run `wiki split` again. The OpenWiki tools of a client know only the manifest, so refresh with `wiki`, or run `wiki join` before them and `wiki split` afterwards.
+
+`wiki finish` gives `.last-update.json` the same content every time, without OpenWiki's time and commit. Otherwise two branches that refresh different pages always conflict in it. The checkpoint of each page has its commit, and Git has the time. The checker reports a file that still has a commit, as after an upgrade from before 0.2.3 or a refresh with the OpenWiki tools of a client. Then run `wiki begin`, `wiki submit_plan '{"pages":[]}'` and `wiki finish`. If the main branch already has the fixed file, restoring it from there is enough.
 
 ## Run with the project's validation
 

@@ -2,6 +2,7 @@
 # Check the OpenWiki guides against the current source, or refresh them. Calls no model.
 #
 # Usage: devtools/wiki install | check [--base COMMIT]
+#        devtools/wiki split | join            one checkpoint file for each page, or one for all of them
 #        devtools/wiki begin|submit_plan|next_page|inspect_page_claims|submit_page|finish|search|read [JSON | -]
 # The steps are in docs/openwiki.md. Needs Node 22.22 or later. The install step downloads openwiki into ~/.cache.
 set -euo pipefail
