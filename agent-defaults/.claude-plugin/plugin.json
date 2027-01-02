@@ -1,6 +1,6 @@
 {
   "name": "agent-defaults",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "description": "General working rules for coding agents, installed on request, skills for splitting work across subagents, AI subscriptions and machines and for handling pull request reviews, a guard against foreground waits, and a hook that keeps waiting Claude Code subagents cached. Covers Claude Code, Copilot CLI, Codex and Pi.",
   "author": {
     "name": "alarich",

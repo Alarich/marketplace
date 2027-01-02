@@ -24,7 +24,9 @@ This repository holds no external skill. `external/skills.json` names a commit a
 ## Where things go
 
 - Skills go to `~/.agents/skills`, which Codex, Copilot CLI, Pi and OpenCode read, and to `~/.claude/skills`.
-- The agent goes to the `agents` folder of Claude Code, Copilot CLI, Codex and OpenCode, in each client's format. Pi has no agents.
+- For Antigravity (`agy`), `config/skills.json` points to `~/.agents/skills` and the active marketplace plugins' `skills/` folders (skipping archived `gitlab-report`), preserving existing entries and `inherits`. Run from a clone (or with Claude Code's marketplace clone present) to wire marketplace plugin skills; from a cache without one, only `~/.agents/skills` is wired and the command reports the error.
+- The agent goes to the `agents` folder of Claude Code, Copilot CLI, Codex, OpenCode and Antigravity (`config/agents`), in each client's format. Pi has no agents.
+- Antigravity covers `~/.gemini`, `GEMINI_HOME`, and T3 Code provider folders under `~/.t3/userdata/providers/antigravity/*/config` (an explicit `GEMINI_HOME` outside T3 Code selects only that profile).
 - OpenSpec goes to `~/.local/share/ai-dev-tools/agent-defaults/`, with the command in `~/.local/bin`.
 
 A skill that something else installed, or that you edited, is left alone, and named if it differs from the lock. `install --replace` moves it to `replaced/` in that data folder first. `agent-setup status` compares the skills and OpenSpec with the lock and needs no network.

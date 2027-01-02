@@ -50,11 +50,18 @@ def lock_for(files, skills=("skills/demo",)):
 def machine(tmp_path, monkeypatch):
     """A throwaway home with every client, a fake GitHub and fake programs."""
     for name in ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
-                 "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR"):  # fmt: skip
+                 "PI_CODING_AGENT_DIR", "OPENCODE_CONFIG_DIR", "GEMINI_HOME", "T3CODE_HOME"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("AI_DEV_TOOLS_DATA_HOME", str(tmp_path / "data"))
-    for client in (".claude", ".codex", ".copilot", ".pi/agent", ".config/opencode"):
+    for client in (
+        ".claude",
+        ".codex",
+        ".copilot",
+        ".pi/agent",
+        ".config/opencode",
+        ".gemini/config",
+    ):
         (tmp_path / client).mkdir(parents=True)
     remote = dict(REMOTE)
     lock = tmp_path / "skills.json"
@@ -105,11 +112,19 @@ def test_everything_is_installed_once(machine, monkeypatch, capsys):
     assert (home / ".claude/agents/critic.md").read_bytes() == agent
     assert (home / ".copilot/agents/critic.agent.md").read_bytes() == agent
     assert (home / ".config/opencode/agents/critic.md").read_bytes() == agent
+    assert (home / ".gemini/config/agents/critic.md").read_bytes() == agent
     assert (home / ".codex/agents/critic.toml").read_text() == (
         'name = "critic"\ndescription = "Says no"\n'
         'developer_instructions = "Say \\"no\\".\\n"\n'
     )
     assert (home / ".claude/rules/agent-defaults.md").exists()
+    assert (home / ".gemini/config/AGENTS.md").exists()
+    skills_json = json.loads((home / ".gemini/config/skills.json").read_text())
+    paths = [entry["path"] for entry in skills_json["entries"]]
+    assert "~/.agents/skills" in paths
+    assert str((setup.ROOT / "skills").resolve()) in paths
+    assert str((setup.ROOT.parent / "aiusage" / "skills").resolve()) in paths
+    assert all("gitlab-report" not in p for p in paths)
     found = subprocess.run(
         [home / ".local/bin/openspec"], capture_output=True, text=True, check=True
     )
@@ -125,7 +140,9 @@ def test_everything_is_installed_once(machine, monkeypatch, capsys):
     capsys.readouterr()
     assert call(monkeypatch, "status") == 0
     assert call(monkeypatch, "install") == 0
-    assert "skills: 0 installed or updated, 6 current" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "skills: 0 installed or updated, 7 current" in out
+    assert "antigravity: 0 updated, 1 current" in out
 
 
 @pytest.mark.parametrize(
@@ -294,12 +311,15 @@ def test_an_interrupted_update_stays_its_own(machine, monkeypatch):
 def test_status_needs_no_record(machine, monkeypatch):
     assert call(monkeypatch, "install") == 0
     (machine.home / "data/agent-defaults/installed.json").unlink()
+    (machine.home / "data/agent-defaults/antigravity.json").unlink()
     assert call(monkeypatch, "status") == 0
     machine.remote["agents/critic.md"] += b"More.\n"
     machine.lock.write_text(json.dumps(lock_for(machine.remote)))
     for folder in (".claude", ".copilot", ".config/opencode"):
         (machine.home / folder / "agents").rename(machine.home / folder / "old")
         (machine.home / folder).rename(machine.home / f"{folder}-off")
+    (machine.home / ".gemini/config/agents").rename(machine.home / ".gemini/old")
+    (machine.home / ".gemini").rename(machine.home / ".gemini-off")
     assert call(monkeypatch, "status") == 1
 
 
@@ -475,3 +495,142 @@ def test_the_lock_in_the_repository_is_complete():
     packages = json.loads((PLUGIN / "external/openspec/package-lock.json").read_text())
     for name, package in packages["packages"].items():
         assert not name or package["integrity"].startswith("sha512-")
+
+
+def test_antigravity_t3_homes_and_override(machine, monkeypatch):
+    p1 = machine.home / ".t3/userdata/providers/antigravity/p1"
+    p2 = machine.home / ".t3/userdata/providers/antigravity/p2"
+    (p1 / "config").mkdir(parents=True)
+    (p2 / "config").mkdir(parents=True)
+    # T3-injected GEMINI_HOME still wires ~/.gemini and sibling T3 homes.
+    monkeypatch.setenv("GEMINI_HOME", str(p1))
+    assert call(monkeypatch, "install") == 0
+    for base in (machine.home / ".gemini", p1, p2):
+        assert (base / "config/skills.json").is_file()
+        assert (base / "config/agents/critic.md").is_file()
+        assert (base / "config/AGENTS.md").is_file()
+    # Custom GEMINI_HOME isolates to that profile only.
+    custom = machine.home / "custom-ag"
+    (custom / "config").mkdir(parents=True)
+    monkeypatch.setenv("GEMINI_HOME", str(custom))
+    assert call(monkeypatch, "install") == 0
+    assert (custom / "config/skills.json").is_file()
+    assert call(monkeypatch, "status") == 0
+
+
+def test_antigravity_merges_and_drops_stale_managed_entries(machine, monkeypatch):
+    skills_json = machine.home / ".gemini/config/skills.json"
+    stale = machine.home / "old-clone/demo/skills"
+    existing = {
+        "inherits": [{"path": "/shared/skills.json"}],
+        "entries": [
+            {"path": "~/.agents/skills", "exclude": ["ignored"]},
+            {"path": "~/custom-skills"},
+            {"path": str(stale)},
+        ],
+    }
+    skills_json.write_text(json.dumps(existing))
+    record = machine.home / "data/agent-defaults/antigravity.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({str(skills_json): [str(stale.resolve())]}))
+
+    setup.sync_antigravity_skills(False)
+    data = json.loads(skills_json.read_text())
+    assert data["inherits"] == [{"path": "/shared/skills.json"}]
+    assert {"path": "~/.agents/skills", "exclude": ["ignored"]} in data["entries"]
+    assert {"path": "~/custom-skills"} in data["entries"]
+    assert all(e["path"] != str(stale) for e in data["entries"])
+    assert any(
+        e["path"] == str((setup.ROOT / "skills").resolve()) for e in data["entries"]
+    )
+
+
+@pytest.mark.parametrize("kind", ["symlink", "invalid", "schema"])
+def test_antigravity_bad_skills_json_and_replace(machine, monkeypatch, kind):
+    skills_json = machine.home / ".gemini/config/skills.json"
+    if kind == "symlink":
+        skills_json.symlink_to("/nowhere")
+    elif kind == "invalid":
+        skills_json.write_text("{not json")
+    else:
+        skills_json.write_text(json.dumps({"entries": "not-a-list"}))
+    with pytest.raises(setup.SetupError, match="left alone"):
+        setup.sync_antigravity_skills(False)
+    assert call(monkeypatch, "status") == 1
+    setup.sync_antigravity_skills(True)
+    data = json.loads(skills_json.read_text())
+    assert any(e["path"] == "~/.agents/skills" for e in data["entries"])
+    assert list((machine.home / "data/agent-defaults/replaced").glob("*/*"))
+
+
+def test_antigravity_cache_standalone_and_no_homes(machine, monkeypatch, tmp_path):
+    # From a plugin cache without a marketplace clone: wires ~/.agents/skills, keeps prior managed paths, errors.
+    cached = tmp_path / "plugins/cache/ai-dev-tools/agent-defaults/0.2.18"
+    cached.mkdir(parents=True)
+    monkeypatch.setattr(setup, "ROOT", cached)
+    skills_json = machine.home / ".gemini/config/skills.json"
+    prior = tmp_path / "prior/skills"
+    skills_json.write_text(json.dumps({"entries": [{"path": str(prior)}]}))
+    record = machine.home / "data/agent-defaults/antigravity.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps({str(skills_json): [str(prior.resolve())]}))
+    with pytest.raises(setup.SetupError, match="from a clone"):
+        setup.sync_antigravity_skills(False)
+    paths = [e["path"] for e in json.loads(skills_json.read_text())["entries"]]
+    assert "~/.agents/skills" in paths and str(prior) in paths
+
+    # From a plugin cache with Claude's marketplace clone: skips archived, bad, and escaping entries.
+    mkt = machine.home / ".claude/plugins/marketplaces/ai-dev-tools"
+    (mkt / ".claude-plugin").mkdir(parents=True)
+    active_skill = mkt / "good/skills/demo/SKILL.md"
+    active_skill.parent.mkdir(parents=True)
+    active_skill.write_text("---\nname: demo\n---\n")
+    archived_skill = mkt / "gitlab-report/skills/gl/SKILL.md"
+    archived_skill.parent.mkdir(parents=True)
+    archived_skill.write_text("---\nname: gl\n---\n")
+    manifest = {
+        "plugins": [
+            "bad-entry",
+            {"name": "", "source": "./good"},
+            {"name": "gitlab-report", "source": "./gitlab-report"},
+            {"name": "escape", "source": "../../outside"},
+            {"name": "good", "source": "./good"},
+        ]
+    }
+    (mkt / ".claude-plugin/marketplace.json").write_text(json.dumps(manifest))
+    setup.sync_antigravity_skills(False)
+    paths = [e["path"] for e in json.loads(skills_json.read_text())["entries"]]
+    assert str((mkt / "good/skills").resolve()) in paths
+    assert all("gitlab-report" not in p and "outside" not in p for p in paths)
+
+    # Standalone folder without marketplace.json: wires ~/.agents/skills and ROOT/skills.
+    (mkt / ".claude-plugin/marketplace.json").unlink()
+    standalone = tmp_path / "standalone-agent-defaults"
+    (standalone / "skills").mkdir(parents=True)
+    monkeypatch.setattr(setup, "ROOT", standalone)
+    setup.sync_antigravity_skills(False)
+    paths = [e["path"] for e in json.loads(skills_json.read_text())["entries"]]
+    assert str((standalone / "skills").resolve()) in paths
+
+    # No Antigravity home: returns quietly without creating ~/.gemini.
+    (machine.home / ".gemini/config/skills.json").unlink()
+    (machine.home / ".gemini/config").rmdir()
+    (machine.home / ".gemini").rmdir()
+    setup.sync_antigravity_skills(False)
+    assert not (machine.home / ".gemini").exists()
+
+
+def test_antigravity_status_failures(machine):
+    skills_json = machine.home / ".gemini/config/skills.json"
+    assert not setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])
+    skills_json.write_text(json.dumps({"entries": []}))
+    assert not setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])
+    skills_json.write_text(json.dumps({"entries": [{"path": "~/.agents/skills"}]}))
+    assert setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])
+    skills_json.write_text(json.dumps({"entries": "bad"}))
+    assert not setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])
+    skills_json.write_text("{bad")
+    assert not setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])
+    skills_json.unlink()
+    skills_json.symlink_to("/nowhere")
+    assert not setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])

@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.2.18
+
+Adds Antigravity (`agy`) support to `agent-defaults` and `agent-setup`, wiring rules, agents, external skills (including OpenSpec) and active marketplace plugin skills across `~/.gemini`, `GEMINI_HOME` and T3 Code Antigravity homes.
+
 ## 0.2.17
 
 Restores Python 3.9+ compatibility across all scripts and updates the documentation to match.
