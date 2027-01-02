@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+Leaves the checkpoint of a page alone that a refresh did not check, because two branches could still conflict there.
+
 ## 0.3.0
 
 Keeps a checkpoint file for each wiki page, so branches that refresh different pages no longer conflict in `.page-manifest.json`, and lets the checker refuse claims that cite a version line; run `wiki split` once after the upgrade.

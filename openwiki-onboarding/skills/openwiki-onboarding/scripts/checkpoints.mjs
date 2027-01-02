@@ -3,7 +3,6 @@
 // while a step runs.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 
 // The order in which OpenWiki 0.11.0 writes them. A fixed one keeps equal checkpoints equal byte for byte.
 const FIELDS = ["gitHead", "sourceFingerprint", "pageVersion", "completedBy", "completedRunId"];
@@ -75,14 +74,18 @@ export function joinCheckpoints(root, directory) {
   write(join(root, manifestName(directory)), format({ schemaVersion: 1, pages }));
 }
 
-/** Write each changed checkpoint of the joined manifest into its own file, and remove the manifest. */
+// As long as no source changed, OpenWiki moves the commit of every guide to the newest one without a check of the guide.
+// It works that out again each time. Saved, it would collide with the same move in another branch.
+const onlyMoved = (entry, old) => ["pageVersion", "completedBy", "completedRunId"].every((f) => entry[f] === old[f]);
+
+/** Write each newly checked entry of the joined manifest into its own file, and remove the manifest. */
 export function splitCheckpoints(root, directory) {
   const { orphans } = readCheckpoints(root, directory);
   const own = separateEntries(root, directory);
   const manifest = join(root, manifestName(directory));
   const { pages } = parse(readFileSync(manifest, "utf8"), manifestName(directory));
   for (const [page, entry] of Object.entries(pages)) {
-    if (isDeepStrictEqual(entry, own[page])) continue;
+    if (own[page] && onlyMoved(entry, own[page])) continue;
     const file = join(root, checkpointName(directory, page));
     mkdirSync(dirname(file), { recursive: true });
     write(file, format(ordered(entry, page)));
