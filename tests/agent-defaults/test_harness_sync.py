@@ -222,3 +222,11 @@ def test_codex_rpc_error(monkeypatch):
         sync.setup.SetupError, match="hooks/list failed.*Method not found"
     ):
         sync.check_trust()
+
+
+def test_absent_codex_hooks_point_to_plugin_settings(monkeypatch):
+    monkeypatch.setattr(sync, "codex_hooks", lambda: [])
+    with pytest.raises(
+        sync.setup.SetupError, match="installed and enabled in /plugins"
+    ):
+        sync.check_trust()

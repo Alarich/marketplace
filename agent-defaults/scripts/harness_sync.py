@@ -155,6 +155,10 @@ def codex_hooks():
 
 def check_trust():
     hooks = codex_hooks()
+    check(
+        hooks,
+        "no hooks registered: check that agent-defaults@ai-dev-tools is installed and enabled in /plugins",
+    )
     expected = settings(ROOT / "hooks/hooks.json")["hooks"]
     count = sum(len(group["hooks"]) for groups in expected.values() for group in groups)
     check(
