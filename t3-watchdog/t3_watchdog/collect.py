@@ -64,9 +64,63 @@ REQUIRED_TABLES: dict[str, set[str]] = {
 }
 
 REMOTE_SNAPSHOT_SCRIPT = r"""
-import base64, json, os, sqlite3, subprocess, sys
+import base64, json, os, re, sqlite3, subprocess, sys
 from contextlib import closing
 from pathlib import Path
+
+ORIGIN_URL_RE = re.compile(r"(?:git@[^:]+:|ssh://[^/]+/|https?://[^/]+/)([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+
+def git_origin_slug(workspace_root):
+    if not workspace_root:
+        return ""
+    git_entry = Path(workspace_root) / ".git"
+    cfg_file = None
+    if git_entry.is_dir():
+        cand = git_entry / "config"
+        cfg_file = cand if cand.is_file() else None
+    elif git_entry.is_file():
+        try:
+            text = git_entry.read_text(encoding="utf-8")
+        except OSError:
+            return ""
+        if not text.startswith("gitdir:"):
+            return ""
+        gitdir = Path(text.split(":", 1)[1].strip())
+        if not gitdir.is_absolute():
+            gitdir = (git_entry.parent / gitdir).resolve()
+        common_file = gitdir / "commondir"
+        if common_file.is_file():
+            try:
+                common = Path(common_file.read_text(encoding="utf-8").strip())
+                if not common.is_absolute():
+                    common = (gitdir / common).resolve()
+                cand = common / "config"
+                if cand.is_file():
+                    cfg_file = cand
+            except OSError:
+                pass
+        if cfg_file is None:
+            cand = gitdir / "config"
+            cfg_file = cand if cand.is_file() else None
+    if cfg_file is None:
+        return ""
+    try:
+        lines = cfg_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    in_origin = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_origin = stripped.lower() == '[remote "origin"]'
+            continue
+        if in_origin and stripped.lower().startswith("url"):
+            _, sep, val = stripped.partition("=")
+            if sep:
+                m = ORIGIN_URL_RE.match(val.strip())
+                if m:
+                    return m.group(1).lower()
+    return ""
 
 def read_git_head(path):
     if not path or not os.path.isdir(path):
@@ -111,11 +165,15 @@ try:
             "SELECT project_id, title, workspace_root, archived_at, deleted_at FROM projection_projects"
         )]
         proj_roots = {p["project_id"]: p.get("workspace_root") or "" for p in projects}
+        origin_slugs = {}
+        for p in projects:
+            slug = git_origin_slug(p.get("workspace_root") or "")
+            if slug:
+                origin_slugs[p["project_id"]] = slug
         threads = [dict(r) for r in conn.execute(
             "SELECT thread_id, project_id, title, created_at, updated_at, archived_at, deleted_at, payload_json "
             "FROM orchestration_v2_projection_threads WHERE archived_at IS NULL AND deleted_at IS NULL"
         )]
-        thread_ids = [t["thread_id"] for t in threads]
         counts = {r["thread_id"]: r["item_count"] for r in conn.execute(
             "SELECT thread_id, item_count FROM orchestration_v2_projection_thread_item_counts "
             "WHERE thread_id IN (" + open_filter + ")"
@@ -146,6 +204,7 @@ try:
             pending_reqs[r["thread_id"]] = r["cnt"]
         msgs_by_thread = {}
         git_heads = {}
+        head_cache = {}
         for t in threads:
             tid = t["thread_id"]
             first_user = [dict(r) for r in conn.execute(
@@ -164,10 +223,16 @@ try:
             except ValueError:
                 pl = {}
             wt = pl.get("worktreePath") if isinstance(pl, dict) else ""
-            target = wt if (isinstance(wt, str) and wt and os.path.isdir(wt)) else proj_roots.get(t.get("project_id"), "")
-            sha, ctime = read_git_head(target)
-            if sha:
-                git_heads[tid] = {"sha": sha, "at": ctime}
+            if isinstance(wt, str) and wt.strip():
+                target = wt if os.path.isdir(wt) else ""
+            else:
+                target = proj_roots.get(t.get("project_id"), "")
+            if target:
+                if target not in head_cache:
+                    head_cache[target] = read_git_head(target)
+                sha, ctime = head_cache[target]
+                if sha:
+                    git_heads[tid] = {"sha": sha, "at": ctime}
     print(json.dumps({
         "ok": True,
         "environment_id": env_id,
@@ -179,6 +244,7 @@ try:
         "pending_requests": pending_reqs,
         "messages": msgs_by_thread,
         "git_heads": git_heads,
+        "origin_slugs": origin_slugs,
     }))
 except (OSError, sqlite3.Error, ValueError) as exc:
     print(json.dumps({"ok": False, "error": "sqlite_error:" + type(exc).__name__}))
@@ -395,6 +461,12 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
             }
             msgs_by_thread: dict[str, dict[str, list[dict[str, Any]]]] = {}
             git_heads: dict[str, dict[str, str | None]] = {}
+            head_cache: dict[str, tuple[str | None, str | None]] = {}
+            origin_slugs: dict[str, str] = {}
+            for p in projects:
+                slug = _git_origin_slug(str(p.get("workspace_root") or ""))
+                if slug:
+                    origin_slugs[str(p["project_id"])] = slug
             for th in threads:
                 tid = th["thread_id"]
                 first_user = [
@@ -422,14 +494,16 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
                 }
                 pl = _safe_json(th.get("payload_json"), {})
                 wt = pl.get("worktreePath") if isinstance(pl, dict) else ""
-                target = (
-                    wt
-                    if isinstance(wt, str) and wt and Path(wt).is_dir()
-                    else proj_roots.get(str(th.get("project_id") or ""), "")
-                )
-                sha, ctime = _read_git_head(target)
-                if sha:
-                    git_heads[tid] = {"sha": sha, "at": ctime}
+                if isinstance(wt, str) and wt.strip():
+                    target = wt if Path(wt).is_dir() else ""
+                else:
+                    target = proj_roots.get(str(th.get("project_id") or ""), "")
+                if target:
+                    if target not in head_cache:
+                        head_cache[target] = _read_git_head(target)
+                    sha, ctime = head_cache[target]
+                    if sha:
+                        git_heads[tid] = {"sha": sha, "at": ctime}
     except (OSError, sqlite3.Error, ValueError) as exc:
         return {"ok": False, "error": f"sqlite_error:{type(exc).__name__}"}
     return {
@@ -443,6 +517,7 @@ def read_local_sqlite(t3_home: Path | None = None) -> dict[str, Any]:
         "pending_requests": pending_reqs,
         "messages": msgs_by_thread,
         "git_heads": git_heads,
+        "origin_slugs": origin_slugs,
     }
 
 
@@ -703,6 +778,7 @@ def _resolve_project_mapping(
     prs: list[dict[str, Any]],
     projects_by_slug: dict[str, str],
     fallback_path: str,
+    precomputed_slug: str = "",
 ) -> tuple[str, str]:
     slug = ""
     for pr in prs:
@@ -710,6 +786,8 @@ def _resolve_project_mapping(
         if "/" in repo:
             slug = repo
             break
+    if not slug and precomputed_slug:
+        slug = precomputed_slug.strip().lower()
     if not slug:
         slug = _git_origin_slug(workspace_root)
     if not slug:
@@ -758,6 +836,7 @@ def normalize_snapshot(
     reqs_map = snapshot.get("pending_requests") or {}
     msgs_map = snapshot.get("messages") or {}
     git_heads_map = snapshot.get("git_heads") or {}
+    origin_slugs_map = snapshot.get("origin_slugs") or {}
 
     normalized: list[dict[str, Any]] = []
     for row in snapshot.get("threads", []):
@@ -813,6 +892,9 @@ def normalize_snapshot(
             thread_prs,
             projects_by_slug,
             fallback_project_path,
+            precomputed_slug=str(
+                origin_slugs_map.get(str(row.get("project_id") or "")) or ""
+            ),
         )
         raw_lineage = payload.get("lineage")
         lineage = raw_lineage if isinstance(raw_lineage, dict) else {}

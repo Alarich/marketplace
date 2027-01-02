@@ -87,9 +87,12 @@ def _cmd_paths(args: argparse.Namespace) -> int:
         else config.resolve_paths()["config"]
     )
     if target_cfg.is_file():
-        cfg, _, _, _ = config.load_config(args.config_path)
-        t3_home_override = cfg.get("t3_home")
-        log_override = (cfg.get("logging") or {}).get("path")
+        try:
+            cfg, _, _, _ = config.load_config(args.config_path)
+            t3_home_override = cfg.get("t3_home")
+            log_override = (cfg.get("logging") or {}).get("path")
+        except config.ConfigError as exc:
+            print(f"warning: {exc}", file=sys.stderr)
     paths = config.resolve_paths(
         config_path=args.config_path,
         data_dir_override=args.data_dir,

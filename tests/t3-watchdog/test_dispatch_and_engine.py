@@ -828,3 +828,163 @@ def test_review_fixes_pressure_dedupe_adoption_recovery_and_report(tmp_path):
         st["daily_counts"] = {"day": "1999-12-31", "wakes": 7}
         store.save(st, data_dir)
     assert json.loads(engine.format_report(data_dir, as_json=True))["daily_wakes"] == 0
+
+
+def test_incremental_review_fixes_fallback_dryrun_blocked_and_timestamps(tmp_path):
+    cfg = config.default_config_copy()
+    cfg["fallback_project"] = "/home/user/fallback"
+    data_dir = tmp_path / "data"
+    cli = FakeCLI()
+
+    # F1: Two remote repos sharing fallback_project do NOT steal each other's Driver.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"] = {
+            "repo-a": {
+                "driver_thread_id": "drv-a",
+                "project_path": "/home/user/fallback",
+                "provider": "default",
+                "model": "default",
+                "options": [],
+            }
+        }
+        store.save(st, data_dir)
+    act_b = _sample_action("inc-fb", proj="org/repo-b", thread_key="env:tb")
+    act_b["project_path"] = "/home/user/fallback"
+    out_fb = engine.run_dispatch(
+        {"actions": [act_b], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert out_fb["launched"] == ["org/repo-b"]
+    assert "repo-a" in store.load(data_dir)["drivers"]
+
+    # F10: Dry run predicts reuse of a legacy Driver matched by checkout path.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"]["widget"] = {
+            "driver_thread_id": "drv-w",
+            "project_path": "/home/user/code/widget",
+            "provider": "default",
+            "model": "default",
+            "options": [],
+        }
+        store.save(st, data_dir)
+    act_w = _sample_action("inc-w", proj="example/widget", thread_key="env:tw")
+    out_dry = engine.run_dispatch(
+        {"actions": [act_w], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        dry_run=True,
+        now=_now(),
+        cli=cli,
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert out_dry["launched"] == []
+    assert out_dry["woken"] == ["inc-w"]
+    assert "widget" in store.load(data_dir)["drivers"]
+
+    # F11: Migrating legacy Driver with unresolved pending_wake still defers.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"]["widget"]["pending_wake"] = {
+            "incident_id": "inc-old",
+            "driver_thread_id": "drv-w",
+            "requested_at": "2026-01-01T11:55:00Z",
+        }
+        store.save(st, data_dir)
+    cli.show_exc = t3_cli.Unavailable("offline")
+    out_blk = engine.run_dispatch(
+        {"actions": [act_w], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert out_blk["deferred"] == ["inc-w"]
+    cli.show_exc = None
+
+    # F8: Late launch confirmation records req_at (not now) for pending_interrupt_followup_at.
+    int_act = _sample_action("inc-int", proj="example/int", thread_key="env:tint")
+    int_act["authorization"] = "interrupt_allowed"
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"]["example/int"] = {
+            "driver_thread_id": None,
+            "project_path": "/home/user/code/int",
+            "title": "[Watchdog Driver] int",
+            "pending_launch": {
+                "requested_at": "2026-01-01T10:00:00Z",
+                "title": "[Watchdog Driver] int",
+                "project_path": "/home/user/code/int",
+                "action": int_act,
+            },
+        }
+        store.save(st, data_dir)
+    cli.threads = [
+        {
+            "threadId": "drv-int",
+            "title": "[Watchdog Driver] int",
+            "createdAt": "2026-01-01T10:00:00Z",
+        }
+    ]
+    engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert (
+        store.load(data_dir)["threads"]["env:tint"]["pending_interrupt_followup_at"]
+        == "2026-01-01T10:00:00Z"
+    )
+
+    # F9: Confirmed goal_drift_checkpoint wake after progress still preserves last_goal_check_at.
+    gd_act = _sample_action("inc-gd", proj="example/gd", thread_key="env:tgd")
+    gd_act["rule"] = "goal_drift_checkpoint"
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        e_gd = store.get_thread(st, "env:tgd", "example/gd")
+        e_gd["last_progress_at"] = "2026-01-01T11:50:00Z"
+        st["drivers"]["example/gd"] = {
+            "driver_thread_id": "drv-gd",
+            "project_path": "/home/user/code/gd",
+            "pending_wake": {
+                "incident_id": "inc-gd",
+                "driver_thread_id": "drv-gd",
+                "requested_at": "2026-01-01T11:40:00Z",
+                "action": gd_act,
+            },
+        }
+        store.save(st, data_dir)
+    cli.shown["drv-gd"] = {
+        "thread": {"status": "idle", "updatedAt": "2026-01-01T11:41:00Z"},
+        "messages": [
+            {
+                "text": "WATCHDOG-INCIDENT: inc-gd\ncheck",
+                "createdAt": "2026-01-01T11:40:05Z",
+            }
+        ],
+    }
+    engine.run_dispatch(
+        {"actions": [], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert (
+        store.load(data_dir)["threads"]["env:tgd"]["last_goal_check_at"]
+        == "2026-01-01T11:40:00Z"
+    )

@@ -434,3 +434,54 @@ def test_git_origin_slug_head_linked_pr_and_env_id(tmp_path, monkeypatch):
     bad_wt.mkdir()
     (bad_wt / ".git").write_text("not-a-gitdir\n", encoding="utf-8")
     assert collect._git_origin_slug(str(bad_wt)) == ""
+
+    # F5 & F6: Deleted worktree does not borrow workspace_root HEAD, and shared checkouts probe git once.
+    head_calls: list[str] = []
+    orig_head = collect._read_git_head
+
+    def counting_head(p: str):
+        head_calls.append(p)
+        return orig_head(p)
+
+    monkeypatch.setattr(collect, "_read_git_head", counting_head)
+    t3_cache = tmp_path / "t3-cache"
+    create_synthetic_t3_db(
+        t3_cache / "userdata" / "statev2.sqlite",
+        projects=[("pg", "gitproj", str(real_repo))],
+        threads=[
+            {"thread_id": "t-s1", "project_id": "pg", "title": "Shared 1"},
+            {"thread_id": "t-s2", "project_id": "pg", "title": "Shared 2"},
+            {
+                "thread_id": "t-gone-wt",
+                "project_id": "pg",
+                "title": "Deleted worktree",
+                "payload": {"worktreePath": str(tmp_path / "deleted-wt")},
+            },
+        ],
+    )
+    cached_snap = collect.read_local_sqlite(t3_cache)
+    assert head_calls == [str(real_repo)]
+    assert "t-s1" in cached_snap["git_heads"]
+    assert "t-s2" in cached_snap["git_heads"]
+    assert "t-gone-wt" not in cached_snap["git_heads"]
+
+    # F7: Remote origin_slugs resolve canonical repo even when peer path is absent locally.
+    remote_rows = collect.normalize_snapshot(
+        {
+            "environment_id": "env-peer",
+            "projects": [
+                {
+                    "project_id": "rp",
+                    "title": "svc",
+                    "workspace_root": "/remote/only/svc",
+                }
+            ],
+            "origin_slugs": {"rp": "exampleorg/svc"},
+            "threads": [{"thread_id": "rt1", "project_id": "rp", "title": "Peer"}],
+        },
+        host_name="peer-1",
+        fallback_env_id="env-peer",
+        projects_by_slug={},
+        fallback_project_path="/fb",
+    )
+    assert remote_rows[0]["project"] == "exampleorg/svc"

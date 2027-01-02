@@ -176,7 +176,22 @@ def test_watchdog_fresh_stale_and_deduped_notify(tmp_path, monkeypatch, capsys):
         ),
         encoding="utf-8",
     )
+    env_t3 = tmp_path / "env-t3"
+    monkeypatch.setenv("T3CODE_HOME", str(env_t3))
     assert cli.main(["paths", "--config", str(custom_cfg)]) == 0
     paths_out = capsys.readouterr().out
     assert f"logs: {custom_logs.resolve()}" in paths_out
-    assert f"t3_home: {tmp_path / 'alt-t3'}" in paths_out
+    assert f"t3_home: {env_t3}" in paths_out
+
+    # F4: Clearing T3CODE_HOME lets paths show config t3_home.
+    monkeypatch.delenv("T3CODE_HOME", raising=False)
+    assert cli.main(["paths", "--config", str(custom_cfg)]) == 0
+    assert f"t3_home: {tmp_path / 'alt-t3'}" in capsys.readouterr().out
+
+    # F3: Invalid config warns on stderr yet paths still succeeds.
+    broken_cfg = tmp_path / "broken-paths.json"
+    broken_cfg.write_text("{bad", encoding="utf-8")
+    assert cli.main(["paths", "--config", str(broken_cfg)]) == 0
+    captured = capsys.readouterr()
+    assert "warning:" in captured.err
+    assert f"config: {broken_cfg.resolve()}" in captured.out

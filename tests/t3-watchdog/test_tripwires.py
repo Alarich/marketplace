@@ -534,7 +534,7 @@ def test_review_fixes_for_resets_drift_commits_signatures_and_interrupts():
     )
     assert [a["rule"] for a in res_int["actions"]] == ["interrupted_followup_missing"]
 
-    # F27: Same error signature across alternating passing/failing turns triggers.
+    # F27 & F12: Same per-run error across alternating turns triggers even on first sighting.
     t_alt = _thread(
         "t-alt",
         runs=[
@@ -568,12 +568,53 @@ def test_review_fixes_for_resets_drift_commits_signatures_and_interrupts():
             },
         ],
     )
-    e_alt = store.get_thread(st, "env:t-alt", "example/service")
-    e_alt["last_progress_at"] = "2026-01-01T11:00:00Z"
     res_alt = tripwires.evaluate_fleet(
         {"threads": [t_alt], "capacity": {"ok": False}}, st, cfg, now
     )
     assert any(a["rule"] == "repeat_failure_loop" for a in res_alt["actions"])
+
+    # F2: Alternating failed runs WITHOUT per-run error_text do NOT group together.
+    t_noerr = _thread(
+        "t-noerr",
+        runs=[
+            {
+                "run_id": "f1",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:20:00Z",
+            },
+            {
+                "run_id": "ok1",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:25:00Z",
+            },
+            {
+                "run_id": "f2",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:30:00Z",
+            },
+            {
+                "run_id": "ok2",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:35:00Z",
+            },
+            {
+                "run_id": "f3",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:40:00Z",
+            },
+        ],
+        recent=[
+            {
+                "role": "assistant",
+                "created_at": "2026-01-01T11:40:00Z",
+                "text": "Error: unrelated",
+            }
+        ],
+    )
+    res_noerr = tripwires.evaluate_fleet(
+        {"threads": [t_noerr], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert not any(a["rule"] == "repeat_failure_loop" for a in res_noerr["actions"])
 
     # F3: local_host_pressured stays True even while alert is in cooldown.
     hl = store.get_host(st, "local-host")

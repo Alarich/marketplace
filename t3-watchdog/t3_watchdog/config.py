@@ -128,7 +128,7 @@ def resolve_paths(
     else:
         runtime_dir = aidt_paths.data_dir(PLUGIN_NAME)
     env_t3 = os.environ.get("T3CODE_HOME")
-    raw_t3 = t3_home_override or env_t3 or "~/.t3"
+    raw_t3 = env_t3 or t3_home_override or "~/.t3"
     t3_home = Path(raw_t3).expanduser()
     logs_dir = (
         Path(logging_path_override).expanduser()

@@ -338,6 +338,8 @@ def _evaluate_thread_rules(
     repo_collision_keys: set[str],
     settings: dict[str, Any],
     now: datetime,
+    *,
+    is_first_sighting: bool = False,
 ) -> list[dict[str, str]]:
     fired: list[dict[str, str]] = []
     runs = thread.get("runs", [])
@@ -416,22 +418,23 @@ def _evaluate_thread_rules(
             else:
                 break
         sig_counts: dict[str, int] = {}
-        sig_floor = max(
-            [
-                d
-                for d in (
-                    last_progress,
-                    now - timedelta(minutes=int(settings["cancel_window_minutes"])),
-                )
-                if d is not None
-            ],
-            default=None,
+        window_floor = now - timedelta(minutes=int(settings["cancel_window_minutes"]))
+        sig_floor = (
+            window_floor
+            if is_first_sighting
+            else max(
+                [d for d in (last_progress, window_floor) if d is not None],
+                default=window_floor,
+            )
         )
         for run in runs:
             if run.get("status") != "failed":
                 continue
+            err = str(run.get("error_text") or "").strip()
+            if not err:
+                continue
             ts = store.parse_iso(run.get("completed_at") or run.get("requested_at"))
-            if sig_floor is None or ts is None or ts >= sig_floor:
+            if ts is None or ts >= sig_floor:
                 sig = _failure_signature(run, thread)
                 sig_counts[sig] = sig_counts.get(sig, 0) + 1
         max_sig = max(sig_counts.values(), default=0)
@@ -631,12 +634,19 @@ def evaluate_fleet(
     for thread in eligible:
         tkey = thread["thread_key"]
         entry = store.get_thread(state, tkey, thread["project"])
+        is_first_sighting = entry.get("last_progress_at") is None
         progressed, _reason = detect_progress_reset(thread, entry, pr_infos[tkey], now)
         if progressed:
             resets.append(tkey)
 
         fired = _evaluate_thread_rules(
-            thread, entry, pr_infos[tkey], repo_collisions, settings, now
+            thread,
+            entry,
+            pr_infos[tkey],
+            repo_collisions,
+            settings,
+            now,
+            is_first_sighting=is_first_sighting,
         )
         if not fired:
             continue

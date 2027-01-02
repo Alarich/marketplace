@@ -130,20 +130,25 @@ def _mark_action_delivered(
     action: dict[str, Any],
     cfg: dict[str, Any],
     now: datetime,
+    *,
+    event_at: datetime | None = None,
 ) -> None:
-    now_iso = store.iso_utc(now)
+    effective_at = event_at or now
+    effective_iso = store.iso_utc(effective_at)
     entry = store.get_thread(st, action["thread_key"], action["project"])
     entry["active_episode_id"] = action["episode_id"]
-    entry["pending_attempt_at"] = now_iso
+    entry["pending_attempt_at"] = effective_iso
     entry["failed_interventions"] = max(
         int(entry.get("failed_interventions") or 0), int(action["attempt"])
     )
     cooldowns = entry.setdefault("cooldowns", {})
-    cooldowns[action["rule"]] = store.iso_utc(now + _cooldown_for(action["rule"], cfg))
+    cooldowns[action["rule"]] = store.iso_utc(
+        effective_at + _cooldown_for(action["rule"], cfg)
+    )
     if action["rule"] == "goal_drift_checkpoint":
-        entry["last_goal_check_at"] = now_iso
+        entry["last_goal_check_at"] = effective_iso
     if action["authorization"] == "interrupt_allowed":
-        entry["pending_interrupt_followup_at"] = now_iso
+        entry["pending_interrupt_followup_at"] = effective_iso
     elif action["rule"] == "interrupted_followup_missing":
         entry["pending_interrupt_followup_at"] = None
     store.append_history(
@@ -151,30 +156,52 @@ def _mark_action_delivered(
         {
             "incident_id": action["incident_id"],
             "rule": action["rule"],
-            "at": now_iso,
+            "at": effective_iso,
             "auth": action["authorization"],
         },
     )
 
 
+def _record_goal_check_if_needed(
+    st: dict[str, Any],
+    action: dict[str, Any],
+    event_at: datetime,
+) -> None:
+    if action.get("rule") != "goal_drift_checkpoint":
+        return
+    entry = store.get_thread(st, action["thread_key"], action["project"])
+    existing = store.parse_iso(entry.get("last_goal_check_at"))
+    if existing is None or event_at > existing:
+        entry["last_goal_check_at"] = store.iso_utc(event_at)
+
+
 def _lookup_driver(
-    drivers: dict[str, Any], proj: str, proj_path: str
-) -> dict[str, Any] | None:
+    drivers: dict[str, Any],
+    proj: str,
+    proj_path: str,
+    *,
+    fallback_project: str = "",
+    mutate: bool = True,
+) -> tuple[str, dict[str, Any]] | tuple[None, None]:
     existing = drivers.get(proj)
     if isinstance(existing, dict):
-        return existing
-    if proj_path:
+        return proj, existing
+    if proj_path and proj_path != fallback_project and "/" in proj:
+        short = proj.rsplit("/", 1)[-1].lower()
         for old_key, drv in list(drivers.items()):
             if (
                 isinstance(drv, dict)
+                and "/" not in old_key
+                and old_key.lower() == short
                 and drv.get("project_path") == proj_path
                 and drv.get("driver_thread_id")
             ):
-                drivers[proj] = drv
-                if old_key != proj:
+                if mutate:
+                    drivers[proj] = drv
                     del drivers[old_key]
-                return drv
-    return None
+                    return proj, drv
+                return old_key, drv
+    return None, None
 
 
 def _should_mark_delivered(
@@ -278,9 +305,14 @@ def _reconcile_pending_launch(
                 drv["standing_prompt_sent"] = True
                 drv["last_woken_at"] = store.iso_utc(now)
                 if action:
+                    effective_at = req_at or now
                     daily["wakes"] = int(daily.get("wakes") or 0) + 1
                     if _should_mark_delivered(st, action, req_at):
-                        _mark_action_delivered(st, action, cfg, now)
+                        _mark_action_delivered(
+                            st, action, cfg, now, event_at=effective_at
+                        )
+                    else:
+                        _record_goal_check_if_needed(st, action, effective_at)
                 reconciled.append(f"adopted launch {project}:{tid}")
                 return False
 
@@ -384,9 +416,12 @@ def _reconcile_pending_wake(
     for msg in messages:
         if isinstance(msg, dict) and marker in str(msg.get("text") or ""):
             if action:
+                effective_at = req_at or now
                 daily["wakes"] = int(daily.get("wakes") or 0) + 1
                 if _should_mark_delivered(st, action, req_at):
-                    _mark_action_delivered(st, action, cfg, now)
+                    _mark_action_delivered(st, action, cfg, now, event_at=effective_at)
+                else:
+                    _record_goal_check_if_needed(st, action, effective_at)
             drv["pending_wake"] = None
             drv["last_woken_at"] = store.iso_utc(now)
             reconciled.append(f"confirmed wake {inc_id}")
@@ -703,7 +738,13 @@ def run_dispatch(
                 deferred.append(act["incident_id"])
                 continue
             proj = act["project"]
-            drv = drivers.get(proj)
+            _drv_key, drv = _lookup_driver(
+                drivers,
+                proj,
+                act["project_path"],
+                fallback_project=str(cfg.get("fallback_project") or ""),
+                mutate=False,
+            )
             if (
                 isinstance(drv, dict) and drv.get("driver_thread_id")
             ) or proj in planned_launches:
@@ -747,6 +788,7 @@ def run_dispatch(
         drivers = st.setdefault("drivers", {})
 
         blocked_projects: set[str] = set()
+        blocked_driver_ids: set[str] = set()
         for proj, drv in list(drivers.items()):
             if not isinstance(drv, dict):
                 continue
@@ -765,6 +807,8 @@ def run_dispatch(
                 cli=cli,
             ):
                 blocked_projects.add(proj)
+                if drv.get("driver_thread_id"):
+                    blocked_driver_ids.add(str(drv["driver_thread_id"]))
             if drv.get("pending_wake") and _reconcile_pending_wake(
                 proj,
                 drv,
@@ -780,6 +824,8 @@ def run_dispatch(
                 cli=cli,
             ):
                 blocked_projects.add(proj)
+                if drv.get("driver_thread_id"):
+                    blocked_driver_ids.add(str(drv["driver_thread_id"]))
         store.save(st, data_dir)
 
         _handle_host_alerts(
@@ -913,7 +959,24 @@ def run_dispatch(
 
             assert selected is not None
             sel_provider, sel_model, sel_options = selected
-            drv = _lookup_driver(drivers, proj, proj_path)
+            _drv_key, drv = _lookup_driver(
+                drivers,
+                proj,
+                proj_path,
+                fallback_project=str(cfg.get("fallback_project") or ""),
+                mutate=True,
+            )
+            if isinstance(drv, dict) and (
+                drv.get("pending_launch")
+                or drv.get("pending_wake")
+                or (
+                    drv.get("driver_thread_id")
+                    and str(drv["driver_thread_id"]) in blocked_driver_ids
+                )
+            ):
+                blocked_projects.add(proj)
+                deferred.append(inc_id)
+                continue
             title = _driver_title(proj)
 
             if (
