@@ -38,4 +38,9 @@ if [[ " $* " == *" --plugin "* ]]; then
   done
   set -- --only "${only%,}"
 fi
+# The pinned gitleaks, restic and rclone come before those of the machine.
+bins="$("$devtools/lib/tool" --bin-folder)"
+if [[ -f "$bins/ready" ]]; then
+  export PATH="$bins:$PATH"
+fi
 exec python3 "$devtools/lib/run_parts.py" validate "$@"

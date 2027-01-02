@@ -11,7 +11,7 @@ Use these commands instead of working a procedure out by hand. `devtools/help` l
 |---|---|
 | You want to see what exists | `devtools/help` |
 | `23-wiki` failed, or a change alters what `openwiki/` describes | `devtools/wiki`, to [refresh the pages](../../../docs/openwiki.md#refresh-after-a-change) |
-| A new machine, or a tool "is not installed" | `devtools/install` |
+| A new machine, or a tool "is not installed" | `devtools/install`: pinned checkers, pytest, `openwiki`, `gitleaks`, `restic` and `rclone`. It names missing system packages, and `--hooks` turns on the Git hooks |
 | While you work | `devtools/validate --changed` |
 | You work on one plugin and want only its tests | `devtools/validate --plugin NAME` |
 | One check failed | fix the cause, then `devtools/validate --only ITEM` |

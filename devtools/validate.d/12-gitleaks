@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scan the public git scope for secrets with gitleaks.
-# needs: gitleaks (version 8.18 or newer from https://github.com/gitleaks/gitleaks/releases)
+# needs: gitleaks (run devtools/install)
 # side by side: yes
 set -euo pipefail
 
@@ -15,11 +15,16 @@ elif [[ $# -ne 0 ]]; then
   [[ $# == 2 && "$1" == --root && -e "$2/.git" ]] || exit 2
   SCOPE="$2"
 fi
+# The Git hooks start this item without devtools/validate.
+bins="$("$ROOT/devtools/lib/tool" --bin-folder)"
+if [[ -f "$bins/ready" ]]; then
+  export PATH="$bins:$PATH"
+fi
 MIN_VERSION="${GITLEAKS_MIN_VERSION:-8.18.0}"
 
 echo "==> gitleaks"
 if ! command -v gitleaks &>/dev/null; then
-  echo "gitleaks: missing required command; install gitleaks >= v${MIN_VERSION}" >&2
+  echo "gitleaks: missing required command; run devtools/install, or install gitleaks >= v${MIN_VERSION}" >&2
   exit 1
 fi
 
@@ -97,20 +102,47 @@ gitleaks detect --no-git --source "$tmp/scope" --redact --no-banner --exit-code 
   --report-format json --report-path "$tmp/report.json" || status=$?
 if [[ "$status" == 23 ]]; then
   # The scanner itself logs only how many it found. Name the places, never the value.
-  named=1
-  python3 -I - "$tmp/report.json" "$tmp/scope/" "$COMMITS" >&2 <<'PY' || named=0
+  # Exit 0: places named, 3: only known false positives. Anything else: the report could not be read.
+  named=0
+  python3 -I - "$tmp/report.json" "$tmp/scope/" "$COMMITS" >&2 <<'PY' || named=$?
 import json
 import sys
 
+# Example credentials (ann:key in a comment, ann:LEAK in tests), not secrets. Both commits are public on main and can't
+# change, and a push of a new branch scans them again. Only these exact places in these commits are left out.
+OLD = "4b23b6cf84eb7fe9f4fbb32223da764b0664b09d"
+NEXT = "93bc8bd690b13faa30813a27a5111d1fd77c9959"
+CODE = "drive-backup/collect_settings.py"
+TESTS = "tests/drive-backup/test_settings_copies.py"
+KNOWN = {
+    (OLD, CODE, 34, "curl-auth-user"),
+    (OLD, TESTS, 116, "curl-auth-user"),
+    (OLD, TESTS, 117, "curl-auth-user"),
+    (NEXT, CODE, 34, "curl-auth-user"),
+    (NEXT, TESTS, 116, "curl-auth-user"),
+    (NEXT, TESTS, 117, "curl-auth-user"),
+    (NEXT, TESTS, 322, "curl-auth-user"),
+}
+
+known = 0
 places = {}
 for finding in json.load(open(sys.argv[1], encoding="utf-8")):
     # The first folder is the scanned copy: index, checkout or a commit.
     copy, _, path = finding["File"].split(sys.argv[2], 1)[-1].partition("/")
+    if sys.argv[3] and (copy, path, finding["StartLine"], finding["RuleID"]) in KNOWN:
+        known += 1
+        continue
     place = f"rule: {finding['RuleID']}; path: {path}:{finding['StartLine']}"
     places[place + (f" (commit {copy[:12]})" if sys.argv[3] else "")] = None
+if known and not places:
+    raise SystemExit(3)
 print("\n".join(places))
 PY
-  if [[ "$named" == 0 ]]; then
+  if [[ "$named" == 3 ]]; then
+    echo "gitleaks: only known false positives in old commits"
+    exit 0
+  fi
+  if [[ "$named" != 0 ]]; then
     echo "gitleaks: a secret-like value is in the public scope, but the scanner's report could not be read, so its place is unknown" >&2
     exit 1
   fi

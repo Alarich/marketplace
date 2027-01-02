@@ -13,15 +13,17 @@ README.md
 docs/runtime.md
 ```
 
-To select tracked Markdown automatically, subtract the tracked paths matched by `.openwikiignore`. Patterns are exclusions, so extracting `!/` entries cannot produce the selection. The example also excludes generated wiki pages and filters hidden paths and symlinks, which `snapshot.py` rejects.
+To select tracked Markdown automatically, subtract the tracked paths matched by `.openwikiignore`. Patterns are exclusions, so extracting `!/` entries cannot produce the selection. The example also excludes generated wiki pages and filters hidden paths and symlinks, which `snapshot.py` rejects. If `.openwiki.json` sets `wikiDirectory`, set `wiki_dir` to that repository-relative path.
 
 ```sh
-python3 - "$root" > "$selection" <<'PY'
+wiki_dir="${wiki_dir:-openwiki}"
+python3 - "$root" "$wiki_dir" > "$selection" <<'PY'
 import subprocess
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
+wiki_dir = Path(sys.argv[2])
 
 def tracked(*args):
     output = subprocess.check_output(
@@ -32,7 +34,7 @@ def tracked(*args):
 ignored = tracked("--ignored", "--exclude-from=.openwikiignore")
 for name in sorted(tracked() - ignored):
     path = Path(name)
-    if path.suffix != ".md" or path.parts[0] == "openwiki":
+    if path.suffix != ".md" or wiki_dir in path.parents:
         continue
     if any(part.startswith(".") for part in path.parts):
         continue
