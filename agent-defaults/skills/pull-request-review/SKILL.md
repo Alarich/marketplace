@@ -5,6 +5,8 @@ description: How the automatic reviewer of the user's GitHub repositories works 
 
 # The automatic review of a pull request
 
+Use this procedure only on repositories covered by the automatic reviewer. Elsewhere follow the project’s delivery policy.
+
 One central watcher looks at the user's repositories about once a minute and starts a paid review of each open pull request that is not a draft and was opened by the user's account. You start nothing: no review of your own, no GitHub Action, no watcher on another machine.
 
 ## Who does what
@@ -19,7 +21,7 @@ The review also shows as a check named `workabots review` with the number of the
 
 **In T3 Code**, link and watch the pull request. T3 hides reviews by the user's own account, but the check wakes you. Read the review each time you wake. If a review is still due when you hand back, say so.
 
-**While you still have other work**, no message reaches you before your turn ends. So after each commit, and before you start the next piece of work, run `gh pr checks` on every pull request you have open, and handle finished reviews first. Never wait for a review inside a turn: when nothing else is left to do, end it.
+**Outside T3, while you still have other work**, no message reaches you before your turn ends. So after each commit, and before you start the next piece of work, run `gh pr checks` on every pull request you have open, and handle finished reviews first. Never wait for a review inside a turn: when nothing else is left to do, end it.
 
 **Elsewhere**, unless your harness has its own way, wait with a background command:
 

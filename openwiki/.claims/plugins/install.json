@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:ede22dc93ad151adb60efe8039e7ce3d7c0fae110bb412a9ec5a291398ec6460",
+  "pageVersion": "sha256:e0d1db4d9ae79c5b94c3fa425313afe7ab7926fbf58442dbdc8f3d4ead246080",
   "claims": [
     {
       "id": "claim_73f34debb9674977878a5b68dc8364ed",
@@ -98,21 +98,37 @@
     },
     {
       "id": "claim_e573ef0db4d04a80a634afcb81892c12",
-      "statement": "To set up a whole machine, run agent-defaults/bin/agent-setup install from a clone. It installs the rules, the Agent Defaults plugin, OpenSpec and external skills for every client, and checks each download against a locked hash.",
+      "statement": "On POSIX, run agent-defaults/bin/agent-setup sync --eval from the release checkout to update detected clients and run two paid probes each. Use agent-defaults/bin/agent-setup doctor to check without installing.",
       "evidence": [
         {
-          "resource": "repo://agent-defaults/README.md#L21-L21",
-          "version": "repo-lines-v1:sha256:cc7912b73b5be04161584097155795987401817b8d7bff9f2665c8a2cdc99fb2:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2M3OTEyYjczYjViZTA0MTYxNTg0MDk3MTU1Nzk1OTg3NDAxODE3YjhkN2JmZjlmMjY2NWM4YTJjZGM5OWZiMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2M3OTEyYjczYjViZTA0MTYxNTg0MDk3MTU1Nzk1OTg3NDAxODE3YjhkN2JmZjlmMjY2NWM4YTJjZGM5OWZiMiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzkwNzMyNmJmODI1NTU0MDM1ZDQwNTBmMmFkNzYwNWU0YzRhZTA4Zjk4OTNiZTZkYmNkMWE4ZTI0YjJkZjlkMiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmY4MjhjYTAxOGVlNDkyNzIyNmZlZTdkYTZjYzkyM2I4MmJkYzQwYjdkNTkwNmQwMWFhYTA0NTk2YTI1Y2NiMSJ9"
-        },
+          "resource": "repo://agent-defaults/README.md#L61-L61",
+          "version": "repo-lines-v1:sha256:2f210cac827e1db31846f9d61e34f604fc6a6ff8fc40e5b699f7b065816197ee:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMmYyMTBjYWM4MjdlMWRiMzE4NDZmOWQ2MWUzNGY2MDRmYzZhNmZmOGZjNDBlNWI2OTlmN2IwNjU4MTYxOTdlZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmYyMTBjYWM4MjdlMWRiMzE4NDZmOWQ2MWUzNGY2MDRmYzZhNmZmOGZjNDBlNWI2OTlmN2IwNjU4MTYxOTdlZSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjUxOTBiYjE0NjhhMzE1MzhhMTlhODkxZDg0NTJlMzdhY2JiZDNmMDUxMWU0Mzg1ZWExMDA2ODE4YjUxZjVmOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOTUwOWY0OWMwMGEwNGZmZDFhODQ5MGVlNTg3ZWVhMzQxNmRiOWEwZjU4NDkzNjhmYjEzOTVkZmI4YTY0Yjg5NyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_4d535a06d2194b148bc5e01139ff1a2d",
+      "statement": "To set up a whole machine with the original installer, run agent-defaults/bin/agent-setup install from a clone.",
+      "evidence": [
         {
           "resource": "repo://agent-defaults/README.md#L57-L57",
           "version": "repo-lines-v1:sha256:33d08a447326444668ce9c046e3b224516204db6f38c340fdbccfb18f1e27ab5:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzNkMDhhNDQ3MzI2NDQ0NjY4Y2U5YzA0NmUzYjIyNDUxNjIwNGRiNmYzOGMzNDBmZGJjY2ZiMThmMWUyN2FiNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzNkMDhhNDQ3MzI2NDQ0NjY4Y2U5YzA0NmUzYjIyNDUxNjIwNGRiNmYzOGMzNDBmZGJjY2ZiMThmMWUyN2FiNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzkyYWE1NmM4NjgxODU2NDFiMmY3NWIzMzg4ZjY0YTlhNTdiZTg2NDAyMmYxMzY0NmFjOTBiMDEwZjIzYjdjOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjUxOTBiYjE0NjhhMzE1MzhhMTlhODkxZDg0NTJlMzdhY2JiZDNmMDUxMWU0Mzg1ZWExMDA2ODE4YjUxZjVmOSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_60241310a9304ecdaeb3a766031f9b09",
+      "statement": "The installer checks each external download against a locked hash.",
+      "evidence": [
+        {
+          "resource": "repo://agent-defaults/README.md#L21-L21",
+          "version": "repo-lines-v1:sha256:cc7912b73b5be04161584097155795987401817b8d7bff9f2665c8a2cdc99fb2:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2M3OTEyYjczYjViZTA0MTYxNTg0MDk3MTU1Nzk1OTg3NDAxODE3YjhkN2JmZjlmMjY2NWM4YTJjZGM5OWZiMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiY2M3OTEyYjczYjViZTA0MTYxNTg0MDk3MTU1Nzk1OTg3NDAxODE3YjhkN2JmZjlmMjY2NWM4YTJjZGM5OWZiMiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzRjZWJkZWYyZDVlYmE2M2U3YjM4ZTE1NTU1YTFmMzAxYjg3MzUxY2RlOWE1OGUyMGEwMjU5MzUyNWEzZWY1MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNmY4MjhjYTAxOGVlNDkyNzIyNmZlZTdkYTZjYzkyM2I4MmJkYzQwYjdkNTkwNmQwMWFhYTA0NTk2YTI1Y2NiMSJ9"
         }
       ]
     }
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2027-01-02T11:33:03.460Z"
+    "at": "2027-01-02T12:41:06.151Z"
   }
 }

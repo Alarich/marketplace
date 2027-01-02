@@ -8,12 +8,23 @@ from pathlib import Path
 import pytest
 
 PLUGIN = Path(__file__).resolve().parents[2] / "agent-defaults"
-HOMES = ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+HOMES = (
+    "OPENCODE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "COPILOT_HOME",
+    "CODEX_HOME",
+    "PI_CODING_AGENT_DIR",
+    "GEMINI_HOME",
+    "T3CODE_HOME",
+)
 FILES = {
     "claude": ".claude/rules/agent-defaults.md",
     "copilot": ".copilot/instructions/agent-defaults.instructions.md",
     "codex": ".codex/AGENTS.md",
+    "opencode": ".config/opencode/AGENTS.md",
     "pi": ".pi/agent/AGENTS.md",
+    "antigravity": ".gemini/config/AGENTS.md",
 }
 RULE = "Validate what changed, unpiped"
 
@@ -224,3 +235,67 @@ def test_status(run, tmp_path):
     ]
     outdate(tmp_path / FILES["claude"])
     assert run("status", "claude").stdout.startswith("claude: outdated (")
+
+
+def test_empty_codex_override_stays_empty(run, tmp_path):
+    base = tmp_path / ".codex"
+    base.mkdir()
+    override = base / "AGENTS.override.md"
+    override.write_text(" \n")
+    rules = base / "AGENTS.md"
+    rules.write_text("personal")
+    assert run("install", "codex").returncode == 0
+    assert rules.read_text().startswith("personal") and RULE in rules.read_text()
+    assert override.read_text() == " \n"
+
+
+def test_antigravity_gemini_home_override(run, tmp_path):
+    (tmp_path / ".gemini/config").mkdir(parents=True)
+    p1 = tmp_path / ".t3/userdata/providers/antigravity/p1/config"
+    p1.mkdir(parents=True)
+    custom = tmp_path / "custom-gemini"
+    custom.mkdir()
+    assert run("install", GEMINI_HOME=str(custom)).returncode == 0
+    assert RULE in (custom / "config/AGENTS.md").read_text()
+    assert not (tmp_path / ".gemini/config/AGENTS.md").exists()
+    assert not (p1 / "AGENTS.md").exists()
+
+
+def test_antigravity_multiple_homes_and_t3_env(run, tmp_path):
+    gemini = tmp_path / ".gemini/config"
+    gemini.mkdir(parents=True)
+    p1 = tmp_path / ".t3/userdata/providers/antigravity/p1"
+    p2 = tmp_path / ".t3/userdata/providers/antigravity/p2"
+    (p1 / "config").mkdir(parents=True)
+    (p2 / "config").mkdir(parents=True)
+    # T3-injected GEMINI_HOME still manages ~/.gemini and sibling T3 homes.
+    assert run("install", GEMINI_HOME=str(p1)).returncode == 0
+    targets = [gemini / "AGENTS.md", p1 / "config/AGENTS.md", p2 / "config/AGENTS.md"]
+    for target in targets:
+        assert RULE in target.read_text()
+    out = run("status", GEMINI_HOME=str(p1)).stdout
+    assert all(f"antigravity: current ({t})" in out for t in targets)
+    outdate(p2 / "config/AGENTS.md")
+    note = json.loads(run("check-session", GEMINI_HOME=str(p1)).stdout)
+    assert "install antigravity" in note["hookSpecificOutput"]["additionalContext"]
+    assert run("uninstall", GEMINI_HOME=str(p1)).returncode == 0
+    assert all(not t.exists() for t in targets)
+
+
+def test_antigravity_explicit_install_creates_default(run, tmp_path):
+    assert run("install", "antigravity").returncode == 0
+    assert RULE in (tmp_path / FILES["antigravity"]).read_text()
+
+
+def test_antigravity_partial_failure_updates_healthy_home(run, tmp_path):
+    shared = tmp_path / "shared.md"
+    shared.write_text("shared\n")
+    broken = tmp_path / ".gemini/config/AGENTS.md"
+    broken.parent.mkdir(parents=True)
+    broken.symlink_to(shared)
+    healthy = tmp_path / ".t3/userdata/providers/antigravity/p1/config"
+    healthy.mkdir(parents=True)
+    result = run("install")
+    assert result.returncode == 1
+    assert "symlink" in result.stderr
+    assert RULE in (healthy / "AGENTS.md").read_text()

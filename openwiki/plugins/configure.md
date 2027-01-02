@@ -5,7 +5,7 @@ description: "Resolve config and data homes, first-run prerequisites and consent
 tags: [configuration, storage, setup]
 verified:
   - by: openwiki/0.11.0
-    at: 2027-01-02T12:06:14.091Z
+    at: 2027-01-02T13:06:39.723Z
 sources:
   - id: openwiki-source-2a01509cea3ed6e672ced8c9
     resource: repo://ccc/hooks/hooks.json
@@ -27,7 +27,7 @@ sources:
     resource: repo://skill-guard/hooks/hooks.json
   - id: openwiki-source-6532154e1b4c84540770ba3c
     resource: repo://skill-guard/README.md
-generated: { by: "claude-code", at: "2027-01-02T12:06:14.091Z" }
+generated: { by: "claude-code", at: "2027-01-02T13:06:39.723Z" }
 ---
 
 ## Resolve config and data homes
@@ -50,6 +50,6 @@ Drive Backup needs a file list and an rclone Google Drive connection. Its startu
 
 ## Find settings for tools without the common CLI setup
 
-Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client, and its `agent-setup install` also writes external skills to `~/.agents/skills` and `~/.claude/skills`. Devtools Kit configures each target repo's `devtools/`, and Report accepts an optional palette. Evidence `repo://docs/configuration.md#L48-L52`.
+Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client, and its `agent-setup install` also writes external skills to `~/.agents/skills` and `~/.claude/skills`, Antigravity `config/skills.json` and `config/agents/`, and OpenSpec to the data home and `~/.local/bin`. Devtools Kit configures each target repo's `devtools/`, and Report accepts an optional palette. Evidence `repo://docs/configuration.md#L49-L53`.
 
 OpenWiki Onboarding uses the native client integration for generation. Specify the questions to answer and paths to exclude. For an existing wiki, request an evidence check and targeted refresh. Give the snapshot helper a source list and destination outside the checkout. Keep private logs out of Git. Evidence `repo://openwiki-onboarding/README.md#L40-L48`.

@@ -1,6 +1,6 @@
 ---
 name: agent-defaults
-description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex or Pi. Also sets up a whole machine with OpenSpec and the external skills. Use when the user asks to set up agents on a machine, to add, update or remove these rules or external skills, or asks why a sleep command was blocked.
+description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex, Pi, OpenCode or Antigravity CLI. Also sets up a whole machine with OpenSpec and the external skills. Use when the user asks to set up agents on a machine, to add, update or remove these rules or external skills, or asks why a sleep command was blocked.
 ---
 
 # agent-defaults
@@ -8,8 +8,8 @@ description: Install, update, check or remove the general agent working rules fr
 Run the plugin's command. In Claude Code it is `${CLAUDE_PLUGIN_ROOT}/bin/agent-defaults`. If that variable is not expanded, the plugin root is two folders above this skill's folder.
 
 - `agent-defaults status` shows where the rules go and whether they are installed.
-- `agent-defaults install [claude|copilot|codex|pi]` adds or updates them.
-- `agent-defaults uninstall [claude|copilot|codex|pi]` removes them.
+- `agent-defaults install [claude|copilot|codex|pi|opencode|antigravity]` adds or updates them.
+- `agent-defaults uninstall [claude|copilot|codex|pi|opencode|antigravity]` removes them.
 
 Name the client the user means. Without a name, the command covers every client set up on this machine, so ask first. Install only when the user asked for it.
 
@@ -19,7 +19,7 @@ The rules are in `rules.md` in the plugin root. If the user's instructions alrea
 
 ## Machine setup
 
-`bin/agent-setup install` in the plugin root installs the rules, this plugin, OpenSpec and the external skills for every client on this machine. Run it only when the user asked for the whole setup. It names what it left alone. Ask before you add `--replace`, which moves those files to a backup folder. `docs/agent-setup.md` in the plugin root has the list and how to change it.
+For a POSIX machine use `bin/agent-setup sync` from the release checkout. Check with `bin/agent-setup doctor`. Add `--eval` when paid probes are authorized. Use `bin/agent-setup install` on Windows. Run it only when the user asked for the whole setup. It names what it left alone. Ask before you add `--replace`, which moves those files to a backup folder. `docs/agent-setup.md` in the plugin root has the list and how to change it.
 
 ## Blocked commands
 
