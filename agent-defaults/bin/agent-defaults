@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from antigravity_homes import antigravity_homes  # noqa: E402
 from session_note import print_note  # noqa: E402
 
 RULES = Path(__file__).resolve().parents[1] / "rules.md"
@@ -39,6 +40,7 @@ HARNESSES = {
         ".pi/agent",
         ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"],
     ),
+    "antigravity": ("GEMINI_HOME", ".gemini", ["config/AGENTS.md"]),
 }
 
 
@@ -51,6 +53,17 @@ def target_of(harness):
     files = [home_of(harness) / name for name in HARNESSES[harness][2]]
     new = next((f for f in files if f.name == "AGENTS.md"), files[0])
     return next((f for f in files if f.exists() or f.is_symlink()), new)
+
+
+def targets_of(harness, explicit=False):
+    if harness == "antigravity":
+        return [
+            base / "config" / "AGENTS.md"
+            for base in antigravity_homes(explicit=explicit)
+        ]
+    if not explicit and not home_of(harness).is_dir():
+        return []
+    return [target_of(harness)]
 
 
 def digest(text):
@@ -123,7 +136,11 @@ def uninstall(path, text, state):
 
 def check_session():
     """Print a SessionStart note when installed rules are older than the plugin's."""
-    old = [name for name in HARNESSES if read(target_of(name))[1] == "outdated"]
+    old = [
+        name
+        for name in HARNESSES
+        if any(read(path)[1] == "outdated" for path in targets_of(name))
+    ]
     if not old:
         return
     note = (
@@ -152,17 +169,19 @@ def main():
         check_session()
         return 0
     failed = False
-    for name in args.harness or [n for n in HARNESSES if home_of(n).is_dir()]:
-        path = target_of(name)
-        text, state = read(path)
-        if args.command == "status":
-            print(f"{name}: {state} ({path})")
-        elif state not in ("absent", "current", "outdated"):
-            failed = True
-            print(f"{name}: left alone, {path} is {state}", file=sys.stderr)
-        else:
-            action = install if args.command == "install" else uninstall
-            print(f"{name}: {action(path, text, state)} ({path})")
+    explicit = bool(args.harness)
+    selected = args.harness or [name for name in HARNESSES if targets_of(name)]
+    for name in selected:
+        for path in targets_of(name, explicit=explicit):
+            text, state = read(path)
+            if args.command == "status":
+                print(f"{name}: {state} ({path})")
+            elif state not in ("absent", "current", "outdated"):
+                failed = True
+                print(f"{name}: left alone, {path} is {state}", file=sys.stderr)
+            else:
+                action = install if args.command == "install" else uninstall
+                print(f"{name}: {action(path, text, state)} ({path})")
     return 1 if failed else 0
 
 

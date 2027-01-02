@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "pageVersion": "sha256:3b2e9c227af2509d444abc0d6b714b07de7937bd330986c6111aca487e7d4d13",
+  "pageVersion": "sha256:2d353a46453057e33e26ff144e4700b36dcb69a88d7c99dac89b075fed91552e",
   "claims": [
     {
       "id": "claim_4e332bcbd39e413ba5486d004ebc9a66",
@@ -116,11 +116,11 @@
     },
     {
       "id": "claim_40f2071ff6ff4e5c9008833919bd48a1",
-      "statement": "Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client, and its agent-setup install also writes external skills to ~/.agents/skills and ~/.claude/skills. Devtools Kit configures each target repo's devtools/, and Report accepts an optional palette.",
+      "statement": "Use the [configuration table](../../docs/configuration.md#paths-and-cooperating-tools) for client and tool-specific settings. Review needs the authenticated provider CLI for remote reviews. Agent Defaults settings are scoped to the feature and client, and its `agent-setup install` also writes external skills to `~/.agents/skills` and `~/.claude/skills`, Antigravity `config/skills.json` and `config/agents/`, and OpenSpec to the data home and `~/.local/bin`. Devtools Kit configures each target repo's `devtools/`, and Report accepts an optional palette.",
       "evidence": [
         {
           "resource": "repo://docs/configuration.md#L49-L53",
-          "version": "repo-lines-v1:sha256:48fec872b5ab08e449cac672b0fe0111be397452135d080d32f1787a475d3cf1:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWM0YWEwODkzZWU5MTA1N2M1OGI3ODc0ODMxNjBkMmFiN2EzM2E4ZDFjNTJiN2ZhYjE4MTdjMzVmNTE1NDBlNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDczZmI1MjIyNzdjNDExZDZkZGI2MjQ2OGZlYjJlMTc2ZWVjY2FjZDNlMTY3NjhmNGRhYmQxNDJiODg4ZDU2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmU1OTI4NWUyOGQ1ZWU3MGUwODBiYjI1ODFhNjljMWQ3ZTFiZTgyODZjNmZkZTZkMDgzZGQ0ZGUyYTU5N2QzZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI0OGQ0YTRkOGNhMzQwN2UzNDc3ZDY0NDlmNTVlODQxZWU1OGRmMWNjYWM0OWUwYzUzZDc5ODY5ODcyNjljZiJ9"
+          "version": "repo-lines-v1:sha256:e92489c2e887c263c768a2136f21d357eb6c90ece269fbcc5e6ba40859497561:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjczMDgzZDEyYzFhNTg1ZmI1Mzg5OTc3MGQ5NDE0MmViYTMzOTQ3ODIzMDYzZTI4YTExNjlmMzc2NTBhMGY4MyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDczZmI1MjIyNzdjNDExZDZkZGI2MjQ2OGZlYjJlMTc2ZWVjY2FjZDNlMTY3NjhmNGRhYmQxNDJiODg4ZDU2NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmU1OTI4NWUyOGQ1ZWU3MGUwODBiYjI1ODFhNjljMWQ3ZTFiZTgyODZjNmZkZTZkMDgzZGQ0ZGUyYTU5N2QzZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZWI0OGQ0YTRkOGNhMzQwN2UzNDc3ZDY0NDlmNTVlODQxZWU1OGRmMWNjYWM0OWUwYzUzZDc5ODY5ODcyNjljZiJ9"
         }
       ]
     },
@@ -137,6 +137,6 @@
   ],
   "verification": {
     "by": "openwiki/0.11.0",
-    "at": "2027-01-02T12:06:14.091Z"
+    "at": "2027-01-02T13:06:39.723Z"
   }
 }

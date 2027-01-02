@@ -1,6 +1,6 @@
 ---
 name: agent-defaults
-description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex or Pi. Also sets up a whole machine with OpenSpec and the external skills. Use when the user asks to set up agents on a machine, to add, update or remove these rules or external skills, or asks why a sleep command was blocked.
+description: Install, update, check or remove the general agent working rules from the agent-defaults plugin in the user-level instructions of Claude Code, Copilot CLI, Codex, Pi or Antigravity. Also sets up a whole machine with OpenSpec and the external skills. Use when the user asks to set up agents on a machine, to add, update or remove these rules or external skills, or asks why a sleep command was blocked.
 ---
 
 # agent-defaults
@@ -8,8 +8,8 @@ description: Install, update, check or remove the general agent working rules fr
 Run the plugin's command. In Claude Code it is `${CLAUDE_PLUGIN_ROOT}/bin/agent-defaults`. If that variable is not expanded, the plugin root is two folders above this skill's folder.
 
 - `agent-defaults status` shows where the rules go and whether they are installed.
-- `agent-defaults install [claude|copilot|codex|pi]` adds or updates them.
-- `agent-defaults uninstall [claude|copilot|codex|pi]` removes them.
+- `agent-defaults install [claude|copilot|codex|pi|antigravity]` adds or updates them.
+- `agent-defaults uninstall [claude|copilot|codex|pi|antigravity]` removes them.
 
 Name the client the user means. Without a name, the command covers every client set up on this machine, so ask first. Install only when the user asked for it.
 
