@@ -926,6 +926,11 @@ def run_dispatch(
                 ):
                     skipped.append(f"{inc_id}:already_escalated")
                     continue
+                if t_entry.get("active_episode_id") == act["episode_id"] and int(
+                    t_entry.get("failed_interventions") or 0
+                ) >= int(act["attempt"]):
+                    skipped.append(f"{inc_id}:stale_attempt")
+                    continue
                 if not tripwires._cooldown_allows(
                     act["rule"], act["severity"], t_entry, current
                 ):
@@ -987,6 +992,10 @@ def run_dispatch(
                 )
                 if existing is not None:
                     tid = str(existing["threadId"])
+                    if tid in blocked_driver_ids:
+                        blocked_projects.add(proj)
+                        deferred.append(inc_id)
+                        continue
                     drv = {
                         "driver_thread_id": tid,
                         "project_path": proj_path,

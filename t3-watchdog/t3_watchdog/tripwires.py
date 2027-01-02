@@ -243,6 +243,7 @@ def detect_progress_reset(
         entry["last_progress_at"] = store.iso_utc(now)
         entry["last_progress_items"] = int(thread.get("item_count") or 0)
     if progressed:
+        entry["last_reset_at"] = store.iso_utc(now)
         store.reset_thread_episode(entry)
     return progressed, reason
 
@@ -338,8 +339,6 @@ def _evaluate_thread_rules(
     repo_collision_keys: set[str],
     settings: dict[str, Any],
     now: datetime,
-    *,
-    is_first_sighting: bool = False,
 ) -> list[dict[str, str]]:
     fired: list[dict[str, str]] = []
     runs = thread.get("runs", [])
@@ -419,13 +418,17 @@ def _evaluate_thread_rules(
                 break
         sig_counts: dict[str, int] = {}
         window_floor = now - timedelta(minutes=int(settings["cancel_window_minutes"]))
-        sig_floor = (
-            window_floor
-            if is_first_sighting
-            else max(
-                [d for d in (last_progress, window_floor) if d is not None],
-                default=window_floor,
-            )
+        sig_floor = max(
+            [
+                d
+                for d in (
+                    window_floor,
+                    pr_info["latest_pr_update"],
+                    commit_at,
+                    store.parse_iso(entry.get("last_reset_at")),
+                )
+                if d is not None
+            ]
         )
         for run in runs:
             if run.get("status") != "failed":
@@ -634,7 +637,6 @@ def evaluate_fleet(
     for thread in eligible:
         tkey = thread["thread_key"]
         entry = store.get_thread(state, tkey, thread["project"])
-        is_first_sighting = entry.get("last_progress_at") is None
         progressed, _reason = detect_progress_reset(thread, entry, pr_infos[tkey], now)
         if progressed:
             resets.append(tkey)
@@ -646,7 +648,6 @@ def evaluate_fleet(
             repo_collisions,
             settings,
             now,
-            is_first_sighting=is_first_sighting,
         )
         if not fired:
             continue

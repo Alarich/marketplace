@@ -485,3 +485,26 @@ def test_git_origin_slug_head_linked_pr_and_env_id(tmp_path, monkeypatch):
         fallback_project_path="/fb",
     )
     assert remote_rows[0]["project"] == "exampleorg/svc"
+
+    # Relative gitdir without commondir falls back to gitdir/config.
+    rel_wt = tmp_path / "rel-wt"
+    rel_wt.mkdir()
+    rel_gitdir = tmp_path / "rel-gitdir"
+    rel_gitdir.mkdir()
+    (rel_gitdir / "config").write_text(
+        '[remote "origin"]\n\turl = https://github.com/ExampleOrg/RelRepo.git\n',
+        encoding="utf-8",
+    )
+    (rel_wt / ".git").write_text("gitdir: ../rel-gitdir\n", encoding="utf-8")
+    assert collect._git_origin_slug(str(rel_wt)) == "exampleorg/relrepo"
+
+    # F1: PermissionError on .git metadata returns empty slug without crashing snapshot.
+    orig_is_dir = collect.Path.is_dir
+
+    def denied_git(self):
+        if self.name == ".git":
+            raise PermissionError("denied")
+        return orig_is_dir(self)
+
+    monkeypatch.setattr(collect.Path, "is_dir", denied_git)
+    assert collect._git_origin_slug(str(real_repo)) == ""

@@ -73,38 +73,32 @@ ORIGIN_URL_RE = re.compile(r"(?:git@[^:]+:|ssh://[^/]+/|https?://[^/]+/)([^/\s]+
 def git_origin_slug(workspace_root):
     if not workspace_root:
         return ""
-    git_entry = Path(workspace_root) / ".git"
-    cfg_file = None
-    if git_entry.is_dir():
-        cand = git_entry / "config"
-        cfg_file = cand if cand.is_file() else None
-    elif git_entry.is_file():
-        try:
+    try:
+        git_entry = Path(workspace_root) / ".git"
+        cfg_file = None
+        if git_entry.is_dir():
+            cand = git_entry / "config"
+            cfg_file = cand if cand.is_file() else None
+        elif git_entry.is_file():
             text = git_entry.read_text(encoding="utf-8")
-        except OSError:
-            return ""
-        if not text.startswith("gitdir:"):
-            return ""
-        gitdir = Path(text.split(":", 1)[1].strip())
-        if not gitdir.is_absolute():
-            gitdir = (git_entry.parent / gitdir).resolve()
-        common_file = gitdir / "commondir"
-        if common_file.is_file():
-            try:
+            if not text.startswith("gitdir:"):
+                return ""
+            gitdir = Path(text.split(":", 1)[1].strip())
+            if not gitdir.is_absolute():
+                gitdir = (git_entry.parent / gitdir).resolve()
+            common_file = gitdir / "commondir"
+            if common_file.is_file():
                 common = Path(common_file.read_text(encoding="utf-8").strip())
                 if not common.is_absolute():
                     common = (gitdir / common).resolve()
                 cand = common / "config"
                 if cand.is_file():
                     cfg_file = cand
-            except OSError:
-                pass
+            if cfg_file is None:
+                cand = gitdir / "config"
+                cfg_file = cand if cand.is_file() else None
         if cfg_file is None:
-            cand = gitdir / "config"
-            cfg_file = cand if cand.is_file() else None
-    if cfg_file is None:
-        return ""
-    try:
+            return ""
         lines = cfg_file.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return ""
@@ -123,9 +117,9 @@ def git_origin_slug(workspace_root):
     return ""
 
 def read_git_head(path):
-    if not path or not os.path.isdir(path):
-        return None, None
     try:
+        if not path or not os.path.isdir(path):
+            return None, None
         proc = subprocess.run(
             ["git", "-C", path, "log", "-1", "--format=%H%n%cI"],
             capture_output=True, text=True, timeout=2, check=False,
@@ -224,7 +218,10 @@ try:
                 pl = {}
             wt = pl.get("worktreePath") if isinstance(pl, dict) else ""
             if isinstance(wt, str) and wt.strip():
-                target = wt if os.path.isdir(wt) else ""
+                try:
+                    target = wt if os.path.isdir(wt) else ""
+                except OSError:
+                    target = ""
             else:
                 target = proj_roots.get(t.get("project_id"), "")
             if target:
@@ -257,9 +254,9 @@ _ORIGIN_URL_RE = re.compile(
 
 
 def _read_git_head(path: str) -> tuple[str | None, str | None]:
-    if not path or not Path(path).is_dir():
-        return None, None
     try:
+        if not path or not Path(path).is_dir():
+            return None, None
         proc = subprocess.run(
             ["git", "-C", path, "log", "-1", "--format=%H%n%cI"],
             capture_output=True,
@@ -280,34 +277,31 @@ def _read_git_head(path: str) -> tuple[str | None, str | None]:
 def _git_config_path(workspace_root: str) -> Path | None:
     if not workspace_root:
         return None
-    git_entry = Path(workspace_root) / ".git"
-    if git_entry.is_dir():
-        cfg_file = git_entry / "config"
-        return cfg_file if cfg_file.is_file() else None
-    if git_entry.is_file():
-        try:
+    try:
+        git_entry = Path(workspace_root) / ".git"
+        if git_entry.is_dir():
+            cfg_file = git_entry / "config"
+            return cfg_file if cfg_file.is_file() else None
+        if git_entry.is_file():
             text = git_entry.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        if not text.startswith("gitdir:"):
-            return None
-        raw_dir = text.split(":", 1)[1].strip()
-        gitdir = Path(raw_dir)
-        if not gitdir.is_absolute():
-            gitdir = (git_entry.parent / gitdir).resolve()
-        common_file = gitdir / "commondir"
-        if common_file.is_file():
-            try:
+            if not text.startswith("gitdir:"):
+                return None
+            raw_dir = text.split(":", 1)[1].strip()
+            gitdir = Path(raw_dir)
+            if not gitdir.is_absolute():
+                gitdir = (git_entry.parent / gitdir).resolve()
+            common_file = gitdir / "commondir"
+            if common_file.is_file():
                 common = Path(common_file.read_text(encoding="utf-8").strip())
                 if not common.is_absolute():
                     common = (gitdir / common).resolve()
                 cfg_file = common / "config"
                 if cfg_file.is_file():
                     return cfg_file
-            except OSError:
-                pass
-        cfg_file = gitdir / "config"
-        return cfg_file if cfg_file.is_file() else None
+            cfg_file = gitdir / "config"
+            return cfg_file if cfg_file.is_file() else None
+    except OSError:
+        return None
     return None
 
 

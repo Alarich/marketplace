@@ -698,8 +698,9 @@ def test_review_fixes_pressure_dedupe_adoption_recovery_and_report(tmp_path):
             }
         }
         store.save(st, data_dir)
+    act_mig = _sample_action("inc-mig", thread_key="env:tmig")
     out_mig = engine.run_dispatch(
-        {"actions": [_sample_action("inc-mig")], "host_alerts": [], "escalations": []},
+        {"actions": [act_mig], "host_alerts": [], "escalations": []},
         cfg=cfg,
         data_dir=data_dir,
         now=_now() + timedelta(hours=1),
@@ -714,7 +715,11 @@ def test_review_fixes_pressure_dedupe_adoption_recovery_and_report(tmp_path):
     # F5: Server outage (Unavailable) on send_message defers cleanly without crashing.
     cli.send_exc = t3_cli.Unavailable("offline")
     out_off = engine.run_dispatch(
-        {"actions": [_sample_action("inc-off")], "host_alerts": [], "escalations": []},
+        {
+            "actions": [_sample_action("inc-off", thread_key="env:toff")],
+            "host_alerts": [],
+            "escalations": [],
+        },
         cfg=cfg,
         data_dir=data_dir,
         now=_now() + timedelta(hours=2),
@@ -988,3 +993,61 @@ def test_incremental_review_fixes_fallback_dryrun_blocked_and_timestamps(tmp_pat
         store.load(data_dir)["threads"]["env:tgd"]["last_goal_check_at"]
         == "2026-01-01T11:40:00Z"
     )
+
+    # F2: Adoption by title skips a Driver whose id is in blocked_driver_ids.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        st["drivers"] = {
+            "legacy-other": {
+                "driver_thread_id": "drv-blk",
+                "project_path": "/home/user/fallback",
+                "pending_wake": {
+                    "incident_id": "inc-pending",
+                    "driver_thread_id": "drv-blk",
+                    "requested_at": "2026-01-01T11:55:00Z",
+                },
+            }
+        }
+        store.save(st, data_dir)
+    cli.show_exc = t3_cli.Unavailable("offline")
+    cli.threads = [{"threadId": "drv-blk", "title": "[Watchdog Driver] blk"}]
+    act_blk = _sample_action("inc-blk2", proj="org/blk", thread_key="env:tblk2")
+    act_blk["project_path"] = "/home/user/fallback"
+    out_adopt_blk = engine.run_dispatch(
+        {"actions": [act_blk], "host_alerts": [], "escalations": []},
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert out_adopt_blk["deferred"] == ["inc-blk2"]
+    cli.show_exc = None
+
+    # F3: Stale attempt number after late confirmation is skipped so next scan advances strike count.
+    with store.lock(data_dir):
+        st = store.load(data_dir)
+        e_st = store.get_thread(st, "env:tstale", "example/stale")
+        e_st["active_episode_id"] = "ep-1"
+        e_st["failed_interventions"] = 1
+        e_st["cooldowns"] = {}
+        store.save(st, data_dir)
+    out_stale = engine.run_dispatch(
+        {
+            "actions": [
+                _sample_action(
+                    "inc-stale", proj="example/stale", thread_key="env:tstale"
+                )
+            ],
+            "host_alerts": [],
+            "escalations": [],
+        },
+        cfg=cfg,
+        data_dir=data_dir,
+        now=_now(),
+        cli=cli,
+        notifier=lambda *a, **kw: (True, "ok"),
+        quota_reader=lambda t3_bin=None, t3_home=None: {"ok": False, "providers": {}},
+    )
+    assert out_stale["skipped"] == ["inc-stale:stale_attempt"]

@@ -88,6 +88,7 @@ def default_thread_entry(project: str = "") -> dict[str, Any]:
         "last_pr_merged_count": 0,
         "last_progress_at": None,
         "last_progress_items": 0,
+        "last_reset_at": None,
         "last_completed_run_id": None,
         "last_goal_check_at": None,
         "active_episode_id": None,

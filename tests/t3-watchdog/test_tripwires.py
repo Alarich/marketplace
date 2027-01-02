@@ -616,6 +616,93 @@ def test_review_fixes_for_resets_drift_commits_signatures_and_interrupts():
     )
     assert not any(a["rule"] == "repeat_failure_loop" for a in res_noerr["actions"])
 
+    # F4: First sweep does NOT count failures older than observed PR/commit progress.
+    t_old_fail = _thread(
+        "t-oldf",
+        runs=[
+            {
+                "run_id": "of0",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:10:00Z",
+                "error_text": "boom",
+            },
+            {
+                "run_id": "ok0",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:15:00Z",
+            },
+            {
+                "run_id": "of1",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:20:00Z",
+                "error_text": "boom",
+            },
+            {
+                "run_id": "ok1",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:25:00Z",
+            },
+            {
+                "run_id": "of2",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:30:00Z",
+                "error_text": "boom",
+            },
+        ],
+    )
+    t_old_fail["head_commit_sha"] = "fresh-sha"
+    t_old_fail["head_commit_at"] = "2026-01-01T11:50:00Z"
+    res_oldf = tripwires.evaluate_fleet(
+        {"threads": [t_old_fail], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert not any(a["rule"] == "repeat_failure_loop" for a in res_oldf["actions"])
+
+    # F5: Deferred first-sweep alternating failures still fire on the next sweep inside window.
+    t_defer = _thread(
+        "t-def",
+        runs=[
+            {
+                "run_id": "d1",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:20:00Z",
+                "error_text": "oom",
+            },
+            {
+                "run_id": "ok1",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:25:00Z",
+            },
+            {
+                "run_id": "d2",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:30:00Z",
+                "error_text": "oom",
+            },
+            {
+                "run_id": "ok2",
+                "status": "completed",
+                "completed_at": "2026-01-01T11:35:00Z",
+            },
+            {
+                "run_id": "d3",
+                "status": "failed",
+                "completed_at": "2026-01-01T11:40:00Z",
+                "error_text": "oom",
+            },
+        ],
+    )
+    res_d1 = tripwires.evaluate_fleet(
+        {"threads": [t_defer], "capacity": {"ok": False}}, st, cfg, now
+    )
+    assert any(a["rule"] == "repeat_failure_loop" for a in res_d1["actions"])
+    res_d2 = tripwires.evaluate_fleet(
+        {"threads": [t_defer], "capacity": {"ok": False}},
+        st,
+        cfg,
+        now + timedelta(minutes=5),
+    )
+    assert any(a["rule"] == "repeat_failure_loop" for a in res_d2["actions"])
+
     # F3: local_host_pressured stays True even while alert is in cooldown.
     hl = store.get_host(st, "local-host")
     hl["pressure_cooldown_until"] = "2026-01-01T12:30:00Z"
