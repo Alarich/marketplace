@@ -63,12 +63,12 @@ From a trusted checkout on a POSIX machine, run `agent-defaults/bin/agent-setup 
 The guard needs no commands. To add the rules, ask the agent to install the agent-defaults rules, or run the command from a clone:
 
 ```sh
-agent-defaults/bin/agent-defaults install claude   # or copilot, codex, pi, opencode, agy
+agent-defaults/bin/agent-defaults install claude   # or copilot, codex, pi, opencode, antigravity
 agent-defaults/bin/agent-defaults status
 agent-defaults/bin/agent-defaults uninstall claude
 ```
 
-Without a name, each command covers every client that has a home folder on this machine.
+Without a name, each covers every client home on this machine.
 
 | Client | Where the rules go |
 | --- | --- |
@@ -76,18 +76,18 @@ Without a name, each command covers every client that has a home folder on this 
 | Copilot CLI | `~/.copilot/instructions/agent-defaults.instructions.md` |
 | Codex | a marked block at the end of `~/.codex/AGENTS.md` |
 | OpenCode | `~/.config/opencode/AGENTS.md` |
-| Antigravity CLI | `~/.gemini/AGENTS.md` |
-| Pi | a marked block at the end of `~/.pi/agent/AGENTS.md`, or in `AGENTS.override.md` or `CLAUDE.md` if you use that |
+| Pi | a marked block at the end of `~/.pi/agent/AGENTS.md`, or `AGENTS.override.md` or `CLAUDE.md` |
+| Antigravity | a marked block at the end of `config/AGENTS.md` under `~/.gemini`, `GEMINI_HOME` or T3 Code's Antigravity folders |
 
-Text outside the block is never changed. Running `install` again updates the block. The command leaves a block that you edited alone, and a file that is a symlink. When a plugin update brings newer rules, a SessionStart hook has the agent ask whether to install them.
+Text outside the block is never changed. Running `install` again updates it, leaving edited blocks and symlinks alone. When an update brings newer rules, a SessionStart hook asks whether to install them.
 
-Run `uninstall` before you remove the plugin.
+Run `uninstall` before removing the plugin.
 
 ## Configuration
 
-There is no configuration file. Worktree cleanup is a git setting. The command follows `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR`.
+There is no configuration file. Worktree cleanup is a git setting. The commands follow `CLAUDE_CONFIG_DIR`, `COPILOT_HOME`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` and `GEMINI_HOME` (`T3CODE_HOME` for T3 Code Antigravity homes).
 
-Claude Code has two options. `keep_warm` is on by default. `deny_permission_prompts` is off. When it is on, the plugin refuses every permission prompt and tells the agent to find a way that needs none. It suits unattended sessions. Change them with `/plugin configure agent-defaults@ai-dev-tools`.
+Claude Code has two options: `keep_warm` (on by default) and `deny_permission_prompts` (off; refuses permission prompts for unattended sessions). Change them with `/plugin configure agent-defaults@ai-dev-tools`.
 
 ## Data
 

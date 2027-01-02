@@ -18,6 +18,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
+SCRIPTS = str(Path(__file__).resolve().parent)
+if SCRIPTS not in sys.path:
+    sys.path.insert(0, SCRIPTS)
+from antigravity_homes import antigravity_homes  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "external" / "skills.json"
 OPENSPEC = ROOT / "external" / "openspec"
@@ -25,6 +30,8 @@ OPENSPEC_PACKAGE = "node_modules/@fission-ai/openspec"
 PLUGIN = "agent-defaults@ai-dev-tools"
 CACHE = "/plugins/cache/"  # where clients keep a folder for each plugin version
 MARKETPLACE = "https://github.com/alarich/marketplace"
+AGENTS_SKILLS_ENTRY = "~/.agents/skills"
+ARCHIVED_PLUGINS = {"gitlab-report"}
 WINDOWS = os.name == "nt"
 
 
@@ -59,7 +66,11 @@ def agent_homes():
         (home("CODEX_HOME", ".codex"), ".toml", codex_agent),
         (home("OPENCODE_CONFIG_DIR", config / "opencode"), ".md", bytes),
     )
-    return [(base / "agents", *rest) for base, *rest in places if base.is_dir()]
+    homes = [(base / "agents", *rest) for base, *rest in places if base.is_dir()]
+    homes.extend(
+        (base / "config" / "agents", ".md", bytes) for base in antigravity_homes()
+    )
+    return homes
 
 
 def sha256(content):
@@ -165,7 +176,7 @@ def targets(skills, agents):
     return result
 
 
-def put(path, files, aside=False):
+def put(path, files, aside=False, mode=None):
     """Write a file or folder beside its target, then move it into place. Keep the old one if aside."""
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(dir=path.parent, prefix=".agent-setup-"))
@@ -175,7 +186,13 @@ def put(path, files, aside=False):
             file = new / name if name else new
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(content)
-            file.chmod(0o755 if executable else 0o644)
+            file.chmod(
+                mode
+                if mode is not None and not name
+                else 0o755
+                if executable
+                else 0o644
+            )
         if aside:
             print(f"{path}: the old copy is in {set_aside(path)}")
         elif path.is_dir():
@@ -442,6 +459,200 @@ def install_openspec(replace):
     print(f"openspec: {version}")
 
 
+def marketplace_root():
+    if (
+        CACHE not in ROOT.as_posix()
+        and (ROOT.parent / ".claude-plugin" / "marketplace.json").is_file()
+    ):
+        return ROOT.parent
+    claude_mkt = (
+        home("CLAUDE_CONFIG_DIR", ".claude")
+        / "plugins"
+        / "marketplaces"
+        / "ai-dev-tools"
+    )
+    if (claude_mkt / ".claude-plugin" / "marketplace.json").is_file():
+        return claude_mkt
+    return None
+
+
+def marketplace_skill_dirs():
+    """Return active marketplace plugin skills/ folders, or None when running from a cache without a clone."""
+    mkt = marketplace_root()
+    if mkt is not None:
+        resolved_mkt = mkt.resolve()
+        manifest = json.loads(
+            (mkt / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+        )
+        dirs = []
+        for entry in manifest.get("plugins", []):
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name")
+            source = entry.get("source")
+            if (
+                not name
+                or name in ARCHIVED_PLUGINS
+                or not isinstance(source, str)
+                or not source
+            ):
+                continue
+            skills_dir = (mkt / source).resolve() / "skills"
+            if (
+                resolved_mkt in skills_dir.parents
+                and skills_dir.is_dir()
+                and any(p.is_file() for p in skills_dir.glob("*/SKILL.md"))
+            ):
+                dirs.append(skills_dir)
+        return sorted(dirs, key=lambda p: p.as_posix())
+    if CACHE not in ROOT.as_posix() and (ROOT / "skills").is_dir():
+        return [ROOT.resolve() / "skills"]
+    return None
+
+
+def _normalize_skill_entry_path(raw, config_dir):
+    path = Path(os.path.expanduser(raw))
+    if not path.is_absolute():
+        path = config_dir / path
+    return str(path.resolve())
+
+
+def _managed_antigravity_path():
+    return data_dir() / "antigravity.json"
+
+
+def _load_managed_antigravity():
+    path = _managed_antigravity_path()
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _save_managed_antigravity(items, before):
+    if items != before:
+        put(
+            _managed_antigravity_path(),
+            {"": (json.dumps(items, indent=1).encode(), False)},
+        )
+
+
+def _antigravity_wanted_paths(plugin_dirs):
+    extra = [str(d) for d in plugin_dirs] if plugin_dirs is not None else []
+    return [AGENTS_SKILLS_ENTRY, *extra]
+
+
+def sync_antigravity_skills(replace):
+    """Wire ~/.agents/skills and marketplace plugin skills into Antigravity's skills.json."""
+    homes = antigravity_homes()
+    if not homes:
+        return
+    plugin_dirs = marketplace_skill_dirs()
+    wanted_paths = _antigravity_wanted_paths(plugin_dirs)
+    before = _load_managed_antigravity()
+    managed = dict(before)
+    problems = []
+    updated_count = 0
+    current_count = 0
+    for base in homes:
+        skills_json = base / "config" / "skills.json"
+        config_dir = skills_json.parent
+        existing_mode = None
+        if skills_json.is_symlink():
+            if not replace:
+                problems.append(f"left alone, {skills_json} is a symlink")
+                continue
+            print(f"{skills_json}: the old copy is in {set_aside(skills_json)}")
+            data = {}
+        elif skills_json.exists():
+            try:
+                existing_mode = skills_json.stat().st_mode & 0o777
+                data = json.loads(skills_json.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or not isinstance(
+                    data.get("entries", []), list
+                ):
+                    raise ValueError("invalid skills.json schema")
+            except (OSError, ValueError):
+                if not replace:
+                    problems.append(
+                        f"left alone, {skills_json} is not a valid skills.json"
+                    )
+                    continue
+                print(f"{skills_json}: the old copy is in {set_aside(skills_json)}")
+                existing_mode = None
+                data = {}
+        else:
+            data = {}
+        existing = list(data.get("entries", []))
+        wanted_norm = {_normalize_skill_entry_path(p, config_dir) for p in wanted_paths}
+        prev_managed = set(managed.get(str(skills_json), []))
+        dropped = prev_managed - wanted_norm if plugin_dirs is not None else set()
+        kept = []
+        for entry in existing:
+            if (
+                plugin_dirs is not None
+                and isinstance(entry, dict)
+                and set(entry) == {"path"}
+                and isinstance(entry["path"], str)
+                and _normalize_skill_entry_path(entry["path"], config_dir) in dropped
+            ):
+                continue
+            kept.append(entry)
+        present_norm = {
+            _normalize_skill_entry_path(e["path"], config_dir)
+            for e in kept
+            if isinstance(e, dict) and isinstance(e.get("path"), str)
+        }
+        added_norm = set()
+        for p in wanted_paths:
+            norm = _normalize_skill_entry_path(p, config_dir)
+            if norm not in present_norm:
+                kept.append({"path": p})
+                present_norm.add(norm)
+                added_norm.add(norm)
+        new_data = {**data, "entries": kept}
+        if not skills_json.exists() or new_data != data:
+            put(
+                skills_json,
+                {"": ((json.dumps(new_data, indent=2) + "\n").encode(), False)},
+                mode=existing_mode,
+            )
+            updated_count += 1
+        else:
+            current_count += 1
+        managed[str(skills_json)] = (
+            sorted((prev_managed & wanted_norm) | added_norm)
+            if plugin_dirs is not None
+            else sorted(prev_managed | added_norm)
+        )
+        _save_managed_antigravity(managed, before)
+        before = dict(managed)
+    print(f"antigravity: {updated_count} updated, {current_count} current")
+    if plugin_dirs is None:
+        problems.append(
+            f"antigravity: run this from a clone to wire marketplace skills, because updates replace the folder {ROOT}"
+        )
+    if problems:
+        raise SetupError("\n".join(problems))
+
+
+def antigravity_skills_ok(skills_json, wanted_paths):
+    if skills_json.is_symlink() or not skills_json.is_file():
+        return False
+    try:
+        data = json.loads(skills_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return False
+    config_dir = skills_json.parent
+    present = {
+        _normalize_skill_entry_path(entry["path"], config_dir)
+        for entry in data["entries"]
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+    }
+    return all(
+        _normalize_skill_entry_path(p, config_dir) in present for p in wanted_paths
+    )
+
+
 def install(replace, external_only=False):
     problems = []
 
@@ -457,7 +668,10 @@ def install(replace, external_only=False):
                 + ". Use --replace to move them aside"
             )
 
-    steps = [lambda: install_openspec(replace)]
+    steps = [
+        lambda: install_openspec(replace),
+        lambda: sync_antigravity_skills(replace),
+    ]
     if not external_only or skill_problems():
         steps.insert(0, skills)
     if not external_only:
@@ -512,6 +726,18 @@ def status():
             problems.append(f"differs or missing: {path}")
     if not problems and (found := other_openspec(commands)):
         problems.append(found)
+    ag_homes = antigravity_homes()
+    if ag_homes:
+        plugin_dirs = marketplace_skill_dirs()
+        wanted_ag = _antigravity_wanted_paths(plugin_dirs)
+        for base in ag_homes:
+            skills_json = base / "config" / "skills.json"
+            if not antigravity_skills_ok(skills_json, wanted_ag):
+                problems.append(f"differs or missing: {skills_json}")
+        if plugin_dirs is None:
+            problems.append(
+                f"antigravity: run this from a clone to check marketplace skills, because updates replace the folder {ROOT}"
+            )
     print("\n".join(problems) or "skills, agents and OpenSpec are current")
     return 1 if problems else 0
 

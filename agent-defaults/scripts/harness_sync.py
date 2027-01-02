@@ -242,10 +242,11 @@ def opencode(apply):
     check(not conflicts, "check OpenCode links: " + ", ".join(conflicts))
 
 
-def agy(apply):
+def agy(apply, base):
+    env = {**os.environ, "GEMINI_HOME": str(base)}
     if apply:
-        setup.run("agy", "plugin", "install", str(snapshot()))
-    entries = json.loads(setup.run("agy", "plugin", "list", "--json"))
+        setup.run("agy", "plugin", "install", str(snapshot()), env=env)
+    entries = json.loads(setup.run("agy", "plugin", "list", "--json", env=env))
     for entry in entries:
         if (
             entry["name"] == "agent-defaults"
@@ -256,9 +257,18 @@ def agy(apply):
     raise setup.SetupError("converted plugin missing or disabled")
 
 
+def rule_client(client):
+    return "antigravity" if client == "agy" else client
+
+
 def verify(client, path):
-    status = setup.run(sys.executable, ROOT / "bin/agent-defaults", "status", client)
-    check(status.startswith(client + ": current ("), status.strip())
+    name = rule_client(client)
+    status = setup.run(sys.executable, ROOT / "bin/agent-defaults", "status", name)
+    check(
+        status
+        and all(line.startswith(name + ": current (") for line in status.splitlines()),
+        status.strip(),
+    )
     for name in (
         "skills",
         "scripts",
@@ -304,7 +314,10 @@ def sync(apply, evaluate=False):
         try:
             if apply:
                 setup.run(
-                    sys.executable, ROOT / "bin/agent-defaults", "install", client
+                    sys.executable,
+                    ROOT / "bin/agent-defaults",
+                    "install",
+                    rule_client(client),
                 )
             path = snapshot()
             if client in ("claude", "copilot"):
@@ -314,14 +327,16 @@ def sync(apply, evaluate=False):
             elif client == "codex":
                 path = codex(apply)
             elif client == "agy":
-                path = agy(apply)
+                for base in setup.antigravity_homes(explicit=True):
+                    verify(client, agy(apply, base))
             elif client == "pi":
                 if apply:
                     pi(True)
                 pi(False)
             else:
                 opencode(apply)
-            verify(client, path)
+            if client != "agy":
+                verify(client, path)
             if client == "codex":
                 check_trust()
             print(f"{client}: {VERSION} rules, skills and guard checked", flush=True)

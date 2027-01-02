@@ -59,7 +59,9 @@ When creating or changing tools, follow `docs/tool-development.md`. When moving 
 
 Use OpenWiki for a concrete marketplace question when requested or when source inspection leaves an important uncertainty. For example, search for `Codex local clone plugin refresh` with `openwiki_search` and the absolute Git root. Split a relevant result at `#` and pass its page and exact heading anchor to `openwiki_read`, with the returned wiki ID if present. Verify consequential details at the cited source lines. Without the tools, use [the quickstart](openwiki/quickstart.md) and search the wiki Markdown. If the guide is silent, search the approved full-text snapshot when available or read the original docs. Search and read do not update the wiki.
 
-Keep the wiki true in the same pull request. If `23-wiki` in `devtools/validate` names a claim, or your change alters behavior that a wiki page describes, refresh those pages with the steps in [wiki maintenance](docs/openwiki.md#refresh-after-a-change).
+Tracked first-party code and docs are in scope unless the opt-out `.openwikiignore` excludes them. Cite narrow, durable ranges. Skip draft checklists, changelogs, manifest version lines, dated checkpoints, active queues, playtest lists and ranges ending at the bottom of append-heavy docs.
+
+Skip the refresh when `devtools/wiki check` exits 0 with zero issues and no new or changed durable behavior needs documenting. On parallel branches, workers record changes to documented behavior and the integrator refreshes `openwiki/` once per merge batch. Follow [wiki maintenance](docs/openwiki.md#refresh-after-a-change) for evidence drift or new durable behavior.
 
 <!-- OPENWIKI:START -->
 

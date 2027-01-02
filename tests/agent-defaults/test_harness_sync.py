@@ -20,6 +20,7 @@ def machine(tmp_path, monkeypatch):
         "COPILOT_HOME",
         "PI_CODING_AGENT_DIR",
         "GEMINI_HOME",
+        "T3CODE_HOME",
         "OPENCODE_CONFIG_DIR",
         "AI_DEV_TOOLS_DATA_HOME",
         "XDG_DATA_HOME",
@@ -122,14 +123,25 @@ def test_sync_and_drift(machine, monkeypatch):
     assert sync.sync(False) == 1
 
 
+def test_antigravity_checks_every_profile(machine):
+    (machine / ".gemini").mkdir()
+    profile = machine / ".t3/userdata/providers/antigravity/extra/config"
+    profile.mkdir(parents=True)
+    assert sync.sync(True) == 0
+    rules = profile / "AGENTS.md"
+    assert rules.read_bytes() == (machine / ".gemini/config/AGENTS.md").read_bytes()
+    rules.write_text("custom")
+    assert sync.sync(False) == 1
+
+
 def test_edited_rules_and_link_conflict(machine):
     target = machine / ".config/opencode/plugins/agent-defaults.js"
     target.parent.mkdir(parents=True)
     target.write_text("custom")
     assert sync.sync(True) == 1
     assert target.read_text() == "custom"
-    assert (machine / ".gemini/AGENTS.md").exists()
-    assert f"RULES-{sync.VERSION}" in (machine / ".gemini/AGENTS.md").read_text()
+    assert (machine / ".gemini/config/AGENTS.md").exists()
+    assert f"RULES-{sync.VERSION}" in (machine / ".gemini/config/AGENTS.md").read_text()
 
 
 def test_no_client(machine, monkeypatch):

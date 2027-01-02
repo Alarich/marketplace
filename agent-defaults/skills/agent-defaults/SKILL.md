@@ -8,8 +8,8 @@ description: Install, update, check or remove the general agent working rules fr
 Run the plugin's command. In Claude Code it is `${CLAUDE_PLUGIN_ROOT}/bin/agent-defaults`. If that variable is not expanded, the plugin root is two folders above this skill's folder.
 
 - `agent-defaults status` shows where the rules go and whether they are installed.
-- `agent-defaults install [claude|copilot|codex|pi|opencode|agy]` adds or updates them.
-- `agent-defaults uninstall [claude|copilot|codex|pi|opencode|agy]` removes them.
+- `agent-defaults install [claude|copilot|codex|pi|opencode|antigravity]` adds or updates them.
+- `agent-defaults uninstall [claude|copilot|codex|pi|opencode|antigravity]` removes them.
 
 Name the client the user means. Without a name, the command covers every client set up on this machine, so ask first. Install only when the user asked for it.
 
