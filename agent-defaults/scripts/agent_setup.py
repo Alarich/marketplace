@@ -176,7 +176,7 @@ def targets(skills, agents):
     return result
 
 
-def put(path, files, aside=False):
+def put(path, files, aside=False, mode=None):
     """Write a file or folder beside its target, then move it into place. Keep the old one if aside."""
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(dir=path.parent, prefix=".agent-setup-"))
@@ -186,7 +186,13 @@ def put(path, files, aside=False):
             file = new / name if name else new
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(content)
-            file.chmod(0o755 if executable else 0o644)
+            file.chmod(
+                mode
+                if mode is not None and not name
+                else 0o755
+                if executable
+                else 0o644
+            )
         if aside:
             print(f"{path}: the old copy is in {set_aside(path)}")
         elif path.is_dir():
@@ -548,6 +554,7 @@ def sync_antigravity_skills(replace):
     for base in homes:
         skills_json = base / "config" / "skills.json"
         config_dir = skills_json.parent
+        existing_mode = None
         if skills_json.is_symlink():
             if not replace:
                 problems.append(f"left alone, {skills_json} is a symlink")
@@ -556,6 +563,7 @@ def sync_antigravity_skills(replace):
             data = {}
         elif skills_json.exists():
             try:
+                existing_mode = skills_json.stat().st_mode & 0o777
                 data = json.loads(skills_json.read_text(encoding="utf-8"))
                 if not isinstance(data, dict) or not isinstance(
                     data.get("entries", []), list
@@ -568,6 +576,7 @@ def sync_antigravity_skills(replace):
                     )
                     continue
                 print(f"{skills_json}: the old copy is in {set_aside(skills_json)}")
+                existing_mode = None
                 data = {}
         else:
             data = {}
@@ -591,26 +600,30 @@ def sync_antigravity_skills(replace):
             for e in kept
             if isinstance(e, dict) and isinstance(e.get("path"), str)
         }
+        added_norm = set()
         for p in wanted_paths:
             norm = _normalize_skill_entry_path(p, config_dir)
             if norm not in present_norm:
                 kept.append({"path": p})
                 present_norm.add(norm)
+                added_norm.add(norm)
         new_data = {**data, "entries": kept}
         if not skills_json.exists() or new_data != data:
             put(
                 skills_json,
                 {"": ((json.dumps(new_data, indent=2) + "\n").encode(), False)},
+                mode=existing_mode,
             )
             updated_count += 1
         else:
             current_count += 1
         managed[str(skills_json)] = (
-            sorted(wanted_norm)
+            sorted((prev_managed & wanted_norm) | added_norm)
             if plugin_dirs is not None
-            else sorted(prev_managed | wanted_norm)
+            else sorted(prev_managed | added_norm)
         )
-    _save_managed_antigravity(managed, before)
+        _save_managed_antigravity(managed, before)
+        before = dict(managed)
     print(f"antigravity: {updated_count} updated, {current_count} current")
     if plugin_dirs is None:
         problems.append(
@@ -709,11 +722,16 @@ def status():
         problems.append(found)
     ag_homes = antigravity_homes()
     if ag_homes:
-        wanted_ag = _antigravity_wanted_paths(marketplace_skill_dirs())
+        plugin_dirs = marketplace_skill_dirs()
+        wanted_ag = _antigravity_wanted_paths(plugin_dirs)
         for base in ag_homes:
             skills_json = base / "config" / "skills.json"
             if not antigravity_skills_ok(skills_json, wanted_ag):
                 problems.append(f"differs or missing: {skills_json}")
+        if plugin_dirs is None:
+            problems.append(
+                f"antigravity: run this from a clone to check marketplace skills, because updates replace the folder {ROOT}"
+            )
     print("\n".join(problems) or "skills, agents and OpenSpec are current")
     return 1 if problems else 0
 

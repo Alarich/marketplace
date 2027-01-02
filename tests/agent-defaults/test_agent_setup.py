@@ -634,3 +634,60 @@ def test_antigravity_status_failures(machine):
     skills_json.unlink()
     skills_json.symlink_to("/nowhere")
     assert not setup.antigravity_skills_ok(skills_json, ["~/.agents/skills"])
+
+
+def test_antigravity_preserves_mode_and_user_ownership(machine, monkeypatch, tmp_path):
+    skills_json = machine.home / ".gemini/config/skills.json"
+    own_path = str((setup.ROOT / "skills").resolve())
+    skills_json.write_text(json.dumps({"entries": [{"path": own_path}]}))
+    skills_json.chmod(0o600)
+
+    setup.sync_antigravity_skills(False)
+    assert (skills_json.stat().st_mode & 0o777) == 0o600
+    record = json.loads(
+        (machine.home / "data/agent-defaults/antigravity.json").read_text()
+    )
+    assert own_path not in record[str(skills_json)]
+
+    # Switching to another standalone checkout keeps the user-configured path.
+    other = tmp_path / "other-agent-defaults"
+    (other / "skills").mkdir(parents=True)
+    monkeypatch.setattr(setup, "ROOT", other)
+    setup.sync_antigravity_skills(False)
+    paths = [entry["path"] for entry in json.loads(skills_json.read_text())["entries"]]
+    assert own_path in paths
+    assert str((other / "skills").resolve()) in paths
+
+
+def test_antigravity_saves_ownership_per_profile(machine, monkeypatch):
+    p1 = machine.home / ".t3/userdata/providers/antigravity/p1"
+    (p1 / "config").mkdir(parents=True)
+    first = machine.home / ".gemini/config/skills.json"
+    second = p1 / "config/skills.json"
+    real_put = setup.put
+
+    def fail_second(path, files, aside=False, mode=None):
+        if path == second:
+            raise OSError("disk full")
+        real_put(path, files, aside=aside, mode=mode)
+
+    monkeypatch.setattr(setup, "put", fail_second)
+    with pytest.raises(OSError, match="disk full"):
+        setup.sync_antigravity_skills(False)
+    record = json.loads(
+        (machine.home / "data/agent-defaults/antigravity.json").read_text()
+    )
+    assert str(first) in record
+    assert str(second) not in record
+
+
+def test_antigravity_status_reports_incomplete_cache(
+    machine, monkeypatch, tmp_path, capsys
+):
+    cached = tmp_path / "plugins/cache/ai-dev-tools/agent-defaults/0.2.18"
+    cached.mkdir(parents=True)
+    monkeypatch.setattr(setup, "ROOT", cached)
+    skills_json = machine.home / ".gemini/config/skills.json"
+    skills_json.write_text(json.dumps({"entries": [{"path": "~/.agents/skills"}]}))
+    assert call(monkeypatch, "status") == 1
+    assert "from a clone" in capsys.readouterr().out
