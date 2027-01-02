@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:add0ae0bc5940ead50d1b94e899f91fbe40dde69f06891d23e20dc1c4b2d60a6",
+  "claims": [
+    {
+      "id": "claim_2efe0be88e5c478cb4d1904e1f279cf2",
+      "statement": "Without a config file, session-archive sync mirrors local sessions. Run session-archive init to configure SSH hosts or custom paths. For a test pull, sync --limit N limits downloads and leaves the completion timestamp unset.",
+      "evidence": [
+        {
+          "resource": "repo://session-archive/README.md#L69-L71",
+          "version": "repo-lines-v1:sha256:5770d978268122a07343ad5db8b22afce93c4eb18f9619cc32c22024ed35a774:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNGJhOThjMzQxYTZkN2E3YmEzZjhmYmMzOWRiZjFkYmFiZjhhY2NiZDAwMzU5ZjZiNGUyYTg0YTdiMzkzZGE4NSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjMwN2FmZmNkZGZiMDkzYzBjNWNiNjMwNjEwYjg3ZWMxMmVlMDE2YWM5YWQ5ZDU1N2ZjMzc4NzEwYjI1OTNmZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjNhZWZmMzIzNmUzYTQzZmQ4YmMzNDdiMTBiZTcxNjAzMzRhZGNlYzIwYzY3ODA5MjZlODNmNTg3ZjY1OTkxZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTJiYjZiZGMyY2ZmZjQyMzM0ODExNGM4NDc5MzY4MDIzOGRiZjNkMTllNDNjMjJmZTJiNmE3MjE2ZGVmOGI0YyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_9a38d7d99aa0406a9ffbf990151c25c1",
+      "statement": "Use aiusage report --no-sync to render from the local database without SSH, readers or price fetches. Opening the database still applies schema migrations. Normal reports may auto-sync when the configured sources and requested dates lack a successful sync from the last two hours.",
+      "evidence": [
+        {
+          "resource": "repo://aiusage/README.md#L59-L59",
+          "version": "repo-lines-v1:sha256:4bba25057dbfdd1e523318cb927eff229a11182b20e20db9bb111f981a0aba11:eyJzZWxlY3RlZExpbmVDb3VudCI6MSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNGJiYTI1MDU3ZGJmZGQxZTUyMzMxOGNiOTI3ZWZmMjI5YTExMTgyYjIwZTIwZGI5YmIxMTFmOTgxYTBhYmExMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNGJiYTI1MDU3ZGJmZGQxZTUyMzMxOGNiOTI3ZWZmMjI5YTExMTgyYjIwZTIwZGI5YmIxMTFmOTgxYTBhYmExMSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTAxNzg2NzliOGU4MGU3MWIzN2VlYmZiMTBkZTZkYmQ3OGEwMjg0NjQ4YmU3YWIzZDdiZjU4NWNhODdmNmYwMyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNmMzg0NzczMmQzZTdlM2EwZDNhM2RhYzg4NzdlMGQ5NTM1NjdiYTIyNjhlNTFlMzA5Yjk1ODI3MGQ0ODUyZCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_985b37360f7a4a2fa0a435524a5788a1",
+      "statement": "Topic Time reads the Session Archive mirror and uses Session Analyzer metadata when present. Its time totals include assistant-active time and estimates of hands-on and supervised time. Costs use AI Usage's cached LiteLLM prices unless a Pi or OpenCode log states its own cost. An unpriced model displays a question mark.",
+      "evidence": [
+        {
+          "resource": "repo://topic-time/README.md#L13-L16",
+          "version": "repo-lines-v1:sha256:547ec8f96a5b22246ad44bd4f79990ba12b1f6238fd91d8c70b7a61112bd4907:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjQyYmM5OGNiNTNlNDI1ZGNiODY0MjA1MzU4ZTc2MmVlZmJmZTFlNTUxOGMwOWU3MDRlYmMwYTJmMDJlZWVhNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOTBiNzRiYTU5Yzc3Nzg2ZDNmZWQ0ZTU0ZDUzYWYxMjcwYTU3NDZkZTUyY2VjNTI3NTlmZjQwM2ZlYTAzMDQ0NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMmFiM2ZmNTJjNDcxMDdkMTc4NDc1OTU4MTFmY2I3NTcwYWVlOTYyZjFhNTk2NTg0MGI3NTYwOGIxNzk2MzNkMyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMzk2ZmViMWM5MDVhNzRkNDM3ODE5M2YxYjMyOTI1YWZjZWYwNjZiN2RkMGIzMjA0NGQ0ZjkzOWI1ZGNlNGE2ZSJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.11.0",
+    "at": "2027-01-02T12:06:14.091Z"
+  }
+}

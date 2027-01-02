@@ -5,13 +5,13 @@ description: "Find the right marketplace guide for installation, first use, trou
 tags: [marketplace, quickstart]
 verified:
   - by: openwiki/0.11.0
-    at: 2027-01-01T12:44:57.232Z
+    at: 2027-01-02T12:06:14.091Z
 sources:
   - id: openwiki-source-c57ed165012643493e1b1b05
     resource: repo://docs/tool-development.md
   - id: openwiki-source-23775c3de52f3ab95a13cb8b
     resource: repo://README.md
-generated: { by: "claude-code", at: "2027-01-01T12:44:57.232Z" }
+generated: { by: "claude-code", at: "2027-01-02T12:06:14.091Z" }
 ---
 
 The `ai-dev-tools` marketplace lists self-contained plugins by public install name and supported client. The catalog links to each plugin's original README. Evidence `repo://README.md#L1-L7` and `repo://README.md#L51-L70` and `repo://docs/tool-development.md#L29-L31`.
@@ -26,7 +26,9 @@ The `ai-dev-tools` marketplace lists self-contained plugins by public install na
 | Set config or data paths, initialize reports, or set up a timer or guard | [Configure plugins and prepare their data](plugins/configure.md) |
 | Diagnose a missing hook, stale install or incomplete analyzer index | [Diagnose plugin and report problems](operations/troubleshoot.md) |
 | Validate, rehearse and publish a plugin change | [Validate and release a plugin change](operations/release.md) |
-| Refresh the wiki or build its exact-text fallback | [Maintain the marketplace OpenWiki](../docs/openwiki.md) |
+| Mirror sessions or report on usage and time | [Mirror sessions and report on usage and time](plugins/session-data.md) |
+| Set up repository checks, reviewers, workers or backups | [Set up development checks, reviewers and backup workflows](plugins/workflows.md) |
+| Maintain the wiki, find development commands or check source scope | [Maintain the marketplace and its wiki](operations/maintain.md) |
 
 ## Find exact details
 

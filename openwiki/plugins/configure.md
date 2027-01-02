@@ -5,12 +5,14 @@ description: "Resolve config and data homes, first-run prerequisites and consent
 tags: [configuration, storage, setup]
 verified:
   - by: openwiki/0.11.0
-    at: 2027-01-01T21:45:05.701Z
+    at: 2027-01-02T12:06:14.091Z
 sources:
   - id: openwiki-source-2a01509cea3ed6e672ced8c9
     resource: repo://ccc/hooks/hooks.json
   - id: openwiki-source-f9a97df6afb4dd8c285f0b2c
     resource: repo://docs/configuration.md
+  - id: openwiki-source-c57ed165012643493e1b1b05
+    resource: repo://docs/tool-development.md
   - id: openwiki-source-a7e690e8a57097ce2c65c7e2
     resource: repo://drive-backup/hooks/hooks.json
   - id: openwiki-source-9ffe6bebd002ac23dd0c6b22
@@ -25,7 +27,7 @@ sources:
     resource: repo://skill-guard/hooks/hooks.json
   - id: openwiki-source-6532154e1b4c84540770ba3c
     resource: repo://skill-guard/README.md
-generated: { by: "claude-code", at: "2026-12-30T21:04:29.540Z" }
+generated: { by: "claude-code", at: "2027-01-02T12:06:14.091Z" }
 ---
 
 ## Resolve config and data homes
@@ -36,7 +38,7 @@ For an isolated trial, set both home overrides to separate absolute directories 
 
 ## Start with built-in defaults
 
-AI Usage, Session Archive, Session Analyzer, Topic Time and GitHub Report have built-in defaults. Start with `paths` and `doctor`, then use `init` only if you want editable settings. An explicitly selected missing `--config PATH` is an error for operations that read it. GitHub Report also supports previewing prospective config locations with `paths`. Keep credentials in provider authentication or environment variables. Evidence `repo://docs/configuration.md#L24-L30` and `repo://docs/configuration.md#L54-L58`.
+AI Usage, Session Archive, Session Analyzer, Topic Time and GitHub Report have built-in defaults. Start with `paths` and `doctor`, then use `init` only if you want editable settings. An explicitly selected missing `--config PATH` is an error for operations that read it. GitHub Report also supports previewing prospective config locations with `paths`. Reference environment variables for secrets in config. Evidence `repo://docs/configuration.md#L25-L29` and `repo://docs/tool-development.md#L63-L63`.
 
 To report with Session Analyzer, populate the Session Archive mirror with `session-archive sync`, then run `session-analyzer sync` to index the selected profile before `session-analyzer report`. Topic Time also needs a populated mirror. GitHub Report needs an authenticated `gh` profile. Evidence `repo://README.md#L44-L46` and `repo://docs/configuration.md#L40-L44` and `repo://session-analyzer/README.md#L48-L64` and `repo://session-analyzer/README.md#L73-L76`.
 
