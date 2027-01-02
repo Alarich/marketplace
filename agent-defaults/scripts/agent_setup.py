@@ -442,7 +442,7 @@ def install_openspec(replace):
     print(f"openspec: {version}")
 
 
-def install(replace):
+def install(replace, external_only=False):
     problems = []
 
     def skills():
@@ -457,9 +457,11 @@ def install(replace):
                 + ". Use --replace to move them aside"
             )
 
-    steps = [install_rules, skills, lambda: install_openspec(replace)]
-    if not WINDOWS:
-        steps.insert(1, install_plugin)
+    steps = [skills, lambda: install_openspec(replace)]
+    if not external_only:
+        steps.insert(0, install_rules)
+        if not WINDOWS:
+            steps.insert(1, install_plugin)
     for step in steps:
         try:
             step()
@@ -560,8 +562,22 @@ def main():
     )
     commands.add_parser("status", help="compare the skills and OpenSpec with the lock")
     commands.add_parser("lock", help="for maintainers: refresh the hashes in the lock")
+    for name in ("sync", "doctor"):
+        command = commands.add_parser(name, help="sync or verify installed clients")
+        command.add_argument(
+            "--eval", action="store_true", help="run paid live model probes"
+        )
     args = parser.parse_args()
     try:
+        if args.command in ("sync", "doctor"):
+            from harness_sync import sync
+
+            apply = args.command == "sync"
+            failed = sync(apply, args.eval)
+            missing = status()
+            if apply and missing:
+                missing = install(False, external_only=True) or status()
+            return failed or missing
         if args.command == "install":
             return install(args.replace)
         return status() if args.command == "status" else relock()

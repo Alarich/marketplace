@@ -17,6 +17,16 @@ It does four things. If one fails, the others still run, and the command ends wi
 | [t3dotgg/tstack](https://github.com/t3dotgg/tstack) | full-send |
 | [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official) | skill-creator |
 
+## Sync and check
+
+Run `agent-defaults/bin/agent-setup sync --eval` from the release checkout on POSIX. The command finds executables on PATH, updates the shared block without replacing other instructions, checks the plugin files, exercises the guard with a synthetic command and checks the locked external skills and OpenSpec. It installs missing locked dependencies using the same download checks as `install`. A failure in one profile does not skip later profiles. Any failed check gives a nonzero exit. Restart open sessions to pick up the changes.
+
+The private copy in the data folder under `agent-defaults/marketplace` decouples active sessions from checkout edits. Run sync again to update. Claude Code and Copilot CLI register it as `working-rules` and disable the original agent-defaults entry to prevent duplicates. Configure Claude options under the new plugin name. Pi registers the snapshot as a package. Codex copies it under the original ID. Review hook trust in Codex after changes. Setup never grants trust.
+
+OpenCode uses skill links and a Bash tool hook. Antigravity CLI converts the plugin to its native format, including PreToolUse and SessionStart. Pi and OpenCode receive the timer guard only. Claude-specific permission and cache hooks require Claude Code. Personal instructions, other plugins and client permissions remain separate.
+
+`agent-setup doctor` checks the same installation without repairing it. Add `--eval` to either command for two model calls per client in separate empty folders. The probes check the release response and whether a question grants approval. Set `AGENT_SETUP_COPILOT_MODEL` if Copilot needs an explicit model. These checks sample fresh CLI sessions. They cannot guarantee future behavior, host approval of hooks or delivery in an embedded session.
+
 ## What is locked
 
 This repository holds no external skill. `external/skills.json` names a commit and the SHA-256 of each file. The command downloads everything first and writes nothing if one hash differs. `external/openspec/package-lock.json` does the same for OpenSpec. `npm ci` checks each package against it and runs no install scripts.

@@ -63,9 +63,8 @@ An agent on another machine sees your brief and its own copy of the repository, 
 **Anywhere else**, use your harness's own subagent tool for models it offers, and these commands for the rest, in the background, one output file per worker:
 
 ```sh
-# Neon. Without --allow-all-tools every tool call is refused.
-copilot -C DIR --model antigravity/gemini-4-neon --allow-all-tools --no-ask-user -s -p "$(cat brief.md)" > out.md 2>&1
-# Neon, reading only: add  --deny-tool write --deny-tool shell
+# Restrict worker permissions to the task. Skip a provider if it cannot enforce the parent limits.
+copilot -C DIR --model antigravity/gemini-4-neon -s -p "$(cat brief.md)" > out.md 2>&1
 
 # Codex. For reading only: -s read-only
 codex exec -C DIR -m gpt-6.2-sol -s workspace-write -o out.md - < brief.md

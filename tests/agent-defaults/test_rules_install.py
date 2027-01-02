@@ -8,11 +8,21 @@ from pathlib import Path
 import pytest
 
 PLUGIN = Path(__file__).resolve().parents[2] / "agent-defaults"
-HOMES = ("CLAUDE_CONFIG_DIR", "COPILOT_HOME", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+HOMES = (
+    "GEMINI_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "COPILOT_HOME",
+    "CODEX_HOME",
+    "PI_CODING_AGENT_DIR",
+)
 FILES = {
     "claude": ".claude/rules/agent-defaults.md",
     "copilot": ".copilot/instructions/agent-defaults.instructions.md",
     "codex": ".codex/AGENTS.md",
+    "opencode": ".config/opencode/AGENTS.md",
+    "agy": ".gemini/AGENTS.md",
     "pi": ".pi/agent/AGENTS.md",
 }
 RULE = "Validate what changed, unpiped"

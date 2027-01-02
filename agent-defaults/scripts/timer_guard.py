@@ -29,6 +29,13 @@ def main():
         return
     if not isinstance(payload, dict):
         return
+    call = payload.get("toolCall")
+    if isinstance(call, dict) and call.get("name") == "run_command":
+        args = call.get("args")
+        command = args.get("CommandLine") if isinstance(args, dict) else None
+        if isinstance(command, str) and waits_on_clock(command):
+            print(json.dumps({"decision": "deny", "reason": REASON}))
+        return
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict) or in_background(payload, tool_input):
         return

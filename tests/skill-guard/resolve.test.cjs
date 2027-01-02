@@ -74,11 +74,11 @@ const rule = (...items) => ({ start: ['/x'], block_until_required: [], require_a
   writeFile(path.join(plugin, 'extra', 'extra-skill', 'SKILL.md'));
   writeFile(path.join(plugin, 'direct', 'SKILL.md'));
   const requested = rule({ skill: 'on:on-skill' }, { skill: 'on:extra-skill' }, { skill: 'on:direct' });
-  assert.deepEqual(resolveRequirements(requested, cwd, home).rule.require_after_change.map((req) => req.invocable), [
+  assert.deepEqual(resolveRequirements(requested, cwd, home, {}).rule.require_after_change.map((req) => req.invocable), [
     'on:on-skill', 'on:extra-skill', 'on:direct',
   ]);
   writeFile(path.join(plugin, '.claude-plugin', 'plugin.json'), { skills: './extra' });
-  assert.deepEqual(resolveRequirements(requested, cwd, home).dropped, [{ kind: 'skill', name: 'on:direct' }]);
+  assert.deepEqual(resolveRequirements(requested, cwd, home, {}).dropped, [{ kind: 'skill', name: 'on:direct' }]);
 }
 
 {

@@ -1,5 +1,9 @@
 # agent-defaults changelog
 
+## 0.3.0
+
+Sync shorter working rules, skills and supported hooks across six clients and check them with optional live model probes.
+
 ## 0.2.17
 
 Restores Python 3.9+ compatibility across all scripts and updates the documentation to match.
