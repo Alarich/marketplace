@@ -234,3 +234,15 @@ def test_status(run, tmp_path):
     ]
     outdate(tmp_path / FILES["claude"])
     assert run("status", "claude").stdout.startswith("claude: outdated (")
+
+
+def test_empty_codex_override_stays_empty(run, tmp_path):
+    base = tmp_path / ".codex"
+    base.mkdir()
+    override = base / "AGENTS.override.md"
+    override.write_text(" \n")
+    rules = base / "AGENTS.md"
+    rules.write_text("personal")
+    assert run("install", "codex").returncode == 0
+    assert rules.read_text().startswith("personal") and RULE in rules.read_text()
+    assert override.read_text() == " \n"

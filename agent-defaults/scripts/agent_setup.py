@@ -457,7 +457,9 @@ def install(replace, external_only=False):
                 + ". Use --replace to move them aside"
             )
 
-    steps = [skills, lambda: install_openspec(replace)]
+    steps = [lambda: install_openspec(replace)]
+    if not external_only or skill_problems():
+        steps.insert(0, skills)
     if not external_only:
         steps.insert(0, install_rules)
         if not WINDOWS:
@@ -472,8 +474,7 @@ def install(replace, external_only=False):
     return 1 if problems else 0
 
 
-def status():
-    """Compare what is installed with the lock, without the network."""
+def skill_problems():
     expected = {}
     for source in json.loads(LOCK.read_text())["sources"]:
         for folder in source["skills"]:
@@ -493,12 +494,17 @@ def status():
                 digest = entry["sha256" if convert is bytes else "codex_sha256"]
                 path = folder / (PurePosixPath(agent).stem + suffix)
                 expected[path] = {"": (digest, False)}
-    program, commands = launchers()
-    problems = [
+    return [
         f"differs or missing: {p}"
         for p, files in expected.items()
         if not matches(p, files)
     ]
+
+
+def status():
+    """Compare what is installed with the lock, without the network."""
+    program, commands = launchers()
+    problems = skill_problems()
     if not program.exists():
         problems.append(f"differs or missing: {program}")
     for path, content in commands.items():

@@ -54,6 +54,9 @@ def home_of(harness):
 
 def target_of(harness):
     files = [home_of(harness) / name for name in HARNESSES[harness][2]]
+    if harness == "codex" and files[0].is_file() and not files[0].is_symlink():
+        if not files[0].read_bytes().strip():
+            return files[1]
     new = next((f for f in files if f.name == "AGENTS.md"), files[0])
     return next((f for f in files if f.exists() or f.is_symlink()), new)
 

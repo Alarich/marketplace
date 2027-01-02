@@ -64,7 +64,7 @@ An agent on another machine sees your brief and its own copy of the repository, 
 
 ```sh
 # Restrict worker permissions to the task. Skip a provider if it cannot enforce the parent limits.
-copilot -C DIR --model antigravity/gemini-4-neon -s -p "$(cat brief.md)" > out.md 2>&1
+copilot -C DIR --model antigravity/gemini-4-neon --allow-tool 'shell(git status)' -s -p "$(cat brief.md)" > out.md 2>&1
 
 # Codex. For reading only: -s read-only
 codex exec -C DIR -m gpt-6.2-sol -s workspace-write -o out.md - < brief.md

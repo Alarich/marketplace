@@ -25,7 +25,7 @@ def check(ok, detail):
 
 
 def snapshot():
-    return setup.data_dir() / "marketplace" / "agent-defaults"
+    return setup.data_dir().resolve() / "marketplace" / "agent-defaults"
 
 
 def publish():
@@ -51,6 +51,27 @@ def settings(path):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def listed(client):
+    listing = setup.run(client, "plugin", "list", timeout=45)
+    for entry in re.split(r"(?m)^\s*[❯•] ", listing):
+        if entry.startswith(PLUGIN + " ") or entry.startswith(PLUGIN + "\n"):
+            lines = [line.strip() for line in entry.splitlines()]
+            if client == "copilot":
+                return (
+                    lines[0] == f"{PLUGIN} (v{VERSION}) (enabled)"
+                    and f"from {snapshot().parent}" in lines
+                )
+            return (
+                f"Version: {VERSION}" in lines
+                and f"Read from: {snapshot()}" in lines
+                and any(
+                    line.startswith("Status:") and line.endswith(" enabled")
+                    for line in lines
+                )
+            )
+    return False
+
+
 def live(client, apply):
     path = (
         setup.home("CLAUDE_CONFIG_DIR", ".claude")
@@ -67,9 +88,10 @@ def live(client, apply):
             setup.run(client, "plugin", "marketplace", "add", folder)
         else:
             check(source.get("path") == folder, "marketplace name in use")
-        if not plugins.get(PLUGIN):
+        if not plugins.get(PLUGIN) or not listed(client):
             setup.run(client, "plugin", "install", PLUGIN)
         if plugins.get(setup.PLUGIN):
+            check(listed(client), "replacement missing or disabled, kept original")
             setup.run(client, "plugin", "disable", setup.PLUGIN)
         return
     check(
@@ -78,8 +100,7 @@ def live(client, apply):
         and not plugins.get(setup.PLUGIN),
         "check marketplace registration",
     )
-    listing = setup.run(client, "plugin", "list", timeout=45)
-    check(PLUGIN in listing and folder in listing, "local plugin missing from listing")
+    check(listed(client), "local plugin missing from listing")
 
 
 def codex_hooks():
@@ -113,6 +134,11 @@ def codex_hooks():
                 for line in server.stdout:
                     reply = json.loads(line)
                     if reply.get("id") == index:
+                        if "error" in reply:
+                            error = reply["error"]
+                            raise setup.SetupError(
+                                f"Codex {method} failed ({error.get('code')}): {error.get('message')}"
+                            )
                         break
                 else:
                     raise setup.SetupError("Codex stopped before reporting hook trust")
@@ -163,25 +189,24 @@ def codex(apply):
                 "--json",
                 timeout=60,
             )
-    config = (base / "config.toml").read_text()
-    check(
-        re.search(
-            r'(?m)^\[plugins\."agent-defaults@ai-dev-tools"\]\s*enabled\s*=\s*true\s*$',
-            config,
-        ),
-        "plugin disabled",
-    )
     return base / "plugins/cache/ai-dev-tools/agent-defaults" / VERSION
 
 
 def pi(apply):
     base = setup.home("PI_CODING_AGENT_DIR", ".pi/agent")
     packages = settings(base / "settings.json").get("packages", [])
-    found = {
-        (base / item).resolve()
-        for item in packages
-        if isinstance(item, str) and Path(item).name == "agent-defaults"
-    }
+    found = set()
+    for item in packages:
+        source = item.get("source") if isinstance(item, dict) else item
+        if not isinstance(source, str) or Path(source).name != "agent-defaults":
+            continue
+        if isinstance(item, dict) and any(
+            key in item for key in ("skills", "extensions")
+        ):
+            raise setup.SetupError(
+                f"Pi package has custom filters, left alone: {source}"
+            )
+        found.add((base / source).resolve())
     if apply:
         if snapshot() not in found:
             setup.run("pi", "install", str(snapshot()))
@@ -200,11 +225,17 @@ def opencode(apply):
         for skill in (snapshot() / "skills").iterdir()
     }
     links[base / "plugins/agent-defaults.js"] = snapshot() / "opencode.js"
+    conflicts = []
     for path, dest in links.items():
-        if apply and not path.exists() and not path.is_symlink():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.symlink_to(dest, target_is_directory=dest.is_dir())
-        check(path.is_symlink() and path.resolve() == dest, f"check {path}")
+        try:
+            if apply and not path.exists() and not path.is_symlink():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(dest, target_is_directory=dest.is_dir())
+            if not path.is_symlink() or path.resolve() != dest:
+                conflicts.append(str(path))
+        except OSError as error:
+            conflicts.append(str(error))
+    check(not conflicts, "check OpenCode links: " + ", ".join(conflicts))
 
 
 def agy(apply):

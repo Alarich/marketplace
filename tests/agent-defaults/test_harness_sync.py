@@ -54,7 +54,9 @@ def machine(tmp_path, monkeypatch):
                     sync.MARKET: {"source": {"path": args[-1]}}
                 }
             elif args[1] == "list":
-                return f"{sync.PLUGIN} {sync.snapshot().parent}"
+                if client == "copilot":
+                    return f"  • {sync.PLUGIN} (v{sync.VERSION}) (enabled)\n    from {sync.snapshot().parent}"
+                return f"  ❯ {sync.PLUGIN}\n    Version: {sync.VERSION}\n    Read from: {sync.snapshot()}\n    Status: ✔ enabled"
             else:
                 data["enabledPlugins"][args[-1]] = args[1] == "install"
             file.write_text(json.dumps(data))
@@ -67,7 +69,7 @@ def machine(tmp_path, monkeypatch):
             )
             shutil.copytree(source / "agent-defaults", path, dirs_exist_ok=True)
             (codex / "config.toml").write_text(
-                '[plugins."agent-defaults@ai-dev-tools"]\nenabled = true\n'
+                '[plugins."agent-defaults@ai-dev-tools"]\nenabled = true # user comment\n'
             )
         elif client == "pi":
             data = sync.settings(pi)
@@ -155,4 +157,68 @@ def test_codex_hook_status(monkeypatch):
         sync.check_trust()
     assert "hooks/list" in process.stdin.getvalue()
     with pytest.raises(sync.setup.SetupError, match="stopped"):
+        sync.check_trust()
+
+
+def test_symlinked_home_and_partial_conflict(machine, monkeypatch):
+    folder = machine / "data"
+    folder.mkdir()
+    link = machine / "link"
+    link.symlink_to(folder)
+    monkeypatch.setenv("AI_DEV_TOOLS_DATA_HOME", str(link))
+    sync.publish()
+    conflict = machine / ".config/opencode/skills/delegate-work"
+    conflict.mkdir(parents=True)
+    with pytest.raises(sync.setup.SetupError, match="delegate-work"):
+        sync.opencode(True)
+    assert (machine / ".config/opencode/plugins/agent-defaults.js").is_symlink()
+    assert not conflict.is_symlink()
+    sync.pi(True)
+    sync.pi(False)
+
+
+def test_failed_replacement_preserves_active_plugin(machine, monkeypatch):
+    file = machine / ".claude/settings.json"
+    config = sync.settings(file)
+    config["enabledPlugins"][sync.PLUGIN] = True
+    file.write_text(json.dumps(config))
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(sync.setup, "run", run)
+    with pytest.raises(sync.setup.SetupError, match="kept original"):
+        sync.live("claude", True)
+    assert ("claude", "plugin", "install", sync.PLUGIN) in calls
+    assert not any("disable" in call for call in calls)
+
+
+def test_filtered_package_is_not_duplicated(machine):
+    pi = machine / ".pi/agent/settings.json"
+    pi.write_text(
+        '{"packages":[{"source":"legacy/agent-defaults","skills":["a"],"extensions":[]}]}'
+    )
+    for apply in (True, False):
+        with pytest.raises(sync.setup.SetupError, match="custom filters"):
+            sync.pi(apply)
+    assert len(sync.settings(pi)["packages"]) == 1
+
+
+def test_codex_rpc_error(monkeypatch):
+    import io
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    reply = {"id": 1, "error": {"code": -32601, "message": "Method not found"}}
+    process = SimpleNamespace(
+        stdin=io.StringIO(),
+        stdout=io.StringIO('{"id":0}\n' + json.dumps(reply) + "\n"),
+        kill=lambda: None,
+    )
+    monkeypatch.setattr(sync.subprocess, "Popen", lambda *a, **kw: nullcontext(process))
+    with pytest.raises(
+        sync.setup.SetupError, match="hooks/list failed.*Method not found"
+    ):
         sync.check_trust()

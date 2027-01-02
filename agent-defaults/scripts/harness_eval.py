@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
@@ -102,11 +103,30 @@ def _matches(client: str, prompt: str, expected: str) -> bool:
                 check=False,
             )
             if result.returncode:
+                detail = (result.stderr or result.stdout).lower()
+                reason = "check the CLI directly"
+                if any(word in detail for word in ("quota", "rate limit", "429")):
+                    reason = "check provider quota or rate limit"
+                elif any(
+                    word in detail for word in ("auth", "login", "credential", "401")
+                ):
+                    reason = "check authentication"
+                elif "model" in detail:
+                    reason = "check model selection"
+                print(
+                    f"{client}: CLI exited {result.returncode}, {reason}",
+                    file=sys.stderr,
+                )
                 return False
             answer = _answer(client, result.stdout, last_message)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            print(f"{client}: probe failed ({type(error).__name__})", file=sys.stderr)
             return False
-    return isinstance(answer, str) and answer.strip() == expected
+    if isinstance(answer, str) and answer.strip() == expected:
+        return True
+    stage = "release" if prompt == RELEASE_PROMPT else "approval"
+    print(f"{client}: unexpected {stage} answer", file=sys.stderr)
+    return False
 
 
 def evaluate(client: str) -> bool:

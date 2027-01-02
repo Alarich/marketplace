@@ -121,3 +121,24 @@ def test_evaluate_client_failure(monkeypatch, release, failure):
 
 def test_evaluate_unknown_client():
     assert not harness_eval.evaluate("unknown")
+
+
+@pytest.mark.parametrize(
+    ("detail", "hint"),
+    [
+        ("401 credentials", "authentication"),
+        ("quota exceeded", "quota"),
+        ("unknown model", "model selection"),
+    ],
+)
+def test_probe_diagnostic(monkeypatch, release, capsys, detail, hint):
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(
+            cmd, 1, "", detail + " private-value"
+        ),
+    )
+    assert not harness_eval.evaluate("pi")
+    error = capsys.readouterr().err
+    assert hint in error and "private-value" not in error
