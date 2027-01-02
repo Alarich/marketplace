@@ -5,6 +5,8 @@
 //        devtools/wiki check [--base COMMIT]   stale claims, missing coverage and wrong first answers
 //        devtools/wiki begin                   start or resume a refresh and list the claims to fix
 //        devtools/wiki submit_plan|next_page|inspect_page_claims|submit_page|finish [JSON | -]
+//        devtools/wiki split                   convert an existing wiki: one checkpoint file for each guide in .pages
+//        devtools/wiki join                    write the combined .page-manifest.json of plain OpenWiki from them
 //        devtools/wiki search|read JSON        the same retrieval as the openwiki_search and openwiki_read tools
 //
 // JSON holds the tool's arguments without root and runId, and - reads it from standard input. The steps are in
@@ -15,6 +17,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { joinCheckpoints, splitCheckpoints } from "./checkpoints.mjs";
 
 const VERSION = "0.11.0";
 const RUN = ["submit_plan", "next_page", "inspect_page_claims", "submit_page", "finish"];
@@ -25,7 +28,7 @@ if (!command || command === "help" || [command, rest[0]].some((word) => ["-h", "
   console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith("//"))).map((l) => l.slice(3)).join("\n"));
   process.exit(command ? 0 : 2);
 }
-if (!["install", "check", "begin", "search", "read", ...RUN].includes(command)) {
+if (!["install", "check", "begin", "split", "join", "search", "read", ...RUN].includes(command)) {
   console.error(`Unknown command ${command}. See devtools/wiki --help.`);
   process.exit(2);
 }
@@ -35,6 +38,14 @@ if (major < 22 || (major === 22 && minor < 22)) {
   process.exit(77);
 }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+// The checker and its policy sit beside this file. A project can also keep just the policy in devtools/lib.
+const policy = [join(root, "devtools/lib"), here].map((folder) => join(folder, "knowledge.json")).find(existsSync);
+const wikiFolder = policy ? JSON.parse(readFileSync(policy, "utf8")).directory : "openwiki";
+if (command === "split" || command === "join") {
+  joinCheckpoints(root, wikiFolder);
+  if (command === "split") splitCheckpoints(root, wikiFolder);
+  process.exit(0);
+}
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "openwiki-cli");
 const cli = join(cache, VERSION, "node_modules/openwiki");
 if (!existsSync(cli)) {
@@ -62,14 +73,15 @@ if (command === "install") {
   process.exit(0);
 }
 if (command === "check") {
-  // The checker and its policy sit beside this file. A project can also keep just the policy in devtools/lib.
-  const policy = join(root, "devtools/lib/knowledge.json");
-  const args = [join(here, "knowledge.mjs"), "--cli", cli, ...(existsSync(policy) ? ["--policy", policy] : []), ...rest];
+  const args = [join(here, "knowledge.mjs"), "--cli", cli, ...(policy ? ["--policy", policy] : []), ...rest];
   process.exit(spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" }).status ?? 1);
 }
 
 const input = rest[0] === "-" ? readFileSync(0, "utf8") : (rest[0] ?? "{}");
 const args = JSON.parse(input);
+const refreshing = command !== "search" && command !== "read"; // these two do not need the manifest
+// This also takes over what a step wrote that was killed before it could split the manifest again.
+if (refreshing) joinCheckpoints(root, wikiFolder);
 const server = spawn(process.execPath, [join(cli, "dist/cli/cli.js"), "mcp", "--host", "claude"], {
   cwd: root,
   env: { ...process.env, OPENWIKI_TELEMETRY_DISABLED: "1" },
@@ -106,7 +118,7 @@ function dropBlock(name) {
   if (clean !== text) writeFileSync(file, clean);
 }
 // OpenWiki needs this file and its status. Its time and commit change on every refresh, so two branches that refresh
-// different pages would conflict. Git has both, and .page-manifest.json has the commit that each page was checked against.
+// different pages would conflict. Git has both, and the checkpoint of each page has the commit of its last check.
 function fixRecord(directory) {
   const file = join(root, directory, ".last-update.json");
   const { status, language } = JSON.parse(readFileSync(file, "utf8"));
@@ -119,7 +131,7 @@ try {
   await ask("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: client });
   send({ method: "notifications/initialized" });
   let answer;
-  if (command === "search" || command === "read") answer = await call(command, { root, ...args });
+  if (!refreshing) answer = await call(command, { root, ...args });
   else {
     answer = await call("begin", { root, mode: "update" }); // resumes a saved run
     const directory = answer.wikiDirectory;
@@ -134,6 +146,9 @@ try {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
-  if (command !== "search" && command !== "read") ["AGENTS.md", "CLAUDE.md"].forEach(dropBlock);
   server.stdin.end();
+  if (refreshing) {
+    ["AGENTS.md", "CLAUDE.md"].forEach(dropBlock);
+    splitCheckpoints(root, wikiFolder);
+  }
 }

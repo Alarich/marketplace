@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+Keeps a checkpoint file for each wiki page, so branches that refresh different pages no longer conflict in `.page-manifest.json`, and lets the checker refuse claims that cite a version line; run `wiki split` once after the upgrade.
+
 ## 0.2.4
 
 Restores Python 3.9+ compatibility for the snapshot helper.

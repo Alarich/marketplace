@@ -80,3 +80,5 @@ state/
 
 # OpenWiki's resumable local generation state
 /openwiki/.run.json
+# devtools/wiki joins it from openwiki/.pages and removes it again
+/openwiki/.page-manifest.json

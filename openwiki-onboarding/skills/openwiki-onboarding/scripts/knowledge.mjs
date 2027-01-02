@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { checkpointName, readCheckpoints } from "./checkpoints.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -60,16 +61,46 @@ if (!pages.includes(paths.quickstartPage) || lastUpdate.status !== "complete") {
   );
 }
 for (const page of orphanPages) problem("Reconcile orphaned Claims for " + page);
+// Each release changes these lines, and then a claim goes stale although nothing that it says has changed.
+const versions = (policy.versions ?? []).map(({ files, line }) => ({
+  files: new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...files).split("\0")),
+  line: new RegExp(line, "u"),
+}));
+function versionLines(resource) {
+  const [file, range] = resource.slice(7).split("#");
+  const rules = versions.filter(({ files }) => files.has(file));
+  if (!rules.length || !existsSync(file)) return [];
+  const lines = read(file).split("\n");
+  const [first, last] = range?.match(/\d+/gu)?.map(Number) ?? [1, lines.length];
+  const found = [];
+  for (let number = first; number <= Math.min(last ?? first, lines.length); number++)
+    if (rules.some(({ line }) => line.test(lines[number - 1]))) found.push(`${file}#L${number}`);
+  return found;
+}
+const checkpoints = readCheckpoints(root, paths.directory);
+if (existsSync(paths.directory + "/.page-manifest.json"))
+  problem(`Run wiki split. Parallel refreshes conflict in ${paths.directory}/.page-manifest.json`);
+for (const file of checkpoints.orphans) problem("Delete the checkpoint of a guide that does not exist: " + file);
+function checkCheckpoint(page, record) {
+  const file = checkpointName(paths.directory, page);
+  const checkpoint = checkpoints.pages[page];
+  if (checkpoint && checkpoint.pageVersion === record?.pageVersion) return;
+  if (!existsSync(file)) problem(`Refresh ${page}, which has no checkpoint ${file}`);
+  else problem(`Refresh ${page}. Its checkpoint ${file} names another version than its claims`);
+}
 const owners = new Map();
 let count = 0;
 for (const page of pages) {
   const record = persisted.get(page);
   if (!record?.claims.length || record.pageVersion !== (await store.hashPage(page)))
     problem("Reconcile page and Claims " + page);
+  checkCheckpoint(page, record);
   for (const claim of record?.claims ?? []) {
     count++;
     for (const { resource } of claim.evidence) {
       const file = resource.slice(7).split("#")[0];
+      for (const line of versionLines(resource))
+        problem(`Cite other lines than the version in ${line}: ${page} ${claim.id}`);
       if (!owners.has(file)) owners.set(file, new Set());
       owners.get(file).add(page);
     }
@@ -121,7 +152,9 @@ console.log(
 
 // Suggestions are review material. A changed file alone cannot prove a claim false.
 if (values.base) {
-  const base = git("rev-parse", "--verify", "--end-of-options", values.base + "^{commit}").trim();
+  const tip = git("rev-parse", "--verify", "--end-of-options", values.base + "^{commit}").trim();
+  // From where this branch left the base, or else every later change of the base would count as one of ours.
+  const base = git("merge-base", tip, "HEAD").trim();
   const changed = new Set([
     ...files("diff", "--name-only", "--no-renames", "-z", base, "--"),
     ...files("ls-files", "-z", "--others", "--exclude-standard", "--", "*.md"),
